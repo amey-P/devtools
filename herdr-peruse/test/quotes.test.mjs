@@ -54,6 +54,12 @@ test("quoteRanges: a quote equal after trim to blockSrc or renderSource gives no
   assert.deepEqual(quoteRanges("**some paragraph text**", blockSrc, [note({ quote: "  some paragraph text\n" })]), []);
   const render = "rendered form";
   assert.deepEqual(quoteRanges(render, "other source", [note({ quote: " rendered form " })]), []);
+  // quote found verbatim in renderSource; only the whole-block rule can suppress it
+  assert.deepEqual(quoteRanges("**some paragraph text**", blockSrc, [note({ quote: "some paragraph text" })]), []);
+  assert.deepEqual(quoteRanges(render, "other source", [note({ quote: "rendered form" })]), []);
+  // trim side: block/render source carry trailing whitespace
+  assert.deepEqual(quoteRanges("**some paragraph text**", "some paragraph text\n", [note({ quote: "some paragraph text" })]), []);
+  assert.deepEqual(quoteRanges("rendered form\n", "other source", [note({ quote: "rendered form" })]), []);
   // a strict sub-span is still tinted
   assert.deepEqual(quoteRanges(blockSrc, blockSrc, [note({ quote: "paragraph" })]), [{ start: 5, end: 14, strong: false }]);
 });
