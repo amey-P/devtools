@@ -51,7 +51,7 @@ import {
   spool, isReviewId, openReviewWindow, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
   ENTER, EXIT, SPRING, SPRING_SNAPPY, rise, stagger, glow, glowPhase,
 } from "./ui.js";
-import { safe, fileDraftDir } from "./links.js";
+import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill } from "./pill.js";
@@ -131,6 +131,16 @@ export default class Review extends View {
     this.error = null;
     /** @type {import("./types").Block[]} */
     this.blocks = [];
+    /** Back stack of followed links (Decision 10): an entry is a page left behind, with its blocks. The first
+     *  entry is the main review's page; while hopped, this.blocks is the shown page. */
+    /** @type {ReturnType<typeof hopStack<{ file: string | null, savedBlocks: import("./types").Block[] }>>} */
+    this.hops = hopStack();
+    /** @type {{ file: string | null, savedBlocks: import("./types").Block[] } | null} */
+    this.mainEntry = null;
+    /** The file of the shown page while hopped; null on the main page. @type {string | null} */
+    this.hopFile = null;
+    /** Bumps on every hop and Back so each hopped page gets fresh TextView ids; the main page keeps serial 0. */
+    this.pageSerial = 0;
     /** @type {import("./types").Annotation[]} */
     this.anns = [];
     this.status = "loading";   // loading | open | sent | cancelled
@@ -336,7 +346,13 @@ export default class Review extends View {
   get file() { return this.req?.file ?? this.launch?.file ?? null; }
   /** File content reloads live: file reviews, and send-mode reviews an agent asked for on a file. */
   /** An HTML document: split and drawn as HTML (blocks.js splitHtmlBlocks), with a browser Preview. */
-  get isHtml() { return !!this.file && HTML.test(this.file); }
+  get mainIsHtml() { return !!this.file && HTML.test(this.file); }
+  /** On a page followed from a link (not the review's own). */
+  get hopped() { return this.hops.depth > 0; }
+  /** The shown page is an HTML document: only ever the main page (a hop always renders as markdown). */
+  get isHtml() { return !this.hopped && this.mainIsHtml; }
+  /** The review's own blocks, even while a linked page is shown. */
+  get mainBlocks() { return this.hopped && this.mainEntry ? this.mainEntry.savedBlocks : this.blocks; }
   get liveFile() { return !!this.file && this.mode === "send"; }
 
   /** Opened by the person (peruse.mjs open, target null): notes go to whichever agent is in the tab, if any. */
@@ -408,7 +424,16 @@ export default class Review extends View {
     if (text === this.text) return false;
     /** @type {string | undefined} */
     this.text = text;
-    this.blocks = this.isHtml ? splitHtmlBlocks(text) : splitBlocks(asMarkdown(text, this.file));
+    const blocks = this.mainIsHtml ? splitHtmlBlocks(text) : splitBlocks(asMarkdown(text, this.file));
+    // Hopped: the shown page stays; Back shows the new main content (and re-anchors the notes then).
+    if (this.hopped && this.mainEntry) { this.mainEntry.savedBlocks = blocks; return true; }
+    this.blocks = blocks;
+    this.reanchor();
+    return true;
+  }
+
+  /** Keeps annotations anchored to where their quote is in the main blocks. */
+  reanchor() {
     if (this.anns.length) {
       let moved = false;
       this.anns = this.anns.map((a) => {
@@ -425,8 +450,59 @@ export default class Review extends View {
       });
       if (moved) this.saveDraft();
     }
-    return true;
   }
+
+  /** A link clicked in a Markdown block: a markdown file is shown in place (Back returns), anything else opens outside.
+   *  @param {string} url @param {import("gpui-kit").Context} cx */
+  followLink(url, cx) {
+    const r = resolveDocLink(url, this.hopFile ?? this.file, this.req?.cwd ?? null);
+    if (!r || r.kind === "anchor") return;
+    if (r.kind === "open") {
+      const target = r.target;
+      cx.spawn(async () => { try { await exec("open", [target]); } catch { try { await exec("xdg-open", [target]); } catch {} } });
+      return;
+    }
+    const path = r.path;
+    cx.spawn(async (cx) => {
+      let text = null;
+      try { text = await readTextFile(path, { on: this.launch?.on ?? null }); } catch {}
+      if (text === null) { notify({ title: "Peruse", body: `Can't open ${path}.`, level: "warning" }); return; }
+      this.hopTo(path, text);
+      cx.notify();
+    });
+  }
+
+  /** Shows `path` (markdown) in place of the current page. @param {string} path @param {string} text */
+  hopTo(path, text) {
+    this.editing?.state.release();
+    this.editing = null;
+    const entry = { file: this.hopFile ?? this.file, savedBlocks: this.blocks };
+    if (!this.hopped) this.mainEntry = entry;
+    this.hops.push(entry);
+    this.hopFile = path;
+    this.pageSerial++;
+    this.hovered = -1;
+    this.blocks = splitBlocks(text);
+    this.toTop();
+  }
+
+  /** Back to the main page from any depth. @param {import("gpui-kit").Context} cx */
+  hopHome(cx) { while (this.hopped) this.hopBack(cx); }
+
+  /** Back one page, at its top. @param {import("gpui-kit").Context} cx */
+  hopBack(cx) {
+    const e = this.hops.pop();
+    if (!e) return;
+    this.blocks = e.savedBlocks;
+    this.hopFile = this.hops.depth ? e.file : null;
+    this.pageSerial++;
+    if (!this.hops.depth) { this.mainEntry = null; this.reanchor(); }
+    this.hovered = -1;
+    this.toTop();
+    cx.notify();
+  }
+
+  toTop() { try { this.docScroll.scroll_to_item(0); } catch {} }
 
   /** Reads the file or the reply again. `manual`: the person asked (always replaces a reply).
  *  @param {import("gpui-kit").Context | null} cx @param {boolean} manual */
@@ -586,7 +662,7 @@ export default class Review extends View {
  *  @param {number | null} block @param {import("./types").Annotation["type"]} type
  *  @param {import("gpui-kit").Context} cx @param {import("./types").Annotation | null} [ann] */
   startEdit(block, type, cx, ann = null) {
-    if (this.status !== "open" || type === "choice") return;
+    if (this.status !== "open" || type === "choice" || this.hopped) return;
     this.editing?.state.release();
     const b = block === null ? null : this.blocks[block];
     const value = ann?.text ?? (type === "replace" && b ? b.src : "");
@@ -660,7 +736,7 @@ export default class Review extends View {
   /** A click on option `label` of the ```choice block `i`: one pick per block (several when it's `choice multi`).
  *  @param {number} i @param {string} label @param {import("gpui-kit").Context} cx */
   pickOption(i, label, cx) {
-    if (this.status !== "open") return;
+    if (this.status !== "open" || this.hopped) return;
     const b = this.blocks[i];
     if (b?.kind !== "choice") return;
     const prev = this.anns.find((a) => a.type === "choice" && a.block === i);
@@ -736,7 +812,7 @@ export default class Review extends View {
   send(cx) {
     if (this.status !== "open" || this.mode !== "send" || this.sending) return;
     if (this.editing) this.saveEdit(cx);
-    if (!this.anns.length) { this.startEdit(null, "general", cx); return; }
+    if (!this.anns.length) { this.hopHome(cx); this.startEdit(null, "general", cx); return; }
     const to = this.target;
     const agent = agents().find((a) => a.address === to);
     if (!to) { this.saveNotes(cx); return; }
@@ -844,7 +920,7 @@ export default class Review extends View {
     if (this.mode === "send") { this.send(cx); return; }
     if (this.status !== "open") return;
     if (this.editing) this.saveEdit(cx);
-    if (!this.anns.length) { this.startEdit(null, "general", cx); return; }
+    if (!this.anns.length) { this.hopHome(cx); this.startEdit(null, "general", cx); return; }
     this.approveMenu = false;
     const feedback = this.feedback;
     cx.spawn(async (cx) => this.decide("deny", cx, { feedback }));
@@ -1006,7 +1082,9 @@ export default class Review extends View {
           .flex().items_center().justify_center().child(ic)))
       .child(v_flex().relative().flex_1().min_w(0).gap(3)
         .child(h_flex().gap(8).items_center().min_w(0)
-          .child(div().text_size(15).font_semibold().truncate().child(this.title))
+          .when(this.hopped, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress)
+            .child(btn("pr-back", t, { label: "← Back", tooltip: "Back to the previous page", onClick: (cx) => this.hopBack(cx) }))))
+          .child(div().text_size(15).font_semibold().truncate().child(this.hopped ? base(this.hopFile) : this.title))
           .when(!!this.req?.version && this.kind !== "file", (el) => el.child(div().flex_none().h(18).px(6).rounded(5).flex().items_center().text_size(10.5).font_semibold()
             .bg(t.raised).border_1().border_color(t.border).text_color(t.muted).child(`v${this.req.version}`)))
           .when(this.newer, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress).child(fadeIn(h_flex().id("pr-newer"), this.appear.is(`newer-${this.text?.length ?? 0}`), 3).flex_none().h(18).px(6).gap(4).rounded(5).items_center().text_size(10.5)
@@ -1032,13 +1110,13 @@ export default class Review extends View {
         tooltip: this.choice.complete ? `Send your answer to ${this.agentName}` : "Answer every question first",
         onClick: (cx) => this.submitChoice(cx) })))
       .when(open && !this.choice, (el) => el
-        .child(btn("pr-general", t, { ic: "globe", label: compact ? null : "Global comment", tooltip: compact ? "Global comment" : null,
-          onClick: (cx) => this.startEdit(null, "general", cx) }))
+        .child(btn("pr-general", t, { ic: "globe", label: compact ? null : "Global comment", tooltip: this.hopped ? "Notes aren't available on a linked page" : compact ? "Global comment" : null,
+          disabled: this.hopped, onClick: (cx) => this.startEdit(null, "general", cx) }))
         .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => this.copyFeedback(cx) }))
         .when(sendMode && (this.kind === "reply" || !!this.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
           tooltip: this.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); } })))
         // HTML: the styled page (CSS, scripts) in the system browser; this pane draws only its structure.
-        .when(this.isHtml && !this.launch?.on && !!this.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
+        .when(this.mainIsHtml && !this.launch?.on && !!this.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
           tooltip: "Open in browser (with its styles)", onClick: (cx) => {
             // open_url takes only http(s), so a local file goes to the system's opener.
             const f = /** @type {string} */ (this.file);
@@ -1175,7 +1253,7 @@ export default class Review extends View {
         .child(h_flex().px(4).gap(14).items_center().text_size(this.sz(11)).text_color(t.dim).flex_wrap()
           .child(div().text_size(this.sz(10.5)).font_semibold().text_color(t.accent).child(DOC_LABEL[this.kind] ?? "DOCUMENT"))
           .when(!!this.file, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(
-            this.file.startsWith(home()) ? "~" + this.file.slice(home().length) : this.file)))
+            (this.hopFile ?? this.file).startsWith(home()) ? "~" + (this.hopFile ?? this.file).slice(home().length) : (this.hopFile ?? this.file))))
           .when(this.kind === "reply" && this.replySource === "screen", (el) => el.child(div().flex_none().text_color(t.dim)
             .tooltip("This agent doesn't report its replies, so this is its screen and recent history").child("from the screen")))
           .child(div().flex_1())
@@ -1183,7 +1261,7 @@ export default class Review extends View {
           .when(!this.choice && sections > 0, (el) => el.child(meta("sidebar", plural(sections, "section"))))
           .when(!this.choice && steps > 0, (el) => el.child(meta("check", plural(steps, "step"))))
           .when(!this.choice && this.cfg?.ui?.readingTime !== false, (el) => el.child(meta("comment", `${Math.max(1, Math.round(words / 230))} min read`))))
-        .when(general.length > 0 || editingGeneral, (el) => el.child(fadeIn(v_flex(), this.appear.is("general-card")).gap(8).p(14).rounded(12)
+        .when(!this.hopped && (general.length > 0 || editingGeneral), (el) => el.child(fadeIn(v_flex(), this.appear.is("general-card")).gap(8).p(14).rounded(12)
           .bg(t.background).border_1().border_color(tint(t.accent, "55")).shadow_sm()
           .child(wash(tint(t.accent, "14"), tint(t.background, "00"), 90))
           .child(h_flex().relative().gap(8).items_center().text_size(this.sz(11)).font_semibold().text_color(t.accent)
@@ -1287,13 +1365,15 @@ export default class Review extends View {
   /** One document block: its text (struck through when deleted / replaced), the hover toolbar, and its notes.
    *  @param {import("./types").Block} b @param {number} i @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderBlock(b, i, t) {
-    const notes = this.anns.filter((a) => a.block === i && a.type !== "choice");
+    const hop = this.hopped;
+    const page = this.hopped ? this.pageSerial : 0;
+    const notes = hop ? [] : this.anns.filter((a) => a.block === i && a.type !== "choice");
     const del = notes.find((a) => a.type === "delete");
     const rep = notes.find((a) => a.type === "replace");
     const com = notes.some((a) => a.type === "comment");
     const editingHere = this.editing?.block === i;
     const open = this.status === "open";
-    const hover = open && this.hovered === i;
+    const hover = open && !hop && this.hovered === i;
     const ring = this.selected && notes.some((a) => a.id === this.selected);
     const accent = del ? t.blocked : rep ? t.blocked : com ? t.ansi3 : null;
     const struck = !!(del || rep);
@@ -1325,7 +1405,7 @@ export default class Review extends View {
         .when(b.kind === "quote", (el) => el.pl(10).border_l_2().border_color(tint(t.accent, "88")))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : this.quoteTint(TextView.markdown(`b-${i}`, b.markdown ?? b.src).selectable(true), b, i, notes, t)))
+        .child(b.kind === "choice" && !hop ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${page}-${i}`, b.html ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)) : this.quoteTint(TextView.markdown(`b-${page}-${i}`, b.markdown ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)), b, i, notes, t)))
       .when(hover && !editingHere, (el) => el.child(toolbar));
 
     // Left gutter: a marker in the annotation's colour, or a faint dot on hover.
@@ -1363,7 +1443,7 @@ export default class Review extends View {
   renderNote(a, t) {
     const color = this.color(a.type, t);
     const open = this.status === "open";
-    const partial = a.quote && a.block !== null && a.quote !== this.blocks[a.block]?.src;
+    const partial = a.quote && a.block !== null && a.quote !== this.mainBlocks[a.block]?.src;
     const sel = this.selected === a.id;
     if (this.editing?.ann === a.id) return div();
     const text = a.type === "replace" ? (partial ? "" : "Replacement shown above.") : a.text.trim();
@@ -1406,7 +1486,7 @@ export default class Review extends View {
   renderEditor(t) {
     const e = this.editing;
     const color = this.color(e.type, t);
-    const partial = e.block !== null && e.quote && e.quote !== this.blocks[e.block]?.src;
+    const partial = e.block !== null && e.quote && e.quote !== this.mainBlocks[e.block]?.src;
     // Springs up into place with a halo in the annotation colour that blooms and fades (a sibling behind it).
     const ek = `editor-${e.seq}`;
     const editor = v_flex().id("pr-editor").gap(10).p(14).rounded(12).bg(t.popover).border_1().border_color(color).shadow_lg()
@@ -1481,7 +1561,7 @@ export default class Review extends View {
     return v_flex().p(10).gap(8).children(list.map((a) => {
       const color = this.color(a.type, t);
       const where = a.type === "general" ? (this.kind === "plan" ? "Whole plan" : "Whole document")
-        : a.type === "choice" ? clip(a.question ?? "", 90) : clip(plain(a.quote ?? this.blocks[a.block]?.src ?? ""), 90);
+        : a.type === "choice" ? clip(a.question ?? "", 90) : clip(plain(a.quote ?? this.mainBlocks[a.block]?.src ?? ""), 90);
       const sel = this.selected === a.id;
       return fadeIn(v_flex().id(`side-${a.id}`), this.appear.is(`side-${a.id}`), 4).gap(6).pl(13).pr(10).py(10).rounded(10).bg(t.surface).border_1()
         .border_color(sel ? color : t.border).shadow_sm()
