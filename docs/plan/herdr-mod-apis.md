@@ -35,7 +35,7 @@ This plan adopts them one phase at a time, implemented strictly in order (user r
 | 2 | Agents may install into the live Herdr (`./install.sh install <target>`) and drive it with `herdr-app status / shot / do`. | Only real verification of UI behaviour | user |
 | 3 | No Dock badge | No always-alive peruse copy | user |
 | 4 | Peruse tints the quoted span of each block note, and the note being edited or selected is drawn stronger. Limits (planner): a note whose quote equals the whole block (`b.src` or the render source, after trim) tints nothing. A quote that can't be located in the render source, such as older ⌘C-era rendered-text quotes, tints nothing. | Uses `highlight_range` | user (limits: planner) |
-| 5 | A settled selection in a block shows a small "Note on selection" button near the selection's end. Select-all, which has no position, puts the button at the block's top-right. Clicking it starts a comment note quoting the selection. If a note is open on **another** block, that note is saved first (as `saveEdit` does), then the new one starts. While a note on the **same** block is being edited, a selection narrows its quote directly, with no button. Plain selections otherwise do nothing, so copying still works. | Copying must keep working | user (another-block rule: planner) |
+| 5 | *(Revised by Decision 24.)* While a block has a settled selection, its hover toolbar gains a "Note on selection" button, and pressing `n` does the same. No overlay is used. Clicking it (or `n`) starts a comment note quoting the selection. If a note is open on **another** block, that note is saved first (as `saveEdit` does), then the new one starts. While a note on the **same** block is being edited, a selection narrows its quote directly, with no button. Plain selections otherwise do nothing, so copying still works. | Copying must keep working | user (another-block rule: planner) |
 | 6 | New selection notes store the selection's source range (`range: [start, end]`, UTF-16) as well as the quote text. A tint uses the stored range when the source still matches there, else the first verbatim occurrence. | Repeated phrases tint where they were selected | planner |
 | 7 | Cmd/Ctrl-click on an existing local `.md`/`.markdown`/`.mdx` path (case-insensitive) in a terminal opens it in a **plain peruse file view**: props `{kind:"file", file}`, no spool request, nothing in the inbox. Missing files and everything else pass to Herdr. "Exists" means `readTextFile(path)` returns non-null. `fs/promises` is limited to paths in home. | user choice | user |
 | 8 | A **person-launched** file view (`!this.id && this.launch?.kind === "file"`) keeps its draft in a folder keyed by the file alone: `data/peruse/file-<safe(basename)>-<fnv1a32 hex of the absolute path>`. Two files opened from one shell no longer share a draft, and two views of one file do share one, which is intended. Spool-backed reviews (`this.id` set, including `peruse.mjs open`) keep `data/peruse/<id>`. Reply views keep their pane-keyed folder. The float key is per file (`peruse-file-<fnv1a32>`), so a new file doesn't replace another open float. | Otherwise notes from file A land on file B | planner |
@@ -60,6 +60,7 @@ The peruse inbox, pill and doc-view 3 s timers are fallbacks that run only when 
 | 21 | `herdr-app check` validates link rules and the `handleLink` export, but not `palette` entries (verified). Palette correctness is unit-tested. | Checks must be able to fail | planner |
 | 22 | `herdr-minimal/layouts/minimal.json` is edited in the repo, then installed. After every `./install.sh install minimal`:<br>• `git diff --stat herdr-minimal/layouts` shows only this phase's edits.<br>• The mtime of `herdr-minimal/layouts/minimal.json.bak` (gitignored) is unchanged. | `install.mjs` `syncFile` adopts a newer installed layout back into the repo | planner |
 | 23 | Live checks open peruse **as a tab** (`--place tab`, or `tab.new` with `mod`) and close it with `tab.close {"id":…, "confirmed":true}`. | `overlay.close` doesn't close `kind:"window"` overlays | planner |
+| 24 | Overlay probe (Phase 2) failed twice: both a `kind:"popup"` and a frameless `kind:"window"` button broke drag-select (only double-click still selected) and the click didn't work. So no overlay: the selection button lives in the block's own hover toolbar (shown while that block has a selection, even when not hovered) and the `n` key does the same when no editor has focus. If `n` never reaches `onKey` while the TextView has a selection, use `cmd-shift-m` and say so in the phase report. | Probe result | user |
 
 ## Environment
 - **Test command:** `node --test 'herdr-*/**/test/*.test.mjs'`.
@@ -189,10 +190,10 @@ Bead: agentctl-0xu
 
 ### Phase 2 - Peruse: quote by selecting text
 Bead: agentctl-63p
-- **Goal:** After this phase you can select text in a block and click "Note on selection" to start a note quoting exactly that text. While you edit a note on a block, selecting text in that block narrows its quote. The ⌘C/`pbpaste` flow is gone.
+- **Goal:** After this phase you can select text in a block and click "Note on selection" in that block's toolbar (or press `n`) to start a note quoting exactly that text. While you edit a note on a block, selecting text in that block narrows its quote. The ⌘C/`pbpaste` flow is gone.
 - **Slice:** block TextView `on_selection_change` → `selectionQuote` → one of:
   - the open note's quote and range, when it is on the same block
-  - otherwise a "Note on selection" button; clicking it saves any open note on another block, then calls `startEdit(block, "comment")` with the quote and range
+  - otherwise a "Note on selection" button in that block's hover toolbar (Decision 24), also reachable with `n`; clicking it saves any open note on another block, then calls `startEdit(block, "comment")` with the quote and range
 
   Then `saveDraft` stores it, and Phase 1 tints it.
 - **Module:** `herdr-peruse/mod/quotes.js` also exports `selectionQuote(renderSource: string, selection: {text: string, range?: {start: number, end: number}} | null, plain: (s: string) => string): {quote: string, range: [number, number] | null} | null`. `plain` is passed in, so the module stays pure.
@@ -203,7 +204,7 @@ Bead: agentctl-63p
      - No `range`, and the text is found only in `plain(source)` → `{quote: text, range: null}`.
      - Anything else → null.
      - A null or whitespace-only selection → null.
-     - A `range` past the source length → handled by the no-`range` rules.
+     - A `range` past the source length, or with `start >= end` → handled by the no-`range` rules.
   2. `Annotation` in `types.d.ts` gains `range?: [number, number]`, and `saveDraft`/`load` round-trip it.
      - `setContent` re-anchoring finds a quote in `b.src`, `plain(b.src)` **or** `b.markdown`.
      - It clears `range` when a note moves.
@@ -211,28 +212,22 @@ Bead: agentctl-63p
      - The header comment and the "Read and annotate" section of `herdr-peruse/README.md` describe the selection flow, including Decision 5's rules.
   4. `npm run typecheck -- peruse` reports no new errors. After `./install.sh install peruse`, `herdr-app status` errors are `[]`.
   5. Human check (Verification):
-     - Select words in a paragraph: the button appears near the selection's end. Click it, and a note opens quoting them. After saving, the words are tinted.
+     - Select words in a paragraph: that block's toolbar shows "Note on selection" (also with the pointer elsewhere). Click it, and a note opens quoting them. After saving, the words are tinted. Drag-selecting keeps working across several tries.
+     - Select words and press `n`: the same note opens. If `n` never reaches `onKey` with a selection, use `cmd-shift-m`. Record that in the phase report, and make the README and header comment name the key actually used.
      - With a note open on that block, select narrower words: the quote updates.
      - With a note open on block A, select in block B and click the button: A's note is saved and a new note on B opens.
      - With no note open, select text and press ⌘C: the text is copied and no note is created.
-     - Select-all (⌘A in a block) puts the button at the block's top-right.
+     - Select-all (⌘A in a block) also shows the toolbar button.
 - **Depends on:** Phase 1
-- **Probe first (human step, relayed by the orchestrator):** open a `kind:"popup"` overlay at a selection's position, then check two things.
-  - Does the selection survive?
-  - Does ⌘C still copy it?
-
-  If not, try a frameless `kind:"window"` overlay instead (`frame:"none"`), which is documented as not taking the keyboard. Its key (`peruse-note-btn`) replaces the overlay each time, and it is closed explicitly. If neither keeps the selection copyable, CONSULT before building more. Record the result in the phase report.
+- **Probe result:** done; overlays break selection (Decision 24). Remove the probe code.
 - **Notes for implementers:**
-  - `startEdit`/`saveEdit` gain optional quote and range parameters. A note still being written is highlighted using the sentinel focus id `"__editing__"`.
-  - Preferred button mechanism (subject to the probe): `openOverlay({kind:"popup", at: selection.position, mod:"peruse", props:{noteButton:true, owner:this.viewId}, frame:"none", width, height})`. `OverlaySpec.at` is documented to take a TextView selection's position.
-    - `this.viewId` is a random id made in `init()`. File views have no spool id.
-    - `init()` must branch on `p.noteButton` **before** the launcher test at main.js l.91. Otherwise those props match the launcher, which consumes queued reviews. The branch must also come before any "Nothing to review" error path.
-    - The popup draws only the button.
-  - The popup's click tells the owner view to start the note. Options include `setShared("peruse.noteOnSelection", {owner, at})`, which the owner picks up, or a `peruse.<command>` that the owner filters by `owner`. Choose one and document it in `main.js`.
-  - For select-all (no `position`), place the button at the block's top-right, using an inline element.
-  - Close the popup when the selection is cleared (`null`), when an edit starts, or when the doc scrolls. Scrolling can be detected by checking `docScroll`'s offset on the next render.
-  - A replace edit whose textarea still equals its old quote takes the new quote as its text, as `useCopied` did.
-  - If neither popup mechanism works, CONSULT the planner before you degrade to an inline top-right button.
+  - Signatures: `startEdit(block, type, cx, ann = null, sel = null)`, where `sel` is `{quote, range}` from `selectionQuote`. When `sel` is given, `editing.quote = sel.quote` and `editing.range = sel.range`. `saveEdit` writes `range` onto the annotation along with `text` and `quote`. Narrowing while editing (same block) sets both `editing.quote` and `editing.range` and calls `cx.notify()`. Phase 1's `quoteTint` (main.js ~l.1394) already tints the note being written via its `"\0editing"` id, so it needs no change.
+  - Selection state: `this.selection = {block: i, text, range} | null`, set from each markdown block's `TextView.markdown(...).on_selection_change(sel => ...)`. The type is `TextViewSelection` in `gpui-kit.d.ts` ~l.20758, with `text` and an optional `range` of UTF-16 offsets into the markdown source. HTML blocks and choice blocks get no handler.
+  - Button mechanism (Decision 24): the block toolbar (main.js ~l.1305) gets a fourth item, "Note on selection", rendered while `this.selection?.block === i`. In that case the toolbar is shown for that block even when it is not hovered, unless `this.editing?.block === i`. When a note on the same block is open, the toolbar stays hidden, as it is today, and the selection narrows that note instead (Decision 5). When the open note is on another block, the button shows. No overlay, no `noteButton` props, no `viewId`.
+  - `onKey` handles `n` (fallback `cmd-shift-m`) when `!this.editing` and a selection exists: same action as the button. It must not fire while a textarea has focus.
+  - Clear `this.selection` when `on_selection_change` reports `null`, when an edit starts, or when content reloads.
+  - The probe can't tell whether the overlay or the re-render broke drag-select. Re-rendering a block's TextView mid-drag may reset its selection. So `on_selection_change` only calls `cx.notify()` when whether this block has a selection changes, not on every change. Before building the rest, install a build with only that wiring and the toolbar button, and check by hand that drag-select still works (a human step relayed through the planner). If it still breaks, CONSULT.
+  - Narrowing a replace edit: if `e.state.value()` still equals the previous quote, `set_value(newQuote)`.
 
 ### Phase 3 - Peruse: Cmd/Ctrl-click a markdown path in a terminal opens a file view
 Bead: agentctl-jtq
