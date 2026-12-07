@@ -106,6 +106,7 @@ export default class Git extends View {
     this.quiet = 0;
     /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
     this.pendingSel = undefined;
+    this.restoring = false;
     /** History shows only what HEAD has that the base branch doesn't. */
     this.since = false;
     /** @type {WorktreeSummary[]} */
@@ -163,13 +164,16 @@ export default class Git extends View {
       view = "overview"; target = null; sel = null;
     }
     if (view === "overview" && target === null && this.target) this.overviewSel = this.target.path;
+    // Ready now only if nothing changes what's loaded: same place, same mode, not mid-load.
+    const ready = this.loaded && !this.loading && view !== "overview" && JSON.stringify(location(target)) === this.context && Boolean(e.since) === this.since;
+    this.restoring = target !== null;
     this.view = view; this.target = target; this.since = view === "overview" ? false : Boolean(e.since);
     this.sel = null; this.detail = null;
     this.pendingSel = view === "overview" ? undefined : sel;
     this.handle.focus();
+    // Otherwise the pending selection waits for the refresh that loads the restored page.
+    if (ready) this.applyPending(cx);
     this.refresh(cx);
-    // Same place and already loaded: no refresh to wait for.
-    if (this.loaded && this.key() === this.context) this.applyPending(cx);
     cx.notify();
   }
 
@@ -177,7 +181,7 @@ export default class Git extends View {
   applyPending(cx) {
     const s = this.pendingSel;
     if (s === undefined) return;
-    this.pendingSel = undefined;
+    this.pendingSel = undefined; this.restoring = false;
     this.quiet++;
     try {
       if (s && this.commits.some((c) => c.hash === s)) this.select(s, cx, { toggle: false, reveal: true });
@@ -207,7 +211,7 @@ export default class Git extends View {
     this.target = { path: w.path, on: this.on };
     this.view = "detail";
     this.since = Boolean(this.base) && !isBase && Boolean(w.base?.ahead);
-    this.sel = null; this.detail = null;
+    this.sel = null; this.detail = null; this.pendingSel = undefined; this.restoring = false;
     this.mark();
     this.handle.focus();
     this.refresh(cx);
@@ -221,7 +225,7 @@ export default class Git extends View {
     if (inSidebar()) return;
     const was = this.target;
     this.target = null; this.since = false; this.sel = null; this.detail = null;
-    this.view = "overview";
+    this.view = "overview"; this.pendingSel = undefined; this.restoring = false;
     if (was) this.overviewSel = was.path;
     this.mark();
     this.refresh(cx);
@@ -422,6 +426,12 @@ export default class Git extends View {
           const probe = (args, cwd) => exec("git", args, { cwd, on });
           const found = await discoverFirst(candidates, probe, (p) => readTextFile(p, { on }));
           if (this.key() !== context) return;
+          if (!found && this.restoring) {
+            // A restored worktree that's gone: land on the overview instead of the error.
+            this.restoring = false; this.pendingSel = undefined;
+            this.target = null; this.view = "overview"; this.since = false; this.again = "all";
+            return;
+          }
           if (!found) { this.reset(); this.error = "Not a git repository"; this.cwd = candidates[0]; return; }
           repo = found.repo;
           // Another repo: start clean. The same one (focus moved within it): keep what's shown.
