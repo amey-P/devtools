@@ -1,6 +1,7 @@
 {
   "id": "root",
   "type": "row",
+  "link_handlers": ["peruse"],
   "titlebar": "none",
   "traffic_lights": [
     12,

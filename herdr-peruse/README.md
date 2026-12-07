@@ -75,6 +75,12 @@ It opens at once (where `window.place` says) and reloads when the file changes. 
 button is **Save notes** (⌘↵): your notes are appended to `notes.md.notes.md` beside the file, under a timestamp. Herdr's
 markdown viewer has a **Review** button that opens a file the same way.
 
+**Click a path.** Cmd/Ctrl-clicking an existing `.md`, `.markdown` or `.mdx` path printed in any terminal opens it in
+a peruse file view (where `window.place` says; floating by default), plain, with no inbox entry. Other links open as
+before. Each file keeps its own draft, keyed by its absolute path. File drafts that older versions keyed by pane are
+not migrated: notes written before this change won't reappear. The minimal layout lists peruse in `link_handlers`;
+on other personal layouts Herdr adds it the first time.
+
 **Done reading** (shown while you have no unsent notes) marks a document read: it leaves *Needs you* in the inbox.
 
 **HTML.** An `.html` file opens as a document too. Headings, paragraphs, each list item, `<pre>`, tables, quotes and

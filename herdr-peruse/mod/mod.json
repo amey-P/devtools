@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Peruse", "focusable": true, "overlay": { "width": 1, "height": 1 } }
+{ "place": "none", "title": "Peruse", "focusable": true, "overlay": { "width": 1, "height": 1 }, "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(md|markdown|mdx)$" }] }
