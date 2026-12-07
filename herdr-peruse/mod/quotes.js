@@ -26,3 +26,7 @@ export function quoteRanges(renderSource, blockSrc, notes, focusId) {
   }
   return out;
 }
+
+/** The notes shown on one page: `file` null = the main page (notes without `file`); otherwise exact-path matches.
+ *  @template {{ file?: string }} T @param {T[]} anns @param {string | null} file @returns {T[]} */
+export const notesForPage = (anns, file) => anns.filter((a) => (file ? a.file === file : !a.file));
