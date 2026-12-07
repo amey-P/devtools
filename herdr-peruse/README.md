@@ -148,7 +148,7 @@ A pick is sent with the rest of your feedback (`Decision: "…"` · `Picked: …
 
 ## Review inbox
 
-`ctrl-shift-i` opens the **inbox**, a floating window that lists everything from the last week:
+`ctrl-shift-i` (or the command palette entry "Peruse inbox") opens the **inbox**, a floating window that lists everything from the last week:
 
 - **Needs you**: plans, asks and decisions an agent is waiting on (oldest first), then documents to read, with unsent notes or
   nothing sent yet (*To read*).
@@ -182,7 +182,7 @@ is claimed when it starts, its commit ends with a `Bead: <id>` trailer, and its 
 
 ## Settings
 
-Click **⚙** in a review's header (or in the inbox) to open the settings. Edits stay a draft until **Save** (⌘S).
+Click **⚙** in a review's header (or in the inbox), or pick "Peruse settings" in the command palette, to open the settings. Edits stay a draft until **Save** (⌘S).
 **Revert** undoes them, **Reset all** goes back to the defaults, and each changed field has its own *reset*. Saving
 updates every open review and the inbox straight away. To bind a key, add `mod.open {"name": "peruse-settings"}` to
 `keys.json`, or bind the `peruse.settings` command inside a review.
