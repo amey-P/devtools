@@ -11,8 +11,9 @@ Single-row powerline footer for pi, replacing the built-in footer in TUI mode.
     phase suffix when it adds information (`PLAN·exec 3/5`, `YOLO·plan`).
     Colored from this pill's fixed palette: yolo red, plan magenta, careful
     green, custom modes slate. (mode-manager's own status text uses theme
-    `accent` for both plan and custom; the pill keeps them apart.) Hidden only
-    when mode-manager is absent.
+    `accent` for both plan and custom; the pill keeps them apart.) Without
+    mode-manager, herdr-peruse's plan mode (status `herdr-plan`) shows as
+    `PLAN`, or `PLAN·review` while the plan is in review. Hidden otherwise.
   - **folder** — cwd, home abbreviated.
   - **git** — branch plus `~conflicts +staged !unstaged ?untracked` counts
     (zero counts omitted). Green when clean, amber when dirty, slate with a
@@ -22,8 +23,9 @@ Single-row powerline footer for pi, replacing the built-in footer in TUI mode.
     (idle, tool runs, waiting for the next response).
   - **other statuses** — other extensions' `setStatus` texts (otherwise hidden,
     since this footer replaces pi's), sharing one dark pill, truncated to the
-    space left and omitted when too little remains. Mode-manager and
-    plannotator statuses are not repeated here; they are on the mode pill.
+    space left and omitted when too little remains. Mode-manager, plannotator
+    and herdr-peruse plan statuses are not repeated here; they are on the mode
+    pill.
 - **Right**
   - **context** — used tokens / model context window; green, amber ≥70%,
     red ≥90%.

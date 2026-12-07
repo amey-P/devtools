@@ -9,6 +9,9 @@ One folder, two agent targets:
 | `claude` | `.claude-plugin/plugin.json`, `hooks/`, `bin/`, `skills/peruse/` | plugin `herdr-peruse` from the repo's `agentctl` marketplace (`.claude-plugin/marketplace.json` at the root) |
 | `pi` | `package.json` (`"pi"` field), `pi/index.ts` | a pi package in `~/.pi/agent/settings.json`, loaded live from this folder |
 
+Plan mode: Claude's `ExitPlanMode` and pi's `/plan` (`Ctrl+Alt+P`, `pi --plan`) both open the plan in Herdr. See
+[Plan mode](../../herdr-peruse/README.md#plan-mode).
+
 Every target loads the bridge from `$HERDR_APP_HOME/mods/peruse/bin/bridge.mjs`, so it needs the peruse mods
 (`./install.sh install peruse`). Outside a Herdr terminal the hooks step aside and the agent's normal prompts show.
 

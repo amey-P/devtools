@@ -147,6 +147,24 @@ cleaning up) shows as *Agent gone*. Discard it.
 To keep new reviews from popping up at all, set **When a review arrives → Wait in the inbox** in Settings
 (or `node install.mjs config window.arrive inbox`): a toast instead of a window, and the review waits in the inbox.
 
+## Plan mode
+
+A plan opens like a document, but the agent waits on it: **Approve** (with or without notes) lets it implement,
+**Request changes** sends your notes back so it revises and submits again, and **Dismiss** hands it back to the
+agent's own prompt.
+
+- **Claude Code**: the plugin's PermissionRequest hook on `ExitPlanMode` opens the plan (the plan file when Claude
+  names one, else the inline plan). Approving leaves plan mode into the mode set by **Mode after approval** (under Claude plan mode)
+  in ⚙ Settings › Agent text (`plan.claudeMode`: `auto` by default, or `acceptEdits`, `default`, `bypassPermissions`).
+  Request changes denies `ExitPlanMode` with your notes. Outside Herdr, or on Dismiss, Claude's own plan dialog shows.
+- **pi**: `/plan`, `Ctrl+Alt+P`, or start with `pi --plan`. While planning:
+  - The tools narrow to the read-only ones (`read`, `bash`, `grep`, `find`, `ls`, `ask_user`, `peruse`, `subagent`, and
+    any active tool marked read-only) plus `write`/`edit`, which only touch markdown inside the working directory.
+  - `submit_plan` appears.
+  - The footer shows `⏸ plan`, or `👀 plan in peruse` while you review.
+  - Approving puts the tools and the footer back the way they were, and pi starts implementing. `/plan` again leaves
+    without a plan. A resumed session is still in plan mode.
+
 ## Plans and beads
 
 In plan mode, pi writes each plan to `.plans/<date>-<slug>/plan.md` and the handoff to `handoff.md` beside it.
@@ -176,7 +194,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 |---|---|
 | **Window** | where reviews open (floating, split right/down, tab), floating size, focus, open vs. wait in the inbox |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
-| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, what pi is told when a plan is approved, the beads steps typed into Claude after approval |
+| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, what pi is told when a plan is approved, the beads steps typed into Claude after approval, and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from
 [`mod/config.defaults.json`](mod/config.defaults.json) and points at [`mod/config.schema.json`](mod/config.schema.json),
