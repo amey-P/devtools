@@ -103,6 +103,17 @@ It runs `node scan.mjs` from the mod folder every `scan.everyMinutes` (a minute 
 
 Claude cost is estimated at API list prices, shown with a `~`. pi reports its own cost. OpenCode Go's API reports percentages and reset times only — no dollar figures or history — so its card section shows the three windows without token stats.
 
+### Minimal layout options
+
+Settings › Look lists four options for the minimal layout (stored in `settings.json` under `layouts.minimal`), each taking effect at once:
+
+- **Show git** (`show_git`, default on): the sidebar's git section.
+- **Show usage** (`show_usage`, default on): the agent usage widget. While it is off the widget also stops scanning; switching it back on lets the next due check scan (within about 40 s).
+- **Fade unfocused panes** (`fade_unfocused`: off, subtle, strong; default off): dims panes that don't have focus.
+- **Rounded panes** (`rounded`, default on): rounded or square pane corners.
+
+Because each switch always writes an explicit `hidden` value for its block, show/hide/toggle commands for the `git` and `usage` blocks are always rejected. Use these options instead.
+
 ## Develop
 
 Edit files in this repo, never in Herdr's home. Then run:

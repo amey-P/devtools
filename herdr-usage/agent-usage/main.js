@@ -20,9 +20,10 @@ import { v_flex, h_flex, HoverCard } from "gpui-base";
 import * as fs from "fs/promises";
 import {
   agents, run, theme, exec, appHome, nextCommand, settings, readTextFile, writeTextFile, watchFolder, openOverlay,
-  props, setShared, window,
+  props, setShared, window, layoutOptions,
 } from "herdr";
 import { createGate } from "./visible.js";
+import { usageShown } from "./show.js";
 import { Settings } from "./settings.js";
 import * as cfg from "./config.js";
 
@@ -162,6 +163,8 @@ export default class AgentUsage extends View {
     this.gate = createGate();
     /** @param {import("gpui-kit").AsyncContext} cx */
     const checkDue = (cx) => {
+      // Hidden by the layout's Show usage option: no scans. Switching back lets the next due check scan.
+      if (!usageShown(layoutOptions())) return;
       // Slack of half a check: the timer drifts, and "59.9 s since" shouldn't wait 30 s more.
       const now = Date.now();
       /** @param {number} last @param {number} min @returns {boolean} */
@@ -699,6 +702,7 @@ export default class AgentUsage extends View {
 
   render() {
     if (this.settings) return this.settings.render();
+    if (!usageShown(layoutOptions())) return div().size_full();
     const t = theme();
     const list = this.rows();
     return v_flex()

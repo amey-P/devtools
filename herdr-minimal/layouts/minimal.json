@@ -18,6 +18,50 @@
     "width": 1,
     "color": "border"
   },
+  "options": {
+    "show_git": {
+      "label": "Show git",
+      "kind": "switch",
+      "default": true,
+      "set": {
+        "on": { "git": { "hidden": false } },
+        "off": { "git": { "hidden": true } }
+      }
+    },
+    "show_usage": {
+      "label": "Show usage",
+      "kind": "switch",
+      "default": true,
+      "set": {
+        "on": { "usage": { "hidden": false } },
+        "off": { "usage": { "hidden": true } }
+      }
+    },
+    "fade_unfocused": {
+      "label": "Fade unfocused panes",
+      "kind": "choice",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "subtle", "label": "Subtle" },
+        { "value": "strong", "label": "Strong" }
+      ],
+      "set": {
+        "off": { "main": { "content": { "pane": { "veil": 0 } } } },
+        "subtle": { "main": { "content": { "pane": { "veil": 0.25 } } } },
+        "strong": { "main": { "content": { "pane": { "veil": 0.5 } } } }
+      }
+    },
+    "rounded": {
+      "label": "Rounded panes",
+      "kind": "switch",
+      "default": true,
+      "set": {
+        "on": { "main": { "content": { "pane": { "radius": 10 } } } },
+        "off": { "main": { "content": { "pane": { "radius": 0 } } } }
+      }
+    }
+  },
   "children": [
     {
       "id": "sidebar",
