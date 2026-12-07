@@ -13,6 +13,7 @@ import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { spaces, agents, panes, run, openOverlay, theme, window, appHome, readTextFile, setAgentOrder } from "herdr";
 import { iconFor, alpha } from "./glyphs.js";
 import { GeoCache } from "./geocache.js";
+import { ageLabel, tabWait } from "./age.js";
 
 /** @import { Theme, Overrides } from "./types" */
 /** @import { SpaceInfo, TabInfo, AgentInfo, PaneInfo, Status } from "herdr" */
@@ -48,6 +49,11 @@ export default class SpaceTree extends View {
     this.overrides = {};
     this.geo = new GeoCache("space-tree");
     this.geo.start(cx);
+    // Ages tick over without any herdr event: re-render every 30 s, only while
+    // an agent waits. Not gated on visibility (Decision 13).
+    cx.timer.every(30_000, (cx) => {
+      if (agents().some((a) => a.status === "blocked" || a.status === "done")) cx.notify();
+    });
     /** @type {Record<string, boolean>} */
     this.open = {};
     try { this.open = JSON.parse(localStorage.getItem("open") ?? "{}") ?? {}; } catch { this.open = {}; }
@@ -93,6 +99,7 @@ export default class SpaceTree extends View {
   dot(a, t, size = 7, key = "dot") {
     const color = t[a.status] ?? t.unknown;
     const idle = a.status === "idle";
+    const age = ageLabel(a.status, a.since, Date.now());
     return div()
       .id(`${key}-${a.address}`)
       .flex_none()
@@ -102,7 +109,7 @@ export default class SpaceTree extends View {
       .when(idle, (d) => d.border_1().border_color(color))
       .when(!idle, (d) => d.bg(color))
       .when(a.status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))
-      .tooltip(`${a.program?.name ?? a.app ?? "agent"} · ${a.status}${a.title ? ` · ${a.title}` : ""}`)
+      .tooltip(`${a.program?.name ?? a.app ?? "agent"} · ${a.status}${age ? ` · ${age}` : ""}${a.title ? ` · ${a.title}` : ""}`)
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); run("agent.focus", { terminal: a.address }); });
   }
@@ -188,6 +195,7 @@ export default class SpaceTree extends View {
     const selected = c.active && s.active;
     const shown = list.slice(0, MAX_DOTS);
     const extra = list.length - shown.length;
+    const wait = tabWait(list, Date.now());
     return this.tabMouse(h_flex()
       .id(`tab-${c.id}`)
       .h(ROW)
@@ -206,7 +214,8 @@ export default class SpaceTree extends View {
       .child(div().flex_1().min_w(0).truncate().child(c.zoomed ? `${this.tabLabel(c, allPanes)} · zoomed` : this.tabLabel(c, allPanes)))
       .child(h_flex().flex_none().gap(4).items_center()
         .children(shown.map((a) => this.dot(a, t)))
-        .when(extra > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`+${extra}`))));
+        .when(extra > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`+${extra}`))))
+      .when(wait != null, (el) => el.child(div().flex_none().text_size(10.5).text_color(t[wait.status] ?? t.unknown).child(wait.label)));
   }
 
   /** @param {SpaceInfo} s @param {Theme} t @param {Map<string, AgentInfo[]>} byTab @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
@@ -292,6 +301,13 @@ export default class SpaceTree extends View {
       }));
   }
 
+  // "<status>", plus " · <age>" for a blocked or done agent.
+  /** @param {AgentInfo} a @returns {string} */
+  statusText(a) {
+    const age = ageLabel(a.status, a.since, Date.now());
+    return age ? `${a.status} · ${age}` : a.status;
+  }
+
   // Rail hover: the tab's agents, then its name. Clicks work as in the tree.
   /** @param {SpaceInfo} s @param {TabInfo} c @param {AgentInfo[]} list @param {Theme} t @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
   tabCard(s, c, list, t, allPanes) {
@@ -300,7 +316,7 @@ export default class SpaceTree extends View {
       .children(list.map((a) => h_flex().gap(8).items_center().min_w(0)
         .child(this.dot(a, t, 8, "card-dot"))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.program?.name ?? a.app ?? "agent"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(a.status))))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.statusText(a)))))
       .child(this.tabMouse(div().id(`card-tab-${c.id}`).truncate().cursor_pointer()
         .text_size(list.length ? 11.5 : 12.5).text_color(list.length ? t.muted : t.foreground)
         .hover((st) => st.text_color(t.foreground))

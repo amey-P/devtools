@@ -64,6 +64,10 @@ The bootstrap clones into `~/.local/share/herdr-devtools`, or pulls there if a c
 | `HERDR_DEVTOOLS_REPO` | `https://github.com/amey-P/devtools.git` | Git URL the bootstrap clones from |
 | `HERDR_DEVTOOLS_DIR` | `~/.local/share/herdr-devtools` | Where the bootstrap clones to |
 
+## Waiting agents in the sidebar
+
+A tab row with a blocked or done agent ends with how long it has waited (`now`, `4m`, `2h`, `1d`), after its dots and any `+N`, tinted like that status's dot. With several waiting agents it shows the longest wait, blocked before done. The dot tooltip and the narrow rail's hover card carry the same age (`claude · done · 4m`). It re-renders every 30 s while an agent is blocked or done.
+
 ## Git in the sidebar
 
 `herdr-git` is a section at the bottom of the minimal layout's sidebar, above the usage widget (the sidebar's `git` block). Closed, it is one row: the branch with a clean/dirty/conflict dot, a rebase/merge/cherry-pick/revert/bisect in progress (with its step), the number of changed files and ahead/behind. Clicking it opens the block (Herdr keeps the size, so it stays open across restarts). The block describes the current worktree only: its working tree, how far it is ahead of and behind the base branch, its recent and incoming commits, and the agents whose terminals are in it (click one to focus it). With more than one checkout, a row at the bottom sums up the rest (`5 worktrees · 2 dirty · 1 blocked`) and opens the overview. The commit graph and commit details are too wide for the sidebar: the graph button, or ctrl-shift-g, opens the full view as a window. The command palette lists it too, as "Git: worktrees and history". On the narrow icon rail the row shrinks to the branch glyph, and a click opens that window.
