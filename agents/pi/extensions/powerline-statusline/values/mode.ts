@@ -12,6 +12,10 @@
  *    MODE_STATUS_KEY (`Ⓜ <mode>`), parsed out of pi's extension-status map.
  *    If the key is absent there is no pill.
  *
+ * 3. herdr-peruse's plan mode (plugins/peruse, status key PERUSE_PLAN_STATUS_KEY:
+ *    `⏸ plan` while planning, `👀 plan in peruse` while the plan is in review)
+ *    reads as a `plan` mode when nothing above names one.
+ *
  * Plannotator's phase comes from its own status text (key
  * PLANNOTATOR_STATUS_KEY): plannotator rewrites it on every phase change and
  * checklist step (`⏸ plan` while planning, `📋 3/5` while executing), and
@@ -41,8 +45,11 @@ export const MODE_REQUEST_CHANNEL = "mode-manager:request";
 /** Plannotator's setStatus key (@plannotator/pi-extension index.ts, updateStatus). */
 export const PLANNOTATOR_STATUS_KEY = "plannotator";
 
+/** herdr-peruse's plan-mode setStatus key (plugins/peruse/pi/index.ts, STATE). */
+export const PERUSE_PLAN_STATUS_KEY = "herdr-plan";
+
 /** Statuses already represented on the mode pill, not repeated in the status slot. */
-const REPRESENTED_KEYS = new Set([MODE_STATUS_KEY, PLANNOTATOR_STATUS_KEY]);
+const REPRESENTED_KEYS = new Set([MODE_STATUS_KEY, PLANNOTATOR_STATUS_KEY, PERUSE_PLAN_STATUS_KEY]);
 
 const SUFFIX_MAX = 12;
 
@@ -127,11 +134,28 @@ export function readModeStatus(footerData: ReadonlyFooterDataProvider): string |
 	return label.length > 0 ? label : null;
 }
 
-/** The mode to paint: the event feed when it has spoken, else the status text. */
+/**
+ * The mode to paint: the event feed when it has spoken, else the status text,
+ * else `plan` while herdr-peruse's plan mode is on.
+ */
 export function readMode(feed: Pick<ModeFeed, "state"> | undefined, footerData: ReadonlyFooterDataProvider): ModeState | null {
 	if (feed?.state) return feed.state;
 	const mode = readModeStatus(footerData);
-	return mode === null ? null : { mode };
+	if (mode !== null) return { mode };
+	return clean(footerData.getExtensionStatuses().get(PERUSE_PLAN_STATUS_KEY)) === null ? null : { mode: "plan" };
+}
+
+/**
+ * Compact herdr-peruse plan suffix for the mode pill, or null for none:
+ * - the plan is in review (`👀 plan in peruse`) → `review`
+ * - planning while another mode is shown (mode-manager says yolo) → `plan`
+ * - planning under a PLAN pill, or not planning → null
+ */
+export function perusePlanSuffix(mode: ModeState, footerData: ReadonlyFooterDataProvider): string | null {
+	const text = clean(footerData.getExtensionStatuses().get(PERUSE_PLAN_STATUS_KEY));
+	if (text === null) return null;
+	if (/peruse|review/i.test(text)) return "review";
+	return mode.mode.toLowerCase() === "plan" ? null : "plan";
 }
 
 /**

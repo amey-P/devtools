@@ -7,6 +7,8 @@ import {
 	MODE_STATUS_KEY,
 	ModeFeed,
 	otherStatuses,
+	PERUSE_PLAN_STATUS_KEY,
+	perusePlanSuffix,
 	PLANNOTATOR_STATUS_KEY,
 	plannotatorSuffix,
 	readMode,
@@ -119,6 +121,20 @@ describe("readMode", () => {
 		assert.deepEqual(readMode({ state: null }, fakeFooter({ [MODE_STATUS_KEY]: "Ⓜ careful" })), { mode: "careful" });
 		assert.deepEqual(readMode(undefined, fakeFooter({ [MODE_STATUS_KEY]: "Ⓜ careful" })), { mode: "careful" });
 		assert.equal(readMode(undefined, fakeFooter({})), null);
+	});
+
+	test("herdr-peruse's plan mode reads as plan when no mode is named", () => {
+		assert.deepEqual(readMode(undefined, fakeFooter({ [PERUSE_PLAN_STATUS_KEY]: "\x1b[33m⏸ plan\x1b[39m" })), { mode: "plan" });
+		assert.deepEqual(readMode(undefined, fakeFooter({ [MODE_STATUS_KEY]: "Ⓜ yolo", [PERUSE_PLAN_STATUS_KEY]: "⏸ plan" })), { mode: "yolo" });
+	});
+});
+
+describe("perusePlanSuffix", () => {
+	test("review while the plan is in peruse, plan under another mode, nothing otherwise", () => {
+		assert.equal(perusePlanSuffix({ mode: "plan" }, fakeFooter({ [PERUSE_PLAN_STATUS_KEY]: "👀 plan in peruse" })), "review");
+		assert.equal(perusePlanSuffix({ mode: "plan" }, fakeFooter({ [PERUSE_PLAN_STATUS_KEY]: "⏸ plan" })), null);
+		assert.equal(perusePlanSuffix({ mode: "yolo" }, fakeFooter({ [PERUSE_PLAN_STATUS_KEY]: "⏸ plan" })), "plan");
+		assert.equal(perusePlanSuffix({ mode: "plan" }, fakeFooter({})), null);
 	});
 });
 

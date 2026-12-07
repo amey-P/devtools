@@ -1,22 +1,25 @@
 // @ts-nocheck
 // Herdr peruse for pi: plan review (submit_plan), documents to read and annotate (peruse) and questions (ask_user).
 //
-// Plan mode is on while mode-manager's mode is "plan" (`/mode plan`, Alt+M) or after `/plan` here.
-// While planning: write/edit are limited to markdown files inside the working directory, and the
-// model is told to write the plan to a file and call `submit_plan`. submit_plan opens the plan in a
-// Herdr app pane beside this terminal (mods/peruse) and waits: approve ends planning, feedback
-// comes back as the tool result so the model revises and submits again.
+// Plan mode: `/plan`, Ctrl+Alt+P, or `pi --plan` to start in it. While planning:
+// - the active tools narrow to the read-only ones plus write/edit (pi/plan-tools.mjs), and write/edit are limited
+//   to markdown files inside the working directory;
+// - the footer shows `⏸ plan` (`👀 plan in peruse` while the review is open);
+// - the model is told to write the plan to a file and call `submit_plan`, which opens it in the Herdr app (mods/peruse)
+//   and waits: approve ends planning (the tools and footer go back to how they were), feedback comes back as the tool
+//   result so the model revises and submits again.
+// The state is saved in the session (appendEntry), so a resumed session is still planning.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
+import { planTools, restoreTools } from "./plan-tools.mjs";
 
 const APP_HOME = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
 const BRIDGE = join(APP_HOME, "mods", "peruse", "bin", "bridge.mjs");
-const MODE_CHANGED = "mode-manager:changed";
-const MODE_REQUEST = "mode-manager:request";
 const TOOL = "submit_plan";
+const STATE = "herdr-plan";   // the footer status key, and the session entry the plan state is saved under
 
 // Fallbacks: the text normally comes from the review settings (bridge.prompts(), config.json `prompts`).
 const FRAMING = [
@@ -140,44 +143,69 @@ async function prompts() {
 const isPlanFile = (path, cwd) => /\.mdx?$/i.test(path ?? "") && insideCwd(path, cwd);
 
 export default function (pi) {
-  let modePlan = false;   // mode-manager says "plan"
-  let ownPlan = false;    // toggled with /plan
-  let approved = false;   // the plan was approved; planning stays off until it's entered again
-  let framed = false;     // framing delivered for this planning phase
-  let offNotice = false;  // tell the model planning ended, once
+  let planning = false;          // plan mode is on
+  let toolsBefore = undefined;   // the active tools when plan mode started, restored when it ends
+  let reviewing = false;         // submit_plan is waiting on the review
+  let framed = false;            // framing delivered for this planning phase
+  let offNotice = false;         // tell the model planning ended, once
 
-  const planning = () => (modePlan || ownPlan) && !approved;
-  const status = (ctx) => ctx?.ui?.setStatus?.("herdr-plan", planning() ? "📝 plan → Herdr review" : undefined);
-  const enter = () => { approved = false; framed = false; };
-  const leave = () => { if (framed) offNotice = true; framed = false; };
+  const status = (ctx) => {
+    const ui = ctx?.ui;
+    if (!ui?.setStatus) return;
+    const fg = (c, t) => ui.theme?.fg?.(c, t) ?? t;
+    ui.setStatus(STATE, !planning ? undefined : reviewing ? fg("accent", "👀 plan in peruse") : fg("warning", "⏸ plan"));
+  };
+  const persist = () => pi.appendEntry(STATE, { planning, toolsBefore, framed });
+  const applyPlanTools = () => pi.setActiveTools(planTools(toolsBefore ?? [], pi.getAllTools()));
 
-  pi.events.on(MODE_CHANGED, (s) => {
-    const p = s?.mode === "plan";
-    if (p && !modePlan) enter();
-    if (!p && modePlan && !ownPlan) leave();
-    modePlan = p;
-  });
+  /** Plan mode on: save the tool set, narrow it, show the footer status. */
+  const enter = (ctx) => {
+    if (planning) return;
+    planning = true; framed = false; offNotice = false;
+    toolsBefore = pi.getActiveTools();
+    applyPlanTools();
+    status(ctx);
+    persist();
+  };
+  /** Plan mode off (approved, or toggled off): the saved tools come back and the status clears. */
+  const leave = (ctx, { notice = true } = {}) => {
+    if (!planning) return;
+    pi.setActiveTools(restoreTools(toolsBefore, pi.getActiveTools()));
+    planning = false; reviewing = false; toolsBefore = undefined;
+    offNotice = notice && framed; framed = false;
+    status(ctx);
+    persist();
+  };
+  const toggle = (ctx) => {
+    if (planning) leave(ctx); else enter(ctx);
+    ctx.ui?.notify?.(planning ? "Plan mode on: read-only tools, and the plan opens in Herdr for review." : "Plan mode off: all tools are back.", "info");
+  };
+
+  pi.registerFlag("plan", { description: "Start in plan mode (plans are reviewed in Herdr before implementing)", type: "boolean", default: false });
 
   pi.on("session_start", async (_e, ctx) => {
-    pi.events.emit(MODE_REQUEST, {
-      action: "status",
-      respond: (r) => { if (r?.status === "handled") { modePlan = r.result?.mode === "plan"; status(ctx); } },
-    });
+    // A resumed session picks up where it was: the last saved plan state wins.
+    const saved = (ctx.sessionManager?.getEntries?.() ?? [])
+      .filter((e) => e?.type === "custom" && e?.customType === STATE).pop()?.data;
+    planning = false; reviewing = false; offNotice = false; toolsBefore = undefined; framed = false;
+    if (saved?.planning) {
+      planning = true;
+      toolsBefore = Array.isArray(saved.toolsBefore) ? saved.toolsBefore : undefined;
+      framed = saved.framed === true;
+      applyPlanTools();
+    }
+    if (pi.getFlag("plan") === true && !planning) enter(ctx);
     status(ctx);
   });
 
   pi.registerCommand("plan", {
-    description: "Toggle plan mode: plans are reviewed in a Herdr app pane before implementing",
-    handler: async (_args, ctx) => {
-      if (planning()) { ownPlan = false; approved = true; leave(); }
-      else { ownPlan = true; enter(); }
-      status(ctx);
-      ctx.ui.notify(planning() ? "Plan mode on: the plan opens in Herdr for review." : "Plan mode off.", "info");
-    },
+    description: "Toggle plan mode: read-only tools, and the plan is reviewed in Herdr before implementing",
+    handler: async (_args, ctx) => toggle(ctx),
   });
+  pi.registerShortcut("ctrl+alt+p", { description: "Toggle plan mode", handler: async (ctx) => toggle(ctx) });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (!planning()) return;
+    if (!planning) return;
     if (event.toolName !== "write" && event.toolName !== "edit") return;
     const path = event.input?.path;
     if (!isPlanFile(path, ctx.cwd)) {
@@ -186,12 +214,13 @@ export default function (pi) {
   });
 
   pi.on("before_agent_start", async () => {
-    if (planning() && !framed) {
+    if (planning && !framed) {
       framed = true;
+      persist();
       const content = (await prompts())?.planMode ?? fill(FRAMING, { tool: TOOL });
       return { message: { customType: "herdr-peruse", content, display: false, details: { planning: true } } };
     }
-    if (!planning() && offNotice) {
+    if (!planning && offNotice) {
       offNotice = false;
       const content = (await prompts())?.planOff ?? PLAN_OFF;
       return { message: { customType: "herdr-peruse", content, display: false, details: { planning: false } } };
@@ -312,6 +341,7 @@ export default function (pi) {
     name: TOOL,
     label: "Submit plan",
     executionMode: "sequential",
+    defaultActive: false, // only while planning (plan mode activates it)
     description:
       "Submit your plan for the user's review in the Herdr app. Write the plan as a markdown file inside the working " +
       "directory first, then pass its path. Blocks until the user decides: approval means implement the plan now; " +
@@ -333,19 +363,22 @@ export default function (pi) {
       catch { return text("The Herdr plan review isn't installed here. Show the user the plan path and ask them to review it in chat before implementing."); }
 
       let result;
+      reviewing = true;
+      status(ctx);
       try {
         result = await bridge.requestReview({ agent: "pi", plan, cwd: ctx.cwd, session: ctx.sessionManager?.getSessionFile?.() ?? null, signal });
       } catch (e) {
         if (signal?.aborted) return text("The review was interrupted.");
         throw e;
+      } finally {
+        reviewing = false;
+        status(ctx);
       }
       if (!result) return text("Not running inside the Herdr app, so no review pane opened. Ask the user to review the plan in chat before implementing.");
       if (result.decision === "approve") {
-        approved = true;
-        ownPlan = false;
-        leave();
-        offNotice = false;
-        status(ctx);
+        // Plan mode ends here: the tools and the footer go back to how they were. The approval text below already
+        // says planning is over, so no separate notice.
+        leave(ctx, { notice: false });
         const said = bridge.prompts?.({ tool: TOOL, path }) ?? { approvedWithNotes: bridge.NOTES_PREFIX, deny: bridge.DENY_PREFIX };
         const notes = result.notes?.trim() ? `\n\n${said.approvedWithNotes}${result.notes.trim()}` : "";
         return text(`${said.approved ?? fill(APPROVED, { tool: TOOL, path })}${notes}`);

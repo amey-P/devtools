@@ -35,7 +35,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { abbrevHome, fmtTokens, layoutRow } from "./layout";
 import { makeStyle, pillChain, type ColorMode, type Pill, type PillColor } from "./pills";
 import { GIT_UNKNOWN, type GitWatcher } from "./values/git";
-import { type ModeFeed, otherStatuses, plannotatorSuffix, readMode } from "./values/mode";
+import { type ModeFeed, otherStatuses, perusePlanSuffix, plannotatorSuffix, readMode } from "./values/mode";
 import type { TokpsTracker } from "./values/tokps";
 
 // --- Icons (stable Nerd Fonts codepoints) -------------------------------------
@@ -133,7 +133,7 @@ export function renderRow(deps: RowDeps, width: number): string {
 	const modeState = readMode(deps.modeFeed, footerData);
 	if (modeState) {
 		const modeName = modeState.mode;
-		const suffix = plannotatorSuffix(modeState, footerData);
+		const suffix = plannotatorSuffix(modeState, footerData) ?? perusePlanSuffix(modeState, footerData);
 		leftPills.push({
 			style: makeStyle(mode, modeColor(modeName)),
 			text: `${modeEmoji(modeName)} ${modeName.toUpperCase()}${suffix ? `·${suffix}` : ""}`,
