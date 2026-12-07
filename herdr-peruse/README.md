@@ -77,6 +77,11 @@ markdown viewer has a **Review** button that opens a file the same way.
 
 **Done reading** (shown while you have no unsent notes) marks a document read: it leaves *Needs you* in the inbox.
 
+**HTML.** An `.html` file opens as a document too. Headings, paragraphs, each list item, `<pre>`, tables, quotes and
+rules are blocks to annotate, drawn natively (structure, links and inline formatting; no CSS, and `<head>`,
+`<script>` and `<style>` are skipped). Notes quote the HTML source. A `<pre class="choice">` (`choice multi`) holding a
+choice fence's text is a decision. The header's globe button opens the file, styles and all, in your browser.
+
 ## Agent documents
 
 An agent can move a long answer, or a batch of questions that need context, out of the terminal into a document. It

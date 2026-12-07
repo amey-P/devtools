@@ -43,7 +43,7 @@ import {
   props, theme, settings, agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile,
   run, openOverlay, closeOverlay,
 } from "herdr";
-import { splitBlocks, plain } from "./blocks.js";
+import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
 import {
   AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
@@ -57,6 +57,7 @@ import { ChoiceForm } from "./choice.js";
 
 const DOC_LABEL = { plan: "IMPLEMENTATION PLAN", doc: "FOR YOU TO READ", file: "FILE", reply: "AGENT REPLY", ask: "REVIEW REQUEST", choice: "DECISION" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
+const HTML = /\.x?html?$/i;
 /** The directory part of path `f`. @param {string} f @returns {string} */
 const dirOf = (f) => f.replace(/[\\/][^\\/]*$/, "") || "/";
 /** `~/…` → the home directory; null/undefined pass through. @param {string | null | undefined} f @returns {string | null | undefined} */
@@ -65,7 +66,7 @@ const expand = (f) => (f && f.startsWith("~/") ? home() + f.slice(1) : f);
 /** Non-markdown files (code, logs) become fenced chunks, one per blank-line-separated run, so each is annotatable.
  *  @param {string} text @param {string | null} file @returns {string} */
 function asMarkdown(text, file) {
-  if (!file || MARKDOWN.test(file)) return text;
+  if (!file || MARKDOWN.test(file) || HTML.test(file)) return text;
   const ext = (/\.([\w+-]+)$/.exec(file)?.[1] ?? "").toLowerCase();
   const chunks = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/).filter((c) => c.trim());
   return chunks.map((c) => { const ticks = /```/.test(c) ? "````" : "```"; return `${ticks}${ext}\n${c}\n${ticks}`; }).join("\n\n");
@@ -331,6 +332,8 @@ export default class Review extends View {
   get mode() { return this.req?.mode ?? (this.launch ? "send" : "decision"); }
   get file() { return this.req?.file ?? this.launch?.file ?? null; }
   /** File content reloads live: file reviews, and send-mode reviews an agent asked for on a file. */
+  /** An HTML document: split and drawn as HTML (blocks.js splitHtmlBlocks), with a browser Preview. */
+  get isHtml() { return !!this.file && HTML.test(this.file); }
   get liveFile() { return !!this.file && this.mode === "send"; }
 
   /** Opened by the person (peruse.mjs open, target null): notes go to whichever agent is in the tab, if any. */
@@ -402,7 +405,7 @@ export default class Review extends View {
     if (text === this.text) return false;
     /** @type {string | undefined} */
     this.text = text;
-    this.blocks = splitBlocks(asMarkdown(text, this.file));
+    this.blocks = this.isHtml ? splitHtmlBlocks(text) : splitBlocks(asMarkdown(text, this.file));
     if (this.anns.length) {
       let moved = false;
       this.anns = this.anns.map((a) => {
@@ -1031,6 +1034,13 @@ export default class Review extends View {
         .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => this.copyFeedback(cx) }))
         .when(sendMode && (this.kind === "reply" || !!this.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
           tooltip: this.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); } })))
+        // HTML: the styled page (CSS, scripts) in the system browser; this pane draws only its structure.
+        .when(this.isHtml && !this.launch?.on && !!this.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
+          tooltip: "Open in browser (with its styles)", onClick: (cx) => {
+            // open_url takes only http(s), so a local file goes to the system's opener.
+            const f = /** @type {string} */ (this.file);
+            cx.spawn(async () => { try { await exec("open", [f]); } catch { try { await exec("xdg-open", [f]); } catch {} } });
+          } })))
         .child(div().w(1).h(18).bg(t.border).flex_none())
         .when(sendMode && !!this.id && !n && !this.editing, (el) => el.child(btn("pr-done", t, { ic: "check", label: compact ? null : "Done reading",
           tooltip: "Nothing to send: mark it read (it moves to Resolved in the inbox)", onClick: (cx) => this.done(cx) })))
@@ -1312,7 +1322,7 @@ export default class Review extends View {
         .when(b.kind === "quote", (el) => el.pl(10).border_l_2().border_color(tint(t.accent, "88")))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : TextView.markdown(`b-${i}`, b.src).selectable(true)))
+        .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : b.markdown ? TextView.markdown(`b-${i}`, b.markdown).selectable(true) : TextView.markdown(`b-${i}`, b.src).selectable(true)))
       .when(hover && !editingHere, (el) => el.child(toolbar));
 
     // Left gutter: a marker in the annotation's colour, or a faint dot on hover.
@@ -1325,7 +1335,7 @@ export default class Review extends View {
 
     const replacement = rep && rep.text.trim() && div().ml(10).mt(3).px(10).py(4).rounded(6)
       .border_l_2().border_color(green(t)).bg(tint(green(t), "16"))
-      .child(TextView.markdown(`r-${i}`, rep.text).selectable(true));
+      .child((this.isHtml ? TextView.html(`r-${i}`, rep.text) : TextView.markdown(`r-${i}`, rep.text)).selectable(true));
 
     return v_flex().id(`blk-${i}`).w_full()
       .when(heading && i > 0, (el) => el.mt(14))

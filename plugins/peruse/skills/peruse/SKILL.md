@@ -66,6 +66,22 @@ version replaces the old one in their inbox.
   Use `choice multi` when several options can be picked. Option lines are `- label: description`. If you have a
   recommendation, say so in the option's description.
 
+### HTML documents
+
+Markdown is the default. Write `.peruse/<date>-<slug>.html` instead only when the content is already HTML (a report or
+page you generated) or needs structure markdown can't hold (tables with merged cells, nested lists inside table cells).
+Herdr draws its structure natively: headings, paragraphs, lists, tables, `<pre>`, blockquotes, links and inline
+formatting. **CSS, `<script>` and `<style>` aren't drawn**, so use semantic tags rather than styled `<div>`s. Each
+top-level element (and each `<li>`) is one block the user can annotate. Their notes quote the HTML source, so you can
+find the spot with grep. A decision is a `<pre class="choice">` (`class="choice multi"` for several picks) holding the
+same text as a `choice` fence:
+
+```html
+<pre class="choice">Which storage backend?
+- Postgres: durable, needs a server
+- SQLite: zero setup</pre>
+```
+
 ## Other entry points
 
 - Text without a file: pipe it on stdin with `-` (`… peruse.mjs - --title "Draft reply"`).

@@ -230,9 +230,10 @@ export default function (pi) {
     promptSnippet: "peruse: show the user a long answer or a document with questions to read and annotate in Herdr",
     promptGuidelines: [
       "When an answer would run past ~40 lines, or you have 3+ questions that need context, write it to .peruse/<YYYY-MM-DD>-<slug>.md (questions as ```choice blocks beside their context) and call peruse on it; in the terminal, reply in 1-3 lines with the gist and the path. Keep .peruse/ out of git via .git/info/exclude if `git check-ignore -q .peruse` fails.",
+      "Markdown is the default. Use a .html file only when the content is already HTML or needs structure markdown can't hold: Herdr draws headings, lists, tables, <pre>, quotes and links but no CSS or scripts, so use semantic tags. A decision in HTML is <pre class=\"choice\"> (class=\"choice multi\" for several picks) holding a question line, then `- label: description` options.",
     ],
     parameters: Type.Object({
-      filePath: Type.String({ description: "Path to the markdown file to show, relative to the working directory." }),
+      filePath: Type.String({ description: "Path to the markdown (or .html) file to show, relative to the working directory." }),
       title: Type.Optional(Type.String({ description: "A short title." })),
       wait: Type.Optional(Type.Boolean({ description: "Block until the user responds (default false)." })),
       place: Type.Optional(Type.Union(["float", "right", "down", "tab"].map((p) => Type.Literal(p)), {

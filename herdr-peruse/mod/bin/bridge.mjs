@@ -100,6 +100,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The first `# heading` of a document, else its first line.
  *  @param {string} [text] @param {string} [fallback] @returns {string} */
 export function docTitle(text, fallback = "Plan") {
+  // HTML: its <title>, else its first <h1>.
+  const ht = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text ?? "") ?? /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(text ?? "");
+  if (ht && ht[1].replace(/<[^>]*>/g, "").trim()) return ht[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
   const h = /^ {0,3}#\s+(.+?)\s*#*\s*$/m.exec(text ?? "");
   if (h) return h[1].replace(/^Plan:\s*/i, "");
   return ((text ?? "").split("\n").find((l) => l.trim()) ?? fallback).trim().slice(0, 80) || fallback;

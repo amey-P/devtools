@@ -185,6 +185,10 @@ export interface Block {
   line: number;
   /** List nesting depth (0 for everything but items). */
   level: number;
+  /** HTML documents: what TextView.html draws when it differs from `src` (a lone <li> wrapped in its list). */
+  html?: string;
+  /** HTML documents: drawn with TextView.markdown instead (a <pre> as a fence). */
+  markdown?: string;
   question?: string;
   options?: { label: string; description?: string }[];
   multi?: boolean;
