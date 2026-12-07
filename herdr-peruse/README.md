@@ -81,6 +81,15 @@ before. Each file keeps its own draft, keyed by its absolute path. File drafts t
 not migrated: notes written before this change won't reappear. The minimal layout lists peruse in `link_handlers`;
 on other personal layouts Herdr adds it the first time.
 
+**Links and notes on linked pages.** A link to a local markdown file inside a document opens that page in place; **← Back**
+returns one level. You can annotate a linked page like any other (hover toolbar, Global comment). Those notes belong to the
+main review: they are saved in its draft with the linked file's path, and the document view tints and marks only the notes
+of the page you're looking at. The sidebar lists every note, grouped by file; clicking a note on another page goes to that
+page (or back to the main one) and opens its editor. If that file can't be read any more you get a toast and stay put.
+The feedback lists the main page's notes first, then one `## From <path>` group per linked file (path relative to the main
+file's folder, or absolute with `~` for home when the review has no file), with the numbering continuing across groups.
+Notes on linked pages keep their own block numbers and are never re-anchored if the linked file changes.
+
 **Done reading** (shown while you have no unsent notes) marks a document read: it leaves *Needs you* in the inbox.
 
 **HTML.** An `.html` file opens as a document too. Headings, paragraphs, each list item, `<pre>`, tables, quotes and
