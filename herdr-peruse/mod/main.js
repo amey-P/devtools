@@ -494,6 +494,8 @@ export default class Review extends View {
   hopBack(cx) {
     const e = this.hops.pop();
     if (!e) return;
+    this.editing?.state.release();
+    this.editing = null;
     this.blocks = e.savedBlocks;
     this.hopFile = this.hops.depth ? e.file : null;
     this.pageSerial++;
@@ -717,14 +719,15 @@ export default class Review extends View {
     if (this.status !== "open") return;
     const file = a.file ?? null;
     if (file === this.hopFile) { this.startEdit(a.block, a.type, cx, a); return; }
-    if (file === null) { this.hopHome(cx); this.startEdit(a.block, a.type, cx, a); return; }
+    if (file === null) { this.hopHome(cx); const n = this.anns.find((x) => x.id === a.id) ?? a; this.startEdit(n.block, n.type, cx, n); return; }
     cx.spawn(async (cx) => {
       let text = null;
       try { text = await readTextFile(file, { on: this.launch?.on ?? null }); } catch {}
       if (text === null) { notify({ title: "Peruse", body: `Can't open ${file}.`, level: "warning" }); return; }
       this.hopHome(cx);
       this.hopTo(file, text);
-      this.startEdit(a.block, a.type, cx, a);
+      const n = this.anns.find((x) => x.id === a.id) ?? a;
+      this.startEdit(n.block, n.type, cx, n);
     });
   }
 
@@ -1589,7 +1592,7 @@ export default class Review extends View {
     const hopGroups = groups.some((g) => g.file);
     /** @param {string | null} f @returns {import("gpui-kit").Element} */
     const groupHead = (f) => div().id(`side-grp-${f ?? "main"}`).px(4).pt(4).text_size(this.sz(10.5)).font_semibold().text_color(t.dim).truncate()
-      .child(f ? `From ${fileLabel(f, this.file, home())}` : "This page");
+      .child(f ? `From ${fileLabel(f, this.file, home())}` : "Main page");
     return v_flex().p(10).gap(8).children(groups.flatMap((g) => [...(hopGroups ? [groupHead(g.file)] : []), ...g.notes.map((a) => {
       const color = this.color(a.type, t);
       const where = a.type === "general" ? (this.kind === "plan" ? "Whole plan" : "Whole document")

@@ -105,7 +105,7 @@ export function toMarkdown(anns, { heading = "Plan Feedback", intro, subject = "
   mainSpecific.forEach(specificNote);
   const mainGeneral = mainList.filter((a) => a.type === "general");
   if (mainGeneral.length) {
-    out.push(`## ${fill(mainSpecific.length ? sec.general : sec.generalOnly, {})}`, "");
+    out.push(`## ${fill(mainSpecific.length || hopGroups.length ? sec.general : sec.generalOnly, {})}`, "");
     for (const a of mainGeneral) out.push(a.text.trim(), "");
   }
   for (const { file: f, notes: g } of hopGroups) {
