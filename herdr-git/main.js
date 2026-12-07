@@ -15,6 +15,7 @@ import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
 import { snapshot, substantial } from "./pulse.js";
 import { overview, ordered, openWorktree } from "./overview.js";
+import { createNav } from "./nav.js";
 
 /** @import { Commit, Detail, NumStat, Ref, Status, Theme, Repo, RefsState, Operation, ExecResult, Insight, WorktreeSummary, BaseDelta } from "./types" */
 /** @import { Snapshot, Pulse } from "./pulse.js" */
@@ -58,6 +59,8 @@ const opLabel = (op) => {
   return verb + what;
 };
 
+/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, since: boolean }} NavEntry */
+
 export default class Git extends View {
   /**
    * @param {Props | undefined} _props
@@ -97,6 +100,12 @@ export default class Git extends View {
     this.viewChosen = inSidebar();
     /** The worktree drilled into from the overview (else the focused terminal's is shown). @type {{ path: string, on: string | null } | null} */
     this.target = null;
+    /** Back/forward history, seeded once the first load has chosen the view (window only). @type {ReturnType<typeof createNav<NavEntry>> | null} */
+    this.nav = null;
+    /** Above zero while an entry is restored: nothing is recorded. */
+    this.quiet = 0;
+    /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
+    this.pendingSel = undefined;
     /** History shows only what HEAD has that the base branch doesn't. */
     this.since = false;
     /** @type {WorktreeSummary[]} */
@@ -125,12 +134,55 @@ export default class Git extends View {
         else if (c === "refresh") this.refresh(cx);
         else if (c === "next") this.view === "overview" ? this.moveCard(1) : this.move(1, cx);
         else if (c === "prev") this.view === "overview" ? this.moveCard(-1) : this.move(-1, cx);
-        else if (c === "close") { this.sel = null; this.detail = null; }
+        else if (c === "close") { this.sel = null; this.detail = null; this.mark(); }
         else if (c === "overview" || c === "back") this.back(cx);
         else if (c === "toggle-all") { this.all = !this.all; this.refresh(cx); }
         cx.notify();
       }
     });
+  }
+
+  /** The page as a history entry. @returns {NavEntry} */
+  entry() { return { view: this.view, target: this.target, sel: this.sel, since: this.since }; }
+  /** Records the current page in the history (a user-driven change; not while restoring). */
+  mark() { if (this.nav && !this.quiet) this.nav.push(this.entry()); }
+
+  /**
+   * Steps the history (the mouse's back and forward buttons). Sets view and target, refreshes,
+   * then applies the selection once the commits it needs have loaded. Records nothing.
+   * @param {"back" | "forward"} dir
+   * @param {Context} cx
+   */
+  step(dir, cx) {
+    if (inSidebar() || !this.nav) return;
+    const e = dir === "back" ? this.nav.back() : this.nav.forward();
+    if (!e) return;
+    let { view, target, sel } = e;
+    // A worktree that's gone lands on the overview.
+    if (target && this.refs.worktrees.length && !this.refs.worktrees.some((w) => samePath(w.path, target.path) && !w.prunable)) {
+      view = "overview"; target = null; sel = null;
+    }
+    if (view === "overview" && target === null && this.target) this.overviewSel = this.target.path;
+    this.view = view; this.target = target; this.since = view === "overview" ? false : Boolean(e.since);
+    this.sel = null; this.detail = null;
+    this.pendingSel = view === "overview" ? undefined : sel;
+    this.handle.focus();
+    this.refresh(cx);
+    // Same place and already loaded: no refresh to wait for.
+    if (this.loaded && this.key() === this.context) this.applyPending(cx);
+    cx.notify();
+  }
+
+  /** Applies a restored selection if its commit is loaded; otherwise nothing is selected. @param {Context} cx */
+  applyPending(cx) {
+    const s = this.pendingSel;
+    if (s === undefined) return;
+    this.pendingSel = undefined;
+    this.quiet++;
+    try {
+      if (s && this.commits.some((c) => c.hash === s)) this.select(s, cx, { toggle: false, reveal: true });
+      else { this.sel = null; this.detail = null; }
+    } finally { this.quiet--; }
   }
 
   /** Where to look for the repo now. */
@@ -156,6 +208,7 @@ export default class Git extends View {
     this.view = "detail";
     this.since = Boolean(this.base) && !isBase && Boolean(w.base?.ahead);
     this.sel = null; this.detail = null;
+    this.mark();
     this.handle.focus();
     this.refresh(cx);
   }
@@ -170,6 +223,7 @@ export default class Git extends View {
     this.target = null; this.since = false; this.sel = null; this.detail = null;
     this.view = "overview";
     if (was) this.overviewSel = was.path;
+    this.mark();
     this.refresh(cx);
     cx.notify();
   }
@@ -409,7 +463,7 @@ export default class Git extends View {
         this.status = status; this.refs = refs; this.op = op; this.tip = tip; this.insight = insight;
         this.base = baseRef; this.baseDelta = delta;
         // The window's first page: the overview when there's more than one checkout.
-        if (!this.viewChosen) { this.viewChosen = true; if (this.hasOverview()) this.view = "overview"; }
+        if (!this.viewChosen) { this.viewChosen = true; if (this.hasOverview()) this.view = "overview"; if (!inSidebar() && !this.nav) this.nav = createNav(this.entry()); }
         this.head = status ? { branch: status.branch, oid: status.oid } : head;
         this.error = null; this.loaded = true;
         if (!sameHistory) {
@@ -420,6 +474,7 @@ export default class Git extends View {
         this.commits = commits;
         this.commits.forEach((c, i) => { c.row = this.graph.rows[i]; });
         if (this.sel && !commits.some((c) => c.hash === this.sel)) { this.sel = null; this.detail = null; }
+        this.applyPending(cx);
         this.watch(repo, cx);
         if (this.view === "overview") this.reloadOverview(cx);
       } catch (e) { if (this.key() === context) this.error = String(e.message ?? e); }
@@ -449,8 +504,9 @@ export default class Git extends View {
    * @param {{ toggle?: boolean, reveal?: boolean }} [opts]
    */
   select(hash, cx, { toggle = true, reveal = false } = {}) {
-    if (toggle && this.sel === hash) { this.sel = null; this.detail = null; cx.notify(); return; }
+    if (toggle && this.sel === hash) { this.sel = null; this.detail = null; this.mark(); cx.notify(); return; }
     this.sel = hash;
+    this.mark();
     if (reveal) { const i = this.commits.findIndex((c) => c.hash === hash); if (i >= 0) this.scroll.scroll_to_item(i); }
     const commit = this.commits.find((c) => c.hash === hash);
     if (!commit || commit.wip) { this.detail = commit ? { hash, wip: true } : null; cx.notify(); return; }
@@ -827,7 +883,7 @@ export default class Git extends View {
     const bar = (label) => h_flex().h(36).flex_none().px(16).gap(8).items_center().border_b(1).border_color(t.border).child(label)
       .child(div().flex_1())
       .child(div().id("git-close").px(6).h(20).flex().items_center().rounded(5).text_size(10.5).text_color(t.dim).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.sel = null; this.detail = null; cx.notify(); }).child("Esc"));
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.sel = null; this.detail = null; this.mark(); cx.notify(); }).child("Esc"));
     if (d.wip) {
       const s = this.status;
       /** @type {[string, import("./types").FileChange[]][]} */
@@ -930,6 +986,7 @@ export default class Git extends View {
     const t = theme();
     const root = v_flex().id("git").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
+      .when(!inSidebar(), (e) => e.on_mouse_down("back", (_e, cx) => this.step("back", cx)).on_mouse_down("forward", (_e, cx) => this.step("forward", cx)))
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_key_down((e, cx) => {
         const k = e.key;
@@ -946,7 +1003,7 @@ export default class Git extends View {
         if (k === "escape" && !this.detail && this.hasOverview()) { this.back(cx); cx.stop_propagation(); return; }
         if (k === "down" || k === "j") this.move(1, cx);
         else if (k === "up" || k === "k") this.move(-1, cx);
-        else if (k === "escape" && this.detail) { this.sel = null; this.detail = null; cx.notify(); }
+        else if (k === "escape" && this.detail) { this.sel = null; this.detail = null; this.mark(); cx.notify(); }
         else if (k === "r") this.refresh(cx);
         else if (k === "a") { this.all = !this.all; this.refresh(cx); }
         else return;
