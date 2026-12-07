@@ -61,6 +61,7 @@ The peruse inbox, pill and doc-view 3 s timers are fallbacks that run only when 
 | 22 | `herdr-minimal/layouts/minimal.json` is edited in the repo, then installed. After every `./install.sh install minimal`:<br>• `git diff --stat herdr-minimal/layouts` shows only this phase's edits.<br>• The mtime of `herdr-minimal/layouts/minimal.json.bak` (gitignored) is unchanged. | `install.mjs` `syncFile` adopts a newer installed layout back into the repo | planner |
 | 23 | Live checks open peruse **as a tab** (`--place tab`, or `tab.new` with `mod`) and close it with `tab.close {"id":…, "confirmed":true}`. | `overlay.close` doesn't close `kind:"window"` overlays | planner |
 | 24 | Overlay probe (Phase 2) failed twice: both a `kind:"popup"` and a frameless `kind:"window"` button broke drag-select (only double-click still selected) and the click didn't work. So no overlay: the selection button lives in the block's own hover toolbar (shown while that block has a selection, even when not hovered) and the `n` key does the same when no editor has focus. If `n` never reaches `onKey` while the TextView has a selection, use `cmd-shift-m` and say so in the phase report. | Probe result | user |
+| 25 | **Phase 2 dropped.** Even the no-overlay toolbar build broke drag-select (probe round 3), so the cause is wiring `on_selection_change` into peruse's blocks, not the overlay. The user dropped the feature as low value. Decisions 5, 6 (selection part) and 24 no longer apply. The ⌘C / "Use copied text" flow stays. Phase 3 now depends on Phase 1. | Probe result | user |
 
 ## Environment
 - **Test command:** `node --test 'herdr-*/**/test/*.test.mjs'`.
@@ -188,7 +189,10 @@ Bead: agentctl-0xu
 - **Notes for implementers:**
   - Choose tint colors from `theme()` keys that read in both light and dark themes. A human checks the light appearance (Verification).
 
-### Phase 2 - Peruse: quote by selecting text
+### Phase 2 - Peruse: quote by selecting text (DROPPED, Decision 25)
+
+> Dropped: do not build. Kept below for the record.
+
 Bead: agentctl-63p
 - **Goal:** After this phase you can select text in a block and click "Note on selection" in that block's toolbar (or press `n`) to start a note quoting exactly that text. While you edit a note on a block, selecting text in that block narrows its quote. The ⌘C/`pbpaste` flow is gone.
 - **Slice:** block TextView `on_selection_change` → `selectionQuote` → one of:
@@ -270,7 +274,7 @@ Bead: agentctl-jtq
   7. Human check (Verification):
      - `echo "$PWD/README.md"` in a Herdr terminal, then Cmd-click it: a peruse file view opens (default float placement).
      - Cmd-clicking a `.js` path still opens Herdr's own handler.
-- **Depends on:** Phase 2
+- **Depends on:** Phase 1 (Phase 2 dropped, Decision 25)
 - **Notes for implementers:**
   - Read `window.place`, `window.width` and `window.height` from the peruse config with a minimal JSON read in `link.js` (via `readTextFile`). Do not import `ui.js` or `config-core.js` if they pull in gpui. Default to float.
   - What `open` does for each place:
@@ -556,7 +560,7 @@ Bead: agentctl-2dy
 1. Tests and types: `node --test 'herdr-*/**/test/*.test.mjs'` passes. `npm run typecheck --` with each of `herdr-git`, `peruse`, `herdr-usage`, `space-tree` and `minimal` reports no new errors.
 2. Install: run `for t in minimal git sidebar usage peruse; do ./install.sh install $t; done; ./install.sh status`. Every target is ● current, Decision 22 holds, and `herdr-app status` errors are `[]`.
 3. Human pass in the live app, about 10 minutes:
-   - P1/P2: select text, use "Note on selection", and check the tint. Also check it in a light theme. ⌘C with no note open creates nothing.
+   - P1: make a note quoting a few words (⌘C + "Use copied text") and check the tint, also in a light theme.
    - P3: Cmd-click a `.md` path in a terminal; a file view opens.
    - P4/P5: follow a link, then open an https link (the browser opens). Make a note on the linked page, press Back, and send. The note arrives under `From <file>`.
    - P6: the palette entries are found.
