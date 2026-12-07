@@ -139,6 +139,8 @@ export default class Review extends View {
     this.mainEntry = null;
     /** The file of the shown page while hopped; null on the main page. @type {string | null} */
     this.hopFile = null;
+    /** Bumps on every hop and Back so each hopped page gets fresh TextView ids; the main page keeps serial 0. */
+    this.pageSerial = 0;
     /** @type {import("./types").Annotation[]} */
     this.anns = [];
     this.status = "loading";   // loading | open | sent | cancelled
@@ -478,10 +480,14 @@ export default class Review extends View {
     if (!this.hopped) this.mainEntry = entry;
     this.hops.push(entry);
     this.hopFile = path;
+    this.pageSerial++;
     this.hovered = -1;
     this.blocks = splitBlocks(text);
     this.toTop();
   }
+
+  /** Back to the main page from any depth. @param {import("gpui-kit").Context} cx */
+  hopHome(cx) { while (this.hopped) this.hopBack(cx); }
 
   /** Back one page, at its top. @param {import("gpui-kit").Context} cx */
   hopBack(cx) {
@@ -489,6 +495,7 @@ export default class Review extends View {
     if (!e) return;
     this.blocks = e.savedBlocks;
     this.hopFile = this.hops.depth ? e.file : null;
+    this.pageSerial++;
     if (!this.hops.depth) { this.mainEntry = null; this.reanchor(); }
     this.hovered = -1;
     this.toTop();
@@ -805,7 +812,7 @@ export default class Review extends View {
   send(cx) {
     if (this.status !== "open" || this.mode !== "send" || this.sending) return;
     if (this.editing) this.saveEdit(cx);
-    if (!this.anns.length) { this.startEdit(null, "general", cx); return; }
+    if (!this.anns.length) { this.hopHome(cx); this.startEdit(null, "general", cx); return; }
     const to = this.target;
     const agent = agents().find((a) => a.address === to);
     if (!to) { this.saveNotes(cx); return; }
@@ -913,7 +920,7 @@ export default class Review extends View {
     if (this.mode === "send") { this.send(cx); return; }
     if (this.status !== "open") return;
     if (this.editing) this.saveEdit(cx);
-    if (!this.anns.length) { this.startEdit(null, "general", cx); return; }
+    if (!this.anns.length) { this.hopHome(cx); this.startEdit(null, "general", cx); return; }
     this.approveMenu = false;
     const feedback = this.feedback;
     cx.spawn(async (cx) => this.decide("deny", cx, { feedback }));
@@ -1254,7 +1261,7 @@ export default class Review extends View {
           .when(!this.choice && sections > 0, (el) => el.child(meta("sidebar", plural(sections, "section"))))
           .when(!this.choice && steps > 0, (el) => el.child(meta("check", plural(steps, "step"))))
           .when(!this.choice && this.cfg?.ui?.readingTime !== false, (el) => el.child(meta("comment", `${Math.max(1, Math.round(words / 230))} min read`))))
-        .when(general.length > 0 || editingGeneral, (el) => el.child(fadeIn(v_flex(), this.appear.is("general-card")).gap(8).p(14).rounded(12)
+        .when(!this.hopped && (general.length > 0 || editingGeneral), (el) => el.child(fadeIn(v_flex(), this.appear.is("general-card")).gap(8).p(14).rounded(12)
           .bg(t.background).border_1().border_color(tint(t.accent, "55")).shadow_sm()
           .child(wash(tint(t.accent, "14"), tint(t.background, "00"), 90))
           .child(h_flex().relative().gap(8).items_center().text_size(this.sz(11)).font_semibold().text_color(t.accent)
@@ -1359,7 +1366,7 @@ export default class Review extends View {
    *  @param {import("./types").Block} b @param {number} i @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderBlock(b, i, t) {
     const hop = this.hopped;
-    const depth = this.hops.depth;
+    const page = this.hopped ? this.pageSerial : 0;
     const notes = hop ? [] : this.anns.filter((a) => a.block === i && a.type !== "choice");
     const del = notes.find((a) => a.type === "delete");
     const rep = notes.find((a) => a.type === "replace");
@@ -1398,7 +1405,7 @@ export default class Review extends View {
         .when(b.kind === "quote", (el) => el.pl(10).border_l_2().border_color(tint(t.accent, "88")))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(b.kind === "choice" && !hop ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${depth}-${i}`, b.html ?? b.src).selectable(true) : this.quoteTint(TextView.markdown(`b-${depth}-${i}`, b.markdown ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)), b, i, notes, t)))
+        .child(b.kind === "choice" && !hop ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${page}-${i}`, b.html ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)) : this.quoteTint(TextView.markdown(`b-${page}-${i}`, b.markdown ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)), b, i, notes, t)))
       .when(hover && !editingHere, (el) => el.child(toolbar));
 
     // Left gutter: a marker in the annotation's colour, or a faint dot on hover.
