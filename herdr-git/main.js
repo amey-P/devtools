@@ -5,7 +5,8 @@
 // submodules and bare repos, locally or on a space's machine.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand } from "herdr";
+import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand, window as hostWindow } from "herdr";
+import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
 import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange, dirtyCount } from "./load.js";
@@ -110,10 +111,13 @@ export default class Git extends View {
     this.reset();
     this.refresh(cx);
     // The watch covers local repos; this timer covers remote ones and anything it missed.
-    cx.timer.every(10000, (cx) => this.refresh(cx, this.watched.length ? "status" : "all"));
-    cx.timer.every(30000, (cx) => this.refresh(cx));
+    // These three poll only while the window is visible; the gate timer does one full refresh on return.
+    this.gate = createGate();
+    cx.timer.every(2000, (cx) => { if (this.gate.step(hostWindow()?.visible ?? false) === "resume") this.refresh(cx); });
+    cx.timer.every(10000, (cx) => { if (!this.gate.paused) this.refresh(cx, this.watched.length ? "status" : "all"); });
+    cx.timer.every(30000, (cx) => { if (!this.gate.paused) this.refresh(cx); });
     // File edits in the other worktrees aren't watched: poll them while the overview shows.
-    cx.timer.every(8000, (cx) => { if (this.view === "overview") this.reloadOverview(cx); });
+    cx.timer.every(8000, (cx) => { if (!this.gate.paused && this.view === "overview") this.reloadOverview(cx); });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();

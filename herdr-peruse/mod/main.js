@@ -41,8 +41,9 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover, ScrollHandl
 import * as fs from "fs/promises";
 import {
   props, theme, settings, agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile,
-  run, openOverlay, closeOverlay,
+  run, openOverlay, closeOverlay, window,
 } from "herdr";
+import { createGate } from "./visible.js";
 import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered, fileGroups, fileLabel } from "./feedback.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
@@ -583,15 +584,23 @@ export default class Review extends View {
     });
   }
 
+  /** Fallback poll for the open file. Pauses while the window is hidden; one reload on return.
+   *  @param {import("gpui-kit").AsyncContext} cx */
+  pollContent(cx) {
+    const gate = createGate();
+    cx.timer.every(2000, (cx) => { if (gate.step(window()?.visible ?? false) === "resume") cx.spawn(async (cx) => this.reloadContent(cx, false)); });
+    cx.timer.every(3000, (cx) => { if (!gate.paused) cx.spawn(async (cx) => this.reloadContent(cx, false)); });
+  }
+
   /** @param {import("gpui-kit").AsyncContext} cx */
   watchFile(cx) {
     if (this.launch?.on) {
-      cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, false)); });
+      this.pollContent(cx);
       return;
     }
     cx.spawn(async (cx) => {
       for (;;) {
-        try { await watchFolder(dirOf(this.file)); } catch { cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, false)); }); return; }
+        try { await watchFolder(dirOf(this.file)); } catch { this.pollContent(cx); return; }
         await this.reloadContent(cx, false);
       }
     });

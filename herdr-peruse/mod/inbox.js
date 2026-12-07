@@ -9,7 +9,8 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, agents, panes, exec, run, notify, watchFolder, openOverlay, closeOverlay } from "herdr";
+import { theme, agents, panes, exec, run, notify, watchFolder, openOverlay, closeOverlay, window } from "herdr";
+import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, green, tint, plural, readJson, ago, readConfig, stopPress, icon, wash, dot, btn,
   spool, isReviewId, readReview, openReviewWindow, scaler, withFont,
@@ -76,7 +77,10 @@ export class Inbox {
         cx.notify();
       }
       // No watcher: poll gently.
-      cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => { await this.load(); cx.notify(); }); });
+      // Polling pauses while the window is hidden; one load() on return.
+      const gate = createGate();
+      cx.timer.every(2000, (cx) => { if (gate.step(window()?.visible ?? false) === "resume") cx.spawn(async (cx) => { await this.load(); cx.notify(); }); });
+      cx.timer.every(3000, (cx) => { if (!gate.paused) cx.spawn(async (cx) => { await this.load(); cx.notify(); }); });
     } catch (e) { notify({ title: "Review inbox", body: `Could not load: ${e?.message ?? e}`, level: "error" }); } });
     cx.timer.every(60000, (cx) => cx.notify());
   }

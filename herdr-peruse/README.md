@@ -159,6 +159,8 @@ left off. Each row has buttons to go to its agent, dismiss it while the agent wa
 ↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
 cleaning up) shows as *Agent gone*. Discard it.
 
+The inbox, the pill and an open document only poll the spool folder when Herdr can't watch it. That fallback poll pauses while Herdr's window isn't visible and reloads once within about 2 seconds of it coming back.
+
 To keep new reviews from popping up at all, set **When a review arrives → Wait in the inbox** in Settings
 (or `node install.mjs config window.arrive inbox`): a toast instead of a window, and the review waits in the inbox.
 

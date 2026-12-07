@@ -20,8 +20,9 @@ import { v_flex, h_flex, HoverCard } from "gpui-base";
 import * as fs from "fs/promises";
 import {
   agents, run, theme, exec, appHome, nextCommand, settings, readTextFile, writeTextFile, watchFolder, openOverlay,
-  props, setShared,
+  props, setShared, window,
 } from "herdr";
+import { createGate } from "./visible.js";
 import { Settings } from "./settings.js";
 import * as cfg from "./config.js";
 
@@ -157,7 +158,10 @@ export default class AgentUsage extends View {
       this.refresh(cx, true);
       cx.notify();
     });
-    cx.timer.every(CHECK_MS, (cx) => {
+    // Scans pause while the window is hidden. On return the due check runs at once (no forced scan).
+    this.gate = createGate();
+    /** @param {import("gpui-kit").AsyncContext} cx */
+    const checkDue = (cx) => {
       // Slack of half a check: the timer drifts, and "59.9 s since" shouldn't wait 30 s more.
       const now = Date.now();
       /** @param {number} last @param {number} min @returns {boolean} */
@@ -165,7 +169,9 @@ export default class AgentUsage extends View {
       const scan = due(this.lastScanAt, this.cfg.scan.everyMinutes);
       const limits = due(this.lastLimitsAt, this.cfg.scan.limitsEveryMinutes);
       if (scan || limits) this.refresh(cx, limits);
-    });
+    };
+    cx.timer.every(CHECK_MS, (cx) => { if (!this.gate.paused) checkDue(cx); });
+    cx.timer.every(2000, (cx) => { if (this.gate.step(window()?.visible ?? false) === "resume") checkDue(cx); });
     // The settings screen (and a hand edit) change config.json: follow along live.
     cx.spawn(async (cx) => {
       for (;;) {

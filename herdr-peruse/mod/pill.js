@@ -10,7 +10,8 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, focused, watchFolder, closeOverlay, run } from "herdr";
+import { theme, focused, watchFolder, closeOverlay, run, window } from "herdr";
+import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, tint, stopPress, clip, openReviewPlaced,
   openInboxAction, withFont, Appear, ENTER, EXIT, SPRING, glowPhase, wash,
@@ -45,7 +46,10 @@ export class Pill {
         if (this.done()) return;
         cx.notify();
       }
-      cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => { await this.load(); if (!this.done()) cx.notify(); }); });
+      // Polling pauses while the window is hidden; one load() on return.
+      const gate = createGate();
+      cx.timer.every(2000, (cx) => { if (gate.step(window()?.visible ?? false) === "resume") cx.spawn(async (cx) => { await this.load(); if (!this.done()) cx.notify(); }); });
+      cx.timer.every(3000, (cx) => { if (!gate.paused) cx.spawn(async (cx) => { await this.load(); if (!this.done()) cx.notify(); }); });
     });
     // The person walked into an item's workspace: open it there, quietly. A data check (no redraw unless it changes).
     cx.timer.every(400, (cx) => {
