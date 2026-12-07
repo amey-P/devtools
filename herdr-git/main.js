@@ -829,9 +829,12 @@ export default class Git extends View {
       .child(div().id("git-close").px(6).h(20).flex().items_center().rounded(5).text_size(10.5).text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.sel = null; this.detail = null; cx.notify(); }).child("Esc"));
     if (d.wip) {
-      const s = this.status, files = [...s.conflicts, ...s.staged, ...s.modified, ...s.untracked];
+      const s = this.status;
+      /** @type {[string, import("./types").FileChange[]][]} */
+      const sections = [["c", s.conflicts], ["s", s.staged], ["m", s.modified], ["u", s.untracked]];
+      const files = sections.flatMap(([section, list]) => list.map((f) => ({ f, section })));
       return box.child(bar(div().text_size(12).font_semibold().child("Uncommitted changes")))
-        .child(this.fileList("git-wip-files", files.map((f) => ({ path: f.path, code: f.code, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
+        .child(this.fileList("git-wip-files", files.map(({ f, section }) => ({ key: section, path: f.path, code: f.code, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
     }
     const avatar = pal[hashOf(commit.email || commit.author) % pal.length];
     const [subject, ...rest] = (d.message ?? commit.subject).split("\n");
@@ -870,7 +873,7 @@ export default class Git extends View {
 
   /**
    * @param {string} id
-   * @param {{ path: string, code?: string, add: number, del: number, binary?: boolean }[]} files
+   * @param {{ key?: string, path: string, code?: string, add: number, del: number, binary?: boolean }[]} files
    * @param {Theme} t
    * @returns {Element}
    */
@@ -883,7 +886,7 @@ export default class Git extends View {
   }
 
   /**
-   * @param {{ path: string, code?: string, add: number, del: number, binary?: boolean }} f
+   * @param {{ key?: string, path: string, code?: string, add: number, del: number, binary?: boolean }} f
    * @param {number} max
    * @param {Theme} t
    * @param {string} prefix id prefix, one per list
@@ -893,7 +896,7 @@ export default class Git extends View {
   fileRow(f, max, t, prefix, drag) {
     const parts = f.path.split("/"), file = parts.pop();
     const w = 48, a = Math.round((f.add / max) * w), d = Math.round((f.del / max) * w);
-    const row = h_flex().id(`${prefix}-${f.path}`).h(22).flex_none().gap(8).items_center().text_size(12);
+    const row = h_flex().id(`${prefix}-${f.key ? f.key + "-" : ""}${f.path}`).h(22).flex_none().gap(8).items_center().text_size(12);
     if (drag) row.drag_paths([drag], { on: this.on });
     return row
       .child(h_flex().flex_1().min_w(0)

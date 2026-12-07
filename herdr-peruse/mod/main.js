@@ -660,15 +660,15 @@ export default class Review extends View {
     return { heading: fillText(f.heading, vars), subject, labels };
   }
 
-  /** Where hop-note groups are labelled from: the review's file, else absolute paths with home as `~`. */
-  /** The header title; it drags the shown page's file into a terminal (nothing when there is no file). @param {import("./types").Theme} t */
-  titleEl(t) {
+  /** The header title; it drags the shown page's file into a terminal (nothing when there is no file). */
+  titleEl() {
     const file = this.hopped ? this.hopFile : this.file;
     const el = div().id("pr-title").text_size(15).font_semibold().truncate().child(this.hopped ? base(this.hopFile) : this.title);
     if (file && /^(?:\/|[A-Za-z]:[\\/])/.test(file)) el.drag_paths([file], { on: this.launch?.on ?? null });
     return el;
   }
 
+  /** Where hop-note groups are labelled from: the review's file, else absolute paths with home as `~`. */
   get where() { return { mainFile: this.file, home: home() }; }
 
   get feedback() { return toMarkdown(this.anns, this.framing, this.where); }
@@ -1131,7 +1131,7 @@ export default class Review extends View {
         .child(h_flex().gap(8).items_center().min_w(0)
           .when(this.hopped, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress)
             .child(btn("pr-back", t, { label: "← Back", tooltip: "Back to the previous page", onClick: (cx) => this.hopBack(cx) }))))
-          .child(this.titleEl(t))
+          .child(this.titleEl())
           .when(!!this.req?.version && this.kind !== "file", (el) => el.child(div().flex_none().h(18).px(6).rounded(5).flex().items_center().text_size(10.5).font_semibold()
             .bg(t.raised).border_1().border_color(t.border).text_color(t.muted).child(`v${this.req.version}`)))
           .when(this.newer, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress).child(fadeIn(h_flex().id("pr-newer"), this.appear.is(`newer-${this.text?.length ?? 0}`), 3).flex_none().h(18).px(6).gap(4).rounded(5).items_center().text_size(10.5)
