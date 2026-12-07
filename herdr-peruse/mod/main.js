@@ -45,6 +45,7 @@ import {
 } from "herdr";
 import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
+import { quoteRanges } from "./quotes.js";
 import {
   AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
   spool, isReviewId, openReviewWindow, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
@@ -1322,7 +1323,7 @@ export default class Review extends View {
         .when(b.kind === "quote", (el) => el.pl(10).border_l_2().border_color(tint(t.accent, "88")))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : b.markdown ? TextView.markdown(`b-${i}`, b.markdown).selectable(true) : TextView.markdown(`b-${i}`, b.src).selectable(true)))
+        .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : this.quoteTint(TextView.markdown(`b-${i}`, b.markdown ?? b.src).selectable(true), b, i, notes, t)))
       .when(hover && !editingHere, (el) => el.child(toolbar));
 
     // Left gutter: a marker in the annotation's colour, or a faint dot on hover.
@@ -1384,6 +1385,19 @@ export default class Review extends View {
         .bg(tint(green(t), "16")).text_color(t.foreground).whitespace_normal().child(a.text)))
       .when(text !== "", (el) => el.child(div().text_size(this.sz(13)).whitespace_normal()
         .text_color(a.type === "replace" ? t.dim : t.foreground).child(text)));
+  }
+
+  /** Chains highlight_range on a Markdown block's TextView for every note's quote (the note being written
+   *  included); the focused note (editing, else selected) is stronger.
+   *  @param {ReturnType<typeof TextView.markdown>} tv @param {import("./types").Block} b @param {number} i
+   *  @param {import("./types").Annotation[]} notes @param {import("./types").Theme} t */
+  quoteTint(tv, b, i, notes, t) {
+    const e = this.editing;
+    const list = /** @type {import("./quotes.js").QuoteNote[]} */ (notes.filter((a) => a.quote));
+    if (e && e.block === i && e.ann == null && e.quote) list.push({ id: "\0editing", type: e.type, quote: e.quote });
+    const focus = e ? (e.ann ?? "\0editing") : this.selected;
+    for (const r of quoteRanges(b.markdown ?? b.src, b.src, list, focus)) tv.highlight_range(r.start, r.end, tint(t.ansi3 ?? t.accent, r.strong ? "66" : "30"));
+    return tv;
   }
 
   /** The open note editor (this.editing). @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
