@@ -1,6 +1,6 @@
 // Cmd/Ctrl-click on an existing .md/.markdown/.mdx path in a terminal opens it in a peruse file view.
 import { readTextFile, appHome, openOverlay, run } from "herdr";
-import { decideLink, fileDraftDir } from "./links.js";
+import { decideLink, fnv1a32 } from "./links.js";
 
 /** window.place/width/height from the peruse config (defaults: float). @returns {Promise<{place: string, width: number, height: number}>} */
 async function windowCfg() {
@@ -20,7 +20,7 @@ export async function handleLink(click) {
       const props = { kind: "file", file, pane: source.pane, tab: source.tab };
       if (cfg.place === "tab") run("tab.new", { space: source.space, mod: "peruse", props, name: "Peruse" });
       else if (cfg.place === "right" || cfg.place === "down") run("pane.split", { direction: cfg.place, mod: "peruse", props });
-      else openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true }, key: `peruse-file-${fileDraftDir("", file).split("/").pop()}`, width: cfg.width, height: cfg.height });
+      else openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true }, key: `peruse-file-${fnv1a32(file)}`, width: cfg.width, height: cfg.height });
     },
   });
 }
