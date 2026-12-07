@@ -120,6 +120,24 @@
       },
       "description": "How the review and the inbox look."
     },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claudeMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "acceptEdits",
+            "default",
+            "bypassPermissions"
+          ],
+          "description": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
+          "default": "auto"
+        }
+      },
+      "description": "Plan mode."
+    },
     "prompts": {
       "type": "object",
       "additionalProperties": false,

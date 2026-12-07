@@ -16,6 +16,7 @@ const TABS = [["window", "Window"], ["ui", "Appearance"], ["prompts", "Agent tex
 const PLACE_LABELS = { float: "Floating", right: "Split right", down: "Split down", tab: "Tab" };
 const ARRIVE_LABELS = { open: "Open it", inbox: "Wait in the inbox" };
 const SIDEBAR_LABELS = { auto: "When wide", open: "Open", closed: "Closed" };
+const CLAUDE_MODE_LABELS = { auto: "Auto", acceptEdits: "Accept edits", default: "Ask", bypassPermissions: "Bypass" };
 
 // The Agent text tab: [section, [path, label, what it's for / its placeholders]].
 /** @type {[string, [string, string, string][]][]} */
@@ -463,6 +464,10 @@ export class Settings {
         .child("What the agent receives. Words in {braces} are filled in. Changes apply to the next review or decision; pi picks them up on its next turn."))
       .children(PROMPTS.map(([title, fields]) => v_flex()
         .child(this.section(t, title))
+        // Claude's plan mode also picks the mode it switches to once you approve.
+        .when(title === "Claude plan mode", (el) => el.child(this.row(t, "plan.claudeMode", "Mode after approval",
+          "The permission mode Claude switches to when you approve its plan here. “Ask” is Claude's default mode (it asks before edits).",
+          this.segmented(t, "plan.claudeMode", CLAUDE_MODE_LABELS))))
         .children(fields.map(([path, label, hint]) => this.row(t, path, label, hint,
           Textarea.new(/** @type {TextareaState} */ (this.inputs[path])).w_full().p(8).rounded(7).border_1()
             .border_color(this.errors[path] ? t.blocked : t.input ?? t.border).bg(t.background).text_size(12.5),

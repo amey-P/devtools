@@ -12,6 +12,8 @@
 export const PLACES = ["float", "right", "down", "tab"];
 export const ARRIVALS = ["open", "inbox"];
 export const SIDEBARS = ["auto", "open", "closed"];
+/** The permission modes Claude Code can leave plan mode into once a plan is approved (setMode). */
+export const CLAUDE_MODES = ["auto", "acceptEdits", "default", "bypassPermissions"];
 export const LEGACY = { place: "window.place", width: "window.width", height: "window.height", focus: "window.focus", arrive: "window.arrive" };
 export const SCHEMA_REF = "../../mods/peruse/config.schema.json";
 
@@ -32,6 +34,7 @@ export const RULES = {
   "ui.contentWidth": [between(400, 4000), "between 400 and 4000"],
   "ui.sidebarWidth": [between(200, 800), "between 200 and 800"],
   "ui.sidebar": [oneOf(SIDEBARS), `one of ${SIDEBARS.join(", ")}`],
+  "plan.claudeMode": [oneOf(CLAUDE_MODES), `one of ${CLAUDE_MODES.join(", ")}`],
 };
 
 /** @param {unknown} v @returns {boolean} */

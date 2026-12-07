@@ -457,6 +457,12 @@ export function prompts({ tool = "submit_plan", path = "the plan file" } = {}) {
     approved: text(p.pi.approved, { tool, path }),
     claudeApproved: p.claude?.approved ? text(p.claude.approved, { path }) : "" };
 }
+/** The permission mode Claude leaves plan mode into once its plan is approved (config.json `plan.claudeMode`, default
+ *  auto). Read on every call, so an edit applies to the next plan.
+ *  @returns {string} */
+export function claudePlanMode() {
+  return loadConfig().plan?.claudeMode ?? "auto";
+}
 // Kept for integrations installed before prompts() (Claude caches its plugin per version).
 export const DENY_PREFIX = prompts().deny;
 export const NOTES_PREFIX = prompts().approvedWithNotes;

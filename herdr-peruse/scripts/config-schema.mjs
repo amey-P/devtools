@@ -44,6 +44,8 @@ const DESC = {
   "ui.sidebarWidth": "Width of the annotations sidebar, in px.",
   "ui.sidebar": "Whether the sidebar shows, until toggled (the toggle is remembered): auto opens it when the window is wide.",
   "ui.readingTime": "Show \"N min read\" above the document.",
+  plan: "Plan mode.",
+  "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
   prompts: "What the agent is told. Text may be a string or an array of lines; {placeholders} are filled in.",
   "prompts.deny": "Before your feedback when a plan is sent back.",
   "prompts.approvedWithNotes": "Before your notes when a plan is approved with notes.",
@@ -62,7 +64,7 @@ const DESC = {
   "prompts.pi.approved": "Told to pi when its plan is approved (your notes follow). {path}: the plan file · {tool}: the submit tool.",
 };
 /** @type {Record<string, string[]>} */
-const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS };
+const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES };
 /** @type {Record<string, Schema>} */
 const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 } };
 /** Builds the schema subtree for a defaults value: headings recurse, leaves get their type, enum, range and

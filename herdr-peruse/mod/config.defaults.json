@@ -15,6 +15,9 @@
     "sidebar": "auto",
     "readingTime": true
   },
+  "plan": {
+    "claudeMode": "auto"
+  },
   "prompts": {
     "deny": [
       "YOUR PLAN WAS NOT APPROVED.",
