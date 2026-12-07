@@ -63,6 +63,8 @@ fades out as it closes.
 
 ## Read and annotate
 
+Drag the title in the header into a terminal to type the absolute path of the page you're looking at (the hopped file while you follow a link). Nothing drags when the page has no file.
+
 Open any markdown (or text) file yourself, from any terminal in Herdr:
 
 ```sh

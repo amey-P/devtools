@@ -10,7 +10,7 @@ import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
 import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange, dirtyCount } from "./load.js";
-import { norm, base, repoName, samePath } from "./paths.js";
+import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
 import { snapshot, substantial } from "./pulse.js";
@@ -464,11 +464,39 @@ export default class Git extends View {
       if (this.sel !== hash) return;
       const [message, date, committer] = body.stdout.split(US);
       const stats = parseNumstat(files.stdout);
-      this.detail = { hash, message: (message ?? "").trim(), date: (date ?? "").trim(), committer: (committer ?? "").trim(),
-        files: Object.entries(stats).map(([path, s]) => ({ path, ...s })) };
+      const list = Object.entries(stats).map(([path, s]) => ({ path, ...s }));
+      this.detail = { hash, message: (message ?? "").trim(), date: (date ?? "").trim(), committer: (committer ?? "").trim(), files: list };
+      cx.notify();
+      const present = await this.presentFiles(list.map((f) => f.path));
+      if (this.sel !== hash || this.detail?.hash !== hash) return;
+      this.detail = { ...this.detail, present };
       cx.notify();
     });
     cx.notify();
+  }
+
+  /**
+   * Which of a commit's files still exist in the worktree: one `git ls-files`, minus
+   * anything with a D status entry (staged and unstaged entries are separate).
+   * Null when there is nothing to check or too many paths to drag.
+   * @param {string[]} paths
+   * @returns {Promise<Set<string> | null>}
+   */
+  async presentFiles(paths) {
+    if (!paths.length || paths.length > 500 || !this.repo) return null;
+    try {
+      const { git } = this.runners(this.repo, this.on);
+      const out = await git(["ls-files", "-z", "--", ...paths]);
+      if (out.code !== 0) return null;
+      const gone = this.deletedPaths();
+      return new Set(out.stdout.split("\0").filter((p) => p && !gone.has(p)));
+    } catch { return null; }
+  }
+
+  /** Paths with any D status entry. @returns {Set<string>} */
+  deletedPaths() {
+    const s = this.status;
+    return new Set(s ? [...s.conflicts, ...s.staged, ...s.modified, ...s.untracked].filter((f) => f.code === "D").map((f) => f.path) : []);
   }
 
   /**
@@ -619,6 +647,7 @@ export default class Git extends View {
     /** @type {import("gpui-kit").Element[]} */
     const rows = [];
     let height = 0;
+    const root = this.repo?.root ?? "", deleted = this.deletedPaths();
     for (const g of groups) {
       const open = !this.folded[g.id];
       rows.push(h_flex().id(`grp-${g.id}`).h(26).flex_none().px(10).gap(6).items_center().cursor_pointer().rounded(6)
@@ -633,7 +662,10 @@ export default class Git extends View {
       for (const f of g.files.slice(0, 300)) {
         const parts = f.path.split("/"), file = parts.pop();
         const color = f.code === "D" ? t.ansi1 : f.code === "A" || f.code === "?" ? t.ansi2 : f.code === "U" ? t.ansi1 : t.blocked;
-        rows.push(h_flex().h(24).flex_none().pl(28).pr(10).gap(8).items_center().text_size(12).rounded(6).hover((st) => st.bg(t.hover)).id(`f-${g.id}-${f.path}`)
+        const drag = root ? dragPath(root, f, { deleted }) : null;
+        const row = h_flex().h(24).flex_none().pl(28).pr(10).gap(8).items_center().text_size(12).rounded(6).hover((st) => st.bg(t.hover)).id(`f-${g.id}-${f.path}`);
+        if (drag) row.drag_paths([drag], { on: this.on });
+        rows.push(row
           .child(div().size(16).flex_none().rounded(4).flex().items_center().justify_center().bg(alpha(color, "22")).text_color(color).text_size(9.5).font_bold()
             .child(f.code === "?" ? "U" : f.code === "U" ? "!" : f.code))
           .child(h_flex().flex_1().min_w(0)
@@ -799,7 +831,7 @@ export default class Git extends View {
     if (d.wip) {
       const s = this.status, files = [...s.conflicts, ...s.staged, ...s.modified, ...s.untracked];
       return box.child(bar(div().text_size(12).font_semibold().child("Uncommitted changes")))
-        .child(this.fileList("git-wip-files", files.map((f) => ({ path: f.path, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
+        .child(this.fileList("git-wip-files", files.map((f) => ({ path: f.path, code: f.code, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
     }
     const avatar = pal[hashOf(commit.email || commit.author) % pal.length];
     const [subject, ...rest] = (d.message ?? commit.subject).split("\n");
@@ -833,32 +865,37 @@ export default class Git extends View {
         .child(div().child(files.length ? `${files.length} file${files.length === 1 ? "" : "s"} changed` : commit.row.merge ? "Merge commit · no changes against the first parent" : "No file changes"))
         .when(add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)))
         .when(del > 0, (e) => e.child(div().text_color(t.ansi1).child(`−${del}`))))
-      .children(files.slice(0, 200).map((f) => this.fileRow(f, max, t)));
+      .children(files.slice(0, 200).map((f) => this.fileRow(f, max, t, "cf", this.detail?.present && this.repo?.root ? dragPath(this.repo.root, f, { present: this.detail.present }) : null)));
   }
 
   /**
    * @param {string} id
-   * @param {{ path: string, add: number, del: number, binary?: boolean }[]} files
+   * @param {{ path: string, code?: string, add: number, del: number, binary?: boolean }[]} files
    * @param {Theme} t
    * @returns {Element}
    */
   fileList(id, files, t) {
+    const deleted = this.deletedPaths();
     const max = Math.max(1, ...files.map((f) => f.add + f.del));
     return div().flex_1().min_h(0).relative()
-      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().px(16).py(8).gap(2).children(files.slice(0, 300).map((f) => this.fileRow(f, max, t))))
+      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().px(16).py(8).gap(2).children(files.slice(0, 300).map((f) => this.fileRow(f, max, t, id, this.repo?.root ? dragPath(this.repo.root, f, { deleted }) : null))))
       .child(Scrollbar.vertical(id).absolute().inset_0());
   }
 
   /**
-   * @param {{ path: string, add: number, del: number, binary?: boolean }} f
+   * @param {{ path: string, code?: string, add: number, del: number, binary?: boolean }} f
    * @param {number} max
    * @param {Theme} t
+   * @param {string} prefix id prefix, one per list
+   * @param {string | null} drag absolute path to drag into a terminal, if any
    * @returns {Element}
    */
-  fileRow(f, max, t) {
+  fileRow(f, max, t, prefix, drag) {
     const parts = f.path.split("/"), file = parts.pop();
     const w = 48, a = Math.round((f.add / max) * w), d = Math.round((f.del / max) * w);
-    return h_flex().h(22).flex_none().gap(8).items_center().text_size(12)
+    const row = h_flex().id(`${prefix}-${f.path}`).h(22).flex_none().gap(8).items_center().text_size(12);
+    if (drag) row.drag_paths([drag], { on: this.on });
+    return row
       .child(h_flex().flex_1().min_w(0)
         .child(div().min_w(0).truncate().text_color(t.dim).child(parts.length ? parts.join("/") + "/" : ""))
         .child(div().flex_none().max_w(260).truncate().child(file)))

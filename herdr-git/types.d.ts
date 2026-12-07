@@ -72,6 +72,8 @@ export interface Detail {
   date?: string;
   committer?: string;
   files?: (NumStat & { path: string })[];
+  /** Files that still exist in the worktree (drag targets); null when not checked. */
+  present?: Set<string> | null;
 }
 
 // ---- graph.js ----------------------------------------------------------------------------------------------------
