@@ -47,10 +47,11 @@ import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
 import { quoteRanges } from "./quotes.js";
 import {
-  AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
+  AGENT_NAMES, base, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
   spool, isReviewId, openReviewWindow, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
   ENTER, EXIT, SPRING, SPRING_SNAPPY, rise, stagger, glow, glowPhase,
 } from "./ui.js";
+import { safe, fileDraftDir } from "./links.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill } from "./pill.js";
@@ -120,6 +121,7 @@ export default class Review extends View {
     this.pane = p.pane ?? focused()?.pane ?? null;
     this.tab = p.tab ?? panes().find((x) => x.pane === this.pane)?.tab ?? focused()?.tab ?? null;
     this.dir = this.id ? `${appHome()}/data/peruse/${this.id}`
+      : (this.launch?.kind === "file" && this.launch.file) ? fileDraftDir(appHome(), this.launch.file)
       : this.launch ? `${appHome()}/data/peruse/pane-${safe(this.pane ?? `${this.launch.kind}-${base(this.launch.file)}`)}` : null;
     this.pickedTarget = store.get("target");
     this.lastSent = null;      // {at, md, to} after a send-mode send
