@@ -7,7 +7,7 @@
 //     status     what's installed, and whether it matches the repo
 //     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 //     uninstall  remove what this repo installed (layouts are left alone)
-//   targets: all (default) | git | minimal | sidebar | usage | peruse | plugins | links
+//   targets: all (default) | git | minimal | sidebar | usage | fleet | peruse | plugins | links
 //   `all` is the Herdr mods and layouts only. plugins and links are opt-in and never part of it:
 //   plugins  coding-agent plugins from plugins/ (see scripts/plugins.mjs):
 //              install plugins <name> [claude|pi]   opt in (every agent on PATH, or one)
@@ -39,7 +39,7 @@ import { AGENTS, bumpPlugin, dependents, discover, installPlugins, statusPlugins
 
 const REPO = dirname(fileURLToPath(import.meta.url));
 const WIN = platform() === "win32";
-const TARGETS = ["git", "minimal", "sidebar", "usage", "peruse"]; // what `all` means
+const TARGETS = ["git", "minimal", "sidebar", "usage", "fleet", "peruse"]; // what `all` means
 
 // ---------------------------------------------------------------- output
 
@@ -186,7 +186,7 @@ function mirror(src, dst, patterns) {
 /** @typedef {{ key: string, cmd: object, replace?: object }} Binding */
 /** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string }} Target */
 
-/** @type {Record<"git" | "minimal" | "sidebar" | "usage", Target>} */
+/** @type {Record<"git" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
 const SPEC = {
   git: {
     mods: [{ name: "git", src: "herdr-git", exclude: ["sync.sh", "test"] }],
@@ -207,6 +207,11 @@ const SPEC = {
     mods: [{ name: "agent-usage", src: "herdr-usage/agent-usage" }, { name: "usage-settings", src: "herdr-usage/usage-settings" }],
     bindings: [{ key: "ctrl-shift-u", cmd: { command: "mod.open", args: { name: "usage-settings" } } }],
     needsNode: "the usage widget needs Node.js 18+ on PATH to read usage",
+  },
+  // Every agent and sub-agent, their relations and messages, in a floating window (mod.json opens it as one).
+  fleet: {
+    mods: [{ name: "fleet", src: "herdr-fleet/fleet" }],
+    bindings: [{ key: "ctrl-shift-a", cmd: { command: "mod.open", args: { name: "fleet" } } }],
   },
 };
 

@@ -1,0 +1,135 @@
+// node --test herdr-fleet/test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildTree, flatten, census, agentsIn, normalize, taskOf, flagsOf, qualify } from "../fleet/tree.js";
+
+const claude = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, agent: true, shell: false };
+const shell = { key: "shell", name: "zsh", icon: "icons/shell.svg", tint: true, agent: false, shell: true };
+
+/** A terminals() entry. @param {string} address @param {Record<string, any>} [o] */
+const term = (address, o = {}) => ({
+  address, state: "live", argv: ["/bin/zsh", "-l"], labels: {}, parent: null, name: null, template: null,
+  status: "idle", report: { app: "claude-code", state: o.status ?? "idle" }, program: claude, reported: true, turn: 1, created_ms: 1, ...o,
+});
+
+const spaces = [
+  { id: "s1", name: "web", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }, { id: "a2", name: "api", index: 2 }] },
+  { id: "s2", name: "docs", machine: null, tabs: [{ id: "b1", name: "main", index: 1 }] },
+  { id: "s3", name: "empty", machine: null, tabs: [{ id: "c1", name: "1", index: 1 }] },
+];
+
+test("headless sub-agents nest under their parent, at any depth", () => {
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s2", "herdr.tab": "b1" }, status: "working" }),
+    term("t2", { parent: "t1", name: "worker", labels: { where: "docs / main" }, status: "working" }),
+    term("t3", { parent: "t2", name: "grandchild", status: "blocked", report: { app: "claude-code", state: "blocked", kind: "permission" } }),
+    term("t4", { parent: "t3", name: "great", status: "done" }),
+  ];
+  const agents = [{ address: "t1", space: "s2", tab: "b1", pane: "p1" }];
+  const { roots, byAddress } = buildTree({ terminals, agents, spaces });
+  const docs = roots.find((r) => r.id === "space:s2");
+  assert.equal(docs.children.length, 1, "one tab: agents sit straight under the space");
+  const t1 = docs.children[0];
+  assert.equal(t1.id, "t1");
+  assert.equal(t1.headless, false);
+  assert.deepEqual(t1.children.map((c) => c.id), ["t2"]);
+  assert.equal(byAddress.get("t3").depth, 2);
+  assert.equal(byAddress.get("t2").headless, true);
+  assert.equal(byAddress.get("t4").status, "idle", "a pane-less sub-agent's done reads idle");
+  assert.equal(t1.rollup, "blocked");
+  assert.equal(docs.rollup, "blocked");
+  assert.equal(t1.count, 4);
+});
+
+test("placement falls back from agents() to labels to the where label", () => {
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("t2", { labels: { where: "web / api" } }), // no herdr labels (e.g. started from mobile)
+    term("t3", {}), // nowhere
+  ];
+  const { roots } = buildTree({ terminals, agents: [], spaces });
+  const web = roots.find((r) => r.id === "space:s1");
+  assert.deepEqual(web.children.map((c) => c.kind), ["tab", "tab"], "two tabs with agents keep the tab level");
+  assert.deepEqual(web.children.map((c) => c.children[0].id), ["t1", "t2"]);
+  const un = roots.find((r) => r.unplaced);
+  assert.deepEqual(un.children.map((c) => c.id), ["t3"]);
+});
+
+test("spaces without agents still show, in spaces() order", () => {
+  const { roots } = buildTree({ terminals: [term("t1", { labels: { "herdr.space": "s2" } })], agents: [], spaces });
+  assert.deepEqual(roots.map((r) => r.label), ["web", "docs", "empty"]);
+  assert.equal(roots[2].count, 0);
+});
+
+test("shells hide unless asked, but a shell that started an agent shows", () => {
+  const terminals = [
+    term("t1", { program: shell, reported: false, status: null, report: null, labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("t2", { program: shell, reported: false, status: null, report: null, labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("t3", { parent: "t2", name: "spawned" }),
+  ];
+  const a = buildTree({ terminals, agents: [], spaces });
+  assert.deepEqual(agentsIn(a.roots).map((n) => n.id), ["t2", "t3"]);
+  const b = buildTree({ terminals, agents: [], spaces, showShells: true });
+  assert.deepEqual(agentsIn(b.roots).map((n) => n.id), ["t1", "t2", "t3"]);
+});
+
+test("remote machines group under machine nodes with qualified parents", () => {
+  const remoteSpaces = [...spaces, { id: "pi/s9", name: "box", machine: "pi", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("pi/t5", { labels: { "herdr.space": "pi/s9" } }),
+    term("pi/t6", { parent: "t5", name: "remote-kid" }),
+  ];
+  const { roots, byAddress } = buildTree({ terminals, agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => r.label), ["LOCAL", "PI"]);
+  assert.equal(byAddress.get("pi/t6").term.parent, "pi/t5");
+  assert.deepEqual(byAddress.get("pi/t5").children.map((c) => c.id), ["pi/t6"]);
+  assert.equal(qualify("t5", "pi/t6"), "pi/t6".replace("t6", "t5"));
+});
+
+test("finished sub-agents show briefly after ending, or all with showFinished", () => {
+  const terminals = [term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } })];
+  const extra = [
+    { address: "t8", agent: "claude-code", name: "old", parent: "t1", state: "finished", reason: "exited", exit_code: 0 },
+    { address: "t9", agent: "claude-code", name: "fresh", parent: "t1", state: "finished", reason: "killed" },
+  ];
+  const now = 10_000_000;
+  const a = buildTree({ terminals, extra, agents: [], spaces, ended: { t9: now - 1000 }, now });
+  assert.deepEqual(agentsIn(a.roots).map((n) => n.id), ["t1", "t9"]);
+  const b = buildTree({ terminals, extra, agents: [], spaces, showFinished: true, now });
+  assert.deepEqual(agentsIn(b.roots).map((n) => n.id).sort(), ["t1", "t8", "t9"]);
+  assert.equal(census(b.roots).finished, 2);
+});
+
+test("flatten folds, filters and draws tree lines", () => {
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s2" } }),
+    term("t2", { parent: "t1", name: "alpha" }),
+    term("t3", { parent: "t2", name: "beta" }),
+    term("t4", { parent: "t1", name: "gamma" }),
+  ];
+  const { roots } = buildTree({ terminals, agents: [], spaces });
+  const rows = flatten(roots, new Set());
+  const lines = Object.fromEntries(rows.filter((r) => r.node.kind === "agent").map((r) => [r.node.id, r.lines.join("")]));
+  assert.deepEqual(lines, { t1: "", t2: "├", t3: "│└", t4: "└" });
+  assert.ok(!flatten(roots, new Set(["t1"])).some((r) => r.node.id === "t2"));
+  const hits = flatten(roots, new Set(["t1", "space:s2"]), "beta").map((r) => r.node.id);
+  assert.deepEqual(hits, ["space:s2", "t1", "t2", "t3"], "a filter shows matches and their ancestors, ignoring folds");
+});
+
+test("normalize reads the report, task and flags", () => {
+  const t = normalize(term("t1", {
+    argv: ["claude", "--model", "opus", "--effort", "high", "Read BRIEF.md and build the reference implementation"],
+    status: "blocked", report: { app: "claude-code", state: "blocked", kind: "permission", msg: "Edit x.rs", progress: 40 },
+  }));
+  assert.equal(t.status, "blocked");
+  assert.equal(t.report.kind, "permission");
+  assert.equal(t.report.progress, 40);
+  assert.equal(taskOf(t), "Read BRIEF.md and build the reference implementation");
+  assert.deepEqual(flagsOf(t), { model: "opus", effort: "high" });
+  // An hc ls summary (finished) has the status object in `status` or nothing.
+  const f = normalize({ address: "t2", agent: "pi", state: "finished", reason: "exited", exit_code: 1 });
+  assert.equal(f.live, false);
+  assert.equal(f.agent, true);
+  assert.equal(f.status, null);
+});

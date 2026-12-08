@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Fleet",
+  "focusable": true,
+  "overlay": { "kind": "window", "width": 0.8, "height": 0.8, "frame": "none", "key": "fleet" },
+  "palette": [
+    { "title": "Fleet: agents, sub-agents and their messages", "command": "mod.open", "args": { "name": "fleet" }, "group": "Agents", "words": "agents subagents tree hierarchy messages overview" }
+  ]
+}
