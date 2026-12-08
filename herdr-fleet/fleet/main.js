@@ -16,7 +16,7 @@ import { terminals, agents, spaces, machines, run, hc, home, theme, props, close
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
-import { layoutCanvas, parentCurve, messageCurve, arrowhead, heat, nearest } from "./graph.js";
+import { layoutCanvas, layoutSpace, parentCurve, messageCurve, arrowhead, elbow, heat, nearest } from "./graph.js";
 import { record } from "./activity.js";
 
 /** @typedef {import("./types").Theme} Theme */
@@ -470,7 +470,7 @@ export default class Fleet extends View {
    * @param {Theme} t @param {Node[]} roots @param {Map<string, Node>} byAddress @param {Map<string, Term>} terms @param {number} now
    */
   canvas(t, roots, byAddress, terms, now) {
-    const g = layoutCanvas(roots, messageEdges(this.log), Math.max(480, this.width), { moved: this.moved, folded: this.folded });
+    const g = layoutCanvas(roots, messageEdges(this.log), Math.max(480, this.width), { moved: this.moved, folded: this.folded, height: this.height - HEADER - FOOTER });
     this.cards = g.nodes;
     const at = new Map(g.nodes.map((n) => [n.id, n]));
     const sel = this.sel && at.has(this.sel) ? this.sel : null;
@@ -498,10 +498,18 @@ export default class Fleet extends View {
       const dim = sel != null && !lit;
       if (e.kind === "parent") {
         const color = lit ? t.foreground : dim ? alpha(t.muted, 0.25) : alpha(t.muted, 0.8);
-        const c = parentCurve(a, b);
         const p = pen("parent", color, "stroke");
-        p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
         const h = pen("parent", color, "fill");
+        if (e.trunk != null) {
+          // A wrapped fan: down, along to the column's trunk, down it, into the card's left side.
+          const pts = elbow(a, b, e.trunk);
+          p.b = pts.slice(1).reduce((acc, [x, y]) => acc.line_to(x, y), p.b.move_to(pts[0][0], pts[0][1]));
+          const [x1, y1] = pts[pts.length - 1];
+          h.b = h.b.add_polygon([[x1, y1], [x1 - 6, y1 - 3], [x1 - 6, y1 + 3]], true);
+          continue;
+        }
+        const c = parentCurve(a, b);
+        p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
         h.b = h.b.add_polygon(arrowhead(c), true);
         continue;
       }

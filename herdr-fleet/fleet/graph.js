@@ -1,28 +1,44 @@
-// Fleet's canvas geometry: agents as free cards, each space a faint area holding a tidy tree of
-// them (parents above children), spaces packed in wrapping rows. Arrows: parent → child, and
-// messages between cards. Pure (tested in Node); main.js draws it.
+// Fleet's canvas geometry: agents as cards, each space an area holding its agents, parents above
+// children. Three layers of packing:
+//  1. a block per root agent: its tidy tree, a wide fan of sub-agents wrapped into columns hung off
+//     a trunk so one busy agent doesn't become a 2000px strip;
+//  2. a space's blocks packed into rows at the width whose shape best suits the view;
+//  3. spaces packed onto the canvas by a skyline packer, largest first, into the lowest gap.
+// layoutSpace lays one space out alone (space-scoped mode), with stubs for messages that leave it.
+// Pure (tested in Node); main.js draws it.
 
 /** @typedef {import("./types").Node} Node */
 /** @typedef {import("./types").CanvasNode} CanvasNode */
 /** @typedef {import("./types").CanvasArea} CanvasArea */
 /** @typedef {import("./types").GraphEdge} GraphEdge */
+/** @typedef {import("./types").Stub} Stub */
+/** @typedef {{ from: string, to: string, count: number, last: number, text: string }} MessageEdge */
+/** @typedef {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string> }} LayoutOpts */
 
 export const CARD_W = 252;
 export const CARD_H = 104;
 export const HGAP = 28;
-export const VGAP = 44;
+export const VGAP = 48;
 export const PAD = 24;
 export const LABEL = 22;
 export const MARGIN = 20;
+export const SPACE_GAP = 32;
+/** More sub-agents than this and they wrap into columns. */
+export const MAX_FAN = 4;
+/** Between cards stacked in a wrapped column, and the room its trunk takes on the left. */
+export const STACK_GAP = 18;
+export const TRUNK = 18;
+
+/** @typedef {{ id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }} Group */
 
 /**
  * Spaces (and UNPLACED groups) with agents, in tree order, with their root agents.
  * A root's tab is named when its space has agents in more than one tab.
  * @param {Node[]} roots
- * @returns {{ groups: { id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }[], empty: string[] }}
+ * @returns {{ groups: Group[], empty: string[] }}
  */
-function spacesOf(roots) {
-  /** @type {{ id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }[]} */
+export function spacesOf(roots) {
+  /** @type {Group[]} */
   const groups = [];
   /** @type {string[]} */
   const empty = [];
@@ -48,79 +64,256 @@ function spacesOf(roots) {
 const countBlocked = (n) => (n.status === "blocked" || n.status === "error" ? 1 : 0) + n.children.reduce((s, c) => s + countBlocked(c), 0);
 
 /**
- * @param {Node[]} roots the tree (tree.js buildTree)
- * @param {{ from: string, to: string, count: number, last: number, text: string }[]} messages message edges (messages.js edges)
- * @param {number} width canvas width to wrap spaces at
- * @param {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string> }} [opts]
- * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: string[], bounds: { w: number, h: number } }}
+ * A laid-out piece, in its own coordinates: its cards (the first is its root) and its parent links
+ * (`trunk` set when the child hangs off a wrapped column's trunk).
+ * @typedef {{ w: number, h: number, items: { node: Node, x: number, y: number }[], links: { from: string, to: string, trunk: number | null }[] }} Block
  */
-export function layoutCanvas(roots, messages, width, opts = {}) {
+
+/** @param {Block} b @param {number} dx @param {number} dy @returns {Block} */
+const shift = (b, dx, dy) => ({
+  w: b.w, h: b.h,
+  items: b.items.map((i) => ({ node: i.node, x: i.x + dx, y: i.y + dy })),
+  links: b.links.map((l) => ({ ...l, trunk: l.trunk == null ? null : l.trunk + dx })),
+});
+
+/**
+ * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
+ * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
+ * @param {Node} n @param {(n: Node) => Node[]} kids @returns {Block}
+ */
+export function block(n, kids) {
+  const ks = kids(n);
+  /** @type {Block} */
+  const out = { w: CARD_W, h: CARD_H, items: [{ node: n, x: 0, y: 0 }], links: [] };
+  if (!ks.length) return out;
+  const bs = ks.map((k) => block(k, kids));
+  if (ks.length <= MAX_FAN) {
+    const total = bs.reduce((s, b) => s + b.w, 0) + HGAP * (bs.length - 1);
+    out.w = Math.max(CARD_W, total);
+    out.items[0].x = (out.w - CARD_W) / 2;
+    let cx = (out.w - total) / 2;
+    for (const b of bs) {
+      const p = shift(b, cx, CARD_H + VGAP);
+      out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
+      out.h = Math.max(out.h, CARD_H + VGAP + b.h);
+      cx += b.w + HGAP;
+    }
+    return out;
+  }
+  const cols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(bs.length)));
+  const per = Math.ceil(bs.length / cols);
+  /** @type {Block[][]} */
+  const columns = [];
+  for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
+  const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
+  const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
+  out.w = Math.max(CARD_W, total);
+  out.items[0].x = (out.w - CARD_W) / 2;
+  const top = CARD_H + VGAP * 0.75;
+  let cx = (out.w - total) / 2;
+  columns.forEach((col, ci) => {
+    let cy = top;
+    for (const b of col) {
+      const p = shift(b, cx + TRUNK, cy);
+      out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: cx + 4 }, ...p.links);
+      cy += b.h + STACK_GAP;
+    }
+    out.h = Math.max(out.h, cy - STACK_GAP);
+    cx += colW[ci] + HGAP;
+  });
+  return out;
+}
+
+/**
+ * Packs blocks into rows, `k` to a row, in order. @param {Block[]} bs @param {number} k
+ * @returns {{ w: number, h: number, at: { x: number, y: number }[] }}
+ */
+function rows(bs, k) {
+  /** @type {{ x: number, y: number }[]} */
+  const at = [];
+  let y = 0, w = 0;
+  for (let i = 0; i < bs.length; i += k) {
+    const row = bs.slice(i, i + k);
+    let x = 0, rh = 0;
+    for (const b of row) { at.push({ x, y }); x += b.w + HGAP; rh = Math.max(rh, b.h); }
+    w = Math.max(w, x - HGAP);
+    y += rh + VGAP;
+  }
+  return { w, h: y - VGAP, at };
+}
+
+/**
+ * A space's root blocks, packed into rows at the count per row whose overall shape best suits
+ * the view (close to its aspect, little empty room, never wider than it when that can be helped).
+ * @param {Block[]} bs @param {number} maxW @param {number} aspect view width / height
+ * @returns {Block}
+ */
+export function interior(bs, maxW, aspect) {
+  let best = null, score = Infinity;
+  const area = bs.reduce((s, b) => s + b.w * b.h, 0);
+  for (let k = 1; k <= bs.length; k++) {
+    const r = rows(bs, k);
+    const shape = Math.abs(Math.log(r.w / r.h / aspect));
+    const waste = 1 - area / (r.w * r.h);
+    const over = r.w > maxW && k > 1 ? 10 + (r.w - maxW) / maxW : 0;
+    const sc = shape + waste + over;
+    if (sc < score - 1e-9) { score = sc; best = r; }
+  }
+  /** @type {Block} */
+  const out = { w: best.w, h: best.h, items: [], links: [] };
+  bs.forEach((b, i) => { const p = shift(b, best.at[i].x, best.at[i].y); out.items.push(...p.items); out.links.push(...p.links); });
+  return out;
+}
+
+/**
+ * Skyline packing: each rectangle, largest first, goes where its top would be lowest (then
+ * leftmost) within `width`. Returns positions in the input's order.
+ * @param {{ w: number, h: number }[]} rects @param {number} width @param {number} gap
+ * @returns {{ x: number, y: number }[]}
+ */
+export function skyline(rects, width, gap) {
+  const W = Math.max(width, ...rects.map((r) => r.w));
+  /** @type {{ x: number, w: number, y: number }[]} */
+  let sky = [{ x: 0, w: W, y: 0 }];
+  /** @type {{ x: number, y: number }[]} */
+  const out = new Array(rects.length);
+  const order = rects.map((r, i) => i).sort((a, b) => rects[b].w * rects[b].h - rects[a].w * rects[a].h || a - b);
+  for (const i of order) {
+    const r = rects[i];
+    let bx = 0, by = Infinity;
+    for (const seg of sky) {
+      const x = seg.x;
+      if (x + r.w > W + 0.5) continue;
+      const y = Math.max(...sky.filter((s) => s.x < x + r.w && s.x + s.w > x).map((s) => s.y));
+      if (y < by || (y === by && x < bx)) { by = y; bx = x; }
+    }
+    out[i] = { x: bx, y: by };
+    const top = by + r.h + gap, x0 = bx, x1 = bx + r.w + gap;
+    /** @type {{ x: number, w: number, y: number }[]} */
+    const next = [];
+    for (const s of sky) {
+      if (s.x + s.w <= x0 || s.x >= x1) { next.push(s); continue; }
+      if (s.x < x0) next.push({ x: s.x, w: x0 - s.x, y: s.y });
+      if (s.x + s.w > x1) next.push({ x: x1, w: s.x + s.w - x1, y: s.y });
+    }
+    next.push({ x: x0, w: Math.min(x1, W) - x0, y: top });
+    sky = next.filter((s) => s.w > 0).sort((a, b) => a.x - b.x);
+  }
+  return out;
+}
+
+/**
+ * Turns placed blocks into cards and edges, applying moved offsets, and adds message edges.
+ * @param {{ block: Block, x: number, y: number, area: string, tabs: Map<string, string | null> }[]} placed
+ * @param {MessageEdge[]} messages @param {LayoutOpts} opts
+ */
+function realize(placed, messages, opts) {
   const moved = opts.moved ?? {};
   const folded = opts.folded ?? new Set();
-  const { groups, empty } = spacesOf(roots);
-  /** @param {Node} n */
-  const kids = (n) => (folded.has(n.id) ? [] : n.children.filter((c) => c.kind === "agent"));
-  /** @type {Map<Node, number>} */
-  const widths = new Map();
-  /** @param {Node} n @returns {number} */
-  const measure = (n) => {
-    const ks = kids(n);
-    const w = ks.length ? Math.max(CARD_W, ks.reduce((s, k) => s + measure(k), 0) + HGAP * (ks.length - 1)) : CARD_W;
-    widths.set(n, w);
-    return w;
-  };
-  /** @param {Node} n @returns {number} */
-  const depthOf = (n) => 1 + Math.max(0, ...kids(n).map(depthOf));
-
   /** @type {CanvasNode[]} */
   const nodes = [];
-  /** @type {CanvasArea[]} */
-  const areas = [];
-  let x = MARGIN, y = MARGIN, rowH = 0;
-  for (const g of groups) {
-    const rootW = g.roots.map((r) => measure(r.node));
-    const innerW = rootW.reduce((s, w) => s + w, 0) + HGAP * (g.roots.length - 1);
-    const depth = Math.max(...g.roots.map((r) => depthOf(r.node)));
-    const w = innerW + PAD * 2, h = PAD + LABEL + depth * CARD_H + (depth - 1) * VGAP + PAD;
-    // Shelf packing: next to the last space, or a new row when it doesn't fit.
-    if (x > MARGIN && x + w > width - MARGIN) { x = MARGIN; y += rowH + HGAP; rowH = 0; }
-    const blocked = g.roots.reduce((s, r) => s + countBlocked(r.node), 0);
-    areas.push({ id: g.id, label: g.label, branch: g.branch, x, y, w, h, count: g.roots.reduce((s, r) => s + r.node.count, 0), blocked });
-    /** @param {Node} n @param {number} x0 @param {number} level @param {string | null} tab */
-    const place = (n, x0, level, tab) => {
-      const nw = widths.get(n);
-      const off = moved[n.id] ?? { dx: 0, dy: 0 };
-      nodes.push({
-        id: n.id, x: x0 + (nw - CARD_W) / 2 + off.dx, y: y + PAD + LABEL + level * (CARD_H + VGAP) + off.dy, w: CARD_W, h: CARD_H,
-        area: g.id, tab, folded: folded.has(n.id) && n.children.length > 0, hidden: n.count - 1,
-      });
-      const ks = kids(n);
-      const total = ks.reduce((s, k) => s + widths.get(k), 0) + HGAP * (ks.length - 1);
-      let cx = x0 + (nw - total) / 2;
-      for (const k of ks) { place(k, cx, level + 1, null); cx += widths.get(k) + HGAP; }
-    };
-    let rx = x + PAD;
-    g.roots.forEach((r, i) => { place(r.node, rx, 0, r.tab); rx += rootW[i] + HGAP; });
-    x += w + HGAP;
-    rowH = Math.max(rowH, h);
-  }
-
-  const at = new Map(nodes.map((n) => [n.id, n]));
   /** @type {GraphEdge[]} */
   const edges = [];
-  /** @param {Node} n */
-  const parents = (n) => {
-    for (const c of kids(n)) {
-      if (at.has(n.id) && at.has(c.id)) edges.push({ from: n.id, to: c.id, kind: "parent", count: 1, last: 0, text: null });
-      parents(c);
+  for (const p of placed) {
+    for (const it of p.block.items) {
+      const off = moved[it.node.id] ?? { dx: 0, dy: 0 };
+      nodes.push({
+        id: it.node.id, x: p.x + it.x + off.dx, y: p.y + it.y + off.dy, w: CARD_W, h: CARD_H, area: p.area,
+        tab: p.tabs.get(it.node.id) ?? null, folded: folded.has(it.node.id) && it.node.children.length > 0, hidden: it.node.count - 1,
+      });
     }
-  };
-  groups.forEach((g) => g.roots.forEach((r) => parents(r.node)));
-  for (const m of messages) if (at.has(m.from) && at.has(m.to)) edges.push({ from: m.from, to: m.to, kind: "message", count: m.count, last: m.last, text: m.text });
+    for (const l of p.block.links) edges.push({ from: l.from, to: l.to, kind: "parent", count: 1, last: 0, text: null, trunk: l.trunk == null ? null : p.x + l.trunk });
+  }
+  const at = new Set(nodes.map((n) => n.id));
+  for (const m of messages) if (at.has(m.from) && at.has(m.to)) edges.push({ from: m.from, to: m.to, kind: "message", count: m.count, last: m.last, text: m.text, trunk: null });
+  return { nodes, edges };
+}
 
-  const right = Math.max(width, ...areas.map((a) => a.x + a.w + MARGIN), ...nodes.map((n) => n.x + n.w + MARGIN));
-  const bottom = Math.max(MARGIN * 2, ...areas.map((a) => a.y + a.h + MARGIN), ...nodes.map((n) => n.y + n.h + MARGIN));
-  return { nodes, areas, edges, empty, bounds: { w: right, h: bottom } };
+/** @param {LayoutOpts} opts */
+const kidsOf = (opts) => {
+  const folded = opts.folded ?? new Set();
+  return (/** @type {Node} */ n) => (folded.has(n.id) ? [] : n.children.filter((c) => c.kind === "agent"));
+};
+
+/**
+ * The overview: every space with agents, packed onto one canvas.
+ * @param {Node[]} roots the tree (tree.js buildTree)
+ * @param {MessageEdge[]} messages message edges (messages.js edges)
+ * @param {number} width the view's width
+ * @param {LayoutOpts & { height?: number }} [opts] `height`: the view's height, for `fits` and shapes
+ * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: string[], bounds: { w: number, h: number }, fits: boolean }}
+ */
+export function layoutCanvas(roots, messages, width, opts = {}) {
+  const height = opts.height ?? width * 0.6;
+  const kids = kidsOf(opts);
+  const { groups, empty } = spacesOf(roots);
+  const avail = width - MARGIN * 2;
+  const aspect = Math.max(0.5, width / Math.max(1, height));
+  const inner = groups.map((g) => interior(g.roots.map((r) => block(r.node, kids)), avail - PAD * 2, aspect));
+  const boxes = inner.map((b) => ({ w: b.w + PAD * 2, h: b.h + PAD * 2 + LABEL }));
+  const spots = skyline(boxes, avail, SPACE_GAP);
+  /** @type {CanvasArea[]} */
+  const areas = groups.map((g, i) => ({
+    id: g.id, label: g.label, branch: g.branch, x: MARGIN + spots[i].x, y: MARGIN + spots[i].y, w: boxes[i].w, h: boxes[i].h,
+    count: g.roots.reduce((s, r) => s + r.node.count, 0), blocked: g.roots.reduce((s, r) => s + countBlocked(r.node), 0),
+  }));
+  const { nodes, edges } = realize(groups.map((g, i) => ({
+    block: inner[i], x: areas[i].x + PAD, y: areas[i].y + PAD + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])),
+  })), messages, opts);
+  const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN));
+  const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN));
+  const right = Math.max(width, cw, ...nodes.map((n) => n.x + n.w + MARGIN));
+  const bottom = Math.max(MARGIN * 2, ch, ...nodes.map((n) => n.y + n.h + MARGIN));
+  return { nodes, areas, edges, empty, bounds: { w: right, h: bottom }, fits: cw <= width * 1.1 && ch <= height * 1.1 };
+}
+
+/**
+ * One space alone, for the space-scoped mode: its agents at full size and, for messages to or
+ * from agents elsewhere, stubs that end in a chip naming the other side, stacked at the right.
+ * @param {Node[]} roots @param {string} spaceId @param {MessageEdge[]} messages @param {number} width
+ * @param {LayoutOpts & { height?: number }} [opts]
+ * @returns {{ nodes: CanvasNode[], edges: GraphEdge[], stubs: Stub[], bounds: { w: number, h: number }, group: Group | null }}
+ */
+export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
+  const height = opts.height ?? width * 0.6;
+  const kids = kidsOf(opts);
+  const { groups } = spacesOf(roots);
+  const g = groups.find((x) => x.id === spaceId) ?? null;
+  if (!g) return { nodes: [], edges: [], stubs: [], bounds: { w: width, h: height }, group: null };
+  // Where every visible agent lives, to name the far end of a stub.
+  /** @type {Map<string, Group>} */
+  const home = new Map();
+  /** @param {Node} n @param {Group} grp */
+  const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
+  groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
+  const stubW = 190;
+  const b = interior(g.roots.map((r) => block(r.node, kids)), width - MARGIN * 2 - stubW, Math.max(0.5, (width - stubW) / Math.max(1, height - LABEL)));
+  const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts);
+  const at = new Map(nodes.map((n) => [n.id, n]));
+  const chipX = MARGIN + b.w + 56;
+  /** @type {Stub[]} */
+  const stubs = [];
+  for (const m of messages) {
+    const inFrom = at.has(m.from), inTo = at.has(m.to);
+    if (inFrom === inTo) continue;
+    const local = inFrom ? m.from : m.to, far = inFrom ? m.to : m.from;
+    const grp = home.get(far);
+    if (!grp) continue;
+    const c = at.get(local);
+    stubs.push({ local, far, space: grp.id, spaceLabel: grp.label, out: inFrom, count: m.count, last: m.last, text: m.text, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX, y1: c.y + c.h / 2 });
+  }
+  // Stack chips so they don't collide.
+  stubs.sort((a, b) => a.y1 - b.y1);
+  for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + 24);
+  const right = Math.max(width, MARGIN + b.w + (stubs.length ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
+  const bottom = Math.max(height, MARGIN + LABEL + b.h + MARGIN, ...stubs.map((s) => s.y1 + 24));
+  return { nodes, edges, stubs, bounds: { w: right, h: bottom }, group: g };
+}
+
+/** The bends of a wrapped child's link: down from the parent, along to its column's trunk, down the trunk, into the child's left side. @param {CanvasNode} a @param {CanvasNode} b @param {number} trunk @returns {[number, number][]} */
+export function elbow(a, b, trunk) {
+  const x0 = a.x + a.w / 2, y0 = a.y + a.h, yb = y0 + VGAP * 0.375, y1 = b.y + b.h / 2;
+  return [[x0, y0], [x0, yb], [trunk, yb], [trunk, y1], [b.x, y1]];
 }
 
 /**

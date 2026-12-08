@@ -92,4 +92,6 @@ export type History = Record<string, [number, string][]>;
 export interface CanvasNode { id: string; x: number; y: number; w: number; h: number; area: string; tab: string | null; folded: boolean; hidden: number }
 /** A space's faint area. */
 export interface CanvasArea { id: string; label: string; branch: string | null; x: number; y: number; w: number; h: number; count: number; blocked: number }
-export interface GraphEdge { from: string; to: string; kind: "parent" | "message"; count: number; last: number; text: string | null }
+export interface GraphEdge { from: string; to: string; kind: "parent" | "message"; count: number; last: number; text: string | null; /** Wrapped children: the x of the trunk they hang off. */ trunk?: number | null }
+/** A message to or from an agent in another space (space-scoped mode): card side → a chip at x1,y1. */
+export interface Stub { local: string; far: string; space: string; spaceLabel: string; out: boolean; count: number; last: number; text: string; x0: number; y0: number; x1: number; y1: number }
