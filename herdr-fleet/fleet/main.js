@@ -1,18 +1,26 @@
 // Fleet: every Herdr agent and sub-agent in one floating window, from one level higher.
 // The hierarchy (machine → space → tab → agent → sub-agents, headless ones included) on the left;
-// the selected agent's dossier on the right. ctrl-shift-a (mod.open {name: "fleet"}) toggles it:
-// mod.json opens it as a window, and opening it again closes it.
+// on the right the relations graph (parent links, messages between agents) over the selected
+// agent's dossier. ctrl-shift-a (mod.open {name: "fleet"}) toggles it: mod.json opens it as a
+// window, and opening it again closes it.
+//
+// Messages: herdr-core types each `hc send` into the receiver as <hc from="…">…</hc>, so when an
+// agent's turn counter moves Fleet reads its screen (`hc read`) and keeps what it finds (messages.js).
 
-import { View, div } from "gpui-kit";
+import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { terminals, agents, spaces, machines, run, hc, home, theme, props, closeOverlay, nextCommand } from "herdr";
 import { buildTree, flatten, census, taskOf, flagsOf, nameOf, agentsIn } from "./tree.js";
 import { mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde } from "./ui.js";
+import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
+import { layout, curve, heat, ROW } from "./graph.js";
 
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("./types").Node} Node */
 /** @typedef {import("./types").Row} Row */
 /** @typedef {import("./types").Term} Term */
+/** @typedef {import("./types").Message} Message */
+/** @typedef {import("./types").GraphNode} GraphNode */
 /** @typedef {import("gpui-kit").Element} Element */
 /** @typedef {import("gpui-kit").Context} Context */
 
@@ -30,8 +38,8 @@ export default class Fleet extends View {
     this.folded = new Set(load("folded", []));
     this.showShells = Boolean(load("shells", false));
     this.showFinished = Boolean(load("finished", false));
-    /** @type {string | null} the selected row's node id */
-    this.sel = null;
+    /** @type {string | null} the selected row's node id (kept across toggles) */
+    this.sel = load("sel", null);
     this.filter = "";
     this.filtering = false;
     /** Finished terminals from `hc ls --all` (terminals() lists live ones only). @type {Record<string, any>[]} */
@@ -42,8 +50,20 @@ export default class Fleet extends View {
     this.lastLive = null;
     this.home = home();
     this.width = 1000;
+    this.height = 700;
+    /** Messages seen so far, oldest first. @type {Message[]} */
+    this.log = load("log", []);
+    /** The turn each terminal was last read at. @type {Record<string, number>} */
+    this.turns = {};
+    /** @type {string[]} terminals waiting to be read */
+    this.queue = [];
+    this.reading = 0;
     /** The rows last drawn, for the keyboard. @type {Row[]} */
     this.rows = [];
+    /** @type {Map<string, Node> | null} */
+    this.byAddress = null;
+    /** @type {string | null} */
+    this.savedSel = this.sel;
     this.pollFinished(cx);
     cx.timer.every(1000, (cx) => cx.notify());
     cx.timer.every(10000, (cx) => this.pollFinished(cx));
@@ -65,6 +85,38 @@ export default class Fleet extends View {
       this.extra = (j.terminals ?? []).filter((/** @type {any} */ t) => t.state === "finished");
       cx.notify();
     } catch { /* the core is restarting: try again next time */ }
+  }
+
+  /**
+   * Queues a screen read for each agent whose turn counter moved (every agent, the first time).
+   * @param {Map<string, Term>} terms @param {Context} cx
+   */
+  watchTurns(terms, cx) {
+    for (const t of terms.values()) {
+      if (!t.live || !(t.agent || t.parent) || this.turns[t.address] === t.turn) continue;
+      this.turns[t.address] = t.turn;
+      if (!this.queue.includes(t.address)) this.queue.push(t.address);
+    }
+    this.pump(cx);
+  }
+
+  /** Reads queued screens, three at a time, and keeps the <hc> blocks found. @param {Context} cx */
+  pump(cx) {
+    while (this.reading < 3 && this.queue.length) {
+      const addr = this.queue.shift();
+      this.reading++;
+      hc(["read", addr, "--lines", "600"])
+        .then((r) => {
+          if (r.code !== 0) return;
+          const next = merge(this.log, parseHc(r.stdout, addr, Date.now()));
+          if (next === this.log) return;
+          this.log = next;
+          localStorage.setItem("log", JSON.stringify(next));
+          cx.notify();
+        })
+        .catch(() => { /* gone, or the core is busy: the next turn reads it again */ })
+        .finally(() => { this.reading--; this.pump(cx); });
+    }
   }
 
   /** Stamps terminals that stopped being live since the last render. @param {Record<string, any>[]} live @param {number} now */
@@ -287,11 +339,38 @@ export default class Fleet extends View {
       ].filter(Boolean).join(" · ")))
       .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
       .children(this.kv(t, "flags", flags))
+      .children(this.messageLog(t, n, terms))
       .child(h_flex().gap(6).pt(10)
         .child(button(t, "act-focus", "focus ↵", () => this.focusAgent(n), term.live))
         .child(button(t, "act-peek", "peek p", () => this.peek(n), term.live))
         .when(Boolean(n.headless), (e) => e.child(button(t, "act-keep", "give pane ⇧k", () => this.keep(n), term.live)))
         .when(Boolean(n.pane), (e) => e.child(button(t, "act-pin", n.pinned ? "unpin" : "pin", () => this.pin(n)))));
+  }
+
+  /**
+   * What the agent sent and received, newest first: ← from, → to, • a note from hc about it.
+   * @param {Theme} t @param {Node} n @param {Map<string, Term>} terms @returns {Element[]}
+   */
+  messageLog(t, n, terms) {
+    const msgs = involving(this.log, n.id).slice(0, 16);
+    if (!msgs.length) return [];
+    const who = (/** @type {string | null} */ a) => (a ? `${a}${terms.get(a) ? ` ${nameOf(terms.get(a))}` : ""}` : "hc");
+    return [v_flex().gap(5).pt(12)
+      .child(h_flex().gap(8).child(label(t, `messages · ${involving(this.log, n.id).length}`)).child(div().flex_1().h(1).bg(t.border)))
+      .children(msgs.map((m) => {
+        const out = m.from === n.id || (m.kind === "note" && m.about === n.id);
+        const other = out ? m.to : m.from ?? m.about;
+        const arrow = m.kind === "note" ? (out ? "•→" : "•") : out ? "→" : "←";
+        return h_flex().id(`msg-${m.id}`).items_start().gap(8)
+          .child(div().w(52).flex_none().text_size(9.5).text_color(t.dim).child(clock(m.at).slice(0, 5)))
+          .child(div().id(`msgto-${m.id}`).w(120).flex_none().truncate().text_size(10).text_color(t.muted).cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); if (other && this.byAddress?.has(other)) this.sel = other; cx.notify(); })
+            .child(`${arrow} ${who(other)}`))
+          .child(div().flex_1().min_w(0).whitespace_normal().text_size(10.5).text_color(m.kind === "note" ? t.muted : t.foreground)
+            .child(m.text.length > 280 ? `${m.text.slice(0, 280)}…` : m.text));
+      }))];
   }
 
   /** A group's summary: its census and the agents in it that need the person. @param {Theme} t @param {Node} g @param {number} now */
@@ -326,10 +405,98 @@ export default class Fleet extends View {
       .when(c.finished > 0, (e) => e.child(cell("ended", c.finished, t.dim)));
   }
 
+  // ------------------------------------------------------------------ relations
+
+  /**
+   * The graph: dotted frames per space, agents as an indented tree inside, solid elbows from parent
+   * to child, dashed curves for messages (brighter when recent, with a count). Selecting an agent
+   * lights its edges and dims the rest.
+   * @param {Theme} t @param {Node[]} roots @param {number} now @param {number} w
+   */
+  relations(t, roots, now, w) {
+    const g = layout(roots, messageEdges(this.log), w);
+    const at = new Map(g.nodes.map((n) => [n.id, n]));
+    const sel = this.sel && at.has(this.sel) ? this.sel : null;
+    /** @type {Map<string, { b: any, color: import("gpui-kit").Color }>} */
+    const strokes = new Map();
+    /** @param {string} key @param {import("gpui-kit").Color} color @param {number[] | null} dash */
+    const pen = (key, color, dash) => {
+      if (!strokes.has(key)) {
+        let b = PathBuilder.stroke(1);
+        if (dash) b = b.dash_array(dash);
+        strokes.set(key, { b, color });
+      }
+      return strokes.get(key);
+    };
+    /** @type {Map<string, { b: any, color: import("gpui-kit").Color }>} */
+    const fills = new Map();
+    /** @param {string} key @param {import("gpui-kit").Color} color */
+    const brush = (key, color) => { if (!fills.has(key)) fills.set(key, { b: PathBuilder.fill(), color }); return fills.get(key); };
+
+    // Frames, dotted like the reference's grids.
+    for (const f of g.groups) {
+      const p = pen("frame", t.border, [1, 3]);
+      p.b = p.b.move_to(f.x, f.y).line_to(f.x + f.w, f.y).line_to(f.x + f.w, f.y + f.h).line_to(f.x, f.y + f.h).line_to(f.x, f.y);
+    }
+    /** @type {Element[]} */
+    const counts = [];
+    /** @type {Map<string, number>} */
+    const lanes = new Map();
+    for (const e of g.edges) {
+      const a = at.get(e.from), b = at.get(e.to);
+      const lit = sel != null && (e.from === sel || e.to === sel);
+      const dim = sel != null && !lit;
+      if (e.kind === "parent") {
+        // Elbow: down from the parent's dot, across into the child's.
+        const p = lit ? pen("parent-lit", t.muted, null) : pen("parent", t.border, null);
+        const px = b.x + 5, py = b.y + ROW / 2 + 5, cy = a.y + ROW / 2;
+        p.b = p.b.move_to(px, py).line_to(px, cy).line_to(a.x, cy);
+        continue;
+      }
+      const k = [e.from, e.to].sort().join("|");
+      const lane = lanes.get(k) ?? 0;
+      lanes.set(k, lane + 1);
+      const c = curve(a, b, lane);
+      const h = heat(e.last, now);
+      const color = dim ? t.border : lit || h === 2 ? t.foreground : h === 1 ? t.muted : t.dim;
+      const key = `msg-${color}`;
+      const p = pen(key, color, [3, 3]);
+      p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
+      // An arrowhead into the receiver, along the curve's last control leg.
+      const dx = c.x1 - c.c2x, dy = c.y1 - c.c2y, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len, tipX = c.x1 - ux * 6, tipY = c.y1 - uy * 6;
+      const head = brush(key, color);
+      head.b = head.b.add_polygon([[tipX, tipY], [tipX - ux * 6 - uy * 3, tipY - uy * 6 + ux * 3], [tipX - ux * 6 + uy * 3, tipY - uy * 6 - ux * 3]], true);
+      counts.push(div().id(`edge-${e.from}-${e.to}`).absolute().left(c.mx - 12).top(c.my - 7).px(3).h(14).flex().items_center()
+        .bg(t.background).border(1).border_color(dim ? t.border : color).text_size(9).text_color(dim ? t.dim : color)
+        .tooltip(`${e.from} → ${e.to} · ${e.count} message${e.count === 1 ? "" : "s"} · last: ${(e.text ?? "").slice(0, 200)}`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.sel = e.from === sel ? e.to : e.from; cx.notify(); })
+        .child(`×${e.count}`));
+    }
+    const paths = [...strokes.values(), ...fills.values()].map((s) => window.paint_path(s.b.build(), s.color).absolute().top(0).left(0).size_full());
+
+    const frameLabels = g.groups.map((f) => div().absolute().left(f.x + 8).top(f.y + 6).max_w(f.w - 16).truncate().text_size(9).text_color(t.dim).child(track(f.label)));
+    const nodes = g.nodes.map((n) => h_flex().id(`gn-${n.id}`).absolute().left(n.x).top(n.y).w(n.w).h(ROW).gap(5).items_center().pr(4)
+      .when(n.id === sel, (e) => e.bg(t.selected))
+      .cursor_pointer().hover((s) => s.bg(n.id === sel ? t.selected : t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((ev, cx) => { this.sel = n.id; if (ev.click_count === 2) this.focusAgent(this.byAddress?.get(n.id)); cx.notify(); })
+      .child(glyph(t, n.status, n.live, 10))
+      .child(div().min_w(0).truncate().text_size(10.5).text_color(!n.live ? t.dim : n.status === "idle" ? t.muted : t.foreground).child(n.label))
+      .when(n.headless, (e) => e.child(div().flex_none().text_size(8).text_color(t.dim).child("◌"))));
+    return v_flex().id("fleet-graph").size_full().min_h(0).overflow_y_scrollbar()
+      .child(div().relative().w(w).h(g.height).flex_none()
+        .children(paths).children(frameLabels).children(nodes).children(counts)
+        .when(g.edges.every((e) => e.kind !== "message"), (e) => e.child(div().absolute().left(14).bottom(6).text_size(9.5).text_color(t.dim)
+          .child("No messages seen yet. Fleet picks up hc's <hc> deliveries from agents' screens as they arrive."))));
+  }
+
   // ------------------------------------------------------------------ frame
 
   /** @param {Theme} t @param {ReturnType<typeof census>} c @param {number} now */
   header(t, c, now) {
+    const recent = this.log.filter((m) => m.kind === "message" && now - m.at < 30 * 60000).length;
     const ms = machines();
     const bit = (/** @type {string} */ s, /** @type {import("gpui-kit").Color} */ color) => div().flex_none().text_size(10).text_color(color).child(s);
     return h_flex().h(34).flex_none().px(12).gap(14).items_center().border_b(1).border_color(t.border)
@@ -339,6 +506,7 @@ export default class Fleet extends View {
       .child(bit(`${pad2(c.blocked)} ${track("blocked")}`, c.blocked ? t.blocked : t.dim))
       .child(bit(`${pad2(c.working)} ${track("working")}`, c.working ? t.muted : t.dim))
       .child(bit(`${pad2(c.headless)} ${track("headless")}`, t.dim))
+      .child(bit(`${pad2(recent)} ${track("msgs 30m")}`, recent ? t.muted : t.dim))
       .child(div().flex_1())
       .children(ms.map((m) => bit(`${m.layout === "ready" ? "●" : m.layout === "loading" ? "◌" : "○"} ${m.name ?? "local"}`, m.layout === "ready" ? t.muted : t.dim)))
       .child(div().flex_none().w(1).h(12).bg(t.border))
@@ -372,6 +540,8 @@ export default class Fleet extends View {
     });
     const rows = flatten(roots, this.folded, this.filter);
     this.rows = rows;
+    this.byAddress = byAddress;
+    this.watchTurns(terms, cx);
     if (!this.sel || !rows.some((r) => r.node.id === this.sel)) {
       // Keep a selection the tree still has (folded away); else the first agent that needs you, else the first agent.
       if (!(this.sel && byAddress.has(this.sel))) {
@@ -379,14 +549,20 @@ export default class Fleet extends View {
         this.sel = (all.find((n) => n.status === "blocked") ?? all.find((n) => n.focused) ?? all[0])?.id ?? rows[0]?.node.id ?? null;
       }
     }
+    if (this.sel !== this.savedSel) { this.savedSel = this.sel; localStorage.setItem("sel", JSON.stringify(this.sel)); }
     const c = census(roots);
     const selNode = byAddress.get(this.sel) ?? rows.find((r) => r.node.id === this.sel)?.node ?? null;
-    const leftW = Math.max(340, Math.min(560, this.width * 0.44));
+    const leftW = Math.max(320, Math.min(520, this.width * 0.38));
+    const rightW = Math.max(200, this.width - leftW - 3);
+    const relH = Math.max(160, Math.floor((this.height - 34 - 22 - 52) * 0.5));
 
     return v_flex().id("fleet").size_full().min_h(0).bg(t.background).border(1).border_color(t.border).rounded(6)
       .font_family(mono()).text_color(t.foreground).text_size(11)
       .track_focus(this.handle)
-      .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 4) { this.width = size.width; cx.notify(); } })
+      .on_size_change((size, cx) => {
+        if (Math.abs(size.width - this.width) < 4 && Math.abs(size.height - this.height) < 4) return;
+        this.width = size.width; this.height = size.height; cx.notify();
+      })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(this.header(t, c, now))
       .child(h_flex().flex_1().min_h(0).items_start()
@@ -398,6 +574,9 @@ export default class Fleet extends View {
             .when(rows.length === 0, (e) => e.child(div().px(12).py(8).text_size(11).text_color(t.dim)
               .child(this.filter ? `Nothing matches "${this.filter}".` : "No agents yet. They show up here when they report their status.")))))
         .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
+          .child(h_flex().h(26).flex_none().px(14).items_center().child(label(t, "relations")).child(div().flex_1())
+            .child(label(t, `${pad2(this.log.filter((m) => m.kind === "message").length)} messages · ━ parent ┄ message`)))
+          .child(div().h(relH).flex_none().min_h(0).border_b(1).border_color(t.border).child(this.relations(t, roots, now, rightW)))
           .child(h_flex().h(26).flex_none().px(14).items_center().child(label(t, "dossier")))
           .child(v_flex().id("fleet-dossier").flex_1().min_h(0).px(14).pb(12).overflow_y_scrollbar()
             .child(selNode?.kind === "agent" ? this.dossier(t, selNode, byAddress, terms, now)
