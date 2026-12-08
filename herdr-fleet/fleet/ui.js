@@ -9,6 +9,12 @@ import { buckets, glyph as cell } from "./activity.js";
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("gpui-kit").Element} Element */
 
+/** Fleet's type scale: nothing is drawn smaller than micro. */
+export const FS = { micro: 10, small: 11, body: 12, title: 13, big: 15 };
+
+/** A theme color at an alpha (0..1): themes give #rrggbb, so two hex digits go on the end. @param {import("gpui-kit").Color} color @param {number} a @returns {import("gpui-kit").Color} */
+export const alpha = (color, a) => `#${String(color).slice(1, 7)}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}`;
+
 /** The code font, as the git mod picks it. */
 export const mono = () => settings().font_family ?? "JetBrains Mono";
 
@@ -16,11 +22,11 @@ export const mono = () => settings().font_family ?? "JetBrains Mono";
 export const track = (s) => [...s.toUpperCase()].join(" ");
 
 /** A tiny tracked label. @param {Theme} t @param {string} s */
-export const label = (t, s) => div().flex_none().text_size(9.5).text_color(t.dim).whitespace_nowrap().child(track(s));
+export const label = (t, s) => div().flex_none().text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
-/** A hairline-boxed tag: HEADLESS, a role, a blocked kind. @param {Theme} t @param {string} s @param {boolean} [hot] */
-export const tag = (t, s, hot = false) => div().flex_none().px(4).h(14).flex().items_center().border(1)
-  .border_color(hot ? t.blocked : t.border).text_size(8.5).text_color(hot ? t.blocked : t.muted).whitespace_nowrap().child(track(s));
+/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] */
+export const tag = (t, s, hot = false) => div().flex_none().px(5).h(16).flex().items_center().border(1).rounded(2)
+  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap().child(s.toUpperCase());
 
 /** Two digits, the way HUD readouts count. @param {number} n */
 export const pad2 = (n) => String(n).padStart(2, "0");
@@ -64,7 +70,7 @@ export function ink(t, s) {
  * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size]
  * @returns {Element}
  */
-export function glyph(t, s, live = true, size = 11) {
+export function glyph(t, s, live = true, size = 12) {
   const box = () => h_flex().w(size + 3).h(size + 3).flex_none().items_center().justify_center();
   if (!live) return box().text_size(size).text_color(t.dim).child("·");
   if (s === "working") return box().child(svg("mods/workspace-chrome/spinner.svg").size(size - 1).text_color(t.foreground).spin(900));
@@ -80,8 +86,8 @@ export function meter(pct, cells = 12) {
 
 /** A HUD button: hairline box, tracked caps; it stops the press so the window doesn't drag. @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] */
 export function button(t, id, text, act, on = true) {
-  return div().id(id).flex_none().px(7).h(20).flex().items_center().border(1).border_color(t.border)
-    .text_size(9).text_color(on ? t.foreground : t.dim).whitespace_nowrap()
+  return div().id(id).flex_none().px(8).h(22).flex().items_center().border(1).rounded(2).border_color(alpha(t.muted, 0.5))
+    .text_size(FS.micro).text_color(on ? t.foreground : t.dim).whitespace_nowrap()
     .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); act(); }))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .child(track(text));
@@ -104,5 +110,5 @@ export function spark(t, list, now, cols) {
     if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
     else runs.push({ color, text: ch });
   }
-  return h_flex().flex_none().text_size(9.5).children(runs.map((r) => div().text_color(r.color).whitespace_nowrap().child(r.text)));
+  return h_flex().flex_none().text_size(FS.small).children(runs.map((r) => div().text_color(r.color).whitespace_nowrap().child(r.text)));
 }

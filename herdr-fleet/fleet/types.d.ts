@@ -91,5 +91,5 @@ export type History = Record<string, [number, string][]>;
 /** A card on the canvas (graph.js layoutCanvas). */
 export interface CanvasNode { id: string; x: number; y: number; w: number; h: number; area: string; tab: string | null; folded: boolean; hidden: number }
 /** A space's faint area. */
-export interface CanvasArea { id: string; label: string; branch: string | null; x: number; y: number; w: number; h: number }
+export interface CanvasArea { id: string; label: string; branch: string | null; x: number; y: number; w: number; h: number; count: number; blocked: number }
 export interface GraphEdge { from: string; to: string; kind: "parent" | "message"; count: number; last: number; text: string | null }

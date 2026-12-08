@@ -7,12 +7,12 @@
 /** @typedef {import("./types").CanvasArea} CanvasArea */
 /** @typedef {import("./types").GraphEdge} GraphEdge */
 
-export const CARD_W = 232;
-export const CARD_H = 88;
+export const CARD_W = 252;
+export const CARD_H = 104;
 export const HGAP = 28;
 export const VGAP = 44;
 export const PAD = 24;
-export const LABEL = 18;
+export const LABEL = 22;
 export const MARGIN = 20;
 
 /**
@@ -43,6 +43,9 @@ function spacesOf(roots) {
   roots.forEach((r) => walk(r, ""));
   return { groups, empty };
 }
+
+/** Blocked or errored agents in a subtree. @param {Node} n @returns {number} */
+const countBlocked = (n) => (n.status === "blocked" || n.status === "error" ? 1 : 0) + n.children.reduce((s, c) => s + countBlocked(c), 0);
 
 /**
  * @param {Node[]} roots the tree (tree.js buildTree)
@@ -81,7 +84,8 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
     const w = innerW + PAD * 2, h = PAD + LABEL + depth * CARD_H + (depth - 1) * VGAP + PAD;
     // Shelf packing: next to the last space, or a new row when it doesn't fit.
     if (x > MARGIN && x + w > width - MARGIN) { x = MARGIN; y += rowH + HGAP; rowH = 0; }
-    areas.push({ id: g.id, label: g.label, branch: g.branch, x, y, w, h });
+    const blocked = g.roots.reduce((s, r) => s + countBlocked(r.node), 0);
+    areas.push({ id: g.id, label: g.label, branch: g.branch, x, y, w, h, count: g.roots.reduce((s, r) => s + r.node.count, 0), blocked });
     /** @param {Node} n @param {number} x0 @param {number} level @param {string | null} tab */
     const place = (n, x0, level, tab) => {
       const nw = widths.get(n);
