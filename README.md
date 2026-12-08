@@ -8,6 +8,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 | `herdr-minimal/` | The minimal layout and the space-icons mod | `layouts/minimal.{json,svg}`, `mods/space-icons` |
 | `herdr-sidebar/` | Space-tree sidebar mod, used by the minimal layout | `mods/space-tree` |
 | `herdr-usage/` | Agent usage widget at the bottom of the minimal layout's sidebar, plus its settings page (ctrl-shift-u) (see below) | `mods/agent-usage`, `mods/usage-settings` |
+| `herdr-fleet/` | Fleet: every agent and sub-agent (headless ones too), their relations and messages, in a floating window on ctrl-shift-a (see below) | `mods/fleet` |
 | `herdr-peruse/` | Peruse mods: read and annotate any markdown (agent docs, plans, quick decisions), its inbox and settings | `mods/peruse`, `mods/peruse-inbox`, `mods/peruse-settings`, plus `mods/review` (a shim for the old name; see [its README](herdr-peruse/README.md)) |
 | `plugins/` → *plugins* (opt-in) | Coding-agent plugins, each installable into several agents. `plugins/peruse`: peruse's Claude Code plugin (hooks, skill) and pi extension, from one folder ([README](plugins/peruse/README.md)) | Claude Code's `agentctl` marketplace, pi's settings |
 | `agents/` → *links* (opt-in) | pi powerline statusline extension, Claude Code statusline, custom skills (`explainer`, `git`, `andragogy`), symlinked so edits apply at once | `~/.pi/agent/extensions/`, `~/.claude/statusline.sh`, `~/.agents/skills/` (`andragogy` also `~/.claude/skills/`) |
@@ -20,7 +21,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 ```sh
 git clone https://github.com/amey-P/devtools.git agentctl && cd agentctl
 ./install.sh                 # install everything
-./install.sh install git     # or one target: git | minimal | sidebar | usage | peruse
+./install.sh install git     # or one target: git | minimal | sidebar | usage | fleet | peruse
 ./install.sh status          # ● current  ◐ differs/symlink  ○ missing; exit 0 when all current
 ./install.sh uninstall [target]
 ```
@@ -82,6 +83,21 @@ Built for agent workflows where each agent works in its own `git worktree`. When
 The worktree you're in comes first. The rest are ordered by what needs you: a conflict or a stopped rebase, then a blocked agent, a finished agent, uncommitted work and unmerged commits; clean ones come next, and merged or missing ones last. Click a card (or j/k and Enter) to drill into the full view for that worktree. Its history starts on "Since main", which shows only that worktree's own commits. Esc or `‹ Worktrees` goes back. `o` opens the worktree's space. The base branch is `git config herdr.base` if set, else `origin/HEAD`, else `main`/`master`/`trunk`. Cards refresh every 8 seconds while the overview is shown, and right away when anything under the shared git dir changes.
 
 It follows the focused terminal's repo, falling back to the tab's other terminals and the space's folder. It handles ordinary checkouts, linked worktrees, submodules, a folder inside `.git` and bare repos (including the `.bare` + worktrees layout), on this machine or a space's. Locally it watches the work tree and both git dirs, so commits made in any worktree show up at once. ctrl-shift-g opens the full view in any layout (`./install.sh install git` rebinds the old split-pane key; anything else bound there is left alone). `node --test herdr-git/test` runs its unit tests.
+
+## Fleet
+
+`herdr-fleet/fleet` is an overview of every agent from one level up, in a floating window. ctrl-shift-a opens it and closes it again (`mod.open {name: "fleet"}`; the command palette has it too). Drag it anywhere: it reopens where you left it. Four panels:
+
+- **Hierarchy**: machine → space → tab → agent → sub-agents, at any depth. Headless sub-agents (started with `visible: false`, so no pane) are included and tagged `HEADLESS`. Spaces without agents show too. A space with agents in one tab skips the tab level, and the machine level only shows when agents run on more than one machine. Each group rolls up its most urgent state (blocked > working > done > idle) and a count. A terminal is placed by its pane, its `herdr.space`/`herdr.tab` labels, its parent, or its `where` label. A root `hc run` terminal outside any space goes under `UNPLACED`.
+- **Relations**: one dotted frame per space with its agents as a tree. Solid elbows link parent and child. Dashed curves with arrowheads and a count are messages between agents, brighter when recent (under 5 minutes, then under 30). Selecting an agent lights its edges.
+- **Dossier**: the selected agent's state and blocked kind (permission / question / auth), what it says it's doing, progress, title, task (its first prompt), role (template), model/effort/permission flags, parent and children, folder, foreground command, uptime, time in state, turn, flags, how it ended, and the messages it sent and received. Focus, peek, pin, or give a headless agent a pane from here.
+- **Activity**: a braille strip per agent for the last hour, taller where it worked, blocked time in the blocked color, with its busy share.
+
+Keys: `j`/`k` move, `h`/`l` fold or go to parent, `Enter` focuses the agent (and closes Fleet), `p` peeks, `K` gives a headless agent a pane, `n` jumps to the next blocked agent, `/` filters, `s` shows shells, `f` shows every finished terminal (by default only the ones that ended in the last 15 minutes), `Esc` closes. Double-click a row or node to focus it.
+
+**How messages are found.** herdr-core has no event for `hc send`. Instead it types each one into the receiver as `<hc from="t7 name">…</hc>`, and its own notes to a parent as `<hc>t7 name is blocked…</hc>`. When an agent's turn counter moves, Fleet reads its screen (`hc read --lines 600`, three at a time, only while the window is open) and keeps the blocks that start a line (up to 500, kept across restarts). So: there are no messages when hc's `notes = false`. A message that scrolled out of history, or that the agent's UI collapsed (a long paste shown as `[Pasted text]`), before Fleet read it is missed. The time shown is when Fleet first saw it. Activity also only fills in while Fleet is open, dated back by `status_ms` (or when Herdr saw the state begin) for the state an agent is in.
+
+`node --test herdr-fleet/test` runs its unit tests (tree placement, message parsing, graph layout, activity buckets).
 
 ## Agent usage widget
 

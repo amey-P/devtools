@@ -6,6 +6,8 @@
 //
 // Messages: herdr-core types each `hc send` into the receiver as <hc from="…">…</hc>, so when an
 // agent's turn counter moves Fleet reads its screen (`hc read`) and keeps what it finds (messages.js).
+// Activity: each agent's state changes, recorded while the window is open (and dated by status_ms
+// when first seen), drawn as a 60-minute braille strip per agent along the bottom (activity.js).
 
 import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -14,6 +16,7 @@ import { buildTree, flatten, census, taskOf, flagsOf, nameOf, agentsIn } from ".
 import { mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
 import { layout, curve, heat, ROW } from "./graph.js";
+import { record, buckets, glyph as cell } from "./activity.js";
 
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("./types").Node} Node */
@@ -58,6 +61,8 @@ export default class Fleet extends View {
     /** @type {string[]} terminals waiting to be read */
     this.queue = [];
     this.reading = 0;
+    /** State changes per agent. @type {import("./types").History} */
+    this.history = load("history", {});
     /** The rows last drawn, for the keyboard. @type {Row[]} */
     this.rows = [];
     /** @type {Map<string, Node> | null} */
@@ -492,6 +497,59 @@ export default class Fleet extends View {
           .child("No messages seen yet. Fleet picks up hc's <hc> deliveries from agents' screens as they arrive."))));
   }
 
+  // ------------------------------------------------------------------ activity
+
+  /**
+   * One row per agent: a braille strip of the last 60 minutes (a column per minute, taller when it
+   * worked more of that minute; blocked minutes in the blocked color), and its busy share.
+   * Agents that need you first, then the busiest.
+   * @param {Theme} t @param {Node[]} list @param {number} now
+   */
+  activity(t, list, now) {
+    // As many columns as fit (a braille cell is ~6.7 px at 11 px), always covering the hour.
+    const cols = Math.max(30, Math.min(180, Math.floor((this.width - 24 - 150 - 46 - 13 - 40) / 6.7)));
+    const step = 3600000 / cols;
+    const rows = list.map((n) => {
+      const b = buckets(this.history[n.id], now, cols, step);
+      const busy = b.reduce((s, x) => s + x.busy, 0) / cols;
+      return { n, b, busy };
+    }).filter((r) => r.b.some((x) => x.known))
+      .sort((x, y) => Number(y.n.status === "blocked" || y.n.status === "error") - Number(x.n.status === "blocked" || x.n.status === "error") || y.busy - x.busy);
+    const strip = (/** @type {{ busy: number, blocked: boolean, known: boolean }[]} */ b) => {
+      // Runs of one color, so a row is a handful of spans, not sixty.
+      /** @type {{ color: import("gpui-kit").Color, text: string }[]} */
+      const runs = [];
+      for (const x of b) {
+        const color = x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
+        const ch = cell(x);
+        if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
+        else runs.push({ color, text: ch });
+      }
+      return h_flex().flex_none().text_size(11).children(runs.map((r) => div().text_color(r.color).whitespace_nowrap().child(r.text)));
+    };
+    return v_flex().size_full().min_h(0)
+      .child(h_flex().h(24).flex_none().px(12).gap(10).items_center()
+        .child(div().w(13).flex_none())
+        .child(div().w(150).flex_none().child(label(t, "activity · 60m")))
+        .child(div().w(cols * 6.7).flex_none().h_full().relative()
+          .child(div().absolute().left(0).top(8).child(label(t, "-60m")))
+          .child(div().absolute().left(cols * 6.7 * 0.5 - 12).top(8).child(label(t, "-30m")))
+          .child(div().absolute().right(0).top(8).child(label(t, "now"))))
+        .child(div().w(46).flex_none()))
+      .child(v_flex().id("fleet-activity").flex_1().min_h(0).px(12).pb(6).overflow_y_scrollbar()
+        .children(rows.map(({ n, b, busy }) => h_flex().id(`act-${n.id}`).h(16).flex_none().gap(10).items_center().cursor_pointer()
+          .when(n.id === this.sel, (e) => e.bg(t.selected))
+          .hover((s) => s.bg(n.id === this.sel ? t.selected : t.hover))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { this.sel = n.id; cx.notify(); })
+          .child(glyph(t, n.status, n.term.live, 9))
+          .child(div().w(150).flex_none().truncate().text_size(10).text_color(n.term.live ? t.muted : t.dim).child(`${n.label} ${n.id}`))
+          .child(strip(b))
+          .child(div().flex_1())
+          .child(div().w(46).flex_none().text_right().text_size(10).text_color(busy > 0 ? t.muted : t.dim).child(`${Math.round(busy * 100)}%`))))
+        .when(rows.length === 0, (e) => e.child(div().text_size(10).text_color(t.dim).child("Activity fills in while Fleet is open."))));
+  }
+
   // ------------------------------------------------------------------ frame
 
   /** @param {Theme} t @param {ReturnType<typeof census>} c @param {number} now */
@@ -533,15 +591,21 @@ export default class Fleet extends View {
     const t = theme();
     const now = Date.now();
     const live = terminals();
+    const paneAgents = agents();
     this.trackEnded(live, now);
     const { roots, byAddress, terms } = buildTree({
-      terminals: live, extra: this.extra, agents: agents(), spaces: spaces(),
+      terminals: live, extra: this.extra, agents: paneAgents, spaces: spaces(),
       showShells: this.showShells, showFinished: this.showFinished, ended: this.ended, now,
     });
     const rows = flatten(roots, this.folded, this.filter);
     this.rows = rows;
     this.byAddress = byAddress;
     this.watchTurns(terms, cx);
+    const agentList = agentsIn(roots);
+    // When an agent's state began: its status_ms, else what Herdr saw (agents().since, panes only).
+    const since = new Map(paneAgents.map((a) => [a.address, a.since]));
+    const nextHistory = record(this.history, agentList.map((n) => ({ address: n.id, status: n.status, statusAt: n.term.statusAt ?? since.get(n.id) ?? null, live: n.term.live })), now);
+    if (nextHistory !== this.history) { this.history = nextHistory; localStorage.setItem("history", JSON.stringify(nextHistory)); }
     if (!this.sel || !rows.some((r) => r.node.id === this.sel)) {
       // Keep a selection the tree still has (folded away); else the first agent that needs you, else the first agent.
       if (!(this.sel && byAddress.has(this.sel))) {
@@ -554,7 +618,9 @@ export default class Fleet extends View {
     const selNode = byAddress.get(this.sel) ?? rows.find((r) => r.node.id === this.sel)?.node ?? null;
     const leftW = Math.max(320, Math.min(520, this.width * 0.38));
     const rightW = Math.max(200, this.width - leftW - 3);
-    const relH = Math.max(160, Math.floor((this.height - 34 - 22 - 52) * 0.5));
+    const actRows = agentList.filter((n) => this.history[n.id]).length;
+    const actH = Math.max(64, Math.min(Math.floor(this.height * 0.22), 30 + actRows * 16));
+    const relH = Math.max(160, Math.floor((this.height - 34 - 22 - 52 - actH) * 0.52));
 
     return v_flex().id("fleet").size_full().min_h(0).bg(t.background).border(1).border_color(t.border).rounded(6)
       .font_family(mono()).text_color(t.foreground).text_size(11)
@@ -582,6 +648,7 @@ export default class Fleet extends View {
             .child(selNode?.kind === "agent" ? this.dossier(t, selNode, byAddress, terms, now)
               : selNode ? this.groupSummary(t, selNode, now)
               : this.readouts(t, c)))))
+      .child(div().h(actH).flex_none().min_h(0).border_t(1).border_color(t.border).child(this.activity(t, agentList, now)))
       .child(this.footer(t));
   }
 }
