@@ -4,6 +4,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings } from "herdr";
+import { buckets, glyph as cell } from "./activity.js";
 
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("gpui-kit").Element} Element */
@@ -88,3 +89,20 @@ export function button(t, id, text, act, on = true) {
 
 /** ~ for the home folder. @param {string | null} p @param {string} home */
 export const tilde = (p, home) => (p && home && p.startsWith(home) ? `~${p.slice(home.length)}` : p ?? "");
+
+/**
+ * A braille activity strip: `cols` columns over the last hour, taller where the agent worked,
+ * blocked time in the blocked color. Runs of one color make one span each.
+ * @param {Theme} t @param {[number, string][] | undefined} list @param {number} now @param {number} cols
+ */
+export function spark(t, list, now, cols) {
+  /** @type {{ color: import("gpui-kit").Color, text: string }[]} */
+  const runs = [];
+  for (const x of buckets(list, now, cols, 3600000 / cols)) {
+    const color = x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
+    const ch = cell(x);
+    if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
+    else runs.push({ color, text: ch });
+  }
+  return h_flex().flex_none().text_size(9.5).children(runs.map((r) => div().text_color(r.color).whitespace_nowrap().child(r.text)));
+}

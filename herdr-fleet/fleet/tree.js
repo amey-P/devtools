@@ -309,6 +309,9 @@ const haystack = (n) => n.kind === "agent"
   ? [n.label, n.id, n.term.title, n.term.template, n.term.app, n.term.report?.msg, taskOf(n.term)].filter(Boolean).join(" ").toLowerCase()
   : (n.label ?? "").toLowerCase();
 
+/** Whether an agent node matches a filter (name, address, title, role, app, what it says, task). @param {Node} n @param {string} q */
+export const matches = (n, q) => !q.trim() || haystack(n).includes(q.trim().toLowerCase());
+
 /**
  * The rows to draw: depth-first, skipping folded nodes' children. With a filter, only matching
  * agents and their ancestors, folds ignored. Agent rows carry tree lines (├ └ │) under their root agent.
