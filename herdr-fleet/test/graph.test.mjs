@@ -172,3 +172,13 @@ test("layoutSpace: one space alone, with stubs for messages that leave it", () =
   assert.equal(s.x0, t1.x + t1.w);
   assert.equal(layoutSpace(tree(), "nope", msgs, 1400).group, null);
 });
+
+test("layoutSpace fills rows to the width: two roots side by side, many wrap", () => {
+  const two = buildTree({ terminals: [term("a", { labels: { "herdr.space": "s3" } }), term("b", { labels: { "herdr.space": "s3" } })], agents: [], spaces }).roots;
+  const g = layoutSpace(two, "space:s3", [], 1400, { height: 800 });
+  assert.equal(new Set(g.nodes.map((n) => n.y)).size, 1, "one row");
+  const many = buildTree({ terminals: Array.from({ length: 12 }, (_, i) => term(`r${i}`, { labels: { "herdr.space": "s3" } })), agents: [], spaces }).roots;
+  const m = layoutSpace(many, "space:s3", [], 1400, { height: 800 });
+  assert.ok(Math.max(...m.nodes.map((n) => n.x + n.w)) <= 1400 - 190, "within the width left of the stub column");
+  assert.ok(new Set(m.nodes.map((n) => n.y)).size > 1);
+});

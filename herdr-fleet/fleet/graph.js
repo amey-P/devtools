@@ -143,15 +143,22 @@ function rows(bs, k) {
 }
 
 /**
- * A space's root blocks, packed into rows at the count per row whose overall shape best suits
- * the view (close to its aspect, little empty room, never wider than it when that can be helped).
+ * A space's root blocks, packed into rows. "shape" (the overview, where spaces pack together):
+ * the count per row whose overall shape best suits the view (close to its aspect, little empty
+ * room, never wider than it when that can be helped). "fill" (a space alone): as many to a row
+ * as fit the width, so the space reads like a page.
  * @param {Block[]} bs @param {number} maxW @param {number} aspect view width / height
+ * @param {"shape" | "fill"} [how]
  * @returns {Block}
  */
-export function interior(bs, maxW, aspect) {
+export function interior(bs, maxW, aspect, how = "shape") {
   let best = null, score = Infinity;
+  if (how === "fill") {
+    for (let k = bs.length; k >= 1; k--) { best = rows(bs, k); if (best.w <= maxW) break; }
+    score = 0;
+  }
   const area = bs.reduce((s, b) => s + b.w * b.h, 0);
-  for (let k = 1; k <= bs.length; k++) {
+  for (let k = 1; how === "shape" && k <= bs.length; k++) {
     const r = rows(bs, k);
     const shape = Math.abs(Math.log(r.w / r.h / aspect));
     const waste = 1 - area / (r.w * r.h);
@@ -287,7 +294,7 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
   groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
   const stubW = 190;
-  const b = interior(g.roots.map((r) => block(r.node, kids)), width - MARGIN * 2 - stubW, Math.max(0.5, (width - stubW) / Math.max(1, height - LABEL)));
+  const b = interior(g.roots.map((r) => block(r.node, kids)), width - MARGIN * 2 - stubW, 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts);
   const at = new Map(nodes.map((n) => [n.id, n]));
   const chipX = MARGIN + b.w + 56;

@@ -31,6 +31,20 @@ import { record } from "./activity.js";
 const HEADER = 38;
 const FOOTER = 26;
 const OPEN_W = 460;
+const RAIL_W = 184;
+
+/** The space nodes of the tree, in order (machines flattened). @param {Node[]} roots @returns {Node[]} */
+function spaceNodes(roots) {
+  /** @type {Node[]} */
+  const out = [];
+  /** @param {Node} n */
+  const walk = (n) => { if (n.kind === "space") out.push(n); else if (n.kind === "machine") n.children.forEach(walk); };
+  roots.forEach(walk);
+  return out;
+}
+
+/** Blocked or errored agents in a subtree. @param {Node} n @returns {number} */
+const countHot = (n) => (n.kind === "agent" && (n.status === "blocked" || n.status === "error") ? 1 : 0) + n.children.reduce((s, c) => s + countHot(c), 0);
 
 /** @param {string} key @param {any} fallback */
 function load(key, fallback) {
@@ -68,8 +82,26 @@ export default class Fleet extends View {
     this.reading = 0;
     /** State changes per agent. @type {import("./types").History} */
     this.history = load("history", {});
-    /** Where the canvas is panned to. @type {{ x: number, y: number }} */
+    /** Where the overview is panned to. @type {{ x: number, y: number }} */
     this.pan = load("pan", { x: 0, y: 0 });
+    /** Panned since opening? Until then an overview that fits sits centred. */
+    this.panned = false;
+    /** The centring offset for an overview that fits. */
+    this.autoPan = { x: 0, y: 0 };
+    /** Overview or one space at a time: auto picks by whether the overview fits; z pins one. @type {"auto" | "overview" | "space"} */
+    this.mode = load("mode", "auto");
+    /** The space shown when scoped. @type {string | null} */
+    this.space = load("space", null);
+    /** Each space's pan, while scoped. @type {Record<string, { x: number, y: number }>} */
+    this.spacePans = load("spacePans", {});
+    /** Showing one space (decided each render). */
+    this.scoped = false;
+    /** Which space each agent is in. @type {Map<string, string>} */
+    this.homeOf = new Map();
+    /** Spaces with agents, in tree order. @type {string[]} */
+    this.spaceOrder = [];
+    /** A card to bring into view once the next layout exists. @type {string | null} */
+    this.pendingReveal = null;
     /** Cards someone dragged: offsets from their automatic spot. @type {Record<string, { dx: number, dy: number }>} */
     this.moved = load("moved", {});
     /** A press in progress: panning, or a card being pressed or dragged. @type {any} */
@@ -180,30 +212,71 @@ export default class Fleet extends View {
     localStorage.setItem(which, JSON.stringify(which === "shells" ? this.showShells : this.showFinished));
   }
 
-  /** @param {{ x: number, y: number }} p */
-  setPan(p) {
-    this.pan = { x: Math.round(p.x), y: Math.round(p.y) };
-    localStorage.setItem("pan", JSON.stringify(this.pan));
+  /** The current view's pan. */
+  getPan() {
+    if (this.scoped) return this.spacePans[this.space ?? ""] ?? { x: 0, y: 0 };
+    return this.panned ? this.pan : this.autoPan;
+  }
+
+  /** @param {{ x: number, y: number }} p @param {boolean} [save] */
+  setPan(p, save = true) {
+    const v = { x: Math.round(p.x), y: Math.round(p.y) };
+    if (this.scoped) {
+      this.spacePans[this.space ?? ""] = v;
+      if (save) localStorage.setItem("spacePans", JSON.stringify(this.spacePans));
+    } else {
+      this.pan = v;
+      this.panned = true;
+      if (save) localStorage.setItem("pan", JSON.stringify(v));
+    }
+  }
+
+  /** @param {string | null} id */
+  showSpace(id) {
+    if (!id || id === this.space) return;
+    this.space = id;
+    localStorage.setItem("space", JSON.stringify(id));
+    if (this.sel && this.homeOf.get(this.sel) !== id) this.sel = null;
+  }
+
+  /** @param {"auto" | "overview" | "space"} m */
+  setMode(m) {
+    this.mode = m;
+    localStorage.setItem("mode", JSON.stringify(m));
+  }
+
+  /** z: pin the other view; pressed again, back to auto. */
+  toggleMode() {
+    this.setMode(this.mode !== "auto" ? "auto" : this.scoped ? "overview" : "space");
+  }
+
+  /** [ and ]: the previous or next space with agents. @param {number} d */
+  stepSpace(d) {
+    const o = this.spaceOrder;
+    if (!this.scoped || !o.length) return;
+    this.showSpace(o[((this.space ? o.indexOf(this.space) : -1) + d + o.length) % o.length]);
   }
 
   /** Pans so a card (opened, so as wide as an open card) is in view. @param {string | null} id */
   reveal(id) {
     const c = this.cards.find((n) => n.id === id);
     if (!c) return;
-    const vw = this.width, vh = this.height - HEADER - FOOTER;
-    let { x, y } = this.pan;
+    const vw = this.width - (this.scoped ? RAIL_W : 0), vh = this.height - HEADER - FOOTER;
+    let { x, y } = this.getPan();
     const w = Math.max(c.w, OPEN_W), h = Math.max(c.h, 360);
     if (c.x + x < 12) x = 12 - c.x;
     else if (c.x + w + x > vw - 12) x = vw - 12 - w - c.x;
     if (c.y + y < 12) y = 12 - c.y;
     else if (c.y + h + y > vh - 12) y = Math.max(12 - c.y, vh - 12 - h - c.y);
-    if (x !== this.pan.x || y !== this.pan.y) this.setPan({ x, y });
+    const p = this.getPan();
+    if (x !== p.x || y !== p.y) this.setPan({ x, y });
   }
 
-  /** @param {string | null} id */
+  /** Opens a card; when scoped, on the space it lives in. @param {string | null} id */
   select(id) {
+    if (id && this.scoped) this.showSpace(this.homeOf.get(id) ?? this.space);
     this.sel = id;
-    if (id) this.reveal(id);
+    this.pendingReveal = id;
   }
 
   /** @param {any} e @param {Context} cx */
@@ -236,7 +309,10 @@ export default class Fleet extends View {
     else if (k === "s") this.toggleShow("shells");
     else if (k === "f") this.toggleShow("finished");
     else if (k === "r") { this.moved = {}; localStorage.setItem("moved", "{}"); }
-    else if (k === "0") this.setPan({ x: 0, y: 0 });
+    else if (k === "0") { if (this.scoped) this.setPan({ x: 0, y: 0 }); else this.panned = false; }
+    else if (k === "z") this.toggleMode();
+    else if (k === "[") this.stepSpace(-1);
+    else if (k === "]") this.stepSpace(1);
     else if (k === "escape") {
       if (this.filter) this.filter = "";
       else if (this.sel) this.sel = null;
@@ -262,7 +338,8 @@ export default class Fleet extends View {
   pressCanvas(e, cx) {
     cx.stop_propagation();
     this.handle.focus();
-    this.drag = { kind: "pan", sx: e.position.x, sy: e.position.y, x0: this.pan.x, y0: this.pan.y, moved: false };
+    const p = this.getPan();
+    this.drag = { kind: "pan", sx: e.position.x, sy: e.position.y, x0: p.x, y0: p.y, moved: false };
   }
 
   /** A press on a card: drag it, or (no movement) open it; a double press focuses it. @param {string} id @param {any} e @param {Context} cx */
@@ -280,7 +357,7 @@ export default class Fleet extends View {
     const dx = e.position.x - d.sx, dy = e.position.y - d.sy;
     if (!d.moved && Math.hypot(dx, dy) < 3) return;
     d.moved = true;
-    if (d.kind === "pan") this.pan = { x: d.x0 + dx, y: d.y0 + dy };
+    if (d.kind === "pan") this.setPan({ x: d.x0 + dx, y: d.y0 + dy }, false);
     else this.moved[d.id] = { dx: d.dx0 + dx, dy: d.dy0 + dy };
     cx.notify();
   }
@@ -291,7 +368,7 @@ export default class Fleet extends View {
     if (!d) return;
     this.drag = null;
     if (d.kind === "pan") {
-      if (d.moved) this.setPan(this.pan);
+      if (d.moved) this.setPan(this.getPan());
       else this.sel = null;
     } else if (d.moved) localStorage.setItem("moved", JSON.stringify(this.moved));
     else if (d.double) this.focusAgent(this.byAddress?.get(d.id));
@@ -304,7 +381,8 @@ export default class Fleet extends View {
     const px = e.delta?.x || (e.delta_lines?.x ?? 0) * 24;
     const py = e.delta?.y || (e.delta_lines?.y ?? 0) * 24;
     if (!px && !py) return;
-    this.setPan({ x: this.pan.x + px, y: this.pan.y + py });
+    const p = this.getPan();
+    this.setPan({ x: p.x + px, y: p.y + py });
     cx.stop_propagation();
     cx.notify();
   }
@@ -466,12 +544,30 @@ export default class Fleet extends View {
   // ------------------------------------------------------------------ canvas
 
   /**
-   * Faint space areas, then the arrows, then the cards, the edge counts, and the open card on top.
+   * Lays out the overview, or (when it doesn't fit, or z pinned it) one space, and draws it: space
+   * areas, then the arrows, the cards, the edge counts and stubs, and the open card on top.
    * @param {Theme} t @param {Node[]} roots @param {Map<string, Node>} byAddress @param {Map<string, Term>} terms @param {number} now
    */
   canvas(t, roots, byAddress, terms, now) {
-    const g = layoutCanvas(roots, messageEdges(this.log), Math.max(480, this.width), { moved: this.moved, folded: this.folded, height: this.height - HEADER - FOOTER });
+    const msgs = messageEdges(this.log);
+    const vh = this.height - HEADER - FOOTER;
+    const opts = { moved: this.moved, folded: this.folded };
+    const over = layoutCanvas(roots, msgs, Math.max(480, this.width), { ...opts, height: vh });
+    this.homeOf = new Map(over.nodes.map((n) => [n.id, n.area]));
+    this.spaceOrder = over.areas.map((a) => a.id);
+    this.scoped = over.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !over.fits));
+    if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, over.areas);
+
+    const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, Math.max(420, this.width - RAIL_W), { ...opts, height: vh }) : null;
+    const g = scope
+      ? { nodes: scope.nodes, edges: scope.edges, areas: /** @type {import("./types").CanvasArea[]} */ ([]), stubs: scope.stubs, bounds: scope.bounds }
+      : { nodes: over.nodes, edges: over.edges, areas: over.areas, stubs: /** @type {import("./types").Stub[]} */ ([]), bounds: over.bounds };
+    if (!this.scoped) {
+      const cw = Math.max(0, ...over.areas.map((a) => a.x + a.w)) + 20;
+      this.autoPan = { x: over.fits ? Math.max(0, Math.round((this.width - cw) / 2)) : 0, y: 0 };
+    }
     this.cards = g.nodes;
+    if (this.pendingReveal && g.nodes.some((n) => n.id === this.pendingReveal)) { this.reveal(this.pendingReveal); this.pendingReveal = null; }
     const at = new Map(g.nodes.map((n) => [n.id, n]));
     const sel = this.sel && at.has(this.sel) ? this.sel : null;
     const q = this.filter;
@@ -530,23 +626,51 @@ export default class Fleet extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); this.select(e.from === sel ? e.to : e.from); cx.notify(); })
         .child(`×${e.count}`));
     }
+    // Messages that leave the space: a dashed run out to a chip naming the agent on the other side.
+    for (const st of g.stubs) {
+      const lit = sel === st.local, dim = sel != null && !lit;
+      const color = dim ? alpha(t.muted, 0.25) : lit || heat(st.last, now) === 2 ? t.foreground : t.muted;
+      const k = Math.max(24, (st.x1 - st.x0) / 2);
+      const c = { x0: st.x0, y0: st.y0, c1x: st.x0 + k, c1y: st.y0, c2x: st.x1 - k, c2y: st.y1, x1: st.x1, y1: st.y1, mx: 0, my: 0 };
+      const p = pen("stub", color, "stroke", [4, 3]);
+      p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
+      const h = pen("stub", color, "fill");
+      h.b = h.b.add_polygon(st.out ? arrowhead(c) : arrowhead({ ...c, x1: c.x0, y1: c.y0, c2x: c.c1x, c2y: c.c1y }), true);
+      const far = terms.get(st.far);
+      counts.push(h_flex().id(`stub-${st.local}-${st.far}`).absolute().left(st.x1 + 4).top(st.y1 - 9).h(18).px(6).gap(6).items_center().rounded(9)
+        .bg(t.background).border(1).border_color(color).cursor_pointer()
+        .hover((s) => s.border_color(t.foreground))
+        .tooltip(`${st.out ? `${st.local} → ${st.far}` : `${st.far} → ${st.local}`} · ${st.count} · last: ${(st.text ?? "").slice(0, 200)}`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.showSpace(st.space); this.select(st.far); cx.notify(); })
+        .child(div().text_size(FS.micro).text_color(t.muted).child(track(st.spaceLabel)))
+        .child(div().text_size(FS.small).text_color(color).child(`${st.far}${far ? ` ${nameOf(far)}` : ""}`))
+        .child(div().text_size(FS.micro).text_color(t.muted).child(`×${st.count}`)));
+    }
     const paths = [...pens.values()].map((s) => window.paint_path(s.b.build(), s.color).absolute().top(0).left(0).size_full());
 
     // Spaces: a faint wash with a hairline edge and a small label; subtle, but the boundary reads.
+    // A double press on the label opens the space on its own.
     const areas = g.areas.map((a) => div().absolute().left(a.x).top(a.y).w(a.w).h(a.h).rounded(12)
       .bg(alpha(t.foreground, 0.045)).border(1).border_color(alpha(t.foreground, 0.11))
-      .child(this.areaLabel(t, a).absolute().left(14).top(10).max_w(a.w - 28)));
+      .child(this.areaLabel(t, a).id(`area-${a.id}`).absolute().left(14).top(10).max_w(a.w - 28)
+        .on_mouse_down("left", (e, cx) => { if (e.click_count !== 2) return; cx.stop_propagation(); this.drag = null; this.space = a.id; this.setMode("space"); cx.notify(); })));
+    const heading = scope?.group ? this.areaLabel(t, {
+      id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
+      count: over.areas.find((a) => a.id === scope.group.id)?.count ?? g.nodes.length, blocked: over.areas.find((a) => a.id === scope.group.id)?.blocked ?? 0,
+    }).absolute().left(20).top(12) : null;
     const cards = g.nodes.filter((c) => c.id !== sel).map((c) => {
       const n = byAddress.get(c.id);
       return this.card(t, n, c, now, Boolean(q) && !matches(n, q));
     });
     const open = sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w) : null;
 
-    const plane = div().absolute().left(this.pan.x).top(this.pan.y).w(g.bounds.w).h(g.bounds.h)
-      .children(areas).children(paths).children(cards).children(counts)
+    const pan = this.getPan();
+    const plane = div().absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
+      .children(areas).when(Boolean(heading), (e) => e.child(heading)).children(paths).children(cards).children(counts)
       .when(Boolean(open), (e) => e.child(open));
 
-    return div().id("fleet-canvas").relative().flex_1().min_h(0).overflow_hidden()
+    return div().id("fleet-canvas").relative().flex_1().min_w(0).min_h(0).overflow_hidden()
       .on_mouse_down("left", (e, cx) => this.pressCanvas(e, cx))
       .on_mouse_move((e, cx) => this.movePointer(e, cx))
       .on_window_mouse_up("left", (_e, cx) => this.release(cx))
@@ -554,11 +678,56 @@ export default class Fleet extends View {
       .child(plane)
       .when(g.nodes.length === 0, (e) => e.child(div().absolute().left(24).top(24).text_size(FS.body).text_color(t.muted)
         .child(q ? `Nothing matches "${q}".` : "No agents yet. They show up here when they report their status.")))
-      // Fixed corners: empty spaces bottom left, the legend bottom right.
-      .when(g.empty.length > 0, (e) => e.child(h_flex().absolute().left(14).bottom(8).gap(8).items_center()
+      // Fixed corners: empty spaces bottom left (the rail lists them when scoped), the legend bottom right.
+      .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().absolute().left(14).bottom(8).gap(8).items_center()
         .child(label(t, "empty"))
-        .children(g.empty.map((s) => div().px(7).h(18).flex().items_center().rounded(9).bg(alpha(t.foreground, 0.05)).border(1).border_color(alpha(t.foreground, 0.1)).text_size(FS.small).text_color(t.muted).child(s)))))
+        .children(over.empty.map((s) => div().px(7).h(18).flex().items_center().rounded(9).bg(alpha(t.foreground, 0.05)).border(1).border_color(alpha(t.foreground, 0.1)).text_size(FS.small).text_color(t.muted).child(s)))))
       .child(this.legend(t).absolute().right(14).bottom(8));
+  }
+
+  /**
+   * The space to scope to when none is chosen: the open card's, else the first with a blocked
+   * agent, else the active one, else the first.
+   * @param {Node[]} roots @param {import("./types").CanvasArea[]} areas
+   */
+  firstSpace(roots, areas) {
+    if (this.sel && this.homeOf.has(this.sel)) return this.homeOf.get(this.sel);
+    const blocked = areas.find((a) => a.blocked > 0);
+    if (blocked) return blocked.id;
+    const active = spaceNodes(roots).find((n) => n.active && areas.some((a) => a.id === n.id));
+    return active?.id ?? areas[0]?.id ?? null;
+  }
+
+  /**
+   * The rail of spaces, while scoped: each with its state, agent count and branch; the shown one
+   * marked. Click one, or [ and ], to switch. Empty spaces sit quietly at the bottom.
+   * @param {Theme} t @param {Node[]} roots
+   */
+  rail(t, roots) {
+    const nodes = spaceNodes(roots);
+    const live = nodes.filter((n) => n.count > 0), idle = nodes.filter((n) => !n.count);
+    const name = (/** @type {Node} */ n) => (n.unplaced ? "unplaced" : n.label);
+    return v_flex().id("fleet-rail").w(RAIL_W).flex_none().min_h(0).overflow_y_scroll().py(10).gap(2)
+      .border_r(1).border_color(alpha(t.muted, 0.35))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(div().px(14).pb(6).child(label(t, `spaces · ${live.length}`)))
+      .children(live.map((n) => {
+        const on = n.id === this.space;
+        const blocked = countHot(n);
+        return v_flex().id(`rail-${n.id}`).mx(6).px(8).py(5).gap(1).rounded(4).cursor_pointer()
+          .when(on, (e) => e.bg(alpha(t.foreground, 0.07)))
+          .hover((s) => s.bg(alpha(t.foreground, 0.05)))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.showSpace(n.id); cx.notify(); })
+          .child(h_flex().gap(6).items_center()
+            .child(div().w(8).flex_none().text_size(FS.small).text_color(t.foreground).child(on ? "▸" : ""))
+            .child(glyph(t, n.rollup, true, 11))
+            .child(div().flex_1().min_w(0).truncate().text_size(FS.body).font_weight(on ? 700 : 400).text_color(on ? t.foreground : t.muted).child(name(n)))
+            .when(blocked > 0, (e) => e.child(div().flex_none().text_size(FS.small).text_color(t.blocked).child(`▲${blocked}`)))
+            .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(String(n.count))))
+          .when(Boolean(n.branch), (e) => e.child(div().pl(28).truncate().text_size(FS.micro).text_color(t.muted).child(`⎇ ${n.branch}`)));
+      }))
+      .when(idle.length > 0, (e) => e.child(div().px(14).pt(12).pb(4).child(label(t, "empty")))
+        .children(idle.map((n) => div().px(28).py(2).truncate().text_size(FS.small).text_color(t.dim).child(name(n)))));
   }
 
   /** A space's label: tracked name, agent count, blocked count in color, branch. @param {Theme} t @param {import("./types").CanvasArea} a */
@@ -575,6 +744,7 @@ export default class Fleet extends View {
     return h_flex().gap(14).items_center().px(8).h(20).rounded(3).bg(t.background)
       .child(div().text_size(FS.micro).text_color(t.muted).child("─▸ parent"))
       .child(div().text_size(FS.micro).text_color(t.muted).child("┄▸ message"))
+      .when(this.scoped, (e) => e.child(div().text_size(FS.micro).text_color(t.muted).child("┄▸ another space")))
       .when(this.log.length === 0, (e) => e.child(div().text_size(FS.micro).text_color(t.muted).child("· no messages seen yet")));
   }
 
@@ -608,10 +778,12 @@ export default class Fleet extends View {
   footer(t) {
     const hint = this.filtering
       ? `filter: ${this.filter}▏  ↵ keep · esc clear`
-      : `drag to pan · drag a card to move it · click opens · ←↑↓→ move · ⇥ next · ↵ focus · p peek · ⇧k pane · ␣ fold · n blocked · / filter · s shells ${this.showShells ? "on" : "off"} · f finished ${this.showFinished ? "on" : "off"} · r relayout · 0 home · esc`;
+      : `drag to pan · drag a card to move it · click opens · ←↑↓→ move · ⇥ next · ↵ focus · p peek · ⇧k pane · ␣ fold · n blocked · / filter · s shells ${this.showShells ? "on" : "off"} · f finished ${this.showFinished ? "on" : "off"}${this.scoped ? " · [ ] space" : ""} · z ${this.scoped ? "overview" : "one space"} · r relayout · 0 home · esc`;
+    const view = `${this.scoped ? "space" : "overview"} · ${this.mode === "auto" ? "auto" : "pinned"}`;
     return h_flex().h(FOOTER).flex_none().px(14).items_center().gap(10).border_t(1).border_color(alpha(t.muted, 0.35))
       .child(div().flex_1().min_w(0).truncate().text_size(FS.micro).text_color(this.filtering ? t.foreground : t.muted).child(hint))
-      .when(Boolean(this.filter) && !this.filtering, (e) => e.child(div().flex_none().text_size(FS.micro).text_color(t.foreground).child(`/ ${this.filter}`)));
+      .when(Boolean(this.filter) && !this.filtering, (e) => e.child(div().flex_none().text_size(FS.micro).text_color(t.foreground).child(`/ ${this.filter}`)))
+      .child(div().flex_none().text_size(FS.micro).text_color(this.mode === "auto" ? t.muted : t.foreground).child(track(view)));
   }
 
   /** @param {Context} cx */
@@ -635,6 +807,7 @@ export default class Fleet extends View {
     const nextHistory = record(this.history, agentList.map((n) => ({ address: n.id, status: n.status, statusAt: n.term.statusAt ?? since.get(n.id) ?? null, live: n.term.live })), now);
     if (nextHistory !== this.history) { this.history = nextHistory; localStorage.setItem("history", JSON.stringify(nextHistory)); }
 
+    const canvas = this.canvas(t, roots, byAddress, terms, now);
     return v_flex().id("fleet").size_full().min_h(0).bg(t.background).border(1).border_color(alpha(t.muted, 0.5)).rounded(8)
       .font_family(mono()).text_color(t.foreground).text_size(FS.body)
       .track_focus(this.handle)
@@ -644,7 +817,9 @@ export default class Fleet extends View {
       })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(this.header(t, census(roots), now))
-      .child(this.canvas(t, roots, byAddress, terms, now))
+      .child(h_flex().flex_1().min_h(0).items_stretch()
+        .when(this.scoped, (e) => e.child(this.rail(t, roots)))
+        .child(canvas))
       .child(this.footer(t));
   }
 }
