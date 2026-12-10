@@ -12,7 +12,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 | `herdr-peruse/` | Peruse mods: read and annotate any markdown (agent docs, plans, quick decisions), its inbox and settings | `mods/peruse`, `mods/peruse-inbox`, `mods/peruse-settings`, plus `mods/review` (a shim for the old name; see [its README](herdr-peruse/README.md)) |
 | `plugins/` → *plugins* (opt-in) | Coding-agent plugins, each installable into several agents. `plugins/peruse`: peruse's Claude Code plugin (hooks, skill) and pi extension, from one folder ([README](plugins/peruse/README.md)) | Claude Code's `agentctl` marketplace, pi's settings |
 | `agents/` → *links* (opt-in) | The default instructions every session gets (`AGENTS.md`, symlinked as Claude's `CLAUDE.md` too), pi powerline statusline extension, Claude Code statusline, custom skills (`explainer`, `git`, `andragogy`), symlinked so edits apply at once | `~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.pi/agent/extensions/`, `~/.claude/statusline.sh`, `~/.agents/skills/` (`andragogy` also `~/.claude/skills/`) |
-| `herdr-subagents-mcp/` | Rust MCP server pi uses to spawn and steer herdr subagents (build with `cargo build --release`) | referenced from `~/.pi/agent/mcp.json` |
+| `herdr-subagents-mcp/` | Rust MCP server for spawning and steering herdr subagents (build with `cargo build --release`) | **not registered**; see [its README](herdr-subagents-mcp/README.md) to register it again |
 
 `HERDR_APP_HOME` defaults to `~/.config/herdr-app`.
 

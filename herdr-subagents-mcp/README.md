@@ -49,7 +49,16 @@ Both clients run `target/release/herdr-subagents-mcp` directly, so a rebuild tak
 
 ## Setup
 
+**Not currently registered in pi or Claude Code.** Agents start and steer herdr subagents
+with `hc` and give them a pane with `herdr-app` (see the Herdr section in
+[`agents/AGENTS.md`](../agents/AGENTS.md)); the steps below register this server again if
+you want its tools back.
+
 **The server name must be `herdr`** in both clients. Role templates allowlist `mcp__herdr__subagent_report`, so any other name breaks child reporting.
+
+Registering it again also means putting `HC_SUBAGENT_ROLE=` back into the role templates and
+restoring the `mcp__herdr__*` entries in their `--tools` lists, which the plain `hc` flow
+removed; the templates in `~/.config/herdr-core/templates` no longer name this server.
 
 pi, in `~/.pi/agent/mcp.json`. `exposure: direct` is required (the default `codemode` hides the tools), and `timeout` is a backstop above the 600 s max wait:
 
