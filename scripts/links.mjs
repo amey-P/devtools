@@ -26,6 +26,9 @@ const BACKUP = join(H, ".local", "state", "agentctl", "backup");
 export const LINKS = [
   { src: "agents/claude/statusline.sh", dst: join(H, ".claude", "statusline.sh") },
   { src: "agents/pi/extensions/powerline-statusline", dst: join(H, ".pi", "agent", "extensions", "powerline-statusline") },
+  // the default instructions: one file, both agents
+  { src: "agents/AGENTS.md", dst: join(H, ".pi", "agent", "AGENTS.md") },
+  { src: "agents/AGENTS.md", dst: join(H, ".claude", "CLAUDE.md") },
   { src: "agents/skills/explainer", dst: join(H, ".agents", "skills", "explainer") },
   { src: "agents/skills/git", dst: join(H, ".agents", "skills", "git") },
   { src: "agents/skills/andragogy", dst: join(H, ".agents", "skills", "andragogy") },
