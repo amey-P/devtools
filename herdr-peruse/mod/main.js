@@ -1310,7 +1310,8 @@ export default class Review extends View {
       .when(!!ring, (el) => el.border_1().border_color(r.primary))
       .child(div().when(struck, (el) => el.line_through().opacity(0.5))
         .when(framed, (el) => el.p(10).rounded(RADIUS.control).bg(r.sunken))
-        .when(b.kind === "quote", (el) => el.pl(12).border_l_2().border_color(r.line).text_color(r.ink2))
+        // Quotes keep TextView's own rule (a second one here drew two bars).
+        .when(b.kind === "quote", (el) => el.text_color(r.ink2))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : b.markdown ? TextView.markdown(`b-${i}`, b.markdown).selectable(true) : TextView.markdown(`b-${i}`, b.src).selectable(true)))
