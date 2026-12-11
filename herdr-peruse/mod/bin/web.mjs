@@ -270,3 +270,36 @@ export function startWeb(cfg) {
   if (cfg?.web?.enabled === false) return;
   try { spawn(process.execPath, [SERVE], { detached: true, stdio: "ignore", env: process.env }).unref(); } catch {}
 }
+
+/** Starts the server if needed and waits until it answers on `port` (about 4 s at most).
+ *  @param {number} port @returns {Promise<boolean>} */
+export async function waitForWeb(port) {
+  const up = async () => {
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(800) }); return (/** @type {any} */ (await r.json()))?.app === "peruse"; }
+    catch { return false; }
+  };
+  if (await up()) return true;
+  spawn(process.execPath, [SERVE], { detached: true, stdio: "ignore", env: { ...process.env, PERUSE_WEB_PORT: String(port) } }).unref();
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (await up()) return true;
+  }
+  return false;
+}
+
+/** Has `tailscale serve` proxy https://<this machine>.<tailnet>.ts.net:<port>/ to the server (it stays set up in
+ *  Tailscale until `tailscale serve --https=<port> off`). @param {number} port
+ *  @returns {Promise<{ ok: boolean; url?: string; error?: string }>} */
+export async function tailscaleServe(port) {
+  const bins = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
+  for (const bin of bins) {
+    const s = await run(bin, ["serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], 30000);
+    if (s.code === "ENOENT") continue;
+    if (!s.ok) return { ok: false, error: (s.stderr || s.stdout || "failed").trim() };
+    const st = await run(bin, ["status", "--json"]);
+    let name = "";
+    try { name = String(JSON.parse(st.stdout)?.Self?.DNSName ?? "").replace(/\.$/, ""); } catch {}
+    return name ? { ok: true, url: `https://${name}:${port}/` } : { ok: false, error: "served, but couldn't read this machine's tailnet name (tailscale status --json)" };
+  }
+  return { ok: false, error: "the tailscale CLI isn't installed" };
+}

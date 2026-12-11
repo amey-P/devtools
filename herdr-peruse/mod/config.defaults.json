@@ -18,6 +18,10 @@
   "plan": {
     "claudeMode": "auto"
   },
+  "web": {
+    "enabled": true,
+    "port": 47391
+  },
   "prompts": {
     "deny": [
       "YOUR PLAN WAS NOT APPROVED.",
