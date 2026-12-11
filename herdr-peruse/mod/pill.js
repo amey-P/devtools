@@ -14,7 +14,7 @@ import * as fs from "fs/promises";
 import { theme, focused, watchFolder, closeOverlay, run } from "herdr";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, tint, stopPress, clip, openReviewPlaced,
-  openInboxAction, withFont, Appear, EXIT, CALM, kbd,
+  openInboxAction, withFont, Appear, EXIT, CALM, kbd, pressable, roles, TYPE,
 } from "./ui.js";
 
 /** Reviews waiting on the pill (meta.json {pill: true}, still needing the person), newest first.
@@ -131,7 +131,9 @@ export class Pill {
     const what = r.req.kind === "plan" ? `Plan from ${who}` : r.req.kind === "choice" ? `${who} asks you to decide` : `${who} asks for a review`;
     const where = [r.req.parent?.space_name, r.req.parent?.tab_name].filter(Boolean).join(" › ");
     const more = this.items.length - 1;
-    const color = r.req.kind === "plan" ? t.accent : t.ansi3 ?? t.accent;
+    const rl = roles(t);
+    // The dot is the one coloured thing: the primary colour, since an agent waits on you.
+    const color = rl.primary;
 
     // One calm entrance: a short fade and an 8px slide down, no overshoot. Exit: a quick ease-in lift and fade.
     // The dot pulses three times to catch the eye, then holds still (again for each new arrival).
@@ -141,24 +143,26 @@ export class Pill {
     const bar = h_flex().id("pill").absolute().left(0).w_full().top(shown ? 1 : -7)
       .h(36).opacity(shown ? 1 : 0).transition("opacity", motion).transition("top", motion)
       .overflow_hidden().pl(14).pr(6).gap(10).items_center().rounded_full()
-      .bg(t.popover).border_1().border_color(tint(color, "66")).shadow_md()
-      .text_color(t.foreground).cursor_pointer()
-      .hover((s) => s.bg(t.hover).border_color(color))
+      .bg(rl.popover).border_1().border_color(rl.line).shadow_sm()
+      .text_color(rl.ink).cursor_pointer()
+      .hover((s) => s.border_color(rl.lineStrong))
+      .active((s) => s.opacity(0.85))
       .on_mouse_down("left", stopPress)
       .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => { await this.open(r, false); if (!this.done()) cx.notify(); }); })
       .tooltip(more ? `Open the newest review (ctrl-shift-r; ${more} more in the inbox, ctrl-shift-i)` : "Open the review (ctrl-shift-r)")
       .child(div().flex_none().child(dot(color, pulsing, 7)))
-      .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(5).text_size(12.5)
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(5).text_size(TYPE.sm)
         .child(div().flex_none().font_medium().child(clip(what, 30)))
-        .when(!!where, (el) => el.child(div().min_w(0).truncate().text_color(t.muted).child(`· ${where}`))))
-      .child(kbd("⌃⇧R", t.dim))
-      .when(more > 0, (el) => el.child(div().id("pill-more").flex_none().h(20).px(7).rounded_full()
-        .flex().items_center().text_size(11).font_medium().bg(tint(color, "24")).text_color(color)
+        .when(!!where, (el) => el.child(div().min_w(0).truncate().text_color(rl.ink3).child(`· ${where}`))))
+      .child(kbd("⌃⇧R", rl.ink3))
+      .when(more > 0, (el) => el.child(pressable(div().id("pill-more").flex_none().h(20).px(7).rounded_full()
+        .flex().items_center().text_size(TYPE.xs).font_medium().bg(rl.sunken).text_color(rl.ink2)
+        .hover((s) => s.text_color(rl.ink))
         .on_mouse_down("left", stopPress)
-        .on_click((_e, cx) => { cx.stop_propagation(); run(openInboxAction.name, openInboxAction.args); })
+        .on_click((_e, cx) => { cx.stop_propagation(); run(openInboxAction.name, openInboxAction.args); }))
         .child(`+${more}`)))
-      .child(div().id("pill-later").flex_none().w(24).h(24).rounded_full().flex().items_center().justify_center()
-        .text_color(t.dim).hover((s) => s.bg(t.selected).text_color(t.foreground))
+      .child(pressable(div().id("pill-later").flex_none().w(24).h(24).rounded_full().flex().items_center().justify_center()
+        .text_color(rl.ink3).hover((s) => s.bg(rl.sunken).text_color(rl.ink)))
         .tooltip("Later: wait in the review inbox")
         .on_mouse_down("left", stopPress)
         .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async () => this.later()); })

@@ -14,7 +14,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, green, icon, kbd, stopPress } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, roles, TYPE, RADIUS, FILL, QUICK } from "./ui.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
  *  whether each Other row / note is on. */
@@ -194,9 +194,9 @@ export class ChoiceForm {
 
   /** @param {Question} q @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
   renderQuestion(q, qi, t, { open, sz, narrow }) {
+    const r = roles(t);
     const focused = open && qi === this.fq;
     const answer = this.answerOf(qi);
-    const c = t.accent;
     const hasPreview = q.options.some((o) => o.preview);
     const shownPreview = hasPreview ? (q.options[qi === this.fq ? this.fo : -1]?.preview
       ?? q.options.find((_, oi) => this.picks[qi].has(oi))?.preview ?? q.options.find((o) => o.preview)?.preview) : null;
@@ -204,20 +204,22 @@ export class ChoiceForm {
     const options = v_flex().flex_1().min_w(0).gap(6)
       .children(q.options.map((o, oi) => this.renderOption(q, qi, o, oi, t, { open, sz })))
       .child(this.renderOther(q, qi, t, { open, sz }));
-    const preview = shownPreview && div().flex_1().min_w(0).p(12).rounded(9).bg(t.surface).border_1().border_color(t.border)
-      .text_size(sz(12.5)).child(TextView.markdown(`chp-${qi}`, shownPreview).selectable(true));
+    const preview = shownPreview && div().flex_1().min_w(0).p(12).rounded(RADIUS.card).bg(r.sunken)
+      .text_size(sz(TYPE.sm)).child(TextView.markdown(`chp-${qi}`, shownPreview).selectable(true));
 
-    return v_flex().id(`chq-${qi}`).relative().w_full().gap(10).p(16).rounded(12).bg(t.background).border_1()
-      .border_color(focused ? tint(c, "88") : t.border).shadow_sm()
+    // The question in focus gets the primary rail; an answered one, a quiet check.
+    return v_flex().id(`chq-${qi}`).relative().w_full().gap(10).pl(18).pr(16).py(16).rounded(RADIUS.card).bg(r.surface).border_1()
+      .border_color(focused ? r.lineStrong : r.line).overflow_hidden()
       .when(open, (el) => el.on_mouse_down("left", () => { if (this.fq !== qi) { this.fq = qi; this.fo = 0; } }))
-      .child(h_flex().gap(8).items_center()
-        .when(!!q.header, (el) => el.child(div().flex_none().h(18).px(6).rounded(5).flex().items_center().text_size(sz(10)).font_semibold()
-          .bg(tint(c, "22")).text_color(c).child(q.header.toUpperCase())))
-        .child(div().text_size(sz(10.5)).text_color(t.dim).child(q.multiSelect ? "Pick any" : "Pick one"))
+      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(focused ? r.primary : answer ? r.ok : r.line))
+      .child(h_flex().gap(6).items_center().text_size(sz(TYPE.xs)).text_color(r.ink3)
+        .child(div().flex_none().child(`Question ${qi + 1} of ${this.qs.length}`))
+        .when(!!q.header, (el) => el.child(div().child("·")).child(div().flex_none().font_medium().text_color(r.ink2).child(q.header)))
+        .child(div().child("·")).child(div().child(q.multiSelect ? "Pick any" : "Pick one"))
         .child(div().flex_1())
-        .when(!!answer, (el) => el.child(h_flex().flex_none().gap(4).items_center().text_size(sz(11)).text_color(green(t))
+        .when(!!answer, (el) => el.child(h_flex().flex_none().gap(4).items_center().text_color(r.ok)
           .child(icon("check", 11)).child("Answered"))))
-      .child(div().text_size(sz(15)).font_semibold().whitespace_normal().child(q.question))
+      .child(div().text_size(sz(TYPE.read)).font_semibold().text_color(r.ink).whitespace_normal().child(q.question))
       .child(narrow || !preview
         ? v_flex().w_full().gap(10).child(options).when(!!preview, (el) => el.child(preview))
         : h_flex().w_full().gap(12).items_start().child(options).child(preview))
@@ -228,41 +230,41 @@ export class ChoiceForm {
    *  @param {Theme} t @param {RenderOpts} opts @returns {Element} */
   renderOption(q, qi, o, oi, t, { open, sz }) {
     const picked = this.picks[qi].has(oi);
+    const r = roles(t);
     const focused = open && qi === this.fq && oi === this.fo;
-    const c = t.accent;
-    return h_flex().id(`cho-${qi}-${oi}`).w_full().gap(10).px(12).py(9).items_start().rounded(9).border_1()
-      .border_color(picked ? c : focused ? tint(c, "66") : t.border).bg(picked ? tint(c, "16") : focused ? t.hover : t.surface)
-      .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(c, "aa")))
+    return h_flex().id(`cho-${qi}-${oi}`).w_full().gap(10).px(12).py(9).items_start().rounded(RADIUS.control + 2).border_1()
+      .border_color(picked ? tint(r.ok, "77") : focused ? r.lineStrong : r.line).bg(picked ? tint(r.ok, FILL) : focused ? r.sunken : r.surface)
+      .when(open, (el) => pressable(el.cursor_pointer().hover((s) => s.border_color(picked ? r.ok : r.lineStrong))
         .on_hover((h, cx) => { if (h && (this.fq !== qi || this.fo !== oi)) { this.fq = qi; this.fo = oi; cx.notify(); } })
-        .on_click((_e, cx) => { this.pick(qi, oi, cx); this.refocus(); cx.notify(); }))
+        .on_click((_e, cx) => { this.pick(qi, oi, cx); this.refocus(); cx.notify(); })))
       .child(div().pt(2).child(this.mark(q.multiSelect, picked, t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().text_size(sz(13)).font_medium().whitespace_normal().child(o.label))
-        .when(!!o.description, (el) => el.child(div().text_size(sz(12)).text_color(t.muted).whitespace_normal().child(o.description))))
-      .when(open && oi < 9, (el) => el.child(div().pt(1).child(kbd(String(oi + 1), t.dim))));
+        .child(div().text_size(sz(TYPE.md)).font_medium().text_color(r.ink).whitespace_normal().child(o.label))
+        .when(!!o.description, (el) => el.child(div().text_size(sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(o.description))))
+      .when(open && oi < 9, (el) => el.child(div().pt(1).child(kbd(String(oi + 1), r.ink3))));
   }
 
   /** @param {Question} q @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
   renderOther(q, qi, t, { open, sz }) {
     const on = this.otherOn[qi];
     const oi = q.options.length;
+    const r = roles(t);
     const focused = open && qi === this.fq && this.fo === oi;
-    const c = t.accent;
     const s = this.otherState[qi];
-    const row = h_flex().id(`cho-${qi}-other`).w_full().gap(10).px(12).py(9).items_center().rounded(9).border_1()
-      .border_color(on ? c : focused ? tint(c, "66") : t.border).bg(on ? tint(c, "16") : focused ? t.hover : t.surface)
-      .when(open, (el) => el.cursor_pointer().hover((st) => st.border_color(tint(c, "aa")))
+    const row = h_flex().id(`cho-${qi}-other`).w_full().gap(10).px(12).py(9).items_center().rounded(RADIUS.control + 2).border_1()
+      .border_color(on ? tint(r.ok, "77") : focused ? r.lineStrong : r.line).bg(on ? tint(r.ok, FILL) : focused ? r.sunken : r.surface)
+      .when(open, (el) => pressable(el.cursor_pointer().hover((st) => st.border_color(on ? r.ok : r.lineStrong))
         .on_hover((h, cx) => { if (h && (this.fq !== qi || this.fo !== oi)) { this.fq = qi; this.fo = oi; cx.notify(); } })
-        .on_click((_e, cx) => { this.toggleOther(qi, cx); cx.notify(); }))
+        .on_click((_e, cx) => { this.toggleOther(qi, cx); cx.notify(); })))
       .child(this.mark(q.multiSelect, on, t))
-      .child(div().flex_1().text_size(sz(13)).text_color(on ? t.foreground : t.muted).child("Other…"))
-      .when(open, (el) => el.child(kbd("0", t.dim)));
+      .child(div().flex_1().text_size(sz(TYPE.md)).text_color(on ? r.ink : r.ink2).child("Other…"))
+      .when(open, (el) => el.child(kbd("0", r.ink3)));
     // The field: live once it exists; a restored draft shows its text until clicked (states are made in handlers).
     const field = on && (open && s
-      ? div().pl(26).on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(32).px(10).items_center().rounded(7).border_1()
-        .border_color(tint(c, "88")).bg(t.background).text_size(sz(13)))
-      : div().id(`cho-${qi}-other-text`).ml(26).h(32).px(10).flex().items_center().rounded(7).border_1().border_color(t.border)
-        .bg(t.background).text_size(sz(13)).text_color(this.other[qi] ? t.foreground : t.dim)
+      ? div().pl(26).on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(32).px(10).items_center().rounded(RADIUS.control).border_1()
+        .border_color(r.lineStrong).bg(r.sunken).text_size(sz(TYPE.md)))
+      : div().id(`cho-${qi}-other-text`).ml(26).h(32).px(10).flex().items_center().rounded(RADIUS.control).border_1().border_color(r.line)
+        .bg(r.sunken).text_size(sz(TYPE.md)).text_color(this.other[qi] ? r.ink : r.ink3)
         .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("other", qi, cx); cx.notify(); }))
         .child(this.other[qi] || "Your answer…"));
     return v_flex().w_full().gap(6).child(row).when(!!field, (el) => el.child(field));
@@ -270,36 +272,40 @@ export class ChoiceForm {
 
   /** @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
   renderNote(qi, t, { open, sz }) {
+    const r = roles(t);
     const on = this.noteOn[qi];
     const s = this.noteState[qi];
     if (!on) {
-      return open ? h_flex().child(div().id(`chn-${qi}`).flex_none().h(22).px(6).gap(5).flex().items_center().rounded(5).text_size(sz(11.5))
-        .text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); })
+      return open ? h_flex().child(pressable(div().id(`chn-${qi}`).flex_none().h(24).px(6).gap(5).flex().items_center().rounded(RADIUS.control).text_size(sz(TYPE.xs))
+        .text_color(r.ink3).cursor_pointer().hover((st) => st.bg(r.sunken).text_color(r.ink))
+        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); }))
         .child(icon("comment", 11)).child("Add a note")) : div();
     }
     const box = open && s
-      ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(7).border_1()
-        .border_color(t.border).bg(t.surface).text_size(sz(12.5)))
-      : div().id(`chn-${qi}-text`).flex_1().min_h(30).px(10).py(6).rounded(7).border_1().border_color(t.border).bg(t.surface)
-        .text_size(sz(12.5)).whitespace_normal().text_color(this.notes[qi] ? t.foreground : t.dim)
+      ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(RADIUS.control).border_1()
+        .border_color(r.line).bg(r.sunken).text_size(sz(TYPE.sm)))
+      : div().id(`chn-${qi}-text`).flex_1().min_h(30).px(10).py(6).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken)
+        .text_size(sz(TYPE.sm)).whitespace_normal().text_color(this.notes[qi] ? r.ink : r.ink3)
         .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("note", qi, cx); cx.notify(); }))
         .child(this.notes[qi] || "A note for the agent (optional)…");
     return h_flex().w_full().gap(6).items_center()
-      .child(div().flex_none().text_color(t.dim).child(icon("comment", 12)))
+      .child(div().flex_none().text_color(r.comment).child(icon("comment", 12)))
       .child(box)
-      .when(open, (el) => el.child(div().id(`chn-${qi}-rm`).flex_none().w(22).h(22).rounded(5).flex().items_center().justify_center()
-        .text_color(t.dim).cursor_pointer().tooltip("Remove the note").hover((st) => st.bg(t.hover).text_color(t.blocked))
-        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); }).child(icon("trash", 12))));
+      .when(open, (el) => el.child(pressable(div().id(`chn-${qi}-rm`).flex_none().w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
+        .text_color(r.ink3).cursor_pointer().tooltip("Remove the note").hover((st) => st.bg(tint(r.remove, FILL)).text_color(r.remove))
+        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); })).child(icon("trash", 12))));
   }
 
   /** A radio dot or a checkbox. `multi`: the question's multiSelect (undefined: single choice).
    *  @param {boolean | undefined} multi @param {boolean} on @param {Theme} t @returns {Element} */
   mark(multi, on, t) {
-    const c = t.accent;
-    const box = div().w(16).h(16).flex_none().border_1().border_color(on ? c : t.dim).flex().items_center().justify_center();
+    const r = roles(t);
+    const c = r.ok;
+    const box = div().w(16).h(16).flex_none().border_1().border_color(on ? c : r.lineStrong).flex().items_center().justify_center();
+    // The inner mark grows in (width and height ease), so a pick lands with a little give.
+    const inner = (/** @type {number} */ n) => div().w(on ? n : 0).h(on ? n : 0).transition("width", QUICK).transition("height", QUICK);
     return multi
-      ? box.rounded(4).when(on, (el) => el.bg(c).text_color(t.background).child(icon("check", 11)))
-      : box.rounded_full().when(on, (el) => el.child(div().w(8).h(8).rounded_full().bg(c)));
+      ? box.rounded(4).when(on, (el) => el.bg(c).text_color(r.onPrimary)).child(inner(11).overflow_hidden().flex().items_center().justify_center().child(icon("check", 11)))
+      : box.rounded_full().child(inner(8).rounded_full().bg(c));
   }
 }

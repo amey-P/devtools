@@ -11,9 +11,9 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, agents, panes, exec, run, notify, watchFolder, openOverlay, closeOverlay } from "herdr";
 import {
-  AGENT_NAMES, green, tint, plural, readJson, ago, readConfig, stopPress, icon, wash, dot, btn,
+  AGENT_NAMES, tint, plural, readJson, ago, readConfig, stopPress, icon, dot, btn,
   spool, isReviewId, readReview, openReviewWindow, scaler, withFont,
-  Appear, SOFT, ENTER, EXIT, SPRING, SPRING_SNAPPY, stagger,
+  Appear, SOFT, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS,
 } from "./ui.js";
 import { SETTINGS_WINDOW } from "./settings.js";
 
@@ -27,21 +27,22 @@ const FILTERS = [["all", "All"], ["docs", "Docs"], ["plan", "Plans"], ["ask", "A
 const isDoc = (req) => req.kind === "doc" || req.kind === "file" || (req.kind === "ask" && req.mode === "send");
 /** Whether a review shows under filter `f`. @param {ReviewRecord} r @param {string} f @returns {boolean} */
 const inFilter = (r, f) => f === "all" || (f === "docs" ? isDoc(r.req) : (r.req.kind ?? "plan") === f && !(f === "ask" && isDoc(r.req)));
-/** What each state shows: a label, the color of its bar and dot, pulsing while an agent waits. */
-/** @type {Record<ReviewState, { label: string; color: (t: Theme) => Color; pulse?: boolean }>} */
+/** What each state shows: a label and the colour of its rail and dot. Primary: it waits on you; ok: settled;
+ *  amber: changes went back; grey: closed. Nothing pulses: the list is read, not watched. */
+/** @type {Record<ReviewState, { label: string; color: (t: Theme) => Color }>} */
 const STATE = {
-  pending: { label: "Waiting for you", color: (t) => t.blocked, pulse: true },
-  draft: { label: "Unsent notes", color: (t) => t.accent },
-  open: { label: "Feedback wanted", color: (t) => t.accent },
-  orphaned: { label: "Agent gone", color: (t) => t.dim },
-  approved: { label: "Approved", color: (t) => green(t) },
-  answered: { label: "Answered", color: (t) => green(t) },
-  changes: { label: "Changes requested", color: (t) => t.accent },
-  sent: { label: "Sent", color: (t) => green(t) },
-  read: { label: "Read", color: (t) => green(t) },
-  dismissed: { label: "Dismissed", color: (t) => t.dim },
-  replaced: { label: "Replaced", color: (t) => t.dim },
-  interrupted: { label: "Agent stopped waiting", color: (t) => t.dim },
+  pending: { label: "Waiting for you", color: (t) => roles(t).primary },
+  draft: { label: "Unsent notes", color: (t) => roles(t).primary },
+  open: { label: "Feedback wanted", color: (t) => roles(t).primary },
+  orphaned: { label: "Agent gone", color: (t) => roles(t).ink3 },
+  approved: { label: "Approved", color: (t) => roles(t).ok },
+  answered: { label: "Answered", color: (t) => roles(t).ok },
+  changes: { label: "Changes requested", color: (t) => roles(t).comment },
+  sent: { label: "Sent", color: (t) => roles(t).ok },
+  read: { label: "Read", color: (t) => roles(t).ok },
+  dismissed: { label: "Dismissed", color: (t) => roles(t).ink3 },
+  replaced: { label: "Replaced", color: (t) => roles(t).ink3 },
+  interrupted: { label: "Agent stopped waiting", color: (t) => roles(t).ink3 },
 };
 
 export class Inbox {
@@ -193,7 +194,8 @@ export class Inbox {
     const list = this.visible;
     const needs = list.filter((r) => r.needsYou);
     const done = list.filter((r) => !r.needsYou);
-    const root = withFont(v_flex(), this.cfg).id("inbox").relative().track_focus(this.h).size_full().bg(t.canvas).text_color(t.foreground)
+    const rl = roles(t);
+    const root = withFont(v_flex(), this.cfg).id("inbox").relative().track_focus(this.h).size_full().bg(rl.paper).text_color(rl.ink)
       .on_key_down((e, cx) => this.onKey(e, cx))
       .on_mouse_down("left", () => this.h.focus())
       // As its own floating window: drops in on a spring, lifts away fast as it closes.
@@ -202,10 +204,10 @@ export class Inbox {
         return el.opacity(shown ? 1 : 0).transition("opacity", this.leaving ? EXIT : ENTER)
           .top(this.leaving ? -6 : shown ? 0 : 12).spring("top", this.leaving ? SPRING_SNAPPY : SPRING);
       });
-    /** @param {string} label @param {number} n @param {Color} color @returns {Element} */
-    const section = (label, n, color) => h_flex().px(16).pt(14).pb(6).gap(8).items_center()
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-      .child(div().h(16).px(5).rounded(8).flex().items_center().text_size(10).font_semibold().bg(tint(color, "22")).text_color(color).child(String(n)));
+    /** @param {string} label @param {number} n @returns {Element} */
+    const section = (label, n) => h_flex().px(20).pt(16).pb(8).gap(6).items_center().text_size(TYPE.xs)
+      .child(div().font_semibold().text_color(rl.ink2).child(label))
+      .child(div().text_color(rl.ink3).child(String(n)));
     let idx = 0;
     /** @param {ReviewRecord[]} rs @returns {Element[]} */
     const rows = (rs) => rs.map((r) => this.renderRow(r, idx++, t));
@@ -214,48 +216,33 @@ export class Inbox {
       .child(div().id("inbox-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
         // The list keeps its presses (the window drags by its header).
         .on_mouse_down("left", (_e, cx) => { this.h.focus(); cx.stop_propagation(); })
-        .when(!this.loaded, (el) => el.child(div().p(24).text_size(13).text_color(t.dim).child("Loading…")))
-        .when(this.loaded && !list.length, (el) => el.child(v_flex().p(30).gap(10).items_center().text_color(t.dim)
-          .child(div().mt(20).w(40).h(40).rounded_full().bg(t.raised).flex().items_center().justify_center().text_color(t.muted).child(icon("check", 18)))
-          .child(div().text_size(13).font_semibold().text_color(t.muted).child("Nothing here"))
-          .child(div().text_size(12.5).text_center().whitespace_normal().child("Plans, documents and questions agents send you show up here. Close a review with ✕ or Esc to come back to it later."))))
-        .when(needs.length > 0, (el) => el.child(section("NEEDS YOU", needs.length, t.accent)).children(rows(needs)))
-        .when(done.length > 0, (el) => el.child(section("RESOLVED · LAST 7 DAYS", done.length, t.dim)).children(rows(done)))
-        .child(div().h(12)));
+        .when(!this.loaded, (el) => el.child(div().p(24).text_size(TYPE.md).text_color(rl.ink3).child("Loading…")))
+        .when(this.loaded && !list.length, (el) => el.child(v_flex().px(30).py(40).gap(8).items_center().text_color(rl.ink3)
+          .child(div().child(icon("check", 18)))
+          .child(div().text_size(TYPE.md).font_medium().text_color(rl.ink2).child("Nothing here"))
+          .child(div().text_size(TYPE.sm).text_center().whitespace_normal().child("Plans, documents and questions agents send you show up here. Close a review with ✕ or Esc to come back to it later."))))
+        .when(needs.length > 0, (el) => el.child(section("Needs you", needs.length)).children(rows(needs)))
+        .when(done.length > 0, (el) => el.child(section("Resolved · last 7 days", done.length)).children(rows(done)))
+        .child(div().px(20).pt(10).pb(14).text_size(TYPE.xs).text_color(rl.ink3).child("↑↓ select · ↵ open · tab filter")));
   }
 
   /** @param {Theme} t @returns {Element} */
   renderHeader(t) {
-    const waiting = this.items.filter((r) => r.state === "pending").length;
-    const color = waiting ? t.blocked : t.accent;
-    /** @param {string} f @param {string} label @returns {Element} */
-    const chip = (f, label) => {
-      const n = this.items.filter((r) => inFilter(r, f)).length;
-      const on = this.filter === f;
-      return h_flex().id(`inbox-f-${f}`).h(24).px(8).gap(5).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
-        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.background).shadow_sm())
-        .hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { this.filter = f; this.sel = 0; cx.notify(); })
-        .child(label).child(div().text_size(10.5).text_color(t.dim).child(String(n)));
-    };
-    return v_flex().relative().flex_none().bg(t.chrome).border_b_1().border_color(t.border)
-      .child(wash(tint(color, "1c"), tint(t.chrome, "00"), 90))
-      .child(h_flex().relative().h(54).pl(16).pr(10).gap(10).items_center()
-        .child(div().w(30).h(30).rounded(8).flex_none().bg(tint(color, "22")).border_1().border_color(tint(color, "44"))
-          .text_color(color).flex().items_center().justify_center().child(icon("comment", 15)))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().child("Review inbox"))
-          .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
-            .child(dot(color, waiting > 0, 7))
+    const r = roles(t);
+    const waiting = this.items.filter((x) => x.state === "pending").length;
+    const items = FILTERS.map(([f, l]) => ({ key: f, label: l, count: this.items.filter((x) => inFilter(x, f)).length }));
+    return v_flex().relative().flex_none().bg(r.chrome).border_b_1().border_color(r.line)
+      .child(h_flex().relative().h(52).pl(20).pr(10).gap(10).items_center()
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().text_size(TYPE.title).font_semibold().child("Review inbox"))
+          .child(h_flex().gap(6).items_center().text_size(TYPE.xs).text_color(r.ink3)
+            .child(dot(waiting ? r.primary : r.ink3, false, 6))
             .child(waiting ? `${plural(waiting, "agent")} waiting on you` : "No agent is waiting")))
-        .child(h_flex().flex_none().gap(4).items_center().on_mouse_down("left", stopPress)
+        .child(h_flex().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
           .child(btn("inbox-settings", t, { ic: "settings", tooltip: "Review settings", onClick: () => openOverlay(SETTINGS_WINDOW) }))
           .when(!!this.overlay, (el) => el.child(btn("inbox-close", t, { ic: "x", tooltip: "Close (esc)", onClick: () => this.closeWindow() })))))
-      .child(h_flex().relative().px(12).pb(10).gap(8).items_center()
-        .child(h_flex().p(3).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border).on_mouse_down("left", stopPress)
-          .children(FILTERS.map(([f, l]) => chip(f, l))))
-        .child(div().flex_1())
-        .child(div().text_size(10.5).text_color(t.dim).child("↑↓ select · ↵ open · tab filter")));
+      .child(h_flex().relative().px(16).pb(10).items_center().on_mouse_down("left", stopPress)
+        .child(segmented("inbox-f", t, items, this.filter, (/** @type {string} */ f, cx) => { this.filter = f; this.sel = 0; cx.notify(); }, { width: 440 })));
   }
 
   /** @param {ReviewRecord} r @param {number} i @param {Theme} t @returns {Element} */
@@ -268,39 +255,38 @@ export class Inbox {
     const p = live?.program;
     const who = p?.name ?? AGENT_NAMES[req.agent] ?? AGENT_NAMES[req.parent?.app] ?? "Agent";
     const where = [live?.space_name ?? req.parent?.space_name, live?.tab_name ?? req.parent?.tab_name].filter(Boolean).join(" › ");
+    const rl = roles(t);
     const ic = p?.icon
-      ? (p.tint ? svg(p.icon).size(16).flex_none().text_color(/** @type {Color} */ (p.color ?? t.foreground)) : image(p.icon).w(16).h(16).flex_none())
-      : div().w(16).h(16).rounded(4).bg(tint(t.accent, "55")).flex_none();
-    const kind = req.kind === "plan" ? "PLAN" : req.kind === "choice" ? "DECISION" : req.kind === "file" ? "FILE" : req.mode === "send" || req.kind === "doc" ? "DOC" : "ASK";
+      ? (p.tint ? svg(p.icon).size(16).flex_none().text_color(/** @type {Color} */ (p.color ?? rl.ink)) : image(p.icon).w(16).h(16).flex_none())
+      : div().w(14).h(14).rounded(4).bg(rl.line).flex_none();
+    const kind = req.kind === "plan" ? "Plan" : req.kind === "choice" ? "Decision" : req.kind === "file" ? "File" : req.mode === "send" || req.kind === "doc" ? "Doc" : "Ask";
     const deferred = r.seen?.deferred_at && r.needsYou;
     const fresh = r.needsYou && !r.seen?.opened_at;
     const time = r.needsYou ? `${r.state === "pending" ? "waiting " : ""}${ago(req.created)}` : ago(r.at);
     const meta = [who, where, time].filter(Boolean);
     /** @param {string} s @returns {Element} */
     const sub = (s) => div().flex_none().child(s);
-    // Each row rises in once (staggered down the list), with a slight drift from the left; resolved rows rest dimmer.
+    // Each row fades in once (opacity only: a list is scanned, not watched); resolved rows rest dimmer.
     const shown = this.appear.is(`row-${r.id}`);
-    return h_flex().id(`inbox-r-${r.id}`).relative().mx(10).mb(6).pl(14).pr(8).py(9).gap(10).items_center().rounded(10)
-      .bg(sel ? t.selected : t.background).border_1().border_color(sel ? tint(t.accent, "88") : t.border)
-      .top(shown ? 0 : 10).left(shown ? 0 : -6).spring("top", SPRING_SNAPPY).spring("left", SPRING_SNAPPY)
-      .opacity(shown ? (r.needsYou ? 1 : 0.75) : 0).transition("opacity", { ...SOFT, delay: shown ? stagger(i, 30) : 0 })
-      .cursor_pointer().hover((s) => s.border_color(tint(t.accent, "66")))
-      .on_click((_e, cx) => { this.sel = i; cx.spawn(async () => this.open(r)); cx.notify(); })
-      .child(div().absolute().top(8).bottom(8).left(0).w(3).rounded(2).bg(c))
-      .child(div().w(30).h(30).rounded(8).flex_none().bg(t.raised).border_1().border_color(t.border).flex().items_center().justify_center().child(ic))
+    return pressable(h_flex().id(`inbox-r-${r.id}`).mx(12).mb(6).pl(14).pr(8).py(10).gap(12).items_center().rounded(RADIUS.card)
+      .bg(sel ? rl.sunken : rl.surface).border_1().border_color(sel ? rl.lineStrong : rl.line).overflow_hidden()
+      .opacity(shown ? (r.needsYou ? 1 : 0.7) : 0).transition("opacity", SOFT)
+      .cursor_pointer().hover((s) => s.border_color(rl.lineStrong))
+      .on_click((_e, cx) => { this.sel = i; cx.spawn(async () => this.open(r)); cx.notify(); }))
+      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(c))
+      .child(ic)
       .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(h_flex().gap(7).items_center().min_w(0)
-          .child(div().min_w(0).truncate().text_size(this.sz(13.5)).font_semibold().child(req.title ?? "Review"))
-          .child(div().flex_none().h(16).px(5).rounded(4).flex().items_center().text_size(this.sz(9.5)).font_semibold().bg(t.raised).text_color(t.muted).child(kind))
-          .when(r.versions > 1 || (req.version ?? 1) > 1, (el) => el.child(div().flex_none().text_size(this.sz(10.5)).text_color(t.dim)
+        .child(h_flex().gap(8).items_center().min_w(0)
+          .child(div().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(req.title ?? "Review"))
+          .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(rl.ink3).child(kind))
+          .when(r.versions > 1 || (req.version ?? 1) > 1, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(rl.ink3)
             .child(`v${req.version ?? r.versions}${r.versions > 1 ? ` · ${plural(r.versions, "version")}` : ""}`)))
-          .when(fresh, (el) => el.child(div().flex_none().h(16).px(5).rounded(4).flex().items_center().text_size(this.sz(9.5)).font_semibold()
-            .bg(tint(t.accent, "26")).text_color(t.accent).child("NEW"))))
-        .child(h_flex().gap(6).items_center().text_size(this.sz(11.5)).text_color(t.dim).min_w(0)
-          .child(dot(c, !!st.pulse, 6))
-          .child(div().flex_none().text_color(r.needsYou ? c : t.dim).child(r.state === "open" && isDoc(req) ? "To read" : st.label))
+          .when(fresh, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).font_semibold().text_color(rl.primary).child("New"))))
+        .child(h_flex().gap(6).items_center().text_size(this.sz(TYPE.xs)).text_color(rl.ink3).min_w(0)
+          .child(dot(c, false, 6))
+          .child(div().flex_none().text_color(r.needsYou ? rl.ink2 : rl.ink3).child(r.state === "open" && isDoc(req) ? "To read" : st.label))
           .children(meta.flatMap((m) => [sub("·"), div().min_w(0).truncate().child(m)]))
-          .when(r.notes > 0, (el) => el.child(sub("·")).child(h_flex().flex_none().gap(3).items_center().child(icon("comment", 10)).child(String(r.notes))))
+          .when(r.notes > 0, (el) => el.child(sub("·")).child(h_flex().flex_none().gap(3).items_center().text_color(rl.comment).child(icon("comment", 10)).child(String(r.notes))))
           .when(!!deferred, (el) => el.child(sub("·")).child(sub(`put off ${ago(r.seen.deferred_at)}`)))))
       .child(h_flex().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
         .when(r.live, (el) => el.child(btn(`inbox-go-${r.id}`, t, { ic: "send", tooltip: `Go to ${who}`,

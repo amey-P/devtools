@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, Scrollbar, ScrollHandle } from "gpui-base";
 import { theme, fonts, notify, closeOverlay } from "herdr";
 import * as core from "./config-core.js";
-import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, wash, stopPress, scaler, withFont, Appear, fadeIn, SOFT, QUICK, ENTER, EXIT, SPRING, SPRING_SNAPPY } from "./ui.js";
+import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, stopPress, scaler, withFont, Appear, fadeIn, SOFT, QUICK, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS } from "./ui.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
  *  @import { Color, Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
@@ -253,28 +253,19 @@ export class Settings {
 
   /** @param {Theme} t @returns {Element} */
   renderHeader(t) {
-    /** @param {string} id @param {string} label @returns {Element} */
-    const chip = (id, label) => {
-      const on = this.tab === id;
-      return h_flex().id(`st-tab-${id}`).h(24).px(10).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
-        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.background).shadow_sm())
-        .hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { if (this.tab !== id) this.appear.forget(`tab-${id}`); this.tab = id; this.fontOpen = false; cx.notify(); })
-        .child(label);
-    };
-    return v_flex().relative().flex_none().bg(t.chrome).border_b_1().border_color(t.border)
-      .child(wash(tint(t.accent, "1c"), tint(t.chrome, "00"), 90))
-      .child(h_flex().relative().h(54).pl(16).pr(10).gap(10).items_center()
-        .child(div().w(30).h(30).rounded(8).flex_none().bg(tint(t.accent, "22")).border_1().border_color(tint(t.accent, "44"))
-          .text_color(t.accent).flex().items_center().justify_center().child(icon("settings", 15)))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().child("Review settings"))
-          .child(div().text_size(11.5).text_color(t.dim).truncate().child(configPath())))
+    const r = roles(t);
+    const tabs = TABS.map(([id, l]) => ({ key: id, label: l }));
+    return v_flex().relative().flex_none().bg(r.chrome).border_b_1().border_color(r.line)
+      .child(h_flex().relative().h(52).pl(20).pr(10).gap(10).items_center()
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().text_size(TYPE.title).font_semibold().child("Review settings"))
+          .child(div().text_size(TYPE.xs).text_color(r.ink3).truncate().child(configPath())))
         .child(h_flex().flex_none().gap(4).items_center().on_mouse_down("left", stopPress)
           .child(btn("st-close", t, { ic: "x", tooltip: this.onClose ? "Back to the review (esc)" : "Close (esc)", onClick: () => this.close() }))))
-      .child(h_flex().relative().px(12).pb(10).gap(8).items_center()
-        .child(h_flex().p(3).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border).on_mouse_down("left", stopPress)
-          .children(TABS.map(([id, l]) => chip(id, l)))));
+      .child(h_flex().relative().px(16).pb(10).items_center().on_mouse_down("left", stopPress)
+        .child(segmented("st-tabs", t, tabs, this.tab, (/** @type {string} */ id, cx) => {
+          this.appear.forget(`tab-${id}`); this.tab = id; this.fontOpen = false; cx.notify();
+        }, { width: 110 * tabs.length })));
   }
 
   /** @param {Theme} t @returns {Element} */
@@ -283,20 +274,20 @@ export class Settings {
     const status = n ? `${n} field${n === 1 ? "" : "s"} to fix` : this.dirty ? "Unsaved changes" : "Saved";
     return h_flex().flex_none().h(52).px(16).gap(8).items_center().bg(t.chrome).border_t_1().border_color(t.border)
       .on_mouse_down("left", stopPress)
-      .child(div().flex_1().text_size(12).text_color(n ? t.blocked : this.dirty ? t.accent : t.dim).child(status))
+      .child(div().flex_1().text_size(TYPE.sm).text_color(n ? t.blocked : this.dirty ? t.foreground : t.dim).child(status))
       .child(btn("st-defaults", t, { label: "Reset all", tooltip: "Put every setting back to its default (then Save)",
         onClick: (cx) => { this.reset(/** @type {ReviewConfig} */ (core.merge(this.defaults, {}))); cx.notify(); } }))
       .child(btn("st-revert", t, { label: "Revert", disabled: !this.dirty && !n, tooltip: "Undo the changes since the last save",
         onClick: (cx) => { this.reset(this.saved); cx.notify(); } }))
-      .child(btn("st-save", t, { ic: "check", label: "Save", variant: "solid", color: t.accent, kbd: "⌘S", disabled: !this.dirty || n > 0,
+      .child(btn("st-save", t, { ic: "check", label: "Save", variant: "solid", kbd: "⌘S", disabled: !this.dirty || n > 0,
         onClick: (cx) => { cx.spawn(async (cx) => this.save(cx)); } }));
   }
 
   /** @param {Theme} t @param {string} title @param {string} [note] @returns {Element} */
   section(t, title, note) {
     return v_flex().pt(14).pb(4).gap(2)
-      .child(div().text_size(10.5).font_semibold().text_color(t.accent).child(title.toUpperCase()))
-      .when(!!note, (el) => el.child(div().text_size(11.5).text_color(t.dim).whitespace_normal().child(note)));
+      .child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(title))
+      .when(!!note, (el) => el.child(div().text_size(TYPE.xs).text_color(t.dim).whitespace_normal().child(note)));
   }
 
   /** A setting: its label and hint on the left, `control` on the right (or below, `stacked`).
@@ -324,10 +315,10 @@ export class Settings {
     return h_flex().p(3).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
       .children(Object.entries(labels).map(([v, l]) => {
         const on = cur === v;
-        return h_flex().id(`st-${path}-${v}`).h(24).px(9).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
+        return pressable(h_flex().id(`st-${path}-${v}`).h(24).px(9).items_center().rounded(RADIUS.control).text_size(TYPE.sm).font_medium().cursor_pointer()
           .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.background).shadow_sm())
           .hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { this.setValue(path, v); cx.notify(); })
+          .on_click((_e, cx) => { this.setValue(path, v); cx.notify(); }))
           .child(l);
       }));
   }
@@ -335,7 +326,7 @@ export class Settings {
   /** @param {Theme} t @param {string} path @returns {Element} */
   toggle(t, path) {
     const on = !!this.value(path);
-    return div().id(`st-${path}`).relative().w(34).h(20).rounded_full().cursor_pointer()
+    return div().id(`st-${path}`).relative().w(34).h(20).rounded_full().cursor_pointer().active((s) => s.opacity(0.85))
       .bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
       .on_click((_e, cx) => { this.setValue(path, !on); cx.notify(); })
       .child(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2).spring("left", SPRING_SNAPPY).w(14).h(14).rounded_full().bg(on ? t.background : t.muted));
@@ -446,7 +437,7 @@ export class Settings {
   preview(t) {
     const sz = scaler(this.draft);
     return withFont(v_flex().my(8).p(14).gap(6).rounded(10).bg(t.background).border_1().border_color(t.border), this.draft)
-      .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("PREVIEW"))
+      .child(div().text_size(TYPE.xs).font_medium().text_color(t.dim).child("Preview"))
       .child(div().text_size(sz(17)).font_semibold().child("Implementation plan"))
       .child(div().text_size(sz(13)).whitespace_normal().text_color(t.foreground)
         .child("Each block can be commented on, deleted or replaced. Your notes go back to the agent as markdown."))
