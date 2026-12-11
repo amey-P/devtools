@@ -233,8 +233,9 @@ export async function sendNotes(r, annotations, prompts) {
   if (!anns.length) throw new Refused(400, "No notes to send.");
   const md = toMarkdown(anns, framing(req, prompts, homedir()));
   const all = terminalsOf(await herdrLs());
-  // The view's target: request.target, else the asking terminal, else the agent in the review's tab.
-  const to = req.target ?? req.terminal ?? all.filter((t) => t.tab === req.tab && t.app).pop()?.terminal ?? null;
+  // The view's target (main.js get target): request.target; null means the person opened it, so the agent in the
+  // review's tab, if any. Older requests without a target go to the terminal that asked.
+  const to = req.target === null ? all.filter((t) => t.tab === req.tab && t.app).pop()?.terminal ?? null : req.target ?? req.terminal ?? null;
   if (to) {
     if (all.find((t) => t.terminal === to)?.status === "blocked") throw new Refused(409, "The agent is waiting on a prompt. Answer it first, then send.");
     const s = await run("hc", ["send", to, md], 120000);

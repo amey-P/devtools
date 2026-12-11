@@ -10,7 +10,7 @@
 // must come from such an origin (no cross-site posts).
 //
 //   GET  /  ·  /r/<id>                     the page (web/index.html; it routes itself)
-//   GET  /app.js  ·  /marked.min.js        its scripts
+//   GET  /app.js  ·  /marked.js        its scripts
 //   GET  /api/health                       {ok, app: "peruse"}
 //   GET  /api/reviews                      every review, newest first (web.mjs summary)
 //   GET  /api/reviews/<id>                 {review, request, blocks, html, decision, sent, draft}
@@ -35,7 +35,7 @@ const MAX_BODY = 2 << 20;
  *  @type {Record<string, [file: string, type: string]>} */
 const ASSETS = {
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
-  "/marked.min.js": ["marked.min.js", "text/javascript; charset=utf-8"],
+  "/marked.js": ["marked.js", "text/javascript; charset=utf-8"],
 };
 // Agent content is untrusted: no inline or outside scripts, no framing by other sites.
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; "
@@ -82,7 +82,7 @@ async function handle(req, res) {
   lastLive = Date.now();
   const url = new URL(req.url ?? "/", "http://local");
   const path = url.pathname;
-  const method = req.method ?? "GET";
+  const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
 
   if (method === "POST") {
     const origin = req.headers.origin;
