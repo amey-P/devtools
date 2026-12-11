@@ -288,19 +288,23 @@ export async function waitForWeb(port) {
   return false;
 }
 
-/** Has `tailscale serve` proxy https://<this machine>.<tailnet>.ts.net:<port>/ to the server (it stays set up in
- *  Tailscale until `tailscale serve --https=<port> off`). @param {number} port
+/** Has `tailscale serve` proxy <port> on the tailnet to the server: HTTPS when the tailnet has HTTPS certificates
+ *  turned on, plain HTTP otherwise (tailnet traffic is encrypted by WireGuard either way). It stays set up in
+ *  Tailscale until `tailscale serve --https=<port> off` (or `--http=<port> off`). @param {number} port
  *  @returns {Promise<{ ok: boolean; url?: string; error?: string }>} */
 export async function tailscaleServe(port) {
   const bins = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
   for (const bin of bins) {
-    const s = await run(bin, ["serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], 30000);
-    if (s.code === "ENOENT") continue;
-    if (!s.ok) return { ok: false, error: (s.stderr || s.stdout || "failed").trim() };
     const st = await run(bin, ["status", "--json"]);
-    let name = "";
-    try { name = String(JSON.parse(st.stdout)?.Self?.DNSName ?? "").replace(/\.$/, ""); } catch {}
-    return name ? { ok: true, url: `https://${name}:${port}/` } : { ok: false, error: "served, but couldn't read this machine's tailnet name (tailscale status --json)" };
+    if (st.code === "ENOENT") continue;
+    let self = null, https = false;
+    try { const j = JSON.parse(st.stdout); self = j?.Self; https = Array.isArray(j?.CertDomains) && j.CertDomains.length > 0; } catch {}
+    const name = String(self?.DNSName ?? "").replace(/\.$/, "");
+    if (!name) return { ok: false, error: "couldn't read this machine's tailnet name (is Tailscale running and logged in?)" };
+    const scheme = https ? "https" : "http";
+    const s = await run(bin, ["serve", "--bg", `--${scheme}=${port}`, `http://127.0.0.1:${port}`], 30000);
+    if (!s.ok) return { ok: false, error: (s.stderr || s.stdout || "failed").trim() };
+    return { ok: true, url: `${scheme}://${name}:${port}/` };
   }
   return { ok: false, error: "the tailscale CLI isn't installed" };
 }

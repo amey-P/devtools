@@ -6,8 +6,8 @@
 // and none of the agents that asked are still there, for 2 hours ($PERUSE_WEB_GRACE_MS).
 //
 // Reach: it listens on 127.0.0.1 only. From other devices, `peruse.mjs web --tailscale` has `tailscale serve` proxy
-// the same port on the tailnet (HTTPS). Requests must name a local or *.ts.net host (no DNS rebinding), and writes
-// must come from such an origin (no cross-site posts).
+// the same port on the tailnet (HTTPS if the tailnet has certificates, else HTTP). Requests must name a local host,
+// a tailnet name or address, or a one-label name (no DNS rebinding), and writes must come from such an origin.
 //
 //   GET  /  ·  /r/<id>                     the page (web/index.html; it routes itself)
 //   GET  /app.js  ·  /marked.js        its scripts
@@ -46,7 +46,12 @@ function allowedHost(host) {
   if (!host) return false;
   let name;
   try { name = new URL(`http://${host}`).hostname.toLowerCase(); } catch { return false; }
-  return name === "127.0.0.1" || name === "localhost" || name === "[::1]" || name.endsWith(".ts.net");
+  if (name === "127.0.0.1" || name === "localhost" || name === "[::1]" || name.endsWith(".ts.net")) return true;
+  // A Tailscale address (100.64.0.0/10), or a one-label name such as the short MagicDNS name (http://mac-mini:<port>):
+  // neither can be pointed at this machine by an outside site's DNS.
+  const ip = /^100\.(\d+)\.\d+\.\d+$/.exec(name);
+  if (ip && Number(ip[1]) >= 64 && Number(ip[1]) <= 127) return true;
+  return /^[a-z0-9-]+$/.test(name);
 }
 
 /** @param {import("node:http").ServerResponse} res @param {number} status @param {unknown} body */

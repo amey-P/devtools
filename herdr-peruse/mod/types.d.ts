@@ -62,7 +62,7 @@ export type RawTree = Record<string, any>;
 export type Rule = [test: (value: any) => boolean, says: string];
 
 export type Place = "float" | "right" | "down" | "tab";
-export type Arrival = "open" | "inbox";
+export type Arrival = "pill" | "open" | "inbox";
 export type SidebarMode = "auto" | "open" | "closed";
 
 /** A heading + subject pair (prompts.feedback.plan / reply / file). */

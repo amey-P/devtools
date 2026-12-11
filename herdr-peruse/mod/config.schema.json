@@ -56,11 +56,12 @@
         "arrive": {
           "type": "string",
           "enum": [
+            "pill",
             "open",
             "inbox"
           ],
-          "description": "open: a new review opens where place says · inbox: a toast, and it waits in the review inbox.",
-          "default": "open"
+          "description": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
+          "default": "pill"
         }
       },
       "description": "Where and how a review opens."
@@ -770,11 +771,12 @@
     "arrive": {
       "type": "string",
       "enum": [
+        "pill",
         "open",
         "inbox"
       ],
       "description": "Old name for window.arrive.",
-      "default": "open",
+      "default": "pill",
       "deprecated": true
     }
   }

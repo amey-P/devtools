@@ -36,7 +36,7 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "open: a new review opens where place says · inbox: a toast, and it waits in the review inbox.",
+  "window.arrive": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
   ui: "How the review and the inbox look.",
   "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",

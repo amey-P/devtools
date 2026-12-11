@@ -156,7 +156,7 @@ decide in the browser, the pane closes; if you decide in Herdr, the page shows *
 
 ```sh
 node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web               # http://127.0.0.1:47391/
-node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web --tailscale   # also https://<machine>.<tailnet>.ts.net:47391/
+node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web --tailscale   # also http(s)://<machine>.<tailnet>.ts.net:47391/
 ```
 
 - **The server** (`mod/bin/serve.mjs`, Node, no dependencies) starts in the background whenever a review opens, or
@@ -165,7 +165,10 @@ node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web --tailscale   # also https
   - The next review starts it again.
 - **Reach.** It listens on `127.0.0.1` only.
   - `--tailscale` runs `tailscale serve --bg --https=<port> http://127.0.0.1:<port>` once, so devices on your tailnet
-    reach it over HTTPS. Tailscale keeps that set up; undo it with `tailscale serve --https=<port> off`.
+    reach it. That needs HTTPS certificates turned on for the tailnet (admin console → DNS → HTTPS Certificates).
+    Without them it uses `--http=<port>` instead, still encrypted by WireGuard.
+  - Tailscale keeps that set up; undo it with `tailscale serve --https=<port> off` (or `--http=<port> off`).
+  - The short MagicDNS name works too: `http://<machine>:<port>/`.
   - There's no login. Being on this machine or on your tailnet is the gate.
   - Requests must name a local or `*.ts.net` host, and writes must come from such an origin.
   - Agent content is sanitized and the page runs under a strict CSP.

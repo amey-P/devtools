@@ -70,6 +70,10 @@ test("refuses foreign hosts and cross-origin writes", async () => {
   review("rv-s2-aaaa");
   assert.equal((await call(port, "GET", "/api/reviews", { host: "evil.example" })).status, 403);
   assert.equal((await call(port, "GET", "/api/reviews", { host: `box.tail1234.ts.net:${port}` })).status, 200);
+  assert.equal((await call(port, "GET", "/api/reviews", { host: `mac-mini:${port}` })).status, 200);
+  assert.equal((await call(port, "GET", "/api/reviews", { host: `100.101.102.103:${port}` })).status, 200);
+  assert.equal((await call(port, "GET", "/api/reviews", { host: `8.8.8.8:${port}` })).status, 403);
+  assert.equal((await call(port, "GET", "/api/reviews", { host: `peruse.attacker.com:${port}` })).status, 403);
   assert.equal((await call(port, "POST", "/api/reviews/rv-s2-aaaa/decide", { body: { action: "approve" } })).status, 403);
   assert.equal((await call(port, "POST", "/api/reviews/rv-s2-aaaa/decide", { origin: "https://evil.example", body: { action: "approve" } })).status, 403);
 });

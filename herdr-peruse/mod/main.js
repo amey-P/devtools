@@ -214,8 +214,9 @@ export default class Review extends View {
         continue;
       }
       const f = focused();
-      if (req.space && f?.space && f.space !== req.space) {
-        // The person is elsewhere: don't pull them away. The pill waits for them.
+      if (cfg.window.arrive === "pill" || (req.space && f?.space && f.space !== req.space)) {
+        // A pill waits (arrive "pill", or the person is elsewhere): nothing covers their work or pulls them away.
+        // Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
         await meta({ pill: true, pane: null });
         pill = true;
         continue;
@@ -225,7 +226,10 @@ export default class Review extends View {
       else await meta({ here: true, back: f?.pane ?? null });
     }
     if (pill) await this.openPill(cx);
-    if (!ids.length) {
+    // ctrl-shift-r with nothing queued: the newest review waiting on the pill, if any, else the tab's last reply.
+    const waiting = ids.length ? null : await newestOnPill();
+    if (waiting) await openReviewPlaced(waiting.id, waiting.req, cfg);
+    else if (!ids.length) {
       const f = focused();
       const reply = { kind: "reply", pane: f?.pane ?? null, tab: f?.tab ?? null };
       if (cfg.window.place === "float") openOverlay({ kind: "window", mod: "peruse", props: { ...reply, float: true }, key: `peruse-reply-${safe(f?.tab ?? "")}`, ...size });

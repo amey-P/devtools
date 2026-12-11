@@ -10,7 +10,7 @@
 /** @import { RawTree, Rule, Text } from "./types.js" */
 
 export const PLACES = ["float", "right", "down", "tab"];
-export const ARRIVALS = ["open", "inbox"];
+export const ARRIVALS = ["pill", "open", "inbox"];
 export const SIDEBARS = ["auto", "open", "closed"];
 /** The permission modes Claude Code can leave plan mode into once a plan is approved (setMode). */
 export const CLAUDE_MODES = ["auto", "acceptEdits", "default", "bypassPermissions"];
