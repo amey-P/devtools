@@ -5,7 +5,7 @@
     "width": 0.6,
     "height": 0.8,
     "focus": true,
-    "arrive": "open"
+    "arrive": "pill"
   },
   "ui": {
     "font": "",
@@ -17,6 +17,10 @@
   },
   "plan": {
     "claudeMode": "auto"
+  },
+  "web": {
+    "enabled": true,
+    "port": 47391
   },
   "prompts": {
     "deny": [

@@ -14,7 +14,7 @@ import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, w
 
 const TABS = [["window", "Window"], ["ui", "Appearance"], ["prompts", "Agent text"]];
 const PLACE_LABELS = { float: "Floating", right: "Split right", down: "Split down", tab: "Tab" };
-const ARRIVE_LABELS = { open: "Open it", inbox: "Wait in the inbox" };
+const ARRIVE_LABELS = { pill: "Show a pill", open: "Open it", inbox: "Wait in the inbox" };
 const SIDEBAR_LABELS = { auto: "When wide", open: "Open", closed: "Closed" };
 const CLAUDE_MODE_LABELS = { auto: "Auto", acceptEdits: "Accept edits", default: "Ask", bypassPermissions: "Bypass" };
 
@@ -368,7 +368,7 @@ export class Settings {
       .child(this.section(t, "Where reviews open", "Agents can still ask for a place per review, and $HERDR_PERUSE_PLACE overrides this for a session."))
       .child(this.row(t, "window.place", "Open reviews as", "A split or tab opens beside the agent that asked. If a floating window can't open, it falls back to a split, then a tab.",
         this.segmented(t, "window.place", PLACE_LABELS), { stacked: true }))
-      .child(this.row(t, "window.arrive", "When a review arrives", "“Open” opens quietly beside you; if you're on another workspace, a pill at the top waits for you. “Wait in the inbox” shows a toast instead (ctrl-shift-i opens the inbox).",
+      .child(this.row(t, "window.arrive", "When a review arrives", "“Show a pill”: a small pill at the top waits; click it or press ctrl-shift-r to open the review. “Open it” opens quietly beside you (on another workspace, the pill). “Wait in the inbox” shows a toast instead (ctrl-shift-i opens the inbox).",
         this.segmented(t, "window.arrive", ARRIVE_LABELS)))
       .child(this.row(t, "window.focus", "Take the keyboard", "Reviews you open yourself (the pill, the inbox, ctrl-shift-r) get keyboard focus. Ones that arrive on their own never take it.", this.toggle(t, "window.focus")))
       .child(this.section(t, "Floating window size", "Pixels (200 or more), or a share of the Herdr window (0 to 1, e.g. 0.6). Applies to the next window that opens."))

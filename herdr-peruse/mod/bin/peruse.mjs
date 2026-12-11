@@ -3,6 +3,7 @@
 //
 //   node peruse.mjs <file | -> [--title T] [--wait] [--place float|right|down|tab]     an agent publishes a document
 //   node peruse.mjs open <file> [--title T] [--place float|right|down|tab]              the person opens any file
+//   node peruse.mjs web [--tailscale]                                                    the reviews in a browser
 //
 // Agents (the first form): a file opens as a document to read (kind doc), text on stdin as a review request (ask).
 //   Without --wait: it opens and this exits; the person's notes are typed into this terminal later, as the next prompt.
@@ -10,6 +11,8 @@
 //   Closing the window only puts it off (it stays in the inbox, ctrl-shift-i); --wait keeps waiting.
 // The person (open): the file opens at once and reloads when it changes. Notes go to the agent in this tab; with no
 //   agent there, Save notes appends them to <file>.notes.md.
+// web: starts the web server (serve.mjs) if it isn't running and prints its URL. --tailscale also has
+//   `tailscale serve` proxy it on the tailnet (HTTPS, same port) and prints that URL too.
 // --place: where it opens this time (default: config.json's place, see config.mjs; float unless set).
 // Exit: 0 ok · 1 usage / unreadable file · 2 dismissed (or interrupted) · 3 not inside the Herdr app.
 /** @import { Place } from "../types.js" */
@@ -17,10 +20,12 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { openDoc } from "./bridge.mjs";
-import { PLACES } from "./config.mjs";
+import { PLACES, loadConfig } from "./config.mjs";
+import { tailscaleServe, waitForWeb } from "./web.mjs";
 
 const USAGE = "usage: peruse.mjs <file | -> [--title T] [--wait] [--place float|right|down|tab]\n"
-  + "       peruse.mjs open <file> [--title T] [--place float|right|down|tab]\n";
+  + "       peruse.mjs open <file> [--title T] [--place float|right|down|tab]\n"
+  + "       peruse.mjs web [--tailscale]\n";
 /** @param {number} code @returns {never} */
 function usage(code) {
   process.stderr.write(USAGE);
@@ -28,6 +33,19 @@ function usage(code) {
 }
 
 const args = process.argv.slice(2);
+if (args[0] === "web") {
+  const rest = args.slice(1);
+  if (rest.some((a) => a !== "--tailscale")) usage(1);
+  const port = loadConfig().web?.port ?? 47391;
+  if (!(await waitForWeb(port))) { process.stderr.write(`peruse: the web server didn't start on port ${port} (is it taken?).\n`); process.exit(1); }
+  process.stdout.write(`http://127.0.0.1:${port}/\n`);
+  if (rest.includes("--tailscale")) {
+    const r = await tailscaleServe(port);
+    if (!r.ok) { process.stderr.write(`peruse: tailscale serve failed: ${r.error}\n`); process.exit(1); }
+    process.stdout.write(`${r.url}\n`);
+  }
+  process.exit(0);
+}
 const person = args[0] === "open";
 if (person) args.shift();
 let wait = false, title = null, src = null, place = null;

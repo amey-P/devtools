@@ -56,11 +56,12 @@
         "arrive": {
           "type": "string",
           "enum": [
+            "pill",
             "open",
             "inbox"
           ],
-          "description": "open: a new review opens where place says · inbox: a toast, and it waits in the review inbox.",
-          "default": "open"
+          "description": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
+          "default": "pill"
         }
       },
       "description": "Where and how a review opens."
@@ -137,6 +138,25 @@
         }
       },
       "description": "Plan mode."
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Start the web server when a review opens.",
+          "default": true
+        },
+        "port": {
+          "type": "number",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",
+          "default": 47391
+        }
+      },
+      "description": "Peruse in the browser: a small server on 127.0.0.1 that shows the same reviews (reach it from elsewhere with `peruse.mjs web --tailscale`)."
     },
     "prompts": {
       "type": "object",
@@ -751,11 +771,12 @@
     "arrive": {
       "type": "string",
       "enum": [
+        "pill",
         "open",
         "inbox"
       ],
       "description": "Old name for window.arrive.",
-      "default": "open",
+      "default": "pill",
       "deprecated": true
     }
   }

@@ -18,7 +18,7 @@ const fenced = (s) => {
 
 /**
  * Orders annotations as they appear in the plan, general ones last.
- * @param {import("./types").Annotation[]} anns @returns {import("./types").Annotation[]}
+ * @param {import("./types.js").Annotation[]} anns @returns {import("./types.js").Annotation[]}
  */
 export function ordered(anns) {
   return [...anns].sort((a, b) => (a.block ?? 1e9) - (b.block ?? 1e9) || a.created - b.created);
@@ -29,7 +29,7 @@ export const LABELS = {
   intro: "I've reviewed {subject} and have {count} of feedback:",
   sections: { remove: "Remove this", change: "Change this", on: "Feedback on: \"{quote}\"", decision: "Decision: \"{quote}\"", general: "General feedback", generalOnly: "Feedback" },
 };
-/** @param {import("./types").Text} v @param {Record<string, string>} vars @returns {string} */
+/** @param {import("./types.js").Text} v @param {Record<string, string>} vars @returns {string} */
 const fill = (v, vars) => (Array.isArray(v) ? v.join("\n") : String(v)).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
 
 /**
@@ -37,8 +37,8 @@ const fill = (v, vars) => (Array.isArray(v) ? v.join("\n") : String(v)).replace(
  * `intro`: a string, or (count) => string, replacing the intro. `labels`: {intro, sections}, see LABELS.
  */
 /**
- * @param {import("./types").Annotation[]} anns
- * @param {import("./types").MarkdownOpts} [opts]
+ * @param {import("./types.js").Annotation[]} anns
+ * @param {import("./types.js").MarkdownOpts} [opts]
  */
 export function toMarkdown(anns, { heading = "Plan Feedback", intro, subject = "this plan", labels = LABELS } = {}) {
   const sec = { ...LABELS.sections, ...labels?.sections };

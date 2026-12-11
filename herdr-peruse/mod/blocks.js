@@ -9,7 +9,7 @@
 //   - SQLite: zero setup
 //   ```
 // It carries {question, options: [{label, description}], multi}.
-/** @import { Block, BlockKind } from "./types" */
+/** @import { Block, BlockKind } from "./types.js" */
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
@@ -218,7 +218,7 @@ export function splitHtmlBlocks(html) {
   const out = [];
   /** @param {number} at */
   const lineOf = (at) => { let n = 0; for (let i = s.indexOf("\n"); i >= 0 && i < at; i = s.indexOf("\n", i + 1)) n++; return n; };
-  /** @param {import("./types").BlockKind} kind @param {number} a @param {number} b @param {Partial<Block>} [extra] */
+  /** @param {import("./types.js").BlockKind} kind @param {number} a @param {number} b @param {Partial<Block>} [extra] */
   const push = (kind, a, b, extra = {}) => {
     const src = s.slice(a, b).trim();
     if (src && (kind === "rule" || htmlText(src) || /<img\b/i.test(src))) out.push({ kind, src, line: lineOf(a + s.slice(a, b).search(/\S/)), level: 0, ...extra });

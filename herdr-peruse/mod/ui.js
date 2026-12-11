@@ -108,8 +108,9 @@ export const wash = (from, to, angle = 90) =>
 // ---- motion ------------------------------------------------------------------
 // Native transitions only animate a *later* change of target: an element that is new draws one frame at its start
 // value (hidden), then `Appear` flips it to shown and the transition carries it in.
-// Opacity rides an eased transition; position/size ride a native spring (damping < 1: one soft overshoot), so
-// surfaces land with a little settle instead of a flat stop. Exits are shorter and ease-in: they get out of the way.
+// Opacity rides an eased transition; position/size ride a critically damped native spring (no overshoot): surfaces
+// glide in and stop. Exits are shorter and ease-in: they get out of the way. What happens many times a minute (the
+// block toolbar, the note editor, new notes) uses INSTANT: opacity only, under 100 ms.
 /** @type {import("./types").Motion} */
 export const SOFT = { duration: 220, easing: "ease-out" };
 /** @type {import("./types").Motion} */
@@ -118,10 +119,14 @@ export const QUICK = { duration: 130, easing: "ease-out" };
 export const ENTER = { duration: 260, easing: "ease-out" };
 /** @type {import("./types").Motion} */
 export const EXIT = { duration: 120, easing: "ease-in" };
+/** Arrivals (the pill): one short fade and slide. @type {import("./types").Motion} */
+export const CALM = { duration: 180, easing: "ease-out" };
+/** Frequent actions: barely there. @type {import("./types").Motion} */
+export const INSTANT = { duration: 90, easing: "ease-out" };
 /** @type {import("gpui-shell").SpringPolicy} */
-export const SPRING = { response: 340, damping: 0.68 };
+export const SPRING = { response: 300, damping: 1 };
 /** @type {import("gpui-shell").SpringPolicy} */
-export const SPRING_SNAPPY = { response: 240, damping: 0.75 };
+export const SPRING_SNAPPY = { response: 220, damping: 1 };
 
 export class Appear {
   /** `cx`: any context of the view that draws the elements (init's, or a handler's): its tasks redraw that view.

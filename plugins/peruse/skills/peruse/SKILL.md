@@ -45,6 +45,8 @@ the Herdr app (give the answer in the terminal instead).
 
 The user can close the window and come back to it from Herdr's inbox (ctrl-shift-i), so a closed window isn't a
 refusal. *Done reading* means they read it and have nothing to add.
+The same review is also open in a browser (`peruse.mjs web` prints the URL), so the notes may come from there; treat
+them the same.
 
 When notes come back, address every one. If they ask for changes, edit the same file and open it again. The new
 version replaces the old one in their inbox.

@@ -36,7 +36,7 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "open: a new review opens where place says · inbox: a toast, and it waits in the review inbox.",
+  "window.arrive": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
   ui: "How the review and the inbox look.",
   "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",
@@ -46,6 +46,9 @@ const DESC = {
   "ui.readingTime": "Show \"N min read\" above the document.",
   plan: "Plan mode.",
   "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
+  web: "Peruse in the browser: a small server on 127.0.0.1 that shows the same reviews (reach it from elsewhere with `peruse.mjs web --tailscale`).",
+  "web.enabled": "Start the web server when a review opens.",
+  "web.port": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",
   prompts: "What the agent is told. Text may be a string or an array of lines; {placeholders} are filled in.",
   "prompts.deny": "Before your feedback when a plan is sent back.",
   "prompts.approvedWithNotes": "Before your notes when a plan is approved with notes.",
@@ -66,7 +69,7 @@ const DESC = {
 /** @type {Record<string, string[]>} */
 const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES };
 /** @type {Record<string, Schema>} */
-const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 } };
+const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 }, "web.port": { minimum: 1024, maximum: 65535 } };
 /** Builds the schema subtree for a defaults value: headings recurse, leaves get their type, enum, range and
  *  description.
  *  @param {string | string[] | number | boolean | RawTree} v
