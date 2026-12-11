@@ -13,10 +13,13 @@
 // Opened with `mod.open {name: "peruse"}` (no props, as an overlay), this copy is the launcher: it takes the reviews
 // the bridge queued in data/peruse/.float/ and decides how each arrives, without interrupting:
 //   arrive "inbox"            a toast; it waits in the inbox
-//   on another workspace      a pill at the top of the window (pill.js); click it, or go to that workspace, to open it
-//   here, place "float"       a floating window that fades in and leaves the keyboard where it is
-//   here, a split or tab      meta {here, back}: the bridge opens it beside the agent and gives focus back
-// With none queued, it opens the reply review of the focused tab where the config says (ctrl-shift-r). Then it closes.
+//   arrive "pill" (default)   a pill at the top of the window (pill.js); click it, or ctrl-shift-r, to open it
+//   arrive "open":
+//     on another workspace    the pill; going to that workspace also opens it there, quietly
+//     here, place "float"     a floating window that fades in and leaves the keyboard where it is
+//     here, a split or tab    meta {here, back}: the bridge opens it beside the agent and gives focus back
+// With none queued (ctrl-shift-r), it opens the newest review waiting on the pill, else the focused tab's reply review
+// where the config says. Then it closes.
 // Props {gentle: true}: a review that arrived on its own fades in and doesn't take the keyboard.
 // Floating copies get props {float: true, overlay}: drag them by the header; ✕ or Esc closes.
 // Send mode types the feedback into the agent's terminal (hc send) and stays open for another round.
@@ -30,8 +33,8 @@
 // The decision buttons follow the state (see renderDecision): no notes, Approve leads; with notes, Request changes
 // leads and Approve becomes "Approve with notes ▾" (discarding the notes is only in its menu); while a note is
 // being written, both wait.
-// Motion (ui.js Appear/fadeIn): new notes, the editor, the hover toolbar and the result fade in; the sidebar slides;
-// a floating window fades out as it closes.
+// Motion (ui.js Appear/fadeIn): the hover toolbar, the editor and new notes appear almost at once (INSTANT); the result
+// card fades in; the sidebar slides; a floating window fades out as it closes. Springs never overshoot.
 // Bindable commands: peruse.submit (⌘Enter's behaviour), .send, .approve, .deny, .general, .sidebar, .refresh, .settings,
 // .done (Done reading).
 // Settings (⚙ in the header, settings.js): the window, the look (ui.*) and what the agent is told (prompts.*), saved to
@@ -47,12 +50,12 @@ import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
 import {
   AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
-  spool, isReviewId, openReviewWindow, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
-  ENTER, EXIT, SPRING, SPRING_SNAPPY, rise, stagger, glow, glowPhase,
+  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
+  ENTER, EXIT, SPRING, SPRING_SNAPPY, INSTANT, rise, stagger, glow, glowPhase,
 } from "./ui.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
-import { Pill } from "./pill.js";
+import { Pill, newestOnPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
 
 const DOC_LABEL = { plan: "IMPLEMENTATION PLAN", doc: "FOR YOU TO READ", file: "FILE", reply: "AGENT REPLY", ask: "REVIEW REQUEST", choice: "DECISION" };
@@ -691,7 +694,7 @@ export default class Review extends View {
 
   // ---- decisions -------------------------------------------------------------
 
-  /** Writes decision.json, toasts, and starts the floating window's goodbye. Callers: the decision buttons,
+  /** Writes decision.json and starts the floating window's goodbye. Callers: the decision buttons,
  *  the choice form and the dismiss command.
  *  @param {"approve" | "deny" | "dismissed" | "answer" | "read"} decision @param {import("gpui-kit").Context} cx
  *  @param {{ feedback?: string; notes?: string } | { answers: Record<string, string>; notes?: Record<string, string> }} [extra] */
@@ -708,27 +711,10 @@ export default class Review extends View {
     this.status = "sent";
     this.sent = d;
     this.dropEditor();
-    const who = this.agentName;
-    const plan = this.kind === "plan";
-    if (decision === "dismissed") { cx.notify(); return; }
-    if (decision === "read") {
-      notify({ title: "Marked as read", body: `${this.title} moved to Resolved in the inbox.`, level: "success", timeout: 2500 });
-      cx.notify();
-      if (this.floating) cx.timer.after(900, () => this.closeWindow());
-      return;
-    }
-    if (decision === "answer") {
-      notify({ title: "Answer sent", body: `${who} can continue.`, level: "success", timeout: 3000 });
-      cx.notify();
-      this.closeSoon(cx);
-      return;
-    }
-    notify({
-      title: decision === "approve" ? (plan ? "Plan approved" : "Approved") : (plan ? "Changes requested" : "Feedback sent"),
-      body: decision === "approve" ? (plan ? `${who} can start.` : `${who} can continue.`) : (plan ? `${who} will revise the plan.` : `${who} has your feedback.`),
-      level: decision === "approve" ? "success" : "info", timeout: 3000,
-    });
+    // No toast: this view shows the result card itself (renderResult) before it closes.
     cx.notify();
+    if (decision === "dismissed") return;
+    if (decision === "read") { if (this.floating) cx.timer.after(900, () => this.closeWindow()); return; }
     this.closeSoon(cx);
   }
 
@@ -762,8 +748,7 @@ export default class Review extends View {
       this.anns = [];
       this.selected = null;
       this.saveDraft();
-      notify({ title: "Feedback sent", body: `${this.agentName} has your ${plural(this.lastSent.count, "note")}.`, level: "success", timeout: 2500 });
-      cx.notify();
+      cx.notify(); // the sent card (renderSent) says so: no toast
     });
   }
 
@@ -791,8 +776,7 @@ export default class Review extends View {
       this.anns = [];
       this.selected = null;
       this.saveDraft();
-      notify({ title: "Notes saved", body: `${plural(this.lastSent.count, "note")} added to ${base(to)}.`, level: "success", timeout: 2500 });
-      cx.notify();
+      cx.notify(); // the sent card (renderSent) says so: no toast
     });
   }
 
@@ -1016,7 +1000,7 @@ export default class Review extends View {
             .on_click((_e, cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); })
             .child(icon("refresh", 10)).child("Newer reply")))))
         .child(h_flex().gap(7).items_center().text_size(11.5).text_color(t.dim).min_w(0)
-          .child(dot(stColor, open, 7))
+          .child(dot(stColor, false, 7))
           .child(div().flex_none().text_color(open ? t.muted : stColor).child(stLabel))
           .when(!loading, (el) => el.child(div().flex_none().child("·"))
             .child(this.renderParent(t, sendMode, tabAgents, compact)))
@@ -1300,16 +1284,14 @@ export default class Review extends View {
     const struck = !!(del || rep);
     const heading = b.kind === "heading";
 
-    // The toolbar eases in (opacity, and 3px down into place) each time the block is hovered.
+    // The toolbar shows almost at once on hover (opacity only, under 100 ms): it comes up many times a minute.
     const tbKey = `tb-${i}`;
     const tbShown = hover && !editingHere ? this.appear.is(tbKey) : (this.appear.forget(tbKey), false);
     const tbTop = heading ? 6 : 2;
-    // Springs down into place (a tiny settle) while its three actions cascade in left to right.
-    const toolbar = h_flex().absolute().top(tbShown ? tbTop : tbTop - 5).right(4).h(28).px(3).gap(1).items_center().rounded(8)
-      .opacity(tbShown ? 1 : 0).transition("opacity", QUICK).spring("top", SPRING_SNAPPY)
+    const toolbar = h_flex().absolute().top(tbTop).right(4).h(28).px(3).gap(1).items_center().rounded(8)
+      .opacity(tbShown ? 1 : 0).transition("opacity", INSTANT)
       .bg(t.popover).border_1().border_color(t.border).shadow_md()
-      .children(["comment", "delete", "replace"].map((k, ki) => h_flex().id(`tb-${k}-${i}`)
-        .opacity(tbShown ? 1 : 0).transition("opacity", { ...QUICK, delay: tbShown ? 30 + ki * 30 : 0 }).h(22).px(7).gap(5).items_center().rounded(5)
+      .children(["comment", "delete", "replace"].map((k) => h_flex().id(`tb-${k}-${i}`).h(22).px(7).gap(5).items_center().rounded(5)
         .text_size(this.sz(11.5)).font_medium().cursor_pointer().text_color(k === "delete" ? t.blocked : t.muted)
         .hover((s) => s.bg(t.hover).text_color(k === "delete" ? t.blocked : t.foreground))
         .on_click((_e, cx) => this.startEdit(i, /** @type {"comment" | "delete" | "replace"} */ (k), cx))
@@ -1368,7 +1350,7 @@ export default class Review extends View {
     const sel = this.selected === a.id;
     if (this.editing?.ann === a.id) return div();
     const text = a.type === "replace" ? (partial ? "" : "Replacement shown above.") : a.text.trim();
-    return fadeIn(v_flex().id(`note-${a.id}`), this.appear.is(`note-${a.id}`)).gap(6).pl(14).pr(12).py(10).rounded(10).bg(t.surface).border_1()
+    return fadeIn(v_flex().id(`note-${a.id}`), this.appear.is(`note-${a.id}`), 0, INSTANT).gap(6).pl(14).pr(12).py(10).rounded(10).bg(t.surface).border_1()
       .border_color(sel ? color : t.border).shadow_sm()
       .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(color, "aa")))
         .on_click((_e, cx) => this.startEdit(a.block, a.type, cx, a)))
@@ -1395,7 +1377,7 @@ export default class Review extends View {
     const e = this.editing;
     const color = this.color(e.type, t);
     const partial = e.block !== null && e.quote && e.quote !== this.blocks[e.block]?.src;
-    // Springs up into place with a halo in the annotation colour that blooms and fades (a sibling behind it).
+    // Shows almost at once (opacity only, under 100 ms): notes are written many times per review.
     const ek = `editor-${e.seq}`;
     const editor = v_flex().id("pr-editor").gap(10).p(14).rounded(12).bg(t.popover).border_1().border_color(color).shadow_lg()
       // The editor keeps its presses: the textarea holds the keyboard while it's open.
@@ -1415,8 +1397,7 @@ export default class Review extends View {
         .child(btn("pr-e-cancel", t, { label: "Cancel", kbd: "esc", onClick: (cx) => this.cancelEdit(cx) }))
         .child(btn("pr-e-save", t, { label: e.type === "delete" ? "Mark for deletion" : "Save", variant: "solid",
           color: e.type === "delete" ? t.blocked : t.solid, kbd: "⌘↵", onClick: (cx) => this.saveEdit(cx) })));
-    return fadeIn(v_flex(), this.appear.is(ek), 8, SOFT, { spring: SPRING })
-      .child(glow(color, glowPhase(this.appear, ek, 240), { radius: 12, inset: 1 })).child(editor);
+    return fadeIn(v_flex(), this.appear.is(ek), 0, INSTANT).child(editor);
   }
 
   /** The annotations sidebar: tabs, per-type stats, and the notes list or the markdown preview.
@@ -1471,7 +1452,7 @@ export default class Review extends View {
       const where = a.type === "general" ? (this.kind === "plan" ? "Whole plan" : "Whole document")
         : a.type === "choice" ? clip(a.question ?? "", 90) : clip(plain(a.quote ?? this.blocks[a.block]?.src ?? ""), 90);
       const sel = this.selected === a.id;
-      return fadeIn(v_flex().id(`side-${a.id}`), this.appear.is(`side-${a.id}`), 4).gap(6).pl(13).pr(10).py(10).rounded(10).bg(t.surface).border_1()
+      return fadeIn(v_flex().id(`side-${a.id}`), this.appear.is(`side-${a.id}`), 0, INSTANT).gap(6).pl(13).pr(10).py(10).rounded(10).bg(t.surface).border_1()
         .border_color(sel ? color : t.border).shadow_sm()
         .child(div().absolute().top(8).bottom(8).left(0).w(3).rounded(2).bg(color))
         .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(color, "aa")))

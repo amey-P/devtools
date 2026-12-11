@@ -38,11 +38,13 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 
 **Gentle arrivals.** Anything an agent sends never takes over the screen (what you open yourself does):
 
-- On the agent's workspace it fades in where `window.place` says, and the keyboard stays where it was.
-- On another workspace nothing opens. A small **pill** slides in at the top of the window with a pulsing dot. Click
-  it to open the review: the floating window, or (split/tab) Herdr takes you to the agent with the review beside it.
-  Switch to that workspace yourself and it opens there quietly. ✕ on the pill sends it to the inbox; `+N` opens the
-  inbox when several are waiting.
+- Nothing opens over your work. A small **pill** slides in at the top of the window; its dot pulses three times, then
+  holds still. Click it, or press **ctrl-shift-r**, to open the review: the floating window, or (split/tab) Herdr
+  takes you to the agent with the review beside it. ✕ on the pill sends it to the inbox; `+N` opens the inbox when
+  several are waiting. (ctrl-shift-r opens the last agent reply when nothing is waiting.)
+- **When a review arrives → Open it** (`window.arrive open`) is the older way: on the agent's workspace the review
+  fades in where `window.place` says (the keyboard stays where it was); on another workspace the pill waits, and
+  switching to that workspace opens it there quietly.
 
  The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
@@ -57,9 +59,9 @@ stays quiet (it starts a global comment). Once you've annotated, *Request change
 notes*; ⌘⇧↵ opens that menu, and ⌘⇧↵ again approves with the notes. While a note is being written, both buttons wait
 until you save or cancel it.
 
-Inside the pane, things ease in and out instead of popping: new notes and the editor fade in, the block toolbar
-appears softly on hover, the sidebar slides, the result card settles in once you decide, and a floating window
-fades out as it closes.
+Motion stays out of the way. What you do many times a minute (the block toolbar on hover, the note editor, a new
+note) appears almost at once. The sidebar slides, the result card fades in once you decide (it is the confirmation:
+no toast on top), and a floating window fades out as it closes. Nothing bounces or keeps pulsing.
 
 ## Read and annotate
 
@@ -144,8 +146,8 @@ left off. Each row has buttons to go to its agent, dismiss it while the agent wa
 ↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
 cleaning up) shows as *Agent gone*. Discard it.
 
-To keep new reviews from popping up at all, set **When a review arrives → Wait in the inbox** in Settings
-(or `node install.mjs config window.arrive inbox`): a toast instead of a window, and the review waits in the inbox.
+To skip the pill too, set **When a review arrives → Wait in the inbox** in Settings
+(or `node install.mjs config window.arrive inbox`): a toast instead, and the review waits in the inbox.
 
 ## In a browser (and over Tailscale)
 
@@ -221,7 +223,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 
 | Tab | What it sets |
 |---|---|
-| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, open vs. wait in the inbox |
+| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (pill, open it, wait in the inbox) |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, what pi is told when a plan is approved, the beads steps typed into Claude after approval, and the mode Claude switches to after approval |
 
@@ -263,7 +265,7 @@ node install.mjs config path
 Per session, `HERDR_PERUSE_PLACE=right` overrides `window.place` (the old `HERDR_REVIEW_PLACE` still works). Per document, so does `peruse.mjs --place …` (and the
 pi tool's `place`). If a floating window can't open, the review falls back to a split, then a tab.
 
-`ctrl-shift-r` (the last agent reply) also follows `place`. `install herdr` rebinds it to
+`ctrl-shift-r` (the review waiting on the pill, else the last agent reply) also follows `place`. `install herdr` rebinds it to
 `mod.open {"name": "peruse"}` and binds `ctrl-shift-i` to `mod.open {"name": "peruse-inbox"}` in `keys.json`
 (unless that key is taken), keeping a backup in `keys.json.bak-peruse`.
 
