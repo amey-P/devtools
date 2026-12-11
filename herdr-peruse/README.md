@@ -50,14 +50,22 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
 
 **Later, not now.** ✕ or Esc closes the window but keeps the review: the agent keeps waiting (the Claude hook allows
-4 days) and your notes stay. **Dismiss** is the old close: the agent stops waiting and falls back to its own
-prompt (Claude's plan dialog, for example).
+4 days) and your notes stay. **Dismiss** (in the Approve ▾ menu) is the old close: the agent stops waiting and falls
+back to its own prompt (Claude's plan dialog, for example).
 
 **Approve follows your notes.** With no annotations, **Approve** is the main button (⌘⇧↵) and *Request changes*
 stays quiet (it starts a global comment). Once you've annotated, *Request changes* leads (⌘↵) and Approve becomes
 **Approve with notes ▾**, so a stray click can't throw your notes away. The ▾ menu also offers *Approve, discard
-notes*; ⌘⇧↵ opens that menu, and ⌘⇧↵ again approves with the notes. While a note is being written, both buttons wait
-until you save or cancel it.
+notes*; ⌘⇧↵ opens that menu, and ⌘⇧↵ again approves with the notes. Every decision's ▾ ends with *Dismiss*. While a
+note is being written, both buttons wait until you save or cancel it.
+
+**The look.** The document sits on the canvas in a reading column (`ui.contentWidth`, 720px by default) at 15px.
+Chrome and text stay grey. Colour appears only where it means something: amber for comments, red for deletions,
+green for replacements and approvals, and the theme accent for the one main button. Each colour shows as a thin rail
+beside what it marks, sometimes with a light tint. Point at a block and a small toolbar (Comment, Delete, Replace)
+floats just above its start. It stays a moment after the pointer leaves, so moving onto it doesn't lose it. Buttons,
+chips and rows dip a pixel when you press them. The web page (`peruse web`) draws from the same roles, in light and
+dark, and honours *reduce motion*.
 
 Motion stays out of the way. What you do many times a minute (the block toolbar on hover, the note editor, a new
 note) appears almost at once. The sidebar slides, the result card fades in once you decide (it is the confirmation:
@@ -248,7 +256,7 @@ so editors complete and check it. You can edit it by hand:
 - A value of the wrong type or out of range is ignored; the default is used. The old flat keys (`place`, `width`,
   `height`, `focus`, `arrive`) still work and move under `window` on the next save.
 - Changes apply to the next review and the next decision (Claude's hook reads them on each plan; pi on its next turn).
-- `ui.textSize` 0 means the theme's size. Code blocks keep the theme's code font.
+- `ui.textSize` 0 means the default reading size (15px). Code blocks keep the theme's code font.
 
 From the command line:
 

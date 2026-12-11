@@ -349,7 +349,7 @@ export class Settings {
     const step = (d) => (cx) => { this.setValue(path, Math.min(hi, Math.max(lo, (v || from) + d))); cx.notify(); };
     return h_flex().gap(4).items_center()
       .child(btn(`st-${path}-dn`, t, { label: "−", variant: "ghost", disabled: v > 0 && v <= lo, onClick: step(-1) }))
-      .child(div().w(56).text_center().text_size(13).font_medium().child(v ? `${v}px` : "Theme"))
+      .child(div().w(56).text_center().text_size(13).font_medium().child(v ? `${v}px` : "Default"))
       .child(btn(`st-${path}-up`, t, { label: "+", variant: "ghost", disabled: v >= hi, onClick: step(1) }));
   }
 
@@ -372,7 +372,7 @@ export class Settings {
     return v_flex()
       .child(this.section(t, "Text"))
       .child(this.row(t, "ui.font", "Font", "For the document, notes and controls. Code blocks keep the theme's code font.", this.fontPicker(t), { stacked: this.fontOpen }))
-      .child(this.row(t, "ui.textSize", "Text size", "The document text. Notes and the sidebar scale with it; “reset” goes back to the theme's size.", this.stepper(t, "ui.textSize", 9, 24)))
+      .child(this.row(t, "ui.textSize", "Text size", "The document text. Notes and the sidebar scale with it; “reset” goes back to the default (15px).", this.stepper(t, "ui.textSize", 9, 24)))
       .child(this.preview(t))
       .child(this.section(t, "Layout"))
       .child(this.row(t, "ui.contentWidth", "Document width", "The widest the document column gets.", this.number(t, "ui.contentWidth", "px")))
