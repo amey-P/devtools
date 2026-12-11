@@ -7,7 +7,7 @@ import * as fs from "fs/promises";
 import { appHome, openOverlay, agents, run } from "herdr";
 import * as core from "./config-core.js";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
-export { roles, TYPE, RADIUS, kindColor } from "./tokens.js";
+export { roles, TYPE, RADIUS, FILL, FILL_HOVER, kindColor } from "./tokens.js";
 export const ICONS = "mods/peruse/icons";
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
 export const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
@@ -46,7 +46,7 @@ export const ago = (ms) => {
 // Only if config.defaults.json can't be read: enough to open a window.
 /** @type {ReviewConfig} */
 const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "open" },
-  ui: { font: "", textSize: 0, contentWidth: 860, sidebarWidth: 320, sidebar: "auto", readingTime: true }, prompts: null };
+  ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true }, prompts: null };
 // Read on every call, never cached: in the Herdr runtime a task spawned in a new window's init stalls forever if its
 // first await settles without a host call while another window closes in the same turn. A cached value made
 // `await readConfig()` exactly that.
@@ -327,6 +327,27 @@ export function segmented(id, t, items, value, onPick, o = {}) {
         .child(it.label)
         .when(!!it.count, (el) => el.child(div().text_size(sz(TYPE.xs)).text_color(r.ink3).child(String(it.count))));
     }));
+}
+
+/** An option chip (```choice blocks and the decision form). Picking it fills it with a light `ok` tint and slides a check
+ *  open (its width animates 0 → 14), so the pick is felt, not just seen.
+ *  @param {Theme} t @param {string} id @param {string} label @param {boolean} on
+ *  @param {{ open?: boolean, sz?: (n: number) => number, tooltip?: string, kbd?: string | null, onPick?: (cx: Context) => void }} [o]
+ *  @returns {Element} */
+export function choiceChip(t, id, label, on, o = {}) {
+  const r = roles(t);
+  const sz = o.sz ?? ((/** @type {number} */ n) => n);
+  const open = o.open ?? true;
+  let el = h_flex().id(id).h(30).px(10).items_center().rounded(RADIUS.control).border_1()
+    .border_color(on ? tint(r.ok, "66") : r.line).bg(on ? tint(r.ok, FILL) : r.surface).text_size(sz(TYPE.sm))
+    .child(div().flex_none().overflow_hidden().w(on ? 18 : 0).transition("width", QUICK).text_color(r.ok).child(icon("check", 12)))
+    .child(div().font_medium().text_color(on ? r.ink : r.ink2).child(label))
+    .when(!!o.kbd, (e) => e.child(div().ml(8).child(kbd(/** @type {string} */ (o.kbd), r.ink3))));
+  if (o.tooltip) el = el.tooltip(o.tooltip);
+  return open && o.onPick
+    ? pressable(el.cursor_pointer().hover((s) => s.border_color(on ? r.ok : r.lineStrong))
+      .on_click((_e, cx) => { cx.stop_propagation(); o.onPick?.(cx); }))
+    : el;
 }
 
 // ---- spool -------------------------------------------------------------------

@@ -49,16 +49,16 @@ import {
 import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
 import {
-  AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, kindIcon, btn,
+  AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, dot, kindIcon, btn,
   spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
-  ENTER, EXIT, SPRING, SPRING_SNAPPY, INSTANT, rise, stagger, glow, glowPhase,
+  ENTER, EXIT, SPRING, SPRING_SNAPPY, INSTANT, pressable, segmented, choiceChip, roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER,
 } from "./ui.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill, newestOnPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
 
-const DOC_LABEL = { plan: "IMPLEMENTATION PLAN", doc: "FOR YOU TO READ", file: "FILE", reply: "AGENT REPLY", ask: "REVIEW REQUEST", choice: "DECISION" };
+const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
 const HTML = /\.x?html?$/i;
 /** The directory part of path `f`. @param {string} f @returns {string} */
@@ -138,6 +138,11 @@ export default class Review extends View {
     this.editing = null;       // {ann: id | null, block, type, quote, state}
     /** @type {number} */
     this.hovered = -1;
+    this.blockHover = -1;      // the block under the pointer
+    this.toolHover = -1;       // the block whose toolbar is under the pointer
+    this.linger = -1;          // a block just left: its toolbar stays 150 ms (hoverBlock)
+    /** @type {object | null} */
+    this.lingerTok = null;
     this.selected = null;      // annotation id picked in the sidebar
     this.approveMenu = false;  // the Approve ▾ menu (approve with notes / discard them) is open
     this.editSeq = 0;          // each editor that opens is new (it fades in)
@@ -892,12 +897,6 @@ export default class Review extends View {
     };
   }
 
-  /** A block type's color: blocked red for delete, green for replace and choice, accent for general.
- *  @param {import("./types").Annotation["type"]} type @param {import("./types").Theme} t @returns {import("gpui-kit").Color} */
-  color(type, t) {
-    return type === "delete" ? t.blocked : type === "replace" || type === "choice" ? green(t) : type === "general" ? t.accent : t.ansi3;
-  }
-
   /** Key handler (on_key_down, and the focus handle's bindings). `e.keystroke` has ctrl- read as cmd-.
  *  @param {import("gpui-kit").KeyEvent} e @param {import("gpui-kit").Context} cx */
   onKey(e, cx) {
@@ -961,10 +960,11 @@ export default class Review extends View {
 
   /** @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderHeader(t) {
+    const r = roles(t);
     const p = this.agent?.program;
     const ic = p?.icon
-      ? (p.tint ? svg(p.icon).size(18).flex_none().text_color(/** @type {import("gpui-kit").Color} */ (p.color ?? t.foreground)) : image(p.icon).w(18).h(18).flex_none())
-      : div().w(18).h(18).rounded(5).bg(t.accent).flex_none();
+      ? (p.tint ? svg(p.icon).size(18).flex_none().text_color(/** @type {import("gpui-kit").Color} */ (p.color ?? r.ink)) : image(p.icon).w(18).h(18).flex_none())
+      : div().w(16).h(16).rounded(4).bg(r.line).flex_none();
     const open = this.status === "open";
     const loading = this.status === "loading";
     const n = this.anns.length;
@@ -972,108 +972,107 @@ export default class Review extends View {
     const d = this.sent?.decision;
     const sendMode = this.mode === "send";
     const plan = this.kind === "plan";
-    const [stColor, stLabel] = /** @type {[import("gpui-kit").Color, string]} */ (loading ? [t.dim, "Loading…"] : open
+    // Status colour: primary while it waits on you, ok once settled, amber when changes went back, grey when closed.
+    const [stColor, stLabel] = /** @type {[import("gpui-kit").Color, string]} */ (loading ? [r.ink3, "Loading…"] : open
       ? (sendMode
-        ? (this.sending ? [t.working, "Sending…"]
-          : n ? [t.accent, "Ready to send"]
-          : this.lastSent ? [green(t), `${this.lastSent.savedTo ? "Saved" : "Sent"} ${ago(this.lastSent.at)}${ago(this.lastSent.at) === "just now" ? "" : " ago"}`]
-          : [t.accent, this.target ? "Annotate, then send" : this.file ? "Annotate, then save" : "Annotate, then copy"])
-        : [t.accent, this.req?.created && ago(this.req.created) !== "just now" ? `Waiting ${ago(this.req.created)}` : this.choice ? "Waiting for your answer" : "Awaiting your review"])
-      : d === "approve" ? [green(t), "Approved"] : d === "answer" ? [green(t), "Answered"] : d === "read" ? [green(t), "Read"] : d === "deny" ? [t.accent, plan ? "Changes requested" : "Feedback sent"] : [t.dim, "Closed"]);
+        ? (this.sending ? [r.working, "Sending…"]
+          : n ? [r.primary, "Ready to send"]
+          : this.lastSent ? [r.ok, `${this.lastSent.savedTo ? "Saved" : "Sent"} ${ago(this.lastSent.at)}${ago(this.lastSent.at) === "just now" ? "" : " ago"}`]
+          : [r.ink3, this.target ? "Annotate, then send" : this.file ? "Annotate, then save" : "Annotate, then copy"])
+        : [r.primary, this.req?.created && ago(this.req.created) !== "just now" ? `Waiting ${ago(this.req.created)}` : this.choice ? "Waiting for your answer" : "Awaiting your review"])
+      : d === "approve" ? [r.ok, "Approved"] : d === "answer" ? [r.ok, "Answered"] : d === "read" ? [r.ok, "Read"] : d === "deny" ? [r.comment, plan ? "Changes requested" : "Feedback sent"] : [r.ink3, "Closed"]);
     const tabAgents = sendMode && (!this.id || this.openToTab) ? this.tabAgents : [];
     const counts = ["comment", "delete", "replace", "general"].map((k) => [k, this.anns.filter((a) => a.type === k).length]).filter(([, c]) => c);
-    return h_flex().id("pr-head").relative().h(64).flex_none().pl(16).pr(10).gap(12).items_center().bg(t.chrome)
-      .border_b_1().border_color(t.border)
-      .child(wash(tint(stColor, "1c"), tint(t.chrome, "00"), 90))
-      .child(div().relative().w(38).h(38).flex_none()
-        .child(div().absolute().top(0).left(0).size_full().rounded(11).bg(tint(t.accent, "22")).border_1().border_color(tint(t.accent, "44")))
-        .child(div().absolute().top(4).left(4).w(30).h(30).rounded(8).bg(t.raised).border_1().border_color(t.border).shadow_sm()
-          .flex().items_center().justify_center().child(ic)))
-      .child(v_flex().relative().flex_1().min_w(0).gap(3)
+    const sep = () => div().flex_none().text_color(r.ink3).child("·");
+
+    // The primary group: what finishes this review.
+    /** @type {import("gpui-kit").Element[]} */
+    const primary = [];
+    if (open && this.choice) primary.push(btn("pr-submit", t, { ic: "send", label: compact ? "Submit" : "Submit answer",
+      variant: "solid", kbd: compact ? null : "⌘↵", disabled: !this.choice.complete,
+      tooltip: this.choice.complete ? `Send your answer to ${this.agentName}` : "Answer every question first",
+      onClick: (cx) => this.submitChoice(cx) }));
+    if (open && !this.choice) {
+      if (sendMode && !!this.id && !n && !this.editing) primary.push(btn("pr-done", t, { ic: "check", label: compact ? null : "Done reading",
+        tooltip: "Nothing to send: mark it read (it moves to Resolved in the inbox)", onClick: (cx) => this.done(cx) }));
+      if (sendMode && this.target) primary.push(btn("pr-send", t, { ic: "send", label: this.sending ? "Sending…" : compact ? "Send" : `Send to ${this.agentName}`,
+        variant: "solid", kbd: compact ? null : "⌘↵", disabled: !n || this.sending, onClick: (cx) => this.send(cx) }));
+      if (sendMode && !this.target) primary.push(btn("pr-send", t, { ic: this.file ? "check" : "copy",
+        label: this.sending ? "Saving…" : this.file ? (compact ? "Save" : "Save notes") : (compact ? "Copy" : "Copy notes"),
+        variant: "solid", kbd: compact ? null : "⌘↵", disabled: !n || this.sending,
+        tooltip: this.file ? `No agent in this tab: add your notes to ${base(this.file)}.notes.md` : "No agent in this tab: copy your notes as markdown",
+        onClick: (cx) => this.send(cx) }));
+      if (!sendMode) primary.push(...this.renderDecision(t, compact));
+    }
+
+    return h_flex().id("pr-head").relative().h(52).flex_none().pl(16).pr(10).gap(12).items_center().bg(r.chrome)
+      .border_b_1().border_color(r.line)
+      .child(ic)
+      .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(8).items_center().min_w(0)
-          .child(div().text_size(15).font_semibold().truncate().child(this.title))
-          .when(!!this.req?.version && this.kind !== "file", (el) => el.child(div().flex_none().h(18).px(6).rounded(5).flex().items_center().text_size(10.5).font_semibold()
-            .bg(t.raised).border_1().border_color(t.border).text_color(t.muted).child(`v${this.req.version}`)))
-          .when(this.newer, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress).child(fadeIn(h_flex().id("pr-newer"), this.appear.is(`newer-${this.text?.length ?? 0}`), 3).flex_none().h(18).px(6).gap(4).rounded(5).items_center().text_size(10.5)
-            .font_semibold().bg(tint(t.accent, "22")).text_color(t.accent).cursor_pointer().hover((s) => s.bg(tint(t.accent, "38")))
+          .child(div().text_size(TYPE.title).font_semibold().text_color(r.ink).truncate().child(this.title))
+          .when(!!this.req?.version && this.kind !== "file", (el) => el.child(div().flex_none().text_size(TYPE.xs).text_color(r.ink3).child(`v${this.req.version}`)))
+          .when(this.newer, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress).child(pressable(fadeIn(h_flex().id("pr-newer"), this.appear.is(`newer-${this.text?.length ?? 0}`), 0, QUICK)
+            .flex_none().h(20).px(7).gap(4).rounded(RADIUS.control).items_center().text_size(TYPE.xs).font_medium()
+            .bg(tint(r.primary, FILL)).text_color(r.primary).cursor_pointer().hover((s) => s.bg(tint(r.primary, FILL_HOVER)))
             .tooltip("A newer reply arrived. Load it (your annotations stay where their quote still fits)")
-            .on_click((_e, cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); })
+            .on_click((_e, cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); }))
             .child(icon("refresh", 10)).child("Newer reply")))))
-        .child(h_flex().gap(7).items_center().text_size(11.5).text_color(t.dim).min_w(0)
-          .child(dot(stColor, false, 7))
-          .child(div().flex_none().text_color(open ? t.muted : stColor).child(stLabel))
-          .when(!loading, (el) => el.child(div().flex_none().child("·"))
-            .child(this.renderParent(t, sendMode, tabAgents, compact)))
-          .when(!loading && !compact && counts.length > 0, (el) => el.child(div().flex_none().child("·"))
-            .children(counts.map(([k, c]) => h_flex().flex_none().gap(3).items_center().text_color(this.color(/** @type {"comment" | "delete" | "replace" | "general"} */ (k), t))
+        .child(h_flex().gap(6).items_center().text_size(TYPE.xs).text_color(r.ink3).min_w(0)
+          .child(dot(stColor, false, 6))
+          .child(div().flex_none().text_color(open ? r.ink2 : stColor).child(stLabel))
+          .when(!loading, (el) => el.child(sep()).child(this.renderParent(t, sendMode, tabAgents, compact)))
+          .when(!loading && !compact && counts.length > 0, (el) => el.child(sep())
+            .children(counts.map(([k, c]) => h_flex().flex_none().gap(3).items_center().text_color(kindColor(/** @type {"comment" | "delete" | "replace" | "general"} */ (k), t))
               .child(icon(KINDS[/** @type {"comment" | "delete" | "replace" | "general"} */ (k)].icon, 11)).child(String(c)))))
-          .when(!!this.choice && open && !compact, (el) => el.child(div().flex_none().child("·"))
-            .child(div().flex_none().child(`${this.choice.answered} of ${plural(this.choice.qs.length, "question")} answered`)))
-          .when(!this.choice && !n && open && !compact, (el) => el.child(div().flex_none().child("·")).child(div().flex_none().child("No annotations")))))
+          .when(!!this.choice && open && !compact, (el) => el.child(sep())
+            .child(div().flex_none().child(`${this.choice.answered} of ${plural(this.choice.qs.length, "question")} answered`)))))
       // Controls keep their presses (a floating window drags by the rest of the header).
-      .child(h_flex().relative().flex_none().gap(12).items_center().on_mouse_down("left", stopPress)
-      .when(open && !!this.choice, (el) => el.child(btn("pr-submit", t, { ic: "send", label: compact ? "Submit" : "Submit answer",
-        variant: "solid", color: t.accent, kbd: compact ? null : "⌘↵", disabled: !this.choice.complete,
-        tooltip: this.choice.complete ? `Send your answer to ${this.agentName}` : "Answer every question first",
-        onClick: (cx) => this.submitChoice(cx) })))
-      .when(open && !this.choice, (el) => el
-        .child(btn("pr-general", t, { ic: "globe", label: compact ? null : "Global comment", tooltip: compact ? "Global comment" : null,
-          onClick: (cx) => this.startEdit(null, "general", cx) }))
-        .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => this.copyFeedback(cx) }))
-        .when(sendMode && (this.kind === "reply" || !!this.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
-          tooltip: this.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); } })))
-        // HTML: the styled page (CSS, scripts) in the system browser; this pane draws only its structure.
-        .when(this.isHtml && !this.launch?.on && !!this.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
-          tooltip: "Open in browser (with its styles)", onClick: (cx) => {
-            // open_url takes only http(s), so a local file goes to the system's opener.
-            const f = /** @type {string} */ (this.file);
-            cx.spawn(async () => { try { await exec("open", [f]); } catch { try { await exec("xdg-open", [f]); } catch {} } });
-          } })))
-        .child(div().w(1).h(18).bg(t.border).flex_none())
-        .when(sendMode && !!this.id && !n && !this.editing, (el) => el.child(btn("pr-done", t, { ic: "check", label: compact ? null : "Done reading",
-          tooltip: "Nothing to send: mark it read (it moves to Resolved in the inbox)", onClick: (cx) => this.done(cx) })))
-        .when(sendMode && !!this.target, (el) => el.child(btn("pr-send", t, { ic: "send", label: this.sending ? "Sending…" : compact ? "Send" : `Send to ${this.agentName}`,
-          variant: "solid", color: t.accent, kbd: compact ? null : "⌘↵", disabled: !n || this.sending,
-          onClick: (cx) => this.send(cx) })))
-        .when(sendMode && !this.target, (el) => el.child(btn("pr-send", t, { ic: this.file ? "check" : "copy",
-          label: this.sending ? "Saving…" : this.file ? (compact ? "Save" : "Save notes") : (compact ? "Copy" : "Copy notes"),
-          variant: "solid", color: t.accent, kbd: compact ? null : "⌘↵", disabled: !n || this.sending,
-          tooltip: this.file ? `No agent in this tab: add your notes to ${base(this.file)}.notes.md` : "No agent in this tab: copy your notes as markdown",
-          onClick: (cx) => this.send(cx) })))
-        .when(!sendMode, (el) => el.children(this.renderDecision(t, compact))))
-      .when(!loading && !this.settings && !this.choice, (el) => el.child(btn("pr-side-toggle", t, { ic: "sidebar", active: this.showSide, tooltip: "Annotations", onClick: (cx) => this.toggleSide(cx) })))
-      .when(!loading, (el) => el.child(btn("pr-settings", t, { ic: "settings", active: !!this.settings, tooltip: this.settings ? "Back to the review" : "Settings", onClick: (cx) => this.toggleSettings(cx) })))
-      .when(open && this.mode === "decision" && !!this.id, (el) => el.child(btn("pr-dismiss", t, { label: compact ? null : "Dismiss", ic: compact ? "trash" : null,
-        tooltip: `Stop waiting here: ${this.agentName} falls back to its own prompt`, onClick: (cx) => this.dismiss(cx) })))
-      .when(this.floating, (el) => el.child(btn("pr-close", t, { ic: "x",
-        tooltip: open && this.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => this.later() }))));
+      .child(h_flex().relative().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
+        // Quiet tools: icon only, named by their tooltips.
+        .when(open && !this.choice, (el) => el
+          .child(btn("pr-general", t, { ic: "globe", tooltip: "Global comment", onClick: (cx) => this.startEdit(null, "general", cx) }))
+          .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => this.copyFeedback(cx) }))
+          .when(sendMode && (this.kind === "reply" || !!this.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
+            tooltip: this.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => this.reloadContent(cx, true)); } })))
+          // HTML: the styled page (CSS, scripts) in the system browser; this pane draws only its structure.
+          .when(this.isHtml && !this.launch?.on && !!this.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
+            tooltip: "Open in browser (with its styles)", onClick: (cx) => {
+              // open_url takes only http(s), so a local file goes to the system's opener.
+              const f = /** @type {string} */ (this.file);
+              cx.spawn(async () => { try { await exec("open", [f]); } catch { try { await exec("xdg-open", [f]); } catch {} } });
+            } }))))
+        .when(!loading && !this.settings && !this.choice, (el) => el.child(btn("pr-side-toggle", t, { ic: "sidebar", active: this.showSide, tooltip: "Annotations", onClick: (cx) => this.toggleSide(cx) })))
+        .when(!loading, (el) => el.child(btn("pr-settings", t, { ic: "settings", active: !!this.settings, tooltip: this.settings ? "Back to the review" : "Settings", onClick: (cx) => this.toggleSettings(cx) })))
+        .when(primary.length > 0, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
+          .child(h_flex().flex_none().gap(8).items_center().children(primary)))
+        .when(this.floating, (el) => el.child(div().w(4)).child(btn("pr-close", t, { ic: "x",
+          tooltip: open && this.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => this.later() }))));
   }
 
   /** Request changes · Approve, by state (see the top of this file):
    *    writing a note   both wait (dimmed) until it's saved or cancelled
-   *    no notes         Approve leads (solid); Request changes is quiet (it starts a global comment)
-   *    notes            Request changes leads (solid, ⌘↵); Approve is "Approve with notes" + ▾ (with notes / discard) *
- *  @param {import("./types").Theme} t @param {boolean} compact @returns {import("gpui-kit").Element[]} */
+   *    no notes         Approve leads (solid green); Request changes is quiet (it starts a global comment)
+   *    notes            Request changes leads (solid primary, ⌘↵); Approve is "Approve with notes" (tinted green)
+   *  Approve always carries a ▾: approve with notes / discard them, and Dismiss (stop waiting here).
+   *  @param {import("./types").Theme} t @param {boolean} compact @returns {import("gpui-kit").Element[]} */
   renderDecision(t, compact) {
+    const r = roles(t);
     const plan = this.kind === "plan";
     const n = this.anns.length;
     const writing = !!this.editing;
     const wait = writing ? "Save or cancel the note first" : null;
-    const denyColor = plan ? t.blocked : t.accent;
     const deny = btn("pr-deny", t, { label: plan ? (compact ? "Changes" : "Request changes") : (compact ? "Feedback" : "Send feedback"),
-      variant: n ? "solid" : "ghost", color: denyColor, kbd: compact || !n ? null : "⌘↵", disabled: writing,
+      variant: n ? "solid" : "ghost", kbd: compact || !n ? null : "⌘↵", disabled: writing,
       tooltip: wait ?? (n ? null : `Add a global comment, then send it${plan ? " to revise the plan" : ""}`),
       onClick: (cx) => this.deny(cx) });
     const okLabel = plan ? "Approve" : "Looks good";
-    if (!n) {
-      return [deny, btn("pr-approve", t, { ic: "check", label: okLabel, variant: "solid", color: green(t), kbd: compact ? null : "⌘⇧↵",
-        disabled: writing, tooltip: wait, onClick: (cx) => this.approve(cx) })];
-    }
-    const g = green(t);
-    const main = btn("pr-approve", t, { ic: "check", label: compact ? okLabel : `${okLabel} with notes`, variant: "tinted", color: g, split: true,
-      disabled: writing, tooltip: wait ?? `${okLabel}, and send your ${plural(n, "note")} for ${this.agentName} to follow`,
-      onClick: (cx) => this.approve(cx, "notes") });
-    const arrow = (/** @type {boolean} */ open) => chevron("pr-approve-more", t, { color: g, disabled: writing, open, tooltip: writing ? wait : "More ways to approve" });
+    const variant = n ? "tinted" : "solid";
+    const main = btn("pr-approve", t, { ic: "check", label: n && !compact ? `${okLabel} with notes` : okLabel, variant, color: r.ok, split: true,
+      kbd: compact || n ? null : "⌘⇧↵", disabled: writing,
+      tooltip: wait ?? (n ? `${okLabel}, and send your ${plural(n, "note")} for ${this.agentName} to follow` : null),
+      onClick: (cx) => this.approve(cx, n ? "notes" : null) });
+    const arrow = (/** @type {boolean} */ open) => chevron("pr-approve-more", t, { variant, color: r.ok, disabled: writing, open, tooltip: writing ? wait : "More" });
     if (writing) return [deny, h_flex().flex_none().items_center().child(main).child(arrow(false))];
     const menu = Popover.new("pr-approve-menu").anchor("top_right")
       .open(this.approveMenu)
@@ -1085,63 +1084,78 @@ export default class Review extends View {
 
   /** @param {import("./types").Theme} t @param {string} okLabel @returns {import("gpui-kit").Element} */
   renderApproveMenu(t, okLabel) {
+    const r = roles(t);
     const n = this.anns.length;
-    const g = green(t);
     const shown = this.approveMenu && this.appear.is("approve-menu");
-    let nth = 0; // rows cascade in just after the panel
-    /** One menu row. `k`: its keystroke, when it has one; `mode`: what approve(cx, mode) gets.
+    /** One menu row. `k`: its keystroke, when it has one.
      *  @param {string} id @param {string} ic @param {import("gpui-kit").Color} color @param {string} title
-     *  @param {string} sub @param {string | null} k @param {"notes" | "discard"} mode */
-    const item = (id, ic, color, title, sub, k, mode) => fadeIn(h_flex().id(id), shown, 4, SOFT, { spring: SPRING_SNAPPY, delay: 50 + stagger(nth++, 45) }).gap(10).px(10).py(8).items_start().rounded(7).cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.approveMenu = false; this.approve(cx, mode); })
+     *  @param {string} sub @param {string | null} k @param {(cx: import("gpui-kit").Context) => void} act */
+    const item = (id, ic, color, title, sub, k, act) => pressable(h_flex().id(id).gap(10).px(10).py(8).items_start().rounded(RADIUS.control).cursor_pointer()
+      .hover((s) => s.bg(r.sunken))
+      .on_click((_e, cx) => { this.approveMenu = false; act(cx); }))
       .child(div().pt(1).text_color(color).child(icon(ic, 14)))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(title))
-        .child(div().text_size(11.5).text_color(t.dim).whitespace_normal().child(sub)))
-      .when(!!k, (el) => el.child(div().pt(1).text_size(10.5).text_color(t.dim).child(k)));
-    // Drops 6px into place on a spring with a green halo that blooms and fades (glow sits behind, as a sibling).
-    const list = v_flex().id("pr-approve-list").w_full().p(4).gap(2).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+        .child(div().text_size(TYPE.sm).font_medium().text_color(r.ink).child(title))
+        .child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(sub)))
+      .when(!!k, (el) => el.child(div().pt(1).text_size(TYPE.xs).text_color(r.ink3).child(k)));
+    const rule = () => div().mx(8).my(2).h(1).bg(r.line);
+    const list = v_flex().id("pr-approve-list").w_full().p(4).gap(1).rounded(RADIUS.card).bg(r.popover).border_1().border_color(r.line).shadow_sm()
       // The menu has the keyboard while it's open: ⌘⇧↵ again approves with the notes.
       .on_key_down((e, cx) => {
         const k = e.keystroke.replace(/^ctrl-/, "cmd-");
-        if (k === "cmd-shift-enter" && this.dedupe()) { this.approve(cx, "notes"); cx.stop_propagation(); }
+        if (k === "cmd-shift-enter" && this.dedupe()) { this.approve(cx, n ? "notes" : null); cx.stop_propagation(); }
       })
-      .child(item("pr-am-notes", "check", g, `${okLabel} with notes`,
-        `${this.agentName} gets your ${plural(n, "note")} to follow${this.kind === "plan" ? " while implementing" : ""}.`, "⌘⇧↵", "notes"))
-      .child(div().mx(8).h(1).bg(t.border))
-      .child(item("pr-am-discard", "trash", t.muted, `${okLabel}, discard ${plural(n, "note")}`,
-        "Your notes are dropped and not sent.", null, "discard"));
-    const phase = this.approveMenu ? glowPhase(this.appear, "approve-menu", 220) : 0;
-    return rise(v_flex().mt(4).w(280), shown, { dy: -6, policy: QUICK })
-      .child(glow(g, phase, { radius: 10, inset: 1 })).child(list);
+      .when(n > 0, (el) => el
+        .child(item("pr-am-notes", "check", r.ok, `${okLabel} with notes`,
+          `${this.agentName} gets your ${plural(n, "note")} to follow${this.kind === "plan" ? " while implementing" : ""}.`, "⌘⇧↵", (cx) => this.approve(cx, "notes")))
+        .child(item("pr-am-discard", "trash", r.ink2, `${okLabel}, discard ${plural(n, "note")}`,
+          "Your notes are dropped and not sent.", null, (cx) => this.approve(cx, "discard")))
+        .child(rule()))
+      .child(item("pr-am-dismiss", "x", r.ink2, "Dismiss",
+        `Stop waiting here: ${this.agentName} falls back to its own prompt.`, null, (cx) => this.dismiss(cx)));
+    return fadeIn(v_flex().mt(4).w(280), shown, -4, QUICK).child(list);
   }
 
   /** Who asked for this review (or who feedback goes to), and where that agent is. Click: go to it. */
   /** @param {import("./types").Theme} t @param {boolean} sendMode @param {import("herdr").AgentInfo[]} tabAgents
    *  @param {boolean} compact @returns {import("gpui-kit").Element} */
   renderParent(t, sendMode, tabAgents, compact) {
+    const r = roles(t);
     const par = this.parent;
     if (sendMode && !par.terminal) return div().flex_none().child("No agent in this tab");
     const where = [par.space, par.tab].filter(Boolean).join(" › ");
     const tip = [par.title, par.ended ? "This agent is no longer running." : "Go to this agent"].filter(Boolean).join("\n");
     const label = h_flex().gap(5).items_center().min_w(0)
-      .child(div().flex_none().text_color(par.ended ? t.dim : t.muted).child(`${(this.id && !this.openToTab) || !sendMode ? "from" : "to"} ${this.agentName}`))
-      .when(!!where && !compact, (el) => el.child(div().flex_none().text_color(t.dim).child("·"))
-        .child(div().min_w(0).truncate().text_color(t.dim).child(where)))
-      .when(par.ended, (el) => el.child(div().flex_none().italic().text_color(t.dim).child("(ended)")));
-    const go = h_flex().id("pr-parent").min_w(0).gap(4).items_center().px(5).rounded(4).tooltip(tip).child(label)
-      .when(par.live, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click(() => run("agent.focus", { terminal: par.terminal })));
+      .child(div().flex_none().text_color(par.ended ? r.ink3 : r.ink2).child(`${(this.id && !this.openToTab) || !sendMode ? "from" : "to"} ${this.agentName}`))
+      .when(!!where && !compact, (el) => el.child(div().flex_none().child("·"))
+        .child(div().min_w(0).truncate().child(where)))
+      .when(par.ended, (el) => el.child(div().flex_none().italic().child("(ended)")));
+    const go = h_flex().id("pr-parent").min_w(0).gap(4).items_center().px(4).rounded(4).tooltip(tip).child(label)
+      .when(par.live, (el) => pressable(el.cursor_pointer().hover((s) => s.bg(r.sunken))
+        .on_click(() => run("agent.focus", { terminal: par.terminal }))));
     return h_flex().min_w(0).gap(2).items_center().on_mouse_down("left", stopPress)
       .child(go)
-      .when(tabAgents.length > 1, (el) => el.child(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
-        .cursor_pointer().text_size(9).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Send to another agent in this tab").on_click((_e, cx) => this.cycleTarget(cx)).child("▾")));
+      .when(tabAgents.length > 1, (el) => el.child(pressable(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
+        .cursor_pointer().text_size(9).text_color(r.ink2).hover((s) => s.bg(r.sunken).text_color(r.ink))
+        .tooltip("Send to another agent in this tab").on_click((_e, cx) => this.cycleTarget(cx))).child("▾")));
+  }
+
+  /** The reading column: every child of the scroll area sits in one, so blocks are direct children (scroll_to_item
+   *  reaches them: block i is child i + 1). @param {import("gpui-kit").Element} el @returns {import("gpui-kit").Element} */
+  column(el) {
+    const narrow = this.width > 0 && this.width < 640;
+    return el.w_full().max_w(this.cfg?.ui?.contentWidth ?? 720).mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
+  }
+
+  /** Brings block `i` into view (a sidebar click on its note). @param {number | null} i */
+  reveal(i) {
+    if (i === null || i < 0) return;
+    try { this.docScroll.scroll_to_item(i + 1); } catch {}
   }
 
   /** @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderDoc(t) {
+    const r = roles(t);
     const open = this.status === "open";
     const general = this.anns.filter((a) => a.type === "general");
     const editingGeneral = this.editing && this.editing.block === null;
@@ -1149,63 +1163,65 @@ export default class Review extends View {
     const words = this.blocks.reduce((n, b) => n + plain(b.src).split(/\s+/).filter(Boolean).length, 0);
     const steps = this.blocks.filter((b) => b.kind === "item").length;
     const sections = this.blocks.filter((b) => b.kind === "heading").length;
-    /** A small meta chip. @param {string} ic @param {string} text @returns {import("gpui-kit").Element} */
-    const meta = (ic, text) => h_flex().gap(5).items_center().flex_none().child(icon(ic, 11)).child(text);
+    const readSize = this.cfg?.ui?.textSize > 0 ? this.cfg.ui.textSize : TYPE.read;
+    const facts = [
+      DOC_LABEL[this.kind] ?? "Document",
+      ...(this.choice ? [plural(this.choice?.qs.length ?? 0, "question"), "1–9 pick · tab next · ⌘↵ submit"] : [
+        sections > 0 ? plural(sections, "section") : null,
+        steps > 0 ? plural(steps, "step") : null,
+        this.cfg?.ui?.readingTime !== false ? `${Math.max(1, Math.round(words / 230))} min read` : null,
+      ]),
+    ].filter(Boolean);
     if (!general.length && !editingGeneral) this.appear.forget("general-card");
-    return div().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(this.docScroll)
-      .child(div().absolute().top(0).left(0).right(0).h(220).child(wash(tint(t.accent, "12"), tint(t.canvas, "00"), 180)))
-      .child(v_flex().relative().w_full().max_w(this.cfg?.ui?.contentWidth ?? 860).mx_auto().px(narrow ? 10 : 28).pt(narrow ? 12 : 26).pb(110).gap(14)
-        .when(!open, (el) => el.child(this.renderResult(t)))
-        .when(open && this.mode === "send" && !!this.lastSent && !this.anns.length, (el) => el.child(this.renderSent(t)))
-        .child(h_flex().px(4).gap(14).items_center().text_size(this.sz(11)).text_color(t.dim).flex_wrap()
-          .child(div().text_size(this.sz(10.5)).font_semibold().text_color(t.accent).child(DOC_LABEL[this.kind] ?? "DOCUMENT"))
-          .when(!!this.file, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(
-            this.file.startsWith(home()) ? "~" + this.file.slice(home().length) : this.file)))
-          .when(this.kind === "reply" && this.replySource === "screen", (el) => el.child(div().flex_none().text_color(t.dim)
-            .tooltip("This agent doesn't report its replies, so this is its screen and recent history").child("from the screen")))
-          .child(div().flex_1())
-          .when(!!this.choice, (el) => el.child(meta("check", `${plural(this.choice?.qs.length ?? 0, "question")} · 1–9 pick · tab next · ⌘↵ submit`)))
-          .when(!this.choice && sections > 0, (el) => el.child(meta("sidebar", plural(sections, "section"))))
-          .when(!this.choice && steps > 0, (el) => el.child(meta("check", plural(steps, "step"))))
-          .when(!this.choice && this.cfg?.ui?.readingTime !== false, (el) => el.child(meta("comment", `${Math.max(1, Math.round(words / 230))} min read`))))
-        .when(general.length > 0 || editingGeneral, (el) => el.child(fadeIn(v_flex(), this.appear.is("general-card")).gap(8).p(14).rounded(12)
-          .bg(t.background).border_1().border_color(tint(t.accent, "55")).shadow_sm()
-          .child(wash(tint(t.accent, "14"), tint(t.background, "00"), 90))
-          .child(h_flex().relative().gap(8).items_center().text_size(this.sz(11)).font_semibold().text_color(t.accent)
-            .child(kindIcon("globe", t.accent, 13)).child("GLOBAL COMMENTS"))
-          .children(general.map((a) => this.renderNote(a, t)))
-          .when(editingGeneral, (el) => el.child(this.renderEditor(t)))))
-        .when(!!this.choice, (el) => el.child(div().w_full().opacity(open ? 1 : 0.6).transition("opacity", SOFT)
-          .when(this.choice?.qs.length === 0, (e) => e.child(div().py(30).text_center().text_size(this.sz(13)).text_color(t.dim).child("No questions to answer.")))
-          .child(this.choice ? this.choice.render(t, { open, sz: this.sz, narrow }) : div())))
-        .when(!this.choice, (el) => el.child(v_flex().relative().w_full().rounded(14).overflow_hidden()
-          .bg(t.background).border_1().border_color(t.border).shadow_lg()
-          // Dims (gently) once the review is decided.
-          .opacity(open ? 1 : 0.6).transition("opacity", SOFT)
-          // Accent ribbon across the top of the page.
-          .child(div().relative().w_full().h(3).flex_none().child(wash(t.accent, green(t), 90)))
-          .child(v_flex().w_full().pl(narrow ? 8 : 18).pr(narrow ? 12 : 40).py(narrow ? 16 : 34).gap(2)
-            .when(this.cfg?.ui?.textSize > 0, (el) => el.text_size(this.cfg.ui.textSize))
-            .when(!this.blocks.length, (el) => el.child(div().py(30).text_center().text_size(this.sz(13)).text_color(t.dim).whitespace_normal()
-              .child(this.error ?? (this.kind === "reply" ? `No reply from ${this.agentName} yet. It appears here after its next turn.` : "Nothing to review."))))
-            .children(this.blocks.map((b, i) => this.renderBlock(b, i, t)))))));
+    const g = kindColor("general", t);
+    const head = this.column(v_flex()).pt(narrow ? 14 : 28).pb(12).gap(14)
+      .when(!open, (el) => el.child(this.renderResult(t)))
+      .when(open && this.mode === "send" && !!this.lastSent && !this.anns.length, (el) => el.child(this.renderSent(t)))
+      .child(v_flex().pl(32).gap(3)
+        .child(div().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(facts.join("  ·  ")))
+        .when(!!this.file, (el) => el.child(div().min_w(0).truncate().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(
+          this.file.startsWith(home()) ? "~" + this.file.slice(home().length) : this.file)))
+        .when(this.kind === "reply" && this.replySource === "screen", (el) => el.child(div().text_size(this.sz(TYPE.xs)).text_color(r.ink3)
+          .tooltip("This agent doesn't report its replies, so this is its screen and recent history").child("Read from the screen"))))
+      .when(general.length > 0 || editingGeneral, (el) => el.child(div().pl(32).child(fadeIn(v_flex(), this.appear.is("general-card"), 0, INSTANT).gap(8)
+        .child(h_flex().gap(6).items_center().text_size(this.sz(TYPE.xs)).font_medium().text_color(r.ink2)
+          .child(kindIcon("globe", g, 12)).child(this.kind === "plan" ? "On the whole plan" : "On the whole document"))
+        .children(general.map((a) => this.renderNote(a, t)))
+        .when(!!editingGeneral, (el) => el.child(this.renderEditor(t))))))
+      .when(!!this.choice, (el) => el.child(div().w_full().opacity(open ? 1 : 0.6).transition("opacity", SOFT)
+        .when(this.choice?.qs.length === 0, (e) => e.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).child("No questions to answer.")))
+        .child(this.choice ? this.choice.render(t, { open, sz: this.sz, narrow }) : div())))
+      .when(!this.choice && !this.blocks.length, (el) => el.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).whitespace_normal()
+        .child(this.error ?? (this.kind === "reply" ? `No reply from ${this.agentName} yet. It appears here after its next turn.` : "Nothing to review."))));
+    // The page is the canvas itself: no card, no ribbon. Dims (gently) once the review is decided.
+    return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(this.docScroll).bg(r.paper)
+      .child(head)
+      .when(!this.choice, (el) => el.children(this.blocks.map((b, i) => this.column(div()).text_size(readSize)
+        .opacity(open ? 1 : 0.6).transition("opacity", SOFT).child(this.renderBlock(b, i, t)))))
+      .child(div().flex_none().h(120));
+  }
+
+  /** A settled-state card: a rail, an icon, a title and one line. Sent and result cards share it.
+   *  @param {import("./types").Theme} t @param {string} key @param {import("gpui-kit").Color} color @param {string} ic
+   *  @param {string} title @param {string} body @returns {import("gpui-kit").Element} */
+  statusCard(t, key, color, ic, title, body) {
+    const r = roles(t);
+    return fadeIn(h_flex(), this.appear.is(key), 6, SOFT).gap(12).items_center().pl(16).pr(12).py(12).rounded(RADIUS.card)
+      .bg(tint(color, FILL)).overflow_hidden()
+      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(div().flex_none().text_color(color).child(icon(ic, 16)))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().text_size(this.sz(TYPE.md)).font_semibold().text_color(r.ink).child(title))
+        .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(body)));
   }
 
   /** @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderSent(t) {
     const s = this.lastSent;
-    const c = green(t);
-    return fadeIn(h_flex(), this.appear.is(`sent-${s.at}`)).gap(12).items_center().px(16).py(12).rounded(12).bg(t.background)
-      .border_1().border_color(tint(c, "55")).shadow_sm()
-      .child(wash(tint(c, "1e"), tint(t.background, "00"), 90))
-      .child(div().relative().w(30).h(30).flex_none().rounded_full().bg(tint(c, "26")).text_color(c)
-        .flex().items_center().justify_center().child(icon("send", 14)))
-      .child(v_flex().relative().flex_1().min_w(0).gap(2)
-        .child(div().text_size(this.sz(13)).font_semibold().text_color(c).child(s.savedTo
-          ? `Saved ${plural(s.count ?? 1, "note")} to ${base(s.savedTo)}` : `Sent ${plural(s.count ?? 1, "note")} to ${this.agentName}`))
-        .child(div().text_size(this.sz(12)).text_color(t.muted).whitespace_normal()
-          .child(this.kind === "reply" ? "Annotate its next reply the same way (it loads here when it arrives)."
-            : this.liveFile ? "This file reloads when it changes: annotate it again for another round." : "Add more notes for another round.")))
+    return this.statusCard(t, `sent-${s.at}`, roles(t).ok, "send",
+      s.savedTo ? `Saved ${plural(s.count ?? 1, "note")} to ${base(s.savedTo)}` : `Sent ${plural(s.count ?? 1, "note")} to ${this.agentName}`,
+      this.kind === "reply" ? "Annotate its next reply the same way (it loads here when it arrives)."
+        : this.liveFile ? "This file reloads when it changes: annotate it again for another round." : "Add more notes for another round.")
       .child(btn("pr-sent-copy", t, { ic: "copy", tooltip: s.savedTo ? "Copy what was saved" : "Copy what was sent", onClick: (cx) => {
         cx.spawn(async () => {
           const tmp = `${this.dir}/.clip.md`;
@@ -1218,60 +1234,44 @@ export default class Review extends View {
 
   /** @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderResult(t) {
+    const r = roles(t);
     const d = this.sent ?? {};
     const who = this.agentName;
     const plan = this.kind === "plan";
     /** Every branch pairs a colour with three strings; the destructured names keep those types. */
     const [color, ic, title, body] = /** @type {[import("gpui-kit").Color, string, string, string]} */ (d.decision === "answer"
-      ? [green(t), "check", "Answered", `${who} has your answer${this.choice?.summary() ? `: ${clip(this.choice.summary(), 120)}` : "."}`]
+      ? [r.ok, "check", "Answered", `${who} has your answer${this.choice?.summary() ? `: ${clip(this.choice.summary(), 120)}` : "."}`]
       : d.decision === "approve"
-      ? [green(t), "check", d.notes ? "Approved with notes" : plan ? "Plan approved" : "Approved",
+      ? [r.ok, "check", d.notes ? "Approved with notes" : plan ? "Plan approved" : "Approved",
         d.notes ? `${who} will follow your notes${plan ? " while implementing" : ""}.` : plan ? `${who} can start.` : `${who} can continue.`]
-      : d.decision === "deny" ? [plan ? t.blocked : t.accent, "send", plan ? "Changes requested" : "Feedback sent",
+      : d.decision === "deny" ? [r.comment, "send", plan ? "Changes requested" : "Feedback sent",
         plan ? `Your feedback was sent. ${who} will revise the plan.` : `Your feedback was sent to ${who}.`]
-      : d.reason === "replaced" ? [t.dim, "pencil", "Replaced", `A newer ${plan ? "version of this plan" : this.choice ? "question" : "review request"} replaced this review.`]
-      : d.decision === "dismissed" ? [t.dim, "x", "Closed", "Closed without a decision."]
-      : d.decision === "read" ? [green(t), "check", "Read", "Marked as read. It stays in the inbox under Resolved for a week."]
-      : [t.dim, "x", "No longer waiting", this.error ?? "The agent stopped waiting for this review."]);
-    return fadeIn(h_flex(), this.appear.is("result"), 12, ENTER, { spring: SPRING }).gap(16).items_center().px(20).py(18).rounded(14).bg(t.background)
-      .border_1().border_color(tint(color, "66")).shadow_md()
-      .child(wash(tint(color, "26"), tint(t.background, "00"), 90))
-      .child(div().relative().w(44).h(44).flex_none()
-        .child(div().absolute().top(0).left(0).size_full().rounded_full().bg(tint(color, "18")))
-        .child(div().absolute().top(5).left(5).w(34).h(34).rounded_full().bg(tint(color, "30")).text_color(color)
-          .flex().items_center().justify_center().child(icon(ic, 18))))
-      .child(v_flex().relative().gap(3).min_w(0)
-        .child(div().text_size(this.sz(15)).font_semibold().text_color(color).child(title))
-        .child(div().text_size(this.sz(12.5)).text_color(t.muted).child(body)));
+      : d.reason === "replaced" ? [r.ink3, "pencil", "Replaced", `A newer ${plan ? "version of this plan" : this.choice ? "question" : "review request"} replaced this review.`]
+      : d.decision === "dismissed" ? [r.ink3, "x", "Closed", "Closed without a decision."]
+      : d.decision === "read" ? [r.ok, "check", "Read", "Marked as read. It stays in the inbox under Resolved for a week."]
+      : [r.ink3, "x", "No longer waiting", this.error ?? "The agent stopped waiting for this review."]);
+    return this.statusCard(t, "result", color, ic, title, body);
   }
 
   /** The options of a ```choice block, as chips to click. A choice block always carries its question
    *  and options (blocks.js parseChoice). @param {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} b
    *  @param {number} i @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderChoiceBlock(b, i, t) {
+    const r = roles(t);
     const open = this.status === "open";
     const picked = new Set(this.anns.find((a) => a.type === "choice" && a.block === i)?.picked ?? []);
-    const g = green(t);
-    return v_flex().w_full().gap(8).p(12).rounded(10).bg(t.surface).border_1().border_color(picked.size ? tint(g, "66") : t.border)
-      .child(h_flex().gap(8).items_center()
-        .child(kindIcon("check", picked.size ? g : t.accent, 13))
-        .child(div().flex_1().min_w(0).text_size(this.sz(14)).font_semibold().whitespace_normal().child(b.question))
-        .child(div().flex_none().text_size(this.sz(10.5)).text_color(t.dim).child(b.multi ? "Pick any" : "Pick one")))
-      .child(h_flex().w_full().flex_wrap().gap(6).pl(28).children(b.options.map((o, oi) => {
-        const on = picked.has(o.label);
-        return h_flex().id(`cb-${i}-${oi}`).gap(6).px(10).py(5).items_center().rounded(8).border_1()
-          .border_color(on ? g : t.border).bg(on ? tint(g, "1e") : t.background).text_size(this.sz(12.5))
-          .when(!!o.description, (el) => el.tooltip(/** @type {string} */ (o.description)))
-          .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(g, "aa")))
-            .on_click((_e, cx) => { cx.stop_propagation(); this.pickOption(i, o.label, cx); }))
-          .when(on, (el) => el.child(div().text_color(g).child(icon("check", 12))))
-          .child(div().font_medium().text_color(on ? t.foreground : t.muted).child(o.label));
-      })));
+    return v_flex().w_full().gap(10).py(4)
+      .child(h_flex().gap(8).items_baseline()
+        .child(div().flex_1().min_w(0).font_semibold().whitespace_normal().child(b.question))
+        .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(b.multi ? "Pick any" : "Pick one")))
+      .child(h_flex().w_full().flex_wrap().gap(6).children(b.options.map((o, oi) => choiceChip(t, `cb-${i}-${oi}`, o.label, picked.has(o.label), {
+        open, sz: this.sz, tooltip: o.description, onPick: (cx) => this.pickOption(i, o.label, cx) }))));
   }
 
   /** One document block: its text (struck through when deleted / replaced), the hover toolbar, and its notes.
    *  @param {import("./types").Block} b @param {number} i @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderBlock(b, i, t) {
+    const r = roles(t);
     const notes = this.anns.filter((a) => a.block === i && a.type !== "choice");
     const del = notes.find((a) => a.type === "delete");
     const rep = notes.find((a) => a.type === "replace");
@@ -1280,157 +1280,175 @@ export default class Review extends View {
     const open = this.status === "open";
     const hover = open && this.hovered === i;
     const ring = this.selected && notes.some((a) => a.id === this.selected);
-    const accent = del ? t.blocked : rep ? t.blocked : com ? t.ansi3 : null;
+    // One colour per block, by what will happen to it: removed, rewritten, or talked about.
+    const accent = del ? r.remove : rep ? r.replace : com ? r.comment : null;
     const struck = !!(del || rep);
     const heading = b.kind === "heading";
 
-    // The toolbar shows almost at once on hover (opacity only, under 100 ms): it comes up many times a minute.
+    // The toolbar floats just above the block's start, near where you read; it shows at once (opacity only, under
+    // 100 ms) and lingers briefly after you leave (hoverLeave), so a move towards it doesn't lose it.
     const tbKey = `tb-${i}`;
     const tbShown = hover && !editingHere ? this.appear.is(tbKey) : (this.appear.forget(tbKey), false);
-    const tbTop = heading ? 6 : 2;
-    const toolbar = h_flex().absolute().top(tbTop).right(4).h(28).px(3).gap(1).items_center().rounded(8)
+    const tool = (/** @type {"comment" | "delete" | "replace"} */ k) => {
+      const c = kindColor(k, t);
+      return pressable(h_flex().id(`tb-${k}-${i}`).h(24).w(26).justify_center().items_center().rounded(RADIUS.control - 1)
+        .cursor_pointer().text_color(r.ink2).tooltip(KINDS[k].label)
+        .hover((s) => s.bg(tint(c, FILL_HOVER)).text_color(c))
+        .on_click((_e, cx) => this.startEdit(i, k, cx)))
+        .child(icon(KINDS[k].icon, 13));
+    };
+    const toolbar = h_flex().id(`tb-${i}`).absolute().top(-26).left(-2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
       .opacity(tbShown ? 1 : 0).transition("opacity", INSTANT)
-      .bg(t.popover).border_1().border_color(t.border).shadow_md()
-      .children(["comment", "delete", "replace"].map((k) => h_flex().id(`tb-${k}-${i}`).h(22).px(7).gap(5).items_center().rounded(5)
-        .text_size(this.sz(11.5)).font_medium().cursor_pointer().text_color(k === "delete" ? t.blocked : t.muted)
-        .hover((s) => s.bg(t.hover).text_color(k === "delete" ? t.blocked : t.foreground))
-        .on_click((_e, cx) => this.startEdit(i, /** @type {"comment" | "delete" | "replace"} */ (k), cx))
-        .child(icon(KINDS[/** @type {"comment" | "delete" | "replace"} */ (k)].icon, 13))
-        .when(this.width >= 560, (el) => el.child(KINDS[/** @type {"comment" | "delete" | "replace"} */ (k)].label))));
+      .bg(r.popover).border_1().border_color(r.line).shadow_sm()
+      .on_hover((h, cx) => this.hoverToolbar(h ? i : -1, cx))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(tool("comment")).child(tool("delete")).child(tool("replace"));
 
     const framed = b.kind === "table";
-    const body = div().id(`bw-${i}`).relative().flex_1().min_w(0).px(10).py(heading ? 6 : 3).rounded(8)
-      .when(!!accent, (el) => el.border_l_2().border_color(accent).bg(tint(accent, struck ? "14" : "1c")))
-      .when(hover && !accent, (el) => el.bg(t.hover))
-      .when(!!ring, (el) => el.border_1().border_color(t.accent))
-      .child(div().when(struck, (el) => el.line_through().opacity(0.55))
-        .when(framed, (el) => el.p(10).rounded(8).bg(t.surface).border_1().border_color(t.border))
-        .when(b.kind === "quote", (el) => el.pl(10).border_l_2().border_color(tint(t.accent, "88")))
+    const body = div().id(`bw-${i}`).relative().flex_1().min_w(0).px(10).py(heading ? 6 : 3).rounded(RADIUS.control)
+      .when(!!accent, (el) => el.bg(tint(accent, FILL)))
+      .when(!!ring, (el) => el.border_1().border_color(r.primary))
+      .child(div().when(struck, (el) => el.line_through().opacity(0.5))
+        .when(framed, (el) => el.p(10).rounded(RADIUS.control).bg(r.sunken))
+        .when(b.kind === "quote", (el) => el.pl(12).border_l_2().border_color(r.line).text_color(r.ink2))
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(b.kind === "choice" ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${i}`, b.html ?? b.src).selectable(true) : b.markdown ? TextView.markdown(`b-${i}`, b.markdown).selectable(true) : TextView.markdown(`b-${i}`, b.src).selectable(true)))
-      .when(hover && !editingHere, (el) => el.child(toolbar));
+      .when(open && !editingHere && (hover || tbShown), (el) => el.child(toolbar));
 
-    // Left gutter: a marker in the annotation's colour, or a faint dot on hover.
-    const mark = notes.length
-      ? div().w(18).h(18).rounded_full().bg(tint(accent ?? this.color(notes[0].type, t), "28"))
-        .text_color(accent ?? this.color(notes[0].type, t)).flex().items_center().justify_center()
-        .text_size(this.sz(10)).font_semibold().child(String(notes.length))
-      : div().w(6).h(6).rounded_full().when(hover && open, (el) => el.bg(t.dim));
-    const gutter = div().w(22).flex_none().flex().justify_center().pt(heading ? 10 : 6).child(mark);
+    // Left gutter: the annotation's rail and count, or a quiet rail while you point at the block.
+    const railColor = accent ?? (notes.length ? kindColor(notes[0].type, t) : hover ? r.lineStrong : null);
+    const gutter = h_flex().w(32).flex_none().self_stretch().gap(5).justify_end().pr(6).py(heading ? 8 : 5)
+      .child(div().text_size(this.sz(TYPE.xs)).font_medium().text_color(railColor ?? r.ink3).opacity(notes.length ? 1 : 0)
+        .child(notes.length > 1 ? String(notes.length) : ""))
+      .child(div().w(2).h_full().rounded(1).bg(railColor ?? r.line).opacity(railColor ? 1 : 0).transition("opacity", INSTANT));
 
-    const replacement = rep && rep.text.trim() && div().ml(10).mt(3).px(10).py(4).rounded(6)
-      .border_l_2().border_color(green(t)).bg(tint(green(t), "16"))
+    const replacement = rep && rep.text.trim() && div().ml(10).mt(4).px(10).py(4).rounded(RADIUS.control)
+      .bg(tint(r.replace, FILL)).border_l_2().border_color(r.replace)
       .child((this.isHtml ? TextView.html(`r-${i}`, rep.text) : TextView.markdown(`r-${i}`, rep.text)).selectable(true));
 
     return v_flex().id(`blk-${i}`).w_full()
-      .when(heading && i > 0, (el) => el.mt(14))
-      .on_hover((h, cx) => { const v = h ? i : (this.hovered === i ? -1 : this.hovered); if (v !== this.hovered) { this.hovered = v; cx.notify(); } })
+      .when(heading && i > 0, (el) => el.mt(16))
+      .on_hover((h, cx) => this.hoverBlock(i, h, cx))
       .child(h_flex().w_full().items_start().child(gutter).child(div().w(b.level * 20).flex_none()).child(body))
-      .child(v_flex().w_full().pl(22 + b.level * 20)
+      .child(v_flex().w_full().pl(32 + b.level * 20)
         .when(!!replacement, (el) => el.child(replacement))
         .when(notes.length > 0, (el) => el.child(v_flex().gap(6).pl(10).py(6).children(notes.map((a) => this.renderNote(a, t)))))
         .when(editingHere, (el) => el.child(div().pl(10).py(6).child(this.renderEditor(t)))));
   }
 
-  /** A small type chip ("COMMENT", "DELETE"…). @param {import("./types").Annotation["type"]} type
-   *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
-  pill(type, t) {
-    const c = this.color(type, t);
-    return h_flex().flex_none().h(18).px(6).gap(4).items_center().rounded(5).bg(tint(c, "22")).text_color(c)
-      .text_size(this.sz(10)).font_semibold().child(icon(KINDS[type].icon, 11)).child(KINDS[type].label.toUpperCase());
+  /** The pointer entered (`h`) or left block `i`. Leaving lingers 150 ms, so a diagonal move reaches the toolbar.
+   *  @param {number} i @param {boolean} h @param {import("gpui-kit").Context} cx */
+  hoverBlock(i, h, cx) {
+    // Entering another block doesn't cut the linger short: the toolbar sits over the block above, so the way to it
+    // crosses that block. Only its own timer (or coming back) ends it.
+    if (h) { this.blockHover = i; if (this.linger === i) { this.lingerTok = null; this.linger = -1; } }
+    else if (this.blockHover === i) {
+      this.blockHover = -1;
+      this.linger = i;
+      const tok = this.lingerTok = {};
+      cx.timer.after(150, (cx) => { if (this.lingerTok !== tok) return; this.linger = -1; this.syncHover(cx); });
+    }
+    this.syncHover(cx);
   }
 
-  /** One annotation as a card. @param {import("./types").Annotation} a @param {import("./types").Theme} t
- *  @returns {import("gpui-kit").Element} */
+  /** @param {number} i the block whose toolbar the pointer is on, or -1 @param {import("gpui-kit").Context} cx */
+  hoverToolbar(i, cx) { this.toolHover = i; this.syncHover(cx); }
+
+  /** hovered = the toolbar under the pointer, else a block just left (lingering), else the block under the pointer.
+   *  @param {import("gpui-kit").Context} cx */
+  syncHover(cx) {
+    const v = this.toolHover >= 0 ? this.toolHover : this.linger >= 0 ? this.linger : this.blockHover;
+    if (v !== this.hovered) { this.hovered = v; cx.notify(); }
+  }
+
+  /** A small type label ("Comment", "Delete"…) in its colour. @param {import("./types").Annotation["type"]} type
+   *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
+  pill(type, t) {
+    const c = kindColor(type, t);
+    return h_flex().flex_none().gap(5).items_center().text_color(c)
+      .text_size(this.sz(TYPE.xs)).font_semibold().child(icon(KINDS[type].icon, 12)).child(KINDS[type].verb);
+  }
+
+  /** A remove (trash) control for a note card. @param {string} id @param {import("./types").Annotation} a
+   *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
+  removeBtn(id, a, t) {
+    const r = roles(t);
+    return pressable(div().id(id).w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
+      .text_color(r.ink3).cursor_pointer().tooltip("Remove annotation")
+      .hover((s) => s.bg(tint(r.remove, FILL)).text_color(r.remove))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.remove(a.id, cx); }))
+      .child(icon("trash", 13));
+  }
+
+  /** One annotation as a card: a rail in its colour, one header line, the text.
+   *  @param {import("./types").Annotation} a @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderNote(a, t) {
-    const color = this.color(a.type, t);
+    const r = roles(t);
+    const color = kindColor(a.type, t);
     const open = this.status === "open";
     const partial = a.quote && a.block !== null && a.quote !== this.blocks[a.block]?.src;
     const sel = this.selected === a.id;
     if (this.editing?.ann === a.id) return div();
     const text = a.type === "replace" ? (partial ? "" : "Replacement shown above.") : a.text.trim();
-    return fadeIn(v_flex().id(`note-${a.id}`), this.appear.is(`note-${a.id}`), 0, INSTANT).gap(6).pl(14).pr(12).py(10).rounded(10).bg(t.surface).border_1()
-      .border_color(sel ? color : t.border).shadow_sm()
-      .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(color, "aa")))
-        .on_click((_e, cx) => this.startEdit(a.block, a.type, cx, a)))
-      .child(div().absolute().top(8).bottom(8).left(0).w(3).rounded(2).bg(color))
-      .child(h_flex().gap(8).items_center()
-        .child(kindIcon(KINDS[a.type].icon, color, 13))
-        .child(div().text_size(this.sz(11.5)).font_semibold().text_color(color).child(KINDS[a.type].verb))
-        .child(div().flex_1().text_size(this.sz(11)).text_color(t.dim).child(ago(a.created ?? Date.now())))
-        .when(open, (el) => el.child(div().id(`rm-${a.id}`).w(22).h(22).rounded(5).flex().items_center().justify_center()
-          .text_color(t.dim).cursor_pointer().tooltip("Remove annotation")
-          .hover((s) => s.bg(t.hover).text_color(t.blocked))
-          .on_click((_e, cx) => { cx.stop_propagation(); this.remove(a.id, cx); })
-          .child(icon("trash", 13)))))
-      .when(!!partial, (el) => el.child(div().pl(8).border_l_2().border_color(tint(color, "88"))
-        .text_size(this.sz(12)).italic().text_color(t.muted).whitespace_normal().child(clip(a.quote, 200))))
-      .when(a.type === "replace" && !!partial, (el) => el.child(div().text_size(this.sz(12.5)).px(8).py(4).rounded(5)
-        .bg(tint(green(t), "16")).text_color(t.foreground).whitespace_normal().child(a.text)))
-      .when(text !== "", (el) => el.child(div().text_size(this.sz(13)).whitespace_normal()
-        .text_color(a.type === "replace" ? t.dim : t.foreground).child(text)));
+    return pressable(fadeIn(v_flex().id(`note-${a.id}`), this.appear.is(`note-${a.id}`), 0, INSTANT).gap(5).pl(14).pr(8).py(8)
+      .rounded(RADIUS.card).bg(r.surface).border_1().border_color(sel ? color : r.line).overflow_hidden()
+      .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(r.lineStrong))
+        .on_click((_e, cx) => this.startEdit(a.block, a.type, cx, a))))
+      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(h_flex().gap(8).items_center().h(22)
+        .child(this.pill(a.type, t))
+        .child(div().flex_1().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(ago(a.created ?? Date.now())))
+        .when(open, (el) => el.child(this.removeBtn(`rm-${a.id}`, a, t))))
+      .when(!!partial, (el) => el.child(div().pl(8).border_l_2().border_color(r.line)
+        .text_size(this.sz(TYPE.sm)).italic().text_color(r.ink2).whitespace_normal().child(clip(a.quote, 200))))
+      .when(a.type === "replace" && !!partial, (el) => el.child(div().text_size(this.sz(TYPE.md)).px(8).py(4).rounded(RADIUS.control - 1)
+        .bg(tint(r.replace, FILL)).text_color(r.ink).whitespace_normal().child(a.text)))
+      .when(text !== "", (el) => el.child(div().text_size(this.sz(TYPE.md)).whitespace_normal()
+        .text_color(a.type === "replace" ? r.ink3 : r.ink).child(text)));
   }
 
   /** The open note editor (this.editing). @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderEditor(t) {
+    const r = roles(t);
     const e = this.editing;
-    const color = this.color(e.type, t);
+    const color = kindColor(e.type, t);
     const partial = e.block !== null && e.quote && e.quote !== this.blocks[e.block]?.src;
     // Shows almost at once (opacity only, under 100 ms): notes are written many times per review.
     const ek = `editor-${e.seq}`;
-    const editor = v_flex().id("pr-editor").gap(10).p(14).rounded(12).bg(t.popover).border_1().border_color(color).shadow_lg()
+    const editor = v_flex().id("pr-editor").gap(10).p(12).pt(10).rounded(RADIUS.card).bg(r.popover).border_1().border_color(r.line).shadow_sm()
+      .overflow_hidden()
       // The editor keeps its presses: the textarea holds the keyboard while it's open.
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(div().absolute().top(0).left(0).right(0).h(2).bg(color))
       .child(h_flex().gap(8).items_center()
         .child(this.pill(e.type, t))
-        .child(div().text_size(this.sz(12)).text_color(t.muted).child(e.ann ? "Editing annotation" : e.type === "delete" ? "Mark this block for deletion" : "New annotation"))
-        .child(div().flex_1()))
-      .when(!!partial, (el) => el.child(div().pl(8).border_l_2().border_color(tint(color, "88"))
-        .text_size(this.sz(12)).italic().text_color(t.muted).whitespace_normal().child(clip(e.quote, 200))))
-      .child(div().p(2).rounded(10).bg(tint(color, "22"))
-        .child(Textarea.new(e.state).p(10).rounded(8).border_1().border_color(tint(color, "88")).bg(t.background).text_size(this.sz(13))))
+        .child(div().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(e.ann ? "Editing" : e.type === "delete" ? "Mark this block for deletion" : "New note")))
+      .when(!!partial, (el) => el.child(div().pl(8).border_l_2().border_color(r.line)
+        .text_size(this.sz(TYPE.sm)).italic().text_color(r.ink2).whitespace_normal().child(clip(e.quote, 200))))
+      .child(Textarea.new(e.state).p(10).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken).text_size(this.sz(TYPE.md)))
       .child(h_flex().gap(6).items_center()
         .when(e.block !== null, (el) => el.child(btn("pr-e-copied", t, { ic: "copy", label: "Use copied text",
           tooltip: "Select part of the block, ⌘C, then narrow the quote to it", onClick: (cx) => this.useCopied(cx) })))
         .child(div().flex_1())
         .child(btn("pr-e-cancel", t, { label: "Cancel", kbd: "esc", onClick: (cx) => this.cancelEdit(cx) }))
         .child(btn("pr-e-save", t, { label: e.type === "delete" ? "Mark for deletion" : "Save", variant: "solid",
-          color: e.type === "delete" ? t.blocked : t.solid, kbd: "⌘↵", onClick: (cx) => this.saveEdit(cx) })));
+          color: e.type === "delete" ? r.remove : r.primary, kbd: "⌘↵", onClick: (cx) => this.saveEdit(cx) })));
     return fadeIn(v_flex(), this.appear.is(ek), 0, INSTANT).child(editor);
   }
 
-  /** The annotations sidebar: tabs, per-type stats, and the notes list or the markdown preview.
- *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
+  /** The annotations sidebar: tabs, then the notes list or the markdown preview.
+   *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderSide(t) {
+    const r = roles(t);
     const list = ordered(this.anns);
-    /** One sidebar tab. @param {string} id @param {string} label @param {number} count @returns {import("gpui-kit").Element} */
-    const tab = (id, label, count) => h_flex().id(`pr-tab-${id}`).flex_1().h(26).gap(6).justify_center().items_center().rounded(6)
-      .text_size(this.sz(12)).font_medium().cursor_pointer().text_color(this.sideTab === id ? t.foreground : t.muted)
-      .when(this.sideTab === id, (el) => el.bg(t.background).shadow_sm())
-      .hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { this.sideTab = id; cx.notify(); })
-      .child(label)
-      .when(!!count, (el) => el.child(div().h(16).px(5).rounded(8).flex().items_center().text_size(this.sz(10)).font_semibold()
-        .bg(tint(t.accent, "26")).text_color(t.accent).child(String(count))));
-    /** One per-type stat tile. @param {"comment" | "delete" | "replace" | "general"} k @returns {import("gpui-kit").Element} */
-    const stat = (k) => {
-      const c = this.color(k, t);
-      const n = this.anns.filter((a) => a.type === k).length;
-      return v_flex().flex_1().gap(2).py(8).items_center().rounded(8).bg(n ? tint(c, "14") : t.surface)
-        .border_1().border_color(n ? tint(c, "44") : t.border)
-        .child(h_flex().gap(4).items_center().text_color(n ? c : t.dim).child(icon(KINDS[k].icon, 12))
-          .child(div().text_size(this.sz(15)).font_semibold().child(String(n))))
-        .child(div().text_size(this.sz(10)).text_color(t.dim).child(KINDS[k].label));
-    };
-    return v_flex().id("pr-side").w(this.cfg?.ui?.sidebarWidth ?? 320).flex_none().h_full().bg(t.chrome).border_l_1().border_color(t.border)
-      .child(h_flex().h(48).flex_none().px(10).gap(6).items_center().border_b_1().border_color(t.border)
-        .child(h_flex().flex_1().p(3).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .child(tab("notes", "Annotations", list.length))
-          .child(tab("preview", "Preview", 0)))
-        .when(this.width < WIDE, (el) => el.child(btn("pr-side-close", t, { ic: "x", tooltip: "Hide", onClick: (cx) => this.toggleSide(cx) }))))
-      .when(this.sideTab === "notes" && list.length > 0, (el) => el.child(h_flex().flex_none().gap(6).px(10).pt(10)
-        .child(stat("comment")).child(stat("delete")).child(stat("replace")).child(stat("general"))))
+    const sw = this.cfg?.ui?.sidebarWidth ?? 320;
+    const narrowSide = this.width < WIDE;
+    return v_flex().id("pr-side").w(sw).flex_none().h_full().bg(r.chrome).border_l_1().border_color(r.line)
+      .child(h_flex().h(48).flex_none().px(10).gap(6).items_center().border_b_1().border_color(r.line)
+        .child(segmented("pr-tabs", t, [{ key: "notes", label: "Annotations", count: list.length }, { key: "preview", label: "Preview" }],
+          this.sideTab, (/** @type {string} */ k, cx) => { this.sideTab = k; cx.notify(); }, { width: sw - 20 - (narrowSide ? 34 : 0), sz: this.sz }))
+        .when(narrowSide, (el) => el.child(btn("pr-side-close", t, { ic: "x", tooltip: "Hide", onClick: (cx) => this.toggleSide(cx) }))))
       .child(div().id("pr-side-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.sideScroll)
         .child(this.sideTab === "preview" ? this.renderPreview(t) : this.renderList(list, t)));
   }
@@ -1438,40 +1456,39 @@ export default class Review extends View {
   /** The notes list (the sidebar's "Annotations" tab). @param {import("./types").Annotation[]} list
  *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderList(list, t) {
+    const r = roles(t);
     const open = this.status === "open";
     if (!list.length) {
-      return v_flex().p(18).gap(10).items_center().text_size(this.sz(12.5)).text_color(t.dim)
-        .child(div().mt(24).w(40).h(40).rounded_full().bg(t.raised).flex().items_center().justify_center().text_color(t.muted).child(icon("comment", 18)))
-        .child(div().text_size(this.sz(13)).font_semibold().text_color(t.muted).child("No annotations yet"))
+      return v_flex().px(20).py(32).gap(8).items_center().text_size(this.sz(TYPE.sm)).text_color(r.ink3)
+        .child(div().text_color(r.ink3).child(icon("comment", 18)))
+        .child(div().text_size(this.sz(TYPE.md)).font_medium().text_color(r.ink2).child("No annotations yet"))
         .child(div().text_center().whitespace_normal().child(this.mode === "send"
-          ? "Hover a block and choose Comment, Delete or Replace, then Send."
-          : `Hover a block and choose Comment, Delete or Replace. Approve when ${this.kind === "plan" ? "the plan" : "it"} looks right.`));
+          ? "Point at a block and pick Comment, Delete or Replace, then send."
+          : `Point at a block and pick Comment, Delete or Replace. Approve when ${this.kind === "plan" ? "the plan" : "it"} looks right.`));
     }
-    return v_flex().p(10).gap(8).children(list.map((a) => {
-      const color = this.color(a.type, t);
+    return v_flex().p(10).gap(6).children(list.map((a) => {
+      const color = kindColor(a.type, t);
       const where = a.type === "general" ? (this.kind === "plan" ? "Whole plan" : "Whole document")
         : a.type === "choice" ? clip(a.question ?? "", 90) : clip(plain(a.quote ?? this.blocks[a.block]?.src ?? ""), 90);
       const sel = this.selected === a.id;
-      return fadeIn(v_flex().id(`side-${a.id}`), this.appear.is(`side-${a.id}`), 0, INSTANT).gap(6).pl(13).pr(10).py(10).rounded(10).bg(t.surface).border_1()
-        .border_color(sel ? color : t.border).shadow_sm()
-        .child(div().absolute().top(8).bottom(8).left(0).w(3).rounded(2).bg(color))
-        .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(tint(color, "aa")))
-          .on_click((_e, cx) => this.startEdit(a.block, a.type, cx, a)))
-        .when(!open, (el) => el.on_click((_e, cx) => { this.selected = a.id; cx.notify(); }))
-        .child(h_flex().gap(8).items_center()
+      return pressable(fadeIn(v_flex().id(`side-${a.id}`), this.appear.is(`side-${a.id}`), 0, INSTANT).gap(5).pl(14).pr(8).py(8)
+        .rounded(RADIUS.card).bg(r.surface).border_1().border_color(sel ? color : r.line).overflow_hidden().cursor_pointer()
+        .hover((s) => s.border_color(r.lineStrong))
+        .on_click((_e, cx) => {
+          this.reveal(a.block);
+          if (open) this.startEdit(a.block, a.type, cx, a); else { this.selected = a.id; cx.notify(); }
+        }))
+        .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+        .child(h_flex().gap(8).items_center().h(22)
           .child(this.pill(a.type, t))
-          .when(!!a.stale, (el) => el.child(div().flex_none().h(18).px(6).rounded(5).flex().items_center().text_size(this.sz(10)).font_semibold()
-            .bg(t.raised).text_color(t.dim).tooltip("Its text is no longer in the document. It is still sent, with the quote.").child("STALE")))
-          .child(div().flex_1().text_size(this.sz(11)).text_color(t.dim).child(ago(a.created ?? Date.now())))
-          .when(open, (el) => el.child(div().id(`srm-${a.id}`).w(22).h(22).rounded(5).flex().items_center().justify_center()
-            .text_color(t.dim).cursor_pointer().tooltip("Remove annotation")
-            .hover((s) => s.bg(t.hover).text_color(t.blocked))
-            .on_click((_e, cx) => { cx.stop_propagation(); this.remove(a.id, cx); })
-            .child(icon("trash", 13)))))
-        .child(div().pl(8).border_l_2().border_color(tint(color, "88")).text_size(this.sz(11.5)).italic().text_color(t.muted)
+          .when(!!a.stale, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).italic().text_color(r.ink3)
+            .tooltip("Its text is no longer in the document. It is still sent, with the quote.").child("stale")))
+          .child(div().flex_1().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(ago(a.created ?? Date.now())))
+          .when(open, (el) => el.child(this.removeBtn(`srm-${a.id}`, a, t))))
+        .child(div().pl(8).border_l_2().border_color(r.line).text_size(this.sz(TYPE.xs)).italic().text_color(r.ink2)
           .whitespace_normal().child(where))
-        .when(a.text.trim() !== "", (el) => el.child(div().text_size(this.sz(12.5)).whitespace_normal()
-          .when(a.type === "replace", (e) => e.font_family(settings().font_family).text_size(this.sz(12)).text_color(green(t)))
+        .when(a.text.trim() !== "", (el) => el.child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink).whitespace_normal()
+          .when(a.type === "replace", (e) => e.font_family(settings().font_family).text_color(r.replace))
           .child(clip(a.text, 260))));
     }));
   }
@@ -1479,17 +1496,18 @@ export default class Review extends View {
   /** The sidebar's "Preview" tab: the markdown the agent receives.
  *  @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
   renderPreview(t) {
+    const r = roles(t);
     const md = this.feedback;
     if (!md) {
-      return v_flex().p(18).gap(8).items_center().text_size(this.sz(12.5)).text_color(t.dim)
-        .child(div().mt(24).text_center().whitespace_normal().child(`The feedback the agent receives appears here once you annotate ${this.kind === "plan" ? "the plan" : "it"}.`));
+      return v_flex().px(20).py(32).gap(8).items_center().text_size(this.sz(TYPE.sm)).text_color(r.ink3)
+        .child(div().text_center().whitespace_normal().child(`The feedback the agent receives appears here once you annotate ${this.kind === "plan" ? "the plan" : "it"}.`));
     }
     return v_flex().p(12).gap(10)
       .child(h_flex().gap(6).items_center()
-        .child(div().flex_1().text_size(this.sz(11.5)).text_color(t.dim).child(this.mode === "send" ? `Typed into ${this.agentName} on Send`
+        .child(div().flex_1().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(this.mode === "send" ? `Typed into ${this.agentName} on Send`
           : this.kind === "plan" ? "Sent to the agent on Request changes" : "Sent to the agent on Send feedback"))
         .child(btn("pr-prev-copy", t, { ic: "copy", label: "Copy", onClick: (cx) => this.copyFeedback(cx) })))
-      .child(div().p(12).rounded(8).bg(t.background).border_1().border_color(t.border).text_size(this.sz(12.5))
+      .child(div().p(12).rounded(RADIUS.card).bg(r.sunken).text_size(this.sz(TYPE.sm))
         .child(TextView.markdown("pr-preview", md).selectable(true)));
   }
 }

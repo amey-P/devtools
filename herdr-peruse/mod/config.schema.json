@@ -94,7 +94,7 @@
           "minimum": 400,
           "maximum": 4000,
           "description": "The widest the document column gets, in px.",
-          "default": 860
+          "default": 720
         },
         "sidebarWidth": {
           "type": "number",
