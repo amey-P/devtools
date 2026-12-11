@@ -357,9 +357,9 @@ export class Settings {
     /** @param {number} d @returns {(cx: Context) => void} */
     const step = (d) => (cx) => { this.setValue(path, Math.min(hi, Math.max(lo, (v || from) + d))); cx.notify(); };
     return h_flex().gap(4).items_center()
-      .child(btn(`st-${path}-dn`, t, { label: "−", variant: "outline", disabled: v > 0 && v <= lo, onClick: step(-1) }))
+      .child(btn(`st-${path}-dn`, t, { label: "−", variant: "ghost", disabled: v > 0 && v <= lo, onClick: step(-1) }))
       .child(div().w(56).text_center().text_size(13).font_medium().child(v ? `${v}px` : "Theme"))
-      .child(btn(`st-${path}-up`, t, { label: "+", variant: "outline", disabled: v >= hi, onClick: step(1) }));
+      .child(btn(`st-${path}-up`, t, { label: "+", variant: "ghost", disabled: v >= hi, onClick: step(1) }));
   }
 
   /** @param {Theme} t @returns {Element} */

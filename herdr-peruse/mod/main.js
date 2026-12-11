@@ -49,7 +49,7 @@ import {
 import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
 import { toMarkdown, ordered } from "./feedback.js";
 import {
-  AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, badge, btn,
+  AGENT_NAMES, base, safe, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, wash, dot, kindIcon, btn,
   spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
   ENTER, EXIT, SPRING, SPRING_SNAPPY, INSTANT, rise, stagger, glow, glowPhase,
 } from "./ui.js";
@@ -1070,7 +1070,7 @@ export default class Review extends View {
         disabled: writing, tooltip: wait, onClick: (cx) => this.approve(cx) })];
     }
     const g = green(t);
-    const main = btn("pr-approve", t, { ic: "check", label: compact ? okLabel : `${okLabel} with notes`, variant: "outline", color: g, split: true,
+    const main = btn("pr-approve", t, { ic: "check", label: compact ? okLabel : `${okLabel} with notes`, variant: "tinted", color: g, split: true,
       disabled: writing, tooltip: wait ?? `${okLabel}, and send your ${plural(n, "note")} for ${this.agentName} to follow`,
       onClick: (cx) => this.approve(cx, "notes") });
     const arrow = (/** @type {boolean} */ open) => chevron("pr-approve-more", t, { color: g, disabled: writing, open, tooltip: writing ? wait : "More ways to approve" });
@@ -1172,7 +1172,7 @@ export default class Review extends View {
           .bg(t.background).border_1().border_color(tint(t.accent, "55")).shadow_sm()
           .child(wash(tint(t.accent, "14"), tint(t.background, "00"), 90))
           .child(h_flex().relative().gap(8).items_center().text_size(this.sz(11)).font_semibold().text_color(t.accent)
-            .child(badge("globe", t.accent, 20, 11)).child("GLOBAL COMMENTS"))
+            .child(kindIcon("globe", t.accent, 13)).child("GLOBAL COMMENTS"))
           .children(general.map((a) => this.renderNote(a, t)))
           .when(editingGeneral, (el) => el.child(this.renderEditor(t)))))
         .when(!!this.choice, (el) => el.child(div().w_full().opacity(open ? 1 : 0.6).transition("opacity", SOFT)
@@ -1254,7 +1254,7 @@ export default class Review extends View {
     const g = green(t);
     return v_flex().w_full().gap(8).p(12).rounded(10).bg(t.surface).border_1().border_color(picked.size ? tint(g, "66") : t.border)
       .child(h_flex().gap(8).items_center()
-        .child(badge("check", picked.size ? g : t.accent, 20, 11))
+        .child(kindIcon("check", picked.size ? g : t.accent, 13))
         .child(div().flex_1().min_w(0).text_size(this.sz(14)).font_semibold().whitespace_normal().child(b.question))
         .child(div().flex_none().text_size(this.sz(10.5)).text_color(t.dim).child(b.multi ? "Pick any" : "Pick one")))
       .child(h_flex().w_full().flex_wrap().gap(6).pl(28).children(b.options.map((o, oi) => {
@@ -1356,7 +1356,7 @@ export default class Review extends View {
         .on_click((_e, cx) => this.startEdit(a.block, a.type, cx, a)))
       .child(div().absolute().top(8).bottom(8).left(0).w(3).rounded(2).bg(color))
       .child(h_flex().gap(8).items_center()
-        .child(badge(KINDS[a.type].icon, color, 20, 11))
+        .child(kindIcon(KINDS[a.type].icon, color, 13))
         .child(div().text_size(this.sz(11.5)).font_semibold().text_color(color).child(KINDS[a.type].verb))
         .child(div().flex_1().text_size(this.sz(11)).text_color(t.dim).child(ago(a.created ?? Date.now())))
         .when(open, (el) => el.child(div().id(`rm-${a.id}`).w(22).h(22).rounded(5).flex().items_center().justify_center()

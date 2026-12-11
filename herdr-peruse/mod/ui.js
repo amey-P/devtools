@@ -6,6 +6,8 @@ import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import { appHome, openOverlay, agents, run } from "herdr";
 import * as core from "./config-core.js";
+import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
+export { roles, TYPE, RADIUS, kindColor } from "./tokens.js";
 export const ICONS = "mods/peruse/icons";
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
 export const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
@@ -226,7 +228,7 @@ export const glow = (color, phase, o = {}) => {
  *  @param {Appear} ap @param {string} key @param {number} [ms] @returns {0 | 1 | 2} */
 export const glowPhase = (ap, key, ms = 260) => (!ap.is(key) ? 0 : ap.stage(`${key}:glow`, ms) ? 2 : 1);
 
-// A status dot; `pulse` breathes a halo around it (native loop, no timer).
+// A status dot; `pulse` breathes a halo around it (native loop, no timer). Arrivals only: a review on screen is static.
 /** @param {Color} color @param {boolean} [pulse] @param {number} [size] @returns {Element} */
 export function dot(color, pulse = false, size = 8) {
   return div().relative().flex_none().w(size).h(size)
@@ -235,19 +237,20 @@ export function dot(color, pulse = false, size = 8) {
     .child(div().absolute().top(0).left(0).w(size).h(size).rounded_full().bg(color));
 }
 
-// Round icon badge in a kind's colour.
-/** @param {string} ic @param {Color} color @param {number} [size] @param {number} [isz] @returns {Element} */
-export const badge = (ic, color, size = 22, isz = 12) => div().w(size).h(size).rounded_full().flex_none()
-  .bg(tint(color, "24")).border_1().border_color(tint(color, "55")).text_color(color)
-  .flex().items_center().justify_center().child(icon(ic, isz));
+/** A plain icon in a kind's colour (no ring, no fill): the colour carries the meaning.
+ *  @param {string} ic @param {Color} color @param {number} [size] @returns {Element} */
+export const kindIcon = (ic, color, size = 13) => div().flex_none().text_color(color).child(icon(ic, size));
 
-/** @param {string} text @param {Color} color @returns {Element} */
+/** A key hint: text only, quiet. @param {string} text @param {Color} color @returns {Element} */
 export function kbd(text, color) {
-  return div().flex_none().h(17).px(4).rounded(4).border_1().border_color(tint(color, "55"))
-    .flex().items_center().text_size(10).text_color(color).opacity(0.85).child(text);
+  return div().flex_none().text_size(TYPE.xs).text_color(color).opacity(0.7).child(text);
 }
 
-// variant: ghost | outline | solid. `color` tints outline and solid.
+/** Tactile press: the element dips 1px and dims slightly while held. Pair with `.id()` and a click handler.
+ *  @type {<E extends Element>(el: E) => E} */
+export const pressable = (el) => el.relative().active((s) => s.top(1).opacity(0.82));
+
+// variant: ghost (default) | solid | tinted. `color` tints solid (its fill) and tinted (its text and hover fill).
 // `split`: the left half of a split button (square right corners); `chevron` is the right half.
 /**
  * @param {string} id
@@ -255,19 +258,20 @@ export function kbd(text, color) {
  * @param {import("./types").BtnOpts} opts
  */
 export function btn(id, t, { label, ic, variant = "ghost", color, kbd: k, disabled = false, active = false, tooltip, onClick, split = false }) {
-  const c = color ?? t.foreground;
-  const fg = variant === "solid" ? t.background : variant === "outline" ? c : active ? t.foreground : t.muted;
-  let el = h_flex().id(id).h(28).flex_none().items_center().gap(6).text_size(12.5).font_medium()
+  const r = roles(t);
+  const c = color ?? r.primary;
+  const fg = variant === "solid" ? r.onPrimary : variant === "tinted" ? c : active ? r.ink : r.ink2;
+  let el = h_flex().id(id).h(28).flex_none().items_center().gap(6).text_size(TYPE.sm).font_medium()
     .px(label ? 10 : 7).text_color(fg);
-  el = split ? el.rounded_l(7) : el.rounded(7);
-  if (variant === "solid") el = el.bg(c).border_1().border_color(c);
-  else if (variant === "outline") el = el.border_1().border_color(tint(c, "77"));
-  else el = el.when(active, (e) => e.bg(t.selected));
+  el = split ? el.rounded_l(RADIUS.control) : el.rounded(RADIUS.control);
+  if (variant === "solid") el = el.bg(c);
+  else if (variant === "tinted") el = el.bg(tint(c, FILL));
+  else el = el.when(active, (e) => e.bg(r.sunken));
   // Enabling / disabling eases rather than snaps.
   return el.opacity(disabled ? 0.4 : 1).transition("opacity", QUICK)
-    .when(!disabled, (e) => e.cursor_pointer()
-      .hover((s) => (variant === "solid" ? s.opacity(0.88) : variant === "outline" ? s.bg(tint(c, "1a")) : s.bg(t.hover).text_color(t.foreground)))
-      .on_click((_e, cx) => onClick(cx)))
+    .when(!disabled, (e) => pressable(e.cursor_pointer()
+      .hover((s) => (variant === "solid" ? s.opacity(0.9) : variant === "tinted" ? s.bg(tint(c, FILL_HOVER)) : s.bg(r.sunken).text_color(r.ink)))
+      .on_click((_e, cx) => onClick(cx))))
     .when(!!tooltip, (e) => e.tooltip(tooltip))
     .when(!!ic, (e) => e.child(icon(ic, 14)))
     .when(!!label, (e) => e.child(label))
@@ -277,20 +281,52 @@ export function btn(id, t, { label, ic, variant = "ghost", color, kbd: k, disabl
 /** The right half of a split button (pairs with `btn(..., {split: true})`): a ▾ that opens a menu. The press is the
  *  Popover's (it wraps this as its trigger), so there is no click handler here.
  *  @param {string} id @param {Theme} t
- *  @param {{ variant?: "ghost" | "outline" | "solid"; color?: Color; disabled?: boolean; open?: boolean; tooltip?: string }} opts
+ *  @param {{ variant?: "ghost" | "tinted" | "solid"; color?: Color; disabled?: boolean; open?: boolean; tooltip?: string }} opts
  *  @returns {Element} */
-export function chevron(id, t, { variant = "outline", color, disabled = false, open = false, tooltip }) {
-  const c = color ?? t.foreground;
-  const fg = variant === "solid" ? t.background : c;
-  let el = h_flex().id(id).h(28).w(24).flex_none().items_center().justify_center().rounded_r(7).text_size(9).text_color(fg);
-  // Solid: a 1px gap from the left half is the divider. Outline: the left half's right border is.
-  if (variant === "solid") el = el.ml(1).bg(c).border_1().border_color(c);
-  else el = el.border_1().border_l_0().border_color(tint(c, "77")).when(open, (e) => e.bg(tint(c, "1a")));
+export function chevron(id, t, { variant = "tinted", color, disabled = false, open = false, tooltip }) {
+  const r = roles(t);
+  const c = color ?? r.primary;
+  const fg = variant === "solid" ? r.onPrimary : variant === "tinted" ? c : r.ink2;
+  // A 1px gap from the left half is the divider.
+  let el = h_flex().id(id).h(28).w(24).ml(1).flex_none().items_center().justify_center().rounded_r(RADIUS.control).text_size(9).text_color(fg);
+  if (variant === "solid") el = el.bg(c);
+  else if (variant === "tinted") el = el.bg(tint(c, open ? FILL_HOVER : FILL));
   return el.opacity(disabled ? 0.4 : 1).transition("opacity", QUICK)
-    .when(!disabled, (e) => e.cursor_pointer()
-      .hover((s) => (variant === "solid" ? s.opacity(0.88) : s.bg(tint(c, "1a")))))
+    .when(!disabled, (e) => pressable(e.cursor_pointer()
+      .hover((s) => (variant === "solid" ? s.opacity(0.9) : variant === "tinted" ? s.bg(tint(c, FILL_HOVER)) : s.bg(r.sunken)))))
     .when(!!tooltip, (e) => e.tooltip(tooltip))
     .child(open ? "▴" : "▾");
+}
+
+/** A segmented control: equal-width options over a thumb that slides to the picked one. `width`: the control's
+ *  outer width in px (the slide animates in pixels); without it the thumb jumps.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ key: string, label: string, count?: number }[]} items @param {string} value
+ *  @param {(key: string, cx: Context) => void} onPick @param {{ width?: number, sz?: (n: number) => number }} [o]
+ *  @returns {Element} */
+export function segmented(id, t, items, value, onPick, o = {}) {
+  const r = roles(t);
+  const sz = o.sz ?? ((/** @type {number} */ n) => n);
+  const n = Math.max(1, items.length);
+  const at = Math.max(0, items.findIndex((it) => it.key === value));
+  const pad = 3;
+  const inner = o.width ? o.width - pad * 2 : 0;
+  const thumb = div().absolute().top(pad).bottom(pad).rounded(RADIUS.control - 1).bg(r.surface).shadow_sm()
+    .border_1().border_color(r.line);
+  const placed = inner
+    ? thumb.left(pad + (inner / n) * at).w(inner / n).transition("left", QUICK)
+    : thumb.left(/** @type {`${number}%`} */ (`${(100 / n) * at}%`)).w(/** @type {`${number}%`} */ (`${100 / n}%`));
+  return h_flex().id(id).relative().when(!!o.width, (el) => el.w(/** @type {number} */ (o.width))).h(30).p(pad).rounded(RADIUS.control + 2)
+    .bg(r.sunken).child(placed)
+    .children(items.map((it) => {
+      const on = it.key === value;
+      return pressable(h_flex().id(`${id}-${it.key}`).flex_1().h_full().gap(6).justify_center().items_center()
+        .text_size(sz(TYPE.sm)).font_medium().cursor_pointer().text_color(on ? r.ink : r.ink2)
+        .hover((s) => s.text_color(r.ink))
+        .on_click((_e, cx) => { if (!on) onPick(it.key, cx); }))
+        .child(it.label)
+        .when(!!it.count, (el) => el.child(div().text_size(sz(TYPE.xs)).text_color(r.ink3).child(String(it.count))));
+    }));
 }
 
 // ---- spool -------------------------------------------------------------------

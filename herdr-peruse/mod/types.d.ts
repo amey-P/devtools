@@ -5,9 +5,9 @@
 export interface BtnOpts {
   label?: string;
   ic?: string;
-  /** ghost (default) | outline | solid */
-  variant?: "ghost" | "outline" | "solid";
-  /** Tints outline and solid. */
+  /** ghost (default) | tinted | solid */
+  variant?: "ghost" | "tinted" | "solid";
+  /** Fills solid; tints tinted (text and a light fill). */
   color?: import("gpui-kit").Color;
   kbd?: string;
   disabled?: boolean;
