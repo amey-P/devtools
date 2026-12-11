@@ -89,9 +89,9 @@ export interface Prompts {
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
   ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean };
-  plan: { claudeMode: string };
+  plan?: { claudeMode: string };
   /** Peruse in the browser (bin/serve.mjs). */
-  web: { enabled: boolean; port: number };
+  web?: { enabled: boolean; port: number };
   /** null only when config.defaults.json can't be read (ui.js FALLBACK). */
   prompts: Prompts | null;
 }

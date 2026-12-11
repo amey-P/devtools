@@ -45,6 +45,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { loadConfig, text } from "./config.mjs";
+import { startWeb } from "./web.mjs";
 
 export const APP_HOME = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
 export const SPOOL = join(APP_HOME, "data", "peruse");
@@ -377,6 +378,8 @@ export async function openReview({ kind = "plan", mode = "decision", agent = nul
     ...(questions ? { questions } : {}),
   };
   writeFileSync(join(dir, "request.json"), JSON.stringify(request, null, 2));
+  // The same review in a browser (serve.mjs): started in the background if it isn't running; never in the way.
+  startWeb(cfg);
 
   if (!(await openPlaced(where, id, dir, kind, cfg.window.place, cfg.window.arrive))) { cancel(dir, "could not open"); return null; }
 

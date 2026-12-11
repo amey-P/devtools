@@ -147,6 +147,32 @@ cleaning up) shows as *Agent gone*. Discard it.
 To keep new reviews from popping up at all, set **When a review arrives → Wait in the inbox** in Settings
 (or `node install.mjs config window.arrive inbox`): a toast instead of a window, and the review waits in the inbox.
 
+## In a browser (and over Tailscale)
+
+Every review is also served as a web page, with the same actions as the pane: comment on, delete or replace a block,
+pick in a choice block, add general notes, approve (with or without notes), request changes, dismiss, answer a quick
+decision, send notes and mark a document read. The pane still opens as usual. Whichever acts first wins: if you
+decide in the browser, the pane closes; if you decide in Herdr, the page shows *Decided in Herdr*.
+
+```sh
+node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web               # http://127.0.0.1:47391/
+node "$HERDR_APP_HOME/mods/peruse/bin/peruse.mjs" web --tailscale   # also https://<machine>.<tailnet>.ts.net:47391/
+```
+
+- **The server** (`mod/bin/serve.mjs`, Node, no dependencies) starts in the background whenever a review opens, or
+  with `peruse.mjs web`. It's a second client of the spool, so it changes nothing in the pane's flow.
+  - It exits once no review needs you and the agents that asked are gone, after 2 hours of quiet.
+  - The next review starts it again.
+- **Reach.** It listens on `127.0.0.1` only.
+  - `--tailscale` runs `tailscale serve --bg --https=<port> http://127.0.0.1:<port>` once, so devices on your tailnet
+    reach it over HTTPS. Tailscale keeps that set up; undo it with `tailscale serve --https=<port> off`.
+  - There's no login. Being on this machine or on your tailnet is the gate.
+  - Requests must name a local or `*.ts.net` host, and writes must come from such an origin.
+  - Agent content is sanitized and the page runs under a strict CSP.
+- **Notes** you type in the browser stay in that browser (per review) until you send them or decide. A draft started in
+  the pane shows up when you first open the page, but notes don't sync live between the two.
+- **Settings:** `web.enabled` (default `true`) and `web.port` (default `47391`), e.g. `node install.mjs config web.port 48000`.
+
 ## Plan mode
 
 A plan opens like a document, but the agent waits on it: **Approve** (with or without notes) lets it implement,

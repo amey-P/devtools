@@ -48,7 +48,7 @@ function ago(ms) {
   return `${Math.floor(s / 86400)} d ago`;
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const who = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && `tab ${p.tab_name}`].filter(Boolean).join(" · ");
+const who = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && (/^tab\b/i.test(p.tab_name) ? p.tab_name : `tab ${p.tab_name}`)].filter(Boolean).join(" · ");
 
 // ---- untrusted content --------------------------------------------------------------------------------------
 // Agent text becomes HTML through marked, then only known-safe elements and attributes are kept. (The page's CSP

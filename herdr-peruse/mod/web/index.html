@@ -46,7 +46,7 @@
   .row .what { flex: 1; min-width: 0; }
   .row .title { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .meta { font-size: 13px; color: var(--muted); }
-  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
+  .badge { flex-shrink: 0; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
   .badge.needs { background: var(--accent); color: #fff; }
   .empty { color: var(--muted); padding: 40px 0; text-align: center; }
 
@@ -97,6 +97,7 @@
   .actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center;
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg) 94%, transparent);
     backdrop-filter: blur(8px); border-top: 1px solid var(--line); }
+  .actions[hidden] { display: none; }
   .actions .count { flex: 1; color: var(--muted); font-size: 14px; }
   .result { white-space: pre-wrap; font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); padding: 10px 12px; border-radius: 8px; max-height: 320px; overflow: auto; }
 </style>
