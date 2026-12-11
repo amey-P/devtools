@@ -8,7 +8,9 @@ const $app = document.getElementById("app");
 const $actions = document.getElementById("actions");
 const $crumb = document.getElementById("crumb");
 
-const KIND = { plan: "IMPLEMENTATION PLAN", doc: "FOR YOU TO READ", file: "FILE", reply: "AGENT REPLY", ask: "REVIEW REQUEST", choice: "DECISION" };
+const KIND = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
+/** A state's rail: it waits on you, it's settled, changes went back, or it's closed (the pane's inbox does the same). */
+const RAIL = { pending: "needs", draft: "needs", open: "needs", approved: "ok", answered: "ok", sent: "ok", read: "ok", changes: "changes" };
 const STATE = {
   pending: "Needs a decision", draft: "Unsent notes", open: "To read", approved: "Approved", changes: "Changes requested",
   answered: "Answered", sent: "Notes sent", read: "Read", dismissed: "Dismissed", replaced: "Replaced by a newer version",
@@ -127,18 +129,18 @@ async function openInbox() {
     try { list = (await api("GET", "/api/reviews")).reviews; }
     catch (e) { $app.replaceChildren(h("div", { class: "banner error" }, `Can't reach Peruse: ${e.message}`)); return; }
     if (view !== "inbox") return;
-    const row = (r) => h("a", { class: "row", href: `/r/${r.id}`, "data-nav": true },
+    const row = (r) => h("a", { class: `row st-${RAIL[r.state] ?? "closed"}`, href: `/r/${r.id}`, "data-nav": true },
       h("div", { class: "what" },
-        h("div", { class: "kind" }, KIND[r.kind] ?? r.kind.toUpperCase(), r.version > 1 ? ` · v${r.version}` : ""),
+        h("div", { class: "kind" }, KIND[r.kind] ?? r.kind, r.version > 1 ? ` · v${r.version}` : ""),
         h("div", { class: "title" }, r.title || "Untitled"),
         h("div", { class: "meta" }, who(r.parent), " · ", ago(r.at))),
-      h("span", { class: r.needsYou ? "badge needs" : "badge" }, STATE[r.state] ?? r.state));
+      h("span", { class: "tag" }, STATE[r.state] ?? r.state));
     const needs = list.filter((r) => r.needsYou);
     const rest = list.filter((r) => !r.needsYou).slice(0, 50);
     $app.replaceChildren(...[
       h("div", { class: "group" }, "Needs you"),
       needs.length ? needs.map(row) : h("p", { class: "empty" }, "Nothing waiting on you."),
-      rest.length ? [h("div", { class: "group" }, "Earlier"), rest.map(row)] : null].flat(2).filter(Boolean));
+      rest.length ? [h("div", { class: "group" }, "Resolved · last 7 days"), rest.map(row)] : null].flat(2).filter(Boolean));
   };
   await draw();
   timer = setInterval(() => { if (!document.hidden) draw(); }, 4000);
@@ -166,8 +168,10 @@ async function openReview(id) {
     id, key, data, editing: null, open: null, busy: false, error: null, msg: null, mine: false,
     anns: Array.isArray(saved?.anns) ? saved.anns : Array.isArray(data.draft) ? data.draft : [],
     choice: null,
+    seen: new Set(), // notes already drawn: only new ones play their entrance
   };
   if (data.request.kind === "choice") S.choice = initChoice(data.request.questions ?? [], saved?.choice, data.draft?.choice);
+  S.anns.forEach((a) => S.seen.add(a.id));
   S.seq = S.anns.reduce((m, a) => Math.max(m, Number(String(a.id).replace(/^\D+/, "")) || 0), S.anns.length);
   document.title = `${data.request.title} · Peruse`;
   $crumb.textContent = data.request.title;
@@ -220,7 +224,8 @@ function resultCard() {
   const d = S.data.decision;
   const sent = S.data.sent;
   const text = d?.feedback || d?.notes || (d?.answers && Object.entries(d.answers).map(([q, a]) => `${q}\n→ ${a}`).join("\n\n")) || (!d && sent?.md) || "";
-  return h("div", { class: "banner" }, STATE[S.data.review.state] ?? "Closed", text ? h("div", { class: "result" }, text) : null);
+  const st = RAIL[S.data.review.state];
+  return h("div", { class: st === "ok" ? "banner done" : "banner" }, STATE[S.data.review.state] ?? "Closed", text ? h("div", { class: "result" }, text) : null);
 }
 
 // ---- documents and plans --------------------------------------------------------------------------------------
@@ -234,8 +239,10 @@ function blockContent(b) {
 function renderDoc(open) {
   const out = S.data.blocks.map((b, i) => {
     const notes = S.anns.filter((a) => a.block === i && a.type !== "choice");
+    // One colour per block, by what will happen to it: removed, rewritten, or talked about.
+    const k = notes.some((a) => a.type === "delete") ? "k-delete" : notes.some((a) => a.type === "replace") ? "k-replace" : notes.length ? "k-comment" : "";
     const el = h("div", {
-      class: ["block", S.open === i && "open", notes.length && "noted", notes.some((a) => a.type === "delete") && "deleted",
+      class: ["block", S.open === i && "open", notes.length && "noted", k, k === "k-delete" && "deleted",
         b.level ? `indent-${Math.min(b.level, 4)}` : ""].filter(Boolean).join(" "),
       onclick: (e) => {
         if (!open || e.target.closest("button, a, textarea, input, .editor, .note")) return;
@@ -245,27 +252,27 @@ function renderDoc(open) {
     },
     b.kind === "choice" ? choiceBlock(b, i, open) : h("div", { class: "content" }, blockContent(b)),
     open && b.kind !== "choice" ? h("div", { class: "tools" },
-      h("button", { class: "small", onclick: () => edit(i, "comment") }, "Comment"),
-      h("button", { class: "small", onclick: () => edit(i, "delete") }, "Delete"),
-      h("button", { class: "small", onclick: () => edit(i, "replace") }, "Replace")) : null,
+      h("button", { class: "t-comment", onclick: () => edit(i, "comment") }, "Comment"),
+      h("button", { class: "t-delete", onclick: () => edit(i, "delete") }, "Delete"),
+      h("button", { class: "t-replace", onclick: () => edit(i, "replace") }, "Replace")) : null,
     notes.map((a) => noteCard(a, open)),
     S.editing && S.editing.block === i ? editor() : null);
     return el;
   });
   const general = S.anns.filter((a) => a.block === null || a.block === undefined);
   out.push(h("div", { class: "general" },
-    general.length || open ? h("div", { class: "group" }, "General notes") : null,
+    general.length || open ? h("div", { class: "group" }, req().kind === "plan" ? "On the whole plan" : "On the whole document") : null,
     general.map((a) => noteCard(a, open)),
     S.editing && S.editing.block === null ? editor()
-      : open ? h("button", { onclick: () => edit(null, "general") }, req().kind === "plan" ? "Add a note on the whole plan" : "Add a general note") : null));
+      : open ? h("button", { class: "outline", onclick: () => edit(null, "general") }, req().kind === "plan" ? "Add a note on the whole plan" : "Add a general note") : null));
   return out;
 }
 
 function choiceBlock(b, i, open) {
   const ann = S.anns.find((a) => a.type === "choice" && a.block === i);
   const picked = new Set(ann?.picked ?? []);
-  return h("div", { class: "choice" },
-    h("div", { class: "q" }, b.question, b.multi ? h("span", { class: "kind" }, "  · pick any") : null),
+  return h("div", { class: picked.size ? "choice answered" : "choice" },
+    h("div", { class: "q" }, b.question, h("span", { class: "kind" }, b.multi ? "  · pick any" : "  · pick one")),
     h("div", { class: "chips" }, b.options.map((o) => h("button", {
       class: picked.has(o.label) ? "chip on" : "chip", disabled: !open,
       onclick: () => pick(i, o.label),
@@ -287,7 +294,9 @@ function pick(i, label) {
 }
 
 function noteCard(a, open) {
-  return h("div", { class: "note" },
+  const fresh = !S.seen.has(a.id);
+  S.seen.add(a.id);
+  return h("div", { class: `note k-${a.type}${fresh ? " enter" : ""}` },
     h("div", { class: "head" }, h("span", { class: "grow" }, TYPE[a.type] ?? a.type),
       open ? [h("button", { class: "small", onclick: () => edit(a.block ?? null, a.type, a) }, "Edit"),
         h("button", { class: "small", onclick: () => remove(a.id) }, "Remove")] : null),
@@ -296,7 +305,7 @@ function noteCard(a, open) {
 
 function edit(block, type, ann = null) {
   const b = block === null ? null : S.data.blocks[block];
-  S.editing = { block, type, ann: ann?.id ?? null, quote: ann?.quote ?? b?.src ?? "", text: ann?.text ?? (type === "replace" && b ? b.src : "") };
+  S.editing = { block, type, ann: ann?.id ?? null, quote: ann?.quote ?? b?.src ?? "", text: ann?.text ?? (type === "replace" && b ? b.src : ""), fresh: true };
   S.open = block;
   render();
   document.querySelector(".editor textarea")?.focus();
@@ -308,7 +317,9 @@ function editor() {
     : e.type === "general" ? (req().kind === "plan" ? "Feedback on the plan as a whole" : "Your note") : "Your comment";
   const ta = h("textarea", { placeholder: `${ph}…`, value: e.text, oninput: (ev) => { e.text = ev.target.value; },
     onkeydown: (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); saveEdit(); } if (ev.key === "Escape") cancelEdit(); } });
-  return h("div", { class: "editor" }, h("div", { class: "kind" }, TYPE[e.type]), ta,
+  const cls = `editor k-${e.type}${e.fresh ? " enter" : ""}`;
+  e.fresh = false; // the entrance plays once, not on every redraw
+  return h("div", { class: cls }, h("div", { class: "kind" }, e.ann ? `${TYPE[e.type]} · editing` : TYPE[e.type]), ta,
     h("div", { class: "bar" }, h("button", { onclick: cancelEdit }, "Cancel"), h("button", { class: "primary", onclick: saveEdit }, e.ann ? "Save" : "Add note")));
 }
 
@@ -361,20 +372,20 @@ function renderChoice(open) {
       save(); render();
       if (c.otherOn[i]) document.querySelector(`#other-${i}`)?.focus();
     };
-    return h("div", { class: "choice" },
-      q.header ? h("div", { class: "kind" }, q.header) : null,
-      h("div", { class: "q" }, q.question, multi ? h("span", { class: "kind" }, "  · pick any") : null),
+    return h("div", { class: answerOf(c, i).length ? "choice answered" : "choice" },
+      h("div", { class: "kind" }, `Question ${i + 1} of ${c.qs.length}`, q.header ? ` · ${q.header}` : "", multi ? " · pick any" : " · pick one"),
+      h("div", { class: "q" }, q.question),
       q.options.map((o) => h("div", { class: c.picks[i].has(o.label) ? "opt on" : "opt", onclick: () => toggle(o.label) },
         h("input", { type: multi ? "checkbox" : "radio", checked: c.picks[i].has(o.label), disabled: !open, tabindex: "-1" }),
         h("div", null, h("div", null, o.label), o.description ? h("div", { class: "d" }, o.description) : null, o.preview ? h("pre", null, o.preview) : null))),
       h("div", { class: c.otherOn[i] ? "opt on" : "opt", onclick: (e) => { if (e.target.tagName !== "INPUT" || e.target.type !== "text") toggleOther(); } },
         h("input", { type: multi ? "checkbox" : "radio", checked: c.otherOn[i], disabled: !open, tabindex: "-1" }),
-        h("div", { style: "flex:1" }, h("div", null, "Other"),
+        h("div", { class: "grow" }, h("div", null, "Other"),
           c.otherOn[i] ? h("input", { type: "text", id: `other-${i}`, value: c.other[i], disabled: !open, placeholder: "Your answer…",
             oninput: (e) => { c.other[i] = e.target.value; save(); renderActions(open); } }) : null)),
       c.noteOpen[i] || c.notes[i] ? h("textarea", { placeholder: "A note for the agent (optional)…", value: c.notes[i], disabled: !open,
         oninput: (e) => { c.notes[i] = e.target.value; save(); } })
-        : open ? h("button", { class: "small", onclick: () => { c.noteOpen[i] = true; render(); } }, "Add a note") : null);
+        : open ? h("button", { class: "small", onclick: () => { c.noteOpen[i] = true; render(); } }, "+ Add a note") : null);
   });
 }
 
