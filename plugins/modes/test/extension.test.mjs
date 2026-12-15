@@ -28,8 +28,10 @@ function makeDirs() {
   return {
     agentDir,
     cwd,
-    writeGlobal(modes) {
-      writeFileSync(join(agentDir, "modes.json"), JSON.stringify({ modes }));
+    writeGlobal(modes, { defaultSkills } = {}) {
+      const config = { modes };
+      if (defaultSkills !== undefined) config.defaultSkills = defaultSkills;
+      writeFileSync(join(agentDir, "modes.json"), JSON.stringify(config));
     },
     writeProject(modes) {
       writeFileSync(join(cwd, ".pi", "modes.json"), JSON.stringify({ modes }));
@@ -353,6 +355,61 @@ test("omitting tools restores the baseline; omitted skills stay all and warnings
     const skillWarnings = h.calls.notify.filter(([msg]) => msg.includes("missing-skill"));
     assert.equal(toolWarnings.length, 1);
     assert.equal(skillWarnings.length, 1);
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("defaultSkills hide AWS skills with no mode or an omitting mode; cloud restores all skills", async () => {
+  const dirs = makeDirs();
+  try {
+    dirs.writeGlobal({
+      cloud: { description: "AWS work", skills: ["*"] },
+      other: { description: "No skill field" },
+      justgit: { skills: ["git"] },
+    }, {
+      defaultSkills: [
+        "!aws-*",
+        "!amazon-bedrock",
+        "!launch-with-aws",
+        "!ocr-document-processing-skill",
+        "!signing-in-to-aws",
+      ],
+    });
+    const allSkills = [
+      { name: "aws-cdk" },
+      { name: "aws-iam" },
+      { name: "amazon-bedrock" },
+      { name: "launch-with-aws" },
+      { name: "ocr-document-processing-skill" },
+      { name: "signing-in-to-aws" },
+      { name: "git" },
+      { name: "explainer" },
+    ];
+    const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
+    await h.sessionStart();
+
+    let event = await h.emit("before_agent_start", h.promptEvent(allSkills));
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
+
+    await h.runCommand("other");
+    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
+
+    await h.runCommand("justgit");
+    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git"]);
+
+    await h.runCommand("cloud");
+    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
+    assert.deepEqual(
+      event.systemPromptOptions.skills.map((skill) => skill.name),
+      allSkills.map((skill) => skill.name),
+    );
+    await h.runCommand("none");
+    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
+    assert.equal(h.calls.notify.some(([msg]) => msg.includes("unknown skill")), false);
   } finally {
     dirs.cleanup();
   }

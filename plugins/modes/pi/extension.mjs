@@ -14,6 +14,8 @@ function messageOf(error) {
 export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
   /** @type {Record<string, Record<string, any>>} */
   let modes = {};
+  /** @type {string[] | undefined} */
+  let defaultSkills;
   /** @type {string | undefined} */
   let activeName;
   /** @type {Record<string, any> | undefined} */
@@ -45,6 +47,7 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
       projectTrusted: projectTrusted(ctx),
     });
     modes = loaded.modes;
+    defaultSkills = loaded.defaultSkills;
     for (const warning of loaded.warnings) {
       if (shownConfigWarnings.has(warning)) continue;
       shownConfigWarnings.add(warning);
@@ -89,6 +92,26 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
         ctx,
       );
     }
+  }
+
+  /**
+   * @param {string[]} entries
+   * @param {Set<string>} available
+   * @param {any} ctx
+   * @param {string} sourceName
+   * @param {boolean} isDefault
+   */
+  function warnMissingSkills(entries, available, ctx, sourceName, isDefault) {
+    const missing = entries.filter(
+      (entry) => !entry.startsWith("!") && !entry.includes("*") && !available.has(entry),
+    );
+    if (missing.length === 0) return;
+    const prefix = isDefault ? "Default skills" : `Mode "${sourceName}"`;
+    warnOnce(
+      `skills:${isDefault ? "defaults" : sourceName}:${missing.join(",")}`,
+      `${prefix}: unknown skill${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`,
+      ctx,
+    );
   }
 
   /**
@@ -214,33 +237,36 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
 
   pi.on("before_agent_start", async (event, ctx) => {
     const options = event.systemPromptOptions;
-    if (!activeMode) {
+    const mode = activeMode;
+    const useDefaultSkills = !mode || mode.skills === undefined;
+    const skillFilter = useDefaultSkills ? defaultSkills : mode.skills;
+
+    if (skillFilter !== undefined) {
+      const available = new Set(options.skills.map((skill) => skill.name));
+      warnMissingSkills(
+        skillFilter,
+        available,
+        ctx,
+        useDefaultSkills ? "defaults" : activeName ?? "mode",
+        useDefaultSkills,
+      );
+      options.skills = filterSkills(options.skills, skillFilter);
+    }
+
+    if (!mode) {
       delete options.sections[PROMPT_SECTION];
       return;
     }
 
-    if (activeMode.tools !== undefined) {
+    if (mode.tools !== undefined) {
       const all = pi.getAllTools().filter((tool) => tool.exposure !== "hidden");
       const names = all.map((tool) => tool.name);
-      options.selectedTools = selectTools(activeMode.tools, names);
-      warnMissingTools(activeMode.tools, names, ctx, activeName ?? "mode");
+      options.selectedTools = selectTools(mode.tools, names);
+      warnMissingTools(mode.tools, names, ctx, activeName ?? "mode");
     }
 
-    if (activeMode.skills !== undefined) {
-      const available = new Set(options.skills.map((skill) => skill.name));
-      const missing = activeMode.skills.filter((name) => !available.has(name));
-      if (missing.length > 0) {
-        warnOnce(
-          `skills:${activeName}:${missing.join(",")}`,
-          `Mode "${activeName}": unknown skill${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`,
-          ctx,
-        );
-      }
-      options.skills = filterSkills(options.skills, activeMode.skills);
-    }
-
-    if (typeof activeMode.appendSystemPrompt === "string" && activeMode.appendSystemPrompt !== "") {
-      options.sections[PROMPT_SECTION] = activeMode.appendSystemPrompt;
+    if (typeof mode.appendSystemPrompt === "string" && mode.appendSystemPrompt !== "") {
+      options.sections[PROMPT_SECTION] = mode.appendSystemPrompt;
     } else {
       delete options.sections[PROMPT_SECTION];
     }

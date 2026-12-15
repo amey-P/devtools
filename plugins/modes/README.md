@@ -23,6 +23,7 @@ Modes are JSON, merged by mode name with the project file replacing a global mod
 
 ```json
 {
+  "defaultSkills": ["!aws-*", "!amazon-bedrock"],
   "modes": {
     "review": {
       "description": "Read-only review",
@@ -37,10 +38,19 @@ Modes are JSON, merged by mode name with the project file replacing a global mod
         "jira": { "url": "https://mcp.example.com/jira", "exposure": "direct" }
       },
       "skills": []
+    },
+    "cloud": {
+      "description": "All skills, including AWS",
+      "skills": ["*"]
     }
   }
 }
 ```
+
+The optional top-level `defaultSkills` filter applies when no mode is active and to any mode that
+omits `skills`. A project file's `defaultSkills` replaces the global one. In the example above,
+AWS skills stay hidden by default and the `cloud` mode's `skills: ["*"]` brings every loaded skill
+back while it is active.
 
 Each mode has only these fields; unknown fields and malformed modes produce a warning and the mode
 is skipped:
@@ -50,7 +60,7 @@ is skipped:
 | `description` | Optional text shown in the `/mode` picker. |
 | `tools` | Active tool names or `*` patterns, e.g. `mcp__jira__*`. The list is exact; omitted restores the tools active before any mode (plus direct MCP tools from `mcp.json`). An empty list disables all active tools. Resolved again on every turn so servers that connect later are picked up. |
 | `mcpServers` | Servers to register while the mode is active, keyed by server name, using pi's `mcp.json` entry shape (`command`/`args`/`env`/`cwd` or `url`/`headers`/`oauth`, plus `exposure`, `toolExposure`, `timeout`, etc.). They are unregistered when you switch away. |
-| `skills` | Skill names to advertise to the model. Omitted keeps every loaded skill; an empty list advertises none. |
+| `skills` | Ordered list of skill names, `*` patterns, and `!` exclusions to advertise to the model. A positive or mixed list selects only matches; a list of only `!` exclusions removes matches from all skills. Omitted uses `defaultSkills` (or every loaded skill when that is unset); an empty list advertises none. |
 | `appendSystemPrompt` | Text appended to the system prompt in pi's structured `agentctl_mode` section; removing a mode removes the section. |
 
 A malformed file or individual mode is reported as a warning and does not stop the session.
