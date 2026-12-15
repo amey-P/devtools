@@ -21,12 +21,14 @@ test("multiple files merge by mode name; project replaces a global mode", () => 
     mkdirSync(agentDir);
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(agentDir, "modes.json"), JSON.stringify({
+      defaultSkills: ["!aws-*"],
       modes: {
         plan: { tools: ["read", "grep"] },
         review: { tools: ["read"] },
       },
     }));
     writeFileSync(join(cwd, ".pi", "modes.json"), JSON.stringify({
+      defaultSkills: ["git"],
       modes: {
         plan: { tools: ["read", "bash"], appendSystemPrompt: "project plan" },
         release: { skills: ["git"] },
@@ -36,11 +38,13 @@ test("multiple files merge by mode name; project replaces a global mode", () => 
     const trusted = loadModes({ agentDir, cwd, projectTrusted: true });
     assert.deepEqual(Object.keys(trusted.modes).sort(), ["plan", "release", "review"]);
     assert.deepEqual(trusted.modes.plan, { tools: ["read", "bash"], appendSystemPrompt: "project plan" });
+    assert.deepEqual(trusted.defaultSkills, ["git"]);
     assert.deepEqual(trusted.warnings, []);
 
     const untrusted = loadModes({ agentDir, cwd, projectTrusted: false });
     assert.deepEqual(Object.keys(untrusted.modes).sort(), ["plan", "review"]);
     assert.deepEqual(untrusted.modes.plan, { tools: ["read", "grep"] });
+    assert.deepEqual(untrusted.defaultSkills, ["!aws-*"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -91,11 +95,43 @@ test("tool entries match exact names and * patterns", () => {
   ]), ["mcp__jira__search", "mcp__jira__get", "read", "bash"]);
 });
 
+test("defaultSkills parses at the top level and rejects malformed filters", () => {
+  const parsed = parseModesText(JSON.stringify({
+    defaultSkills: ["!aws-*", "!amazon-bedrock", "*"],
+    modes: { cloud: { skills: ["*"] } },
+  }), "test");
+  assert.deepEqual(parsed.defaultSkills, ["!aws-*", "!amazon-bedrock", "*"]);
+  assert.deepEqual(parsed.modes.cloud.skills, ["*"]);
+  assert.deepEqual(parsed.warnings, []);
+
+  const bad = parseModesText(JSON.stringify({ defaultSkills: ["!"], modes: {} }), "test");
+  assert.equal(bad.defaultSkills, undefined);
+  assert.match(bad.warnings[0], /defaultSkills/);
+});
+
 test("skill filtering keeps all when omitted and none for an empty list", () => {
   const skills = [{ name: "git" }, { name: "explainer" }, { name: "andragogy" }];
   assert.deepEqual(filterSkills(skills, undefined), skills);
   assert.deepEqual(filterSkills(skills, []), []);
   assert.deepEqual(filterSkills(skills, ["git", "andragogy"]), [{ name: "git" }, { name: "andragogy" }]);
+});
+
+test("skill filters support wildcards and order-sensitive ! exclusions", () => {
+  const skills = [
+    { name: "aws-cdk" },
+    { name: "aws-iam" },
+    { name: "amazon-bedrock" },
+    { name: "git" },
+    { name: "explainer" },
+    { name: "herdr-core" },
+  ];
+  const names = (entries) => filterSkills(skills, entries).map((skill) => skill.name);
+  assert.deepEqual(names(["aws-*", "!aws-iam"]), ["aws-cdk"]);
+  assert.deepEqual(names(["!aws-*", "!amazon-bedrock"]), ["git", "explainer", "herdr-core"]);
+  assert.deepEqual(names(["*", "!aws-*", "!amazon-bedrock"]), ["git", "explainer", "herdr-core"]);
+  assert.deepEqual(names(["git", "!git", "aws-*"]), ["aws-cdk", "aws-iam"]);
+  assert.deepEqual(names(["!aws-*", "aws-iam"]), ["aws-iam"]);
+  assert.deepEqual(names(["*"]), skills.map((skill) => skill.name));
 });
 
 test("restoring tools keeps the baseline and currently direct MCP tools only", () => {

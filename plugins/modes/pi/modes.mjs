@@ -15,6 +15,31 @@ function isRecord(value) {
 }
 
 /**
+ * Validate a skills filter list: non-empty names or `*` patterns, optionally prefixed with `!`.
+ * @param {unknown} raw
+ * @param {string} field
+ * @param {string} label
+ * @param {string[]} errors
+ * @returns {string[] | undefined}
+ */
+function validateSkillList(raw, field, label, errors) {
+  if (!Array.isArray(raw)) {
+    errors.push(`${label}: "${field}" must be an array of skill names or patterns`);
+    return undefined;
+  }
+  /** @type {string[]} */
+  const entries = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string" || entry.trim() === "" || entry.trim() === "!") {
+      errors.push(`${label}: every "${field}" entry must be a non-empty skill name, pattern, or !exclusion`);
+      return undefined;
+    }
+    entries.push(entry.trim());
+  }
+  return [...new Set(entries)];
+}
+
+/**
  * Validate one mode object.
  * @param {unknown} raw
  * @param {string} label
@@ -59,19 +84,9 @@ export function validateMode(raw, label = "mode") {
   }
 
   if (raw.skills !== undefined) {
-    if (!Array.isArray(raw.skills)) errors.push(`${label}: "skills" must be an array of skill names`);
-    else {
-      /** @type {string[]} */
-      const skills = [];
-      for (const skill of raw.skills) {
-        if (typeof skill !== "string" || skill.trim() === "") {
-          errors.push(`${label}: every "skills" entry must be a non-empty string`);
-          break;
-        }
-        skills.push(skill.trim());
-      }
-      if (!errors.length) mode.skills = [...new Set(skills)];
-    }
+    const before = errors.length;
+    const skills = validateSkillList(raw.skills, "skills", label, errors);
+    if (skills !== undefined && errors.length === before) mode.skills = skills;
   }
 
   if (raw.appendSystemPrompt !== undefined) {
@@ -111,23 +126,33 @@ export function validateMode(raw, label = "mode") {
  * Parse one modes.json document: `{ "modes": { "<name>": { ... } } }`.
  * @param {string} text
  * @param {string} source file path or label for diagnostics
- * @returns {{ modes: Record<string, Record<string, any>>, warnings: string[] }}
+ * @returns {{ modes: Record<string, Record<string, any>>, defaultSkills: string[] | undefined, warnings: string[] }}
  */
 export function parseModesText(text, source = "modes.json") {
   /** @type {string[]} */
   const warnings = [];
   /** @type {Record<string, Record<string, any>>} */
   const modes = {};
+  /** @type {string[] | undefined} */
+  let defaultSkills;
 
   let data;
   try {
     data = JSON.parse(text);
   } catch (error) {
-    return { modes, warnings: [`${source}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    return { modes, defaultSkills, warnings: [`${source}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`] };
   }
 
   if (!isRecord(data) || !isRecord(data.modes)) {
-    return { modes, warnings: [`${source}: expected an object with a "modes" object`] };
+    return { modes, defaultSkills, warnings: [`${source}: expected an object with a "modes" object`] };
+  }
+
+  if (data.defaultSkills !== undefined) {
+    /** @type {string[]} */
+    const errors = [];
+    const skills = validateSkillList(data.defaultSkills, "defaultSkills", source, errors);
+    warnings.push(...errors);
+    if (skills !== undefined && errors.length === 0) defaultSkills = skills;
   }
 
   for (const [name, raw] of Object.entries(data.modes)) {
@@ -141,7 +166,7 @@ export function parseModesText(text, source = "modes.json") {
     if (result.mode) modes[name] = result.mode;
   }
 
-  return { modes, warnings };
+  return { modes, defaultSkills, warnings };
 }
 
 /**
@@ -155,7 +180,7 @@ export function parseModesText(text, source = "modes.json") {
  *   readFile?: (path: string) => string,
  *   fileExists?: (path: string) => boolean,
  * }} options
- * @returns {{ modes: Record<string, Record<string, any>>, warnings: string[], globalPath: string, projectPath: string }}
+ * @returns {{ modes: Record<string, Record<string, any>>, defaultSkills: string[] | undefined, warnings: string[], globalPath: string, projectPath: string }}
  */
 export function loadModes({
   agentDir,
@@ -171,11 +196,16 @@ export function loadModes({
   const warnings = [];
   let globalModes = {};
   let projectModes = {};
+  /** @type {string[] | undefined} */
+  let globalDefaultSkills;
+  /** @type {string[] | undefined} */
+  let projectDefaultSkills;
 
   if (fileExists(globalPath)) {
     try {
       const parsed = parseModesText(readFile(globalPath), globalPath);
       globalModes = parsed.modes;
+      globalDefaultSkills = parsed.defaultSkills;
       warnings.push(...parsed.warnings);
     } catch (error) {
       warnings.push(`${globalPath}: could not read: ${error instanceof Error ? error.message : String(error)}`);
@@ -186,13 +216,31 @@ export function loadModes({
     try {
       const parsed = parseModesText(readFile(projectPath), projectPath);
       projectModes = parsed.modes;
+      projectDefaultSkills = parsed.defaultSkills;
       warnings.push(...parsed.warnings);
     } catch (error) {
       warnings.push(`${projectPath}: could not read: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
-  return { modes: { ...globalModes, ...projectModes }, warnings, globalPath, projectPath };
+  return {
+    modes: { ...globalModes, ...projectModes },
+    defaultSkills: projectDefaultSkills ?? globalDefaultSkills,
+    warnings,
+    globalPath,
+    projectPath,
+  };
+}
+
+/** @param {string} pattern @param {string} name */
+function wildcardMatches(pattern, name) {
+  if (pattern === name) return true;
+  if (!pattern.includes("*")) return false;
+  const escaped = pattern
+    .split("*")
+    .map((part) => part.replace(/[|\\{}()[\]^$+?.]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${escaped}$`).test(name);
 }
 
 /**
@@ -202,13 +250,17 @@ export function loadModes({
  * @param {string} name
  */
 export function toolMatches(pattern, name) {
-  if (pattern === name) return true;
-  if (!pattern.includes("*")) return false;
-  const escaped = pattern
-    .split("*")
-    .map((part) => part.replace(/[|\\{}()[\]^$+?.]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${escaped}$`).test(name);
+  return wildcardMatches(pattern, name);
+}
+
+/**
+ * Whether a skill name matches one mode skill entry. An entry is an exact name or a pattern where
+ * `*` matches any characters; a leading `!` is handled by the caller.
+ * @param {string} pattern
+ * @param {string} name
+ */
+export function skillMatches(pattern, name) {
+  return wildcardMatches(pattern, name);
 }
 
 /**
@@ -229,14 +281,25 @@ export function selectTools(patterns, names) {
 }
 
 /**
- * Filter skills advertised to the model. `undefined` keeps every skill; an empty list keeps none.
+ * Filter skills advertised to the model with an ordered list of names/patterns and `!` exclusions.
+ * A positive-only or mixed list starts from none; a negation-only list starts from all skills.
+ * `undefined` keeps every skill; an empty list keeps none.
  * @param {{ name: string }[]} skills
- * @param {string[] | undefined} allowed
+ * @param {string[] | undefined} entries
  */
-export function filterSkills(skills, allowed) {
-  if (allowed === undefined) return skills;
-  const names = new Set(allowed);
-  return skills.filter((skill) => names.has(skill.name));
+export function filterSkills(skills, entries) {
+  if (entries === undefined) return skills;
+  if (entries.length === 0) return [];
+  const hasPositive = entries.some((entry) => !entry.startsWith("!"));
+  return skills.filter((skill) => {
+    let included = !hasPositive;
+    for (const entry of entries) {
+      const negated = entry.startsWith("!");
+      const pattern = negated ? entry.slice(1) : entry;
+      if (skillMatches(pattern, skill.name)) included = !negated;
+    }
+    return included;
+  });
 }
 
 /** @param {string} name */
