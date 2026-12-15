@@ -12,12 +12,15 @@
 // Placement (bin/config.mjs, <app home>/data/peruse/config.json): a floating window (default), a split or a tab.
 // Opened with `mod.open {name: "peruse"}` (no props, as an overlay), this copy is the launcher: it takes the reviews
 // the bridge queued in data/peruse/.float/ and decides how each arrives, without interrupting:
-//   arrive "inbox"            a toast; it waits in the inbox
-//   arrive "pill" (default)   a pill at the top of the window (pill.js); click it, or ctrl-shift-r, to open it
-//   arrive "open":
-//     on another workspace    the pill; going to that workspace also opens it there, quietly
-//     here, place "float"     a floating window that fades in and leaves the keyboard where it is
-//     here, a split or tab    meta {here, back}: the bridge opens it beside the agent and gives focus back
+//   arrive "inbox"          a toast; it waits in the inbox
+//   arrive "pill"           a pill at the top of the window (pill.js); click it (or +N to unstack several), or
+//                           ctrl-shift-r, to open the newest one
+//   arrive "auto" (default) on the review's workspace: open quietly here (a floating window fades in; a split or tab
+//                           opens beside the agent and gives focus back). Elsewhere: the pill, and switching to that
+//                           workspace later opens nothing.
+//   arrive "open"           open at once in the review's workspace and take the keyboard per window.focus: a floating
+//                           window over the current one, or a split / tab beside the agent in its workspace
+// A request without req.space is never "here" (it falls back to the pill).
 // With none queued (ctrl-shift-r), it opens the newest review waiting on the pill, else the focused tab's reply review
 // where the config says. Then it closes.
 // Props {gentle: true}: a review that arrived on its own fades in and doesn't take the keyboard.
@@ -55,8 +58,9 @@ import {
 } from "./ui.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
-import { Pill, newestOnPill } from "./pill.js";
+import { Pill, newestOnPill, onPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
+import { arriveAction, pillHeight, PILL_WIDTH, sameSpace } from "./arrival.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
@@ -82,7 +86,7 @@ const KINDS = {
   choice: { icon: "check", label: "Decision", verb: "Decision" },
 };
 const WIDE = 940;
-const PILL = { width: 340, height: 40 };
+const PILL = { width: PILL_WIDTH };
 
 export default class Review extends View {
   /** @param {import("gpui-shell").Props | undefined} _props @param {import("gpui-kit").AsyncContext} cx */
@@ -222,21 +226,31 @@ export default class Review extends View {
         continue;
       }
       const f = focused();
-      if (cfg.window.arrive === "pill" || (req.space && f?.space && f.space !== req.space)) {
-        // A pill waits (arrive "pill", or the person is elsewhere): nothing covers their work or pulls them away.
-        // Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
+      const action = arriveAction(cfg.window.arrive, sameSpace(req, f));
+      if (action === "pill") {
+        // A pill waits (arrive "pill", or "auto" with the review in another workspace): nothing covers their work
+        // or pulls them away. Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
         await meta({ pill: true, pane: null });
         pill = true;
         continue;
       }
-      // Here: open quietly. One spot per agent: its next floating review opens where this one was dropped.
-      if (cfg.window.place === "float") await openReviewWindow(id, req, cfg, { gentle: true });
-      else await meta({ here: true, back: f?.pane ?? null });
+      if (action === "here") {
+        // Here (arrive "auto"): open quietly. One spot per agent: its next floating review opens where this one
+        // was dropped. A split or tab opens beside the agent and gives focus back to the person.
+        if (cfg.window.place === "float") await openReviewWindow(id, req, cfg, { gentle: true });
+        else await meta({ here: true, back: f?.pane ?? null });
+        continue;
+      }
+      // Open (arrive "open"): now, taking the keyboard per window.focus. A floating window opens over the current
+      // one; a split or tab opens beside the agent in its workspace via the bridge's direct path.
+      if (cfg.window.place === "float") await openReviewWindow(id, req, cfg);
+      else await meta({ direct: true, pane: null });
     }
     if (pill) await this.openPill(cx);
     // ctrl-shift-r with nothing queued: the newest review waiting on the pill, if any, else the tab's last reply.
+    // It goes to the review (origin): the same rule as the pill's left click and an inbox row.
     const waiting = ids.length ? null : await newestOnPill();
-    if (waiting) await openReviewPlaced(waiting.id, waiting.req, cfg);
+    if (waiting) await openReviewPlaced(waiting.id, waiting.req, cfg, { target: "origin" });
     else if (!ids.length) {
       const f = focused();
       const reply = { kind: "reply", pane: f?.pane ?? null, tab: f?.tab ?? null };
@@ -247,13 +261,22 @@ export default class Review extends View {
     closeOverlay(self);
   }
 
-  /** Opens (or refreshes, in place) the arrival pill, centred at the top of the window.
+  /** Opens (or refreshes, in place) the arrival pill, centred at the top of the window. The expanded flag lives in
+ *  the store ("pill-expanded") so a new arrival does not reset an unstacked list; the overlay's height comes from
+ *  pillHeight for the waiting count, and props carry w/expanded/height so the pill can reopen at the same place.
  *  @param {import("gpui-kit").AsyncContext} cx */
   async openPill(cx) {
     await Promise.race([this.sized, new Promise((r) => cx.timer.after(300, () => r()))]);
     const w = this.winSize?.width ?? 1200;
-    openOverlay({ kind: "window", frame: "none", mod: "peruse", props: { pill: true }, key: "peruse-pill",
-      at: { x: Math.max(8, Math.round((w - PILL.width) / 2)), y: 10 }, ...PILL });
+    const waiting = await onPill();
+    const wantExpanded = store.get("pill-expanded") === "1";
+    const expanded = wantExpanded && waiting.length > 1;
+    if (wantExpanded && !expanded) store.set("pill-expanded", "0");
+    const geom = pillHeight(waiting.length, expanded);
+    openOverlay({ kind: "window", frame: "none", mod: "peruse",
+      props: { pill: true, expanded, w, height: geom.height }, key: "peruse-pill",
+      at: { x: Math.max(8, Math.round((w - PILL.width) / 2)), y: 10 },
+      width: geom.width, height: geom.height });
   }
 
   /** A review in a split or tab that the pill (or inbox) opened: run() couldn't say which pane it got, so record it

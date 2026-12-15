@@ -4,7 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
-import { appHome, openOverlay, agents, run } from "herdr";
+import { appHome, openOverlay, agents, panes, spaces, focused, run } from "herdr";
 import * as core from "./config-core.js";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
 export { roles, TYPE, RADIUS, FILL, FILL_HOVER, kindColor } from "./tokens.js";
@@ -45,7 +45,7 @@ export const ago = (ms) => {
 
 // Only if config.defaults.json can't be read: enough to open a window.
 /** @type {ReviewConfig} */
-const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "open" },
+const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "auto" },
   ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true }, prompts: null };
 // Read on every call, never cached: in the Herdr runtime a task spawned in a new window's init stalls forever if its
 // first await settles without a host call while another window closes in the same turn. A cached value made
@@ -319,32 +319,74 @@ export const spool = () => `${appHome()}/data/peruse`;
 export const isReviewId = (n) => /^(rv|pr)-[\w-]+$/.test(n);
 export const openInboxAction = { name: "mod.open", args: { name: "peruse-inbox" } };
 
+/** Writes review `id`'s meta.json (where it opened, or what the launcher should do with it). Every writer writes the
+ *  whole object, so meta never keeps stale fields from an earlier open.
+ *  @param {string} id @param {Record<string, unknown>} meta */
+async function writeMeta(id, meta) {
+  await fs.writeFile(`${spool()}/${id}/meta.json`, JSON.stringify(meta)).catch(() => {});
+}
+
+/** The name a review's tab gets. @param {ReviewRequest | null} req @returns {string} */
+const tabName = (req) => req?.kind === "plan" ? "Plan review" : req?.kind === "choice" ? "Decision" : "Peruse";
+
 /** Opens (or reopens) review `id` as a floating window, one spot per agent, and records where it is
  *  so the bridge can close it after a decision. `extra`: more props ({gentle: true}: fade in, leave the keyboard).
+ *  Reopening with the same key replaces the window in place (no duplicate).
  *  Returns the overlay id.
  *  @param {string} id @param {ReviewRequest | null} req @param {ReviewConfig} cfg
  *  @param {{ gentle?: boolean }} extra @returns {Promise<string>} */
 export async function openReviewWindow(id, req, cfg, extra = {}) {
   const overlay = openOverlay({ kind: "window", mod: "peruse", props: { id, float: true, ...extra },
     key: `peruse-${safe(req?.terminal ?? id)}`, width: cfg.window.width, height: cfg.window.height });
-  await fs.writeFile(`${spool()}/${id}/meta.json`, JSON.stringify({ overlay, pane: null })).catch(() => {});
+  await writeMeta(id, { overlay, pane: null });
   return overlay;
 }
 
-/** Opens review `id` where the settings say: a floating window, or beside its agent (a split, else a tab in its
- *  space). A split or tab can't report its pane here (run() returns nothing): the review records it itself
- *  (main.js recordOwnPane). `gentle`: fade in and leave the keyboard where it is (and the person where they are).
+/** Opens review `id` at `target`, reusing a surface it is already open in (never duplicating it).
+ *  `"origin"`: go to the review (left click, ctrl-shift-r, inbox). Its origin is `req` (request.json is the source;
+ *  meta keeps only where a review opened here): if it is already open in a pane, select that pane's space, then tab,
+ *  then the pane; if it has a floating window, reopen the same key (replaces in place); otherwise open it where its
+ *  agent is — select its space and tab, focus the agent, then split beside its pane or open a tab in its space.
+ *  `"here"`: open it in the person's current space and window without leaving it (right click). Never switches
+ *  space/tab and never calls agent.focus: a float fades in gently (no keyboard steal); a split or tab opens beside
+ *  the focused pane, or a tab in the focused space.
+ *  `gentle` only fades in and leaves the keyboard; navigation is controlled by `target`.
+ *  A split or tab can't report its pane here (run() returns nothing): the review records it itself
+ *  (main.js recordOwnPane).
  *  @param {string} id @param {ReviewRequest | null} req @param {ReviewConfig} cfg
- *  @param {{ gentle?: boolean }} opts @returns {Promise<string | null>} */
-export async function openReviewPlaced(id, req, cfg, { gentle = false } = {}) {
+ *  @param {{ target?: "origin" | "here", gentle?: boolean }} opts @returns {Promise<string | null>} */
+export async function openReviewPlaced(id, req, cfg, { target = "origin", gentle = false } = {}) {
   const props = gentle ? { id, gentle: true } : { id };
   const place = cfg.window.place;
+  if (target === "here") {
+    if (place === "float") return openReviewWindow(id, req, cfg, { gentle: true });
+    const f = focused();
+    await writeMeta(id, { pane: null, opening: Date.now() });
+    if (place !== "tab" && f?.pane) run("pane.split", { pane: f.pane, direction: place === "down" ? "down" : "right", mod: "peruse", props });
+    else run("tab.new", { space: f?.space, mod: "peruse", props, name: tabName(req) });
+    return null;
+  }
+  // Origin: reuse a review that is already open.
+  const meta = await readJson(`${spool()}/${id}/meta.json`);
+  if (meta?.pane && panes().some((p) => p.pane === meta.pane)) {
+    // pane.focus doesn't select a space or tab of its own: select them first, in that order (req as fallback).
+    const tab = panes().find((p) => p.pane === meta.pane)?.tab ?? req?.tab ?? null;
+    const space = spaces().find((s) => s.tabs.some((t) => t.id === tab))?.id ?? req?.space ?? null;
+    if (space) run("space.select", { id: space });
+    if (tab) run("tab.select", { id: tab });
+    run("pane.focus", { pane: meta.pane });
+    return null;
+  }
+  if (meta?.overlay) return openReviewWindow(id, req, cfg, gentle ? { gentle: true } : {}); // same key: replaces in place
   if (place === "float") return openReviewWindow(id, req, cfg, gentle ? { gentle: true } : {});
-  await fs.writeFile(`${spool()}/${id}/meta.json`, JSON.stringify({ pane: null, opening: Date.now() })).catch(() => {});
+  await writeMeta(id, { pane: null, opening: Date.now() });
   const pane = agents().find((a) => a.address === req?.terminal)?.pane;
-  if (!gentle && req?.terminal) run("agent.focus", { terminal: req.terminal });
+  if (req?.space && spaces().some((s) => s.id === req.space)) run("space.select", { id: req.space });
+  if (req?.tab && spaces().some((s) => s.tabs.some((t) => t.id === req.tab))) run("tab.select", { id: req.tab });
+  if (req?.terminal) run("agent.focus", { terminal: req.terminal });
+  else if (pane) run("pane.focus", { pane });
   if (place !== "tab" && pane) run("pane.split", { pane, direction: place === "down" ? "down" : "right", mod: "peruse", props });
-  else run("tab.new", { space: req?.space, mod: "peruse", props, name: req?.kind === "plan" ? "Plan review" : req?.kind === "choice" ? "Decision" : "Peruse" });
+  else run("tab.new", { space: req?.space, mod: "peruse", props, name: tabName(req) });
   return null;
 }
 

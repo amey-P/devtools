@@ -36,7 +36,7 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
+  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
   ui: "How the review and the inbox look.",
   "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",
@@ -46,6 +46,7 @@ const DESC = {
   "ui.readingTime": "Show \"N min read\" above the document.",
   plan: "Plan mode.",
   "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
+  "plan.prompting": "How much guidance pi gets in plan mode: minimal (default) = the read-only gate plus write the plan file and call submit_plan · full = adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
   web: "Peruse in the browser: a small server on 127.0.0.1 that shows the same reviews (reach it from elsewhere with `peruse.mjs web --tailscale`).",
   "web.enabled": "Start the web server when a review opens.",
   "web.port": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",
@@ -64,10 +65,9 @@ const DESC = {
   "prompts.pi": "pi's plan mode.",
   "prompts.pi.planMode": "Told to pi when plan mode starts. {tool}: the submit tool.",
   "prompts.pi.planOff": "Told to pi when plan mode ends.",
-  "prompts.pi.approved": "Told to pi when its plan is approved (your notes follow). {path}: the plan file · {tool}: the submit tool.",
 };
 /** @type {Record<string, string[]>} */
-const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES };
+const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES, "plan.prompting": core.PLAN_PROMPTINGS };
 /** @type {Record<string, Schema>} */
 const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 }, "web.port": { minimum: 1024, maximum: 65535 } };
 /** Builds the schema subtree for a defaults value: headings recurse, leaves get their type, enum, range and

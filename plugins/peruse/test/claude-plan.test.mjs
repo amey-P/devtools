@@ -10,15 +10,16 @@ import { fileURLToPath } from "node:url";
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "claude-plan.mjs");
 
-/** A herdr-app home whose bridge answers `result`, records the plan it was shown and what it was asked to type. */
-function home(result, mode = "acceptEdits") {
+/** A herdr-app home whose bridge answers `result`, records the plan it was shown and what it was asked to type.
+ *  `extra` adds stale prompt fields to the stub, to check the hook ignores them. */
+function home(result, mode = "acceptEdits", extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), "peruse-plan-"));
   mkdirSync(join(dir, "mods", "peruse", "bin"), { recursive: true });
   writeFileSync(join(dir, "mods", "peruse", "bin", "bridge.mjs"), `
 import { writeFileSync } from "node:fs";
 const dir = ${JSON.stringify(dir)};
 export async function requestReview(o) { writeFileSync(dir + "/shown.txt", o.plan); return ${JSON.stringify(result)}; }
-export function prompts({ path } = {}) { return { deny: "DENY:", approvedWithNotes: "NOTES:", claudeApproved: "STEPS " + path }; }
+export function prompts({ path } = {}) { return { deny: "DENY:", approvedWithNotes: "NOTES:", ...${JSON.stringify(extra)} }; }
 export function claudePlanMode() { return ${JSON.stringify(mode)}; }
 export function sendLater(terminal, text) { writeFileSync(dir + "/sent.txt", terminal + "|" + text); }
 `);
@@ -35,14 +36,30 @@ function run(dir, toolInput, env = { HC_TERMINAL_ID: "t1" }) {
 }
 const read = (dir, f) => { try { return readFileSync(join(dir, f), "utf8"); } catch { return null; } };
 
-test("approve allows ExitPlanMode into the configured mode and queues the steps and notes", () => {
+test("approve allows ExitPlanMode into the configured mode and queues only the notes", () => {
   const dir = home({ decision: "approve", notes: "keep it small" });
   const out = run(dir, { plan: "# Plan" });
   assert.equal(out.hookEventName, "PermissionRequest");
   assert.equal(out.decision.behavior, "allow");
   assert.deepEqual(out.decision.updatedInput, { plan: "# Plan" });
   assert.deepEqual(out.decision.updatedPermissions, [{ type: "setMode", mode: "acceptEdits", destination: "session" }]);
-  assert.equal(read(dir, "sent.txt"), "t1|STEPS the approved plan\n\nNOTES:keep it small");
+  assert.equal(read(dir, "sent.txt"), "t1|NOTES:keep it small");
+});
+
+test("approve without notes queues nothing", () => {
+  const dir = home({ decision: "approve" });
+  const out = run(dir, { plan: "# Plan" });
+  assert.equal(out.decision.behavior, "allow");
+  assert.equal(read(dir, "sent.txt"), null);
+});
+
+test("a stale claudeApproved prompt field is ignored", () => {
+  const dir = home({ decision: "approve", notes: "fix the tests" }, "acceptEdits", { claudeApproved: "STEPS" });
+  run(dir, { plan: "# Plan" });
+  assert.equal(read(dir, "sent.txt"), "t1|NOTES:fix the tests");
+  const plain = home({ decision: "approve" }, "acceptEdits", { claudeApproved: "STEPS" });
+  run(plain, { plan: "# Plan" });
+  assert.equal(read(plain, "sent.txt"), null);
 });
 
 test("an unknown mode from the bridge falls back to auto", () => {
@@ -62,12 +79,12 @@ test("dismissed prints nothing, so Claude's own dialog shows", () => {
 });
 
 test("the plan file wins over the inline plan", () => {
-  const dir = home({ decision: "approve" });
+  const dir = home({ decision: "approve", notes: "use the file" });
   const file = join(dir, "plan.md");
   writeFileSync(file, "# From the file");
   run(dir, { plan: "# Inline", planFilePath: file });
   assert.equal(read(dir, "shown.txt"), "# From the file");
-  assert.match(read(dir, "sent.txt"), /STEPS .*plan\.md/);
+  assert.equal(read(dir, "sent.txt"), "t1|NOTES:use the file");
   run(dir, { plan: "# Inline", planFilePath: join(dir, "missing.md") });
   assert.equal(read(dir, "shown.txt"), "# Inline");
 });

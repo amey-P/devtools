@@ -62,8 +62,9 @@ export type RawTree = Record<string, any>;
 export type Rule = [test: (value: any) => boolean, says: string];
 
 export type Place = "float" | "right" | "down" | "tab";
-export type Arrival = "pill" | "open" | "inbox";
+export type Arrival = "auto" | "pill" | "open" | "inbox";
 export type SidebarMode = "auto" | "open" | "closed";
+export type Prompting = "minimal" | "full";
 
 /** A heading + subject pair (prompts.feedback.plan / reply / file). */
 export interface FeedbackKindText { heading: Text; subject: Text }
@@ -81,15 +82,14 @@ export interface Prompts {
     sections: Record<"remove" | "change" | "on" | "decision" | "general" | "generalOnly", Text>;
   };
   notes: { plan: { heading: Text; intro: Text }; other: { heading: Text; intro: Text } };
-  pi: { planMode: Text; planOff: Text; approved: Text };
-  claude: { approved: Text };
+  pi: { planMode: Text; planOff: Text };
 }
 
 /** The settings in effect (ui.js readConfig(): config-core merge() of the defaults and config.json). */
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
   ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean };
-  plan?: { claudeMode: string };
+  plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
   web?: { enabled: boolean; port: number };
   /** null only when config.defaults.json can't be read (ui.js FALLBACK). */

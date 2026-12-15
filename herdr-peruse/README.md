@@ -38,15 +38,43 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 
 **Gentle arrivals.** Anything an agent sends never takes over the screen (what you open yourself does):
 
-- Nothing opens over your work. A small **pill** slides in at the top of the window; its dot pulses three times, then
-  holds still. Click it, or press **ctrl-shift-r**, to open the review: the floating window, or (split/tab) Herdr
-  takes you to the agent with the review beside it. ✕ on the pill sends it to the inbox; `+N` opens the inbox when
-  several are waiting. (ctrl-shift-r opens the last agent reply when nothing is waiting.)
-- **When a review arrives → Open it** (`window.arrive open`) is the older way: on the agent's workspace the review
-  fades in where `window.place` says (the keyboard stays where it was); on another workspace the pill waits, and
-  switching to that workspace opens it there quietly.
+- **When a review arrives → Open here, pill elsewhere** (`window.arrive auto`, the default): on the workspace you're
+  on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
+  the agent and gives focus back to you. On another workspace only a small **pill** slides in at the top of the
+  window; no space switch happens, and switching to that workspace later opens nothing.
+- **Show a pill** (`pill`): always wait on the pill. Its dot pulses three times, then holds still. With one review
+  waiting, **click** it (or press **ctrl-shift-r**) to go to the review: its space, tab and terminal pane, and the
+  review there (the floating window, or beside the agent for split/tab). **Right-click** it to open the review here
+  instead: a gentle floating window over the workspace you are on (no keyboard steal), or a split beside the pane you
+  are in / a new tab in your space; it never switches space. ✕ on the pill sends it to the inbox. (ctrl-shift-r opens
+  the last agent reply when nothing is waiting.)
+- **Several waiting** collapse to one pill showing the newest plus `+N` (the collapsed count). Clicking the bar or
+  `+N` **unstacks them in place** into a vertical list, newest first, each row naming the agent, kind and
+  `space › tab`. Each row is clickable on its own: left goes to that review (origin), right opens it here. The list is
+  live: resolved or cancelled reviews disappear, it collapses itself when one review remains, and the pill closes
+  when none do. Collapse it again with the header toggle, **Esc** while the pill has focus, or by pressing outside
+  the list (`on_mouse_down_out`; focus loss also collapses when the platform reports it). `+N` no longer opens the
+  inbox; the inbox (ctrl-shift-i) remains the complete history and management view.
+- **Open at once** (`open`): open immediately and take the keyboard per `window.focus`: a floating window over the
+  current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
+- **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
 
- The header names the agent that asked for
+**Go to the review, or open it here.** Left is origin, right is here, and ctrl-shift-r and an inbox row follow the
+same rule as a left click:
+
+- **Left (origin)**: select the review's space, then its tab, then its terminal pane, and open the review there. A
+  review that is already open is reused, never duplicated: a split or tab review gets focus (its space and tab
+  selected first, since `pane.focus` doesn't select them), and a floating review is reopened with its own window key,
+  which replaces it in place.
+- **Right (here)**: open the review in the space and window you are in, leaving your position alone: a gentle
+  floating window on top, or a split beside the focused pane (a new tab in your space for `place: tab`). It never
+  calls `agent.focus` and never selects another space or tab.
+
+The review's own place comes from its `request.json` (space, tab, terminal), so `meta.json` keeps only where a review
+opened (its pane, or its overlay) and no origin fields. Current Herdr has one OS window, so a review's own window is
+its space, tab and pane plus the review surface; a future multi-window Herdr would carry a window id in request/meta.
+
+The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
 
 **Later, not now.** ✕ or Esc closes the window but keeps the review: the agent keeps waiting (the Claude hook allows
@@ -105,8 +133,8 @@ arrive as the agent's next prompt. Or press **Done reading** if there's nothing 
 - **Anything else**: `peruse.mjs <file> [--wait] [--title T]`. Without `--wait` it opens and exits, and the notes are
   typed into that terminal later. With `--wait` it prints the notes (or `LGTM`) on stdout. Exit 2 dismissed, 3 not in Herdr.
 
-A document arrives gently, like a plan (below): a pill if you're on another workspace, or the inbox if you set
-**When a review arrives → Wait in the inbox**. Publishing the same file again replaces the earlier version.
+A document arrives gently, like a plan (below): quietly on your workspace, a pill if you're on another one, or the
+inbox if you set **When a review arrives → Wait in the inbox**. Publishing the same file again replaces the earlier version.
 
 ## Quick decisions
 
@@ -150,7 +178,8 @@ A pick is sent with the rest of your feedback (`Decision: "…"` · `Picked: …
 - **Resolved**: approved, changes requested, answered, sent, read, dismissed, replaced.
 
 Resubmitted versions fold into the newest one (`v3 · 3 versions`). Click a row, or press ↵, to reopen it where you
-left off. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
+left off: the same origin rule as the pill's left click, so a review that is already open is focused instead of
+opened twice. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
 ↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
 cleaning up) shows as *Agent gone*. Discard it.
 
@@ -200,26 +229,35 @@ agent's own prompt.
   - The tools narrow to the read-only ones (`read`, `bash`, `grep`, `find`, `ls`, `ask_user`, `peruse`, `subagent`, and
     any active tool marked read-only) plus `write`/`edit`, which only touch markdown inside the working directory.
   - `submit_plan` appears.
+  - The planning prompt is light by default (`plan.prompting: "minimal"`): only the read-only gate, write the plan
+    file and call `submit_plan`, and wait for approval. Set **Plan prompting → Full** in ⚙ Settings › Agent text
+    (or `plan.prompting: "full"`) for the full workflow: sizing, scouts and reviewers, the plan template, `.plans/`
+    layout, and workflow guidance (beads, branch, handoff, demo) written into the plan for you to approve. There is
+    no per-plan prompt dialog; users who relied on the old always-full prompt need to opt in.
   - The footer shows `⏸ plan`, or `👀 plan in peruse` while you review.
-  - Approving puts the tools and the footer back the way they were, and pi starts implementing. `/plan` again leaves
-    without a plan. A resumed session is still in plan mode.
+  - Approving puts the tools and the footer back the way they were, tells pi on its next turn that plan mode is over,
+    and returns only the approval and any notes (no default post-approval instructions). `/plan` again leaves without
+    a plan. A resumed session is still in plan mode.
 
 ## Plans and beads
 
-In plan mode, pi writes each plan to `.plans/<date>-<slug>/plan.md` and the handoff to `handoff.md` beside it.
-Once a plan is approved, the agent mirrors it in [beads](https://github.com/gastownhall/beads) (`bd`) so progress
-survives an interrupted session: one epic per plan, one issue per phase, each blocked by the one before. Each phase
-is claimed when it starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with the commit's SHA.
+In plan mode with the full prompt (`plan.prompting: "full"`), pi writes each plan to `.plans/<date>-<slug>/plan.md`
+and the handoff to `handoff.md` beside it. The full prompt tells it to put the workflow in the plan itself, for you to
+approve: the branch and commits per phase, [beads](https://github.com/gastownhall/beads) (`bd`) setup and tracking
+(an epic, one issue per phase, `Bead: <id>` trailers), the handoff file, and the demo pane or app. The minimal default
+prompt only asks for the plan file and `submit_plan`; add those steps yourself if you want them tracked.
+Approval sends only your decision and any notes, with no post-approval instructions appended by default, so anything
+the agent should do must be visible while planning.
+With beads: one epic per plan, one issue per phase, each blocked by the one before. Each phase is claimed when it
+starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with the commit's SHA.
 `git log --grep Bead:` finds the commits; `bd show <epic>` / `bd ready` show what's done and what's next.
 
-- **pi** gets this in `prompts.pi.planMode` / `prompts.pi.approved`. **Claude Code** gets it as a message typed
-  into its terminal right after you approve (`prompts.claude.approved`, joined with your notes), since Claude's own
-  plan mode can't be reworded.
+- **No post-approval prompt.** The old post-approval prompt defaults were removed; old values for those keys in a
+  user config are ignored. Both pi and Claude receive only the approval and your notes.
 - **Nothing goes into git.** The agent runs `bd init --stealth --skip-agents` (which only adds `.beads/` to
   `.git/info/exclude`, installs no git hooks and writes no AGENTS.md / CLAUDE.md) and sets `dolt.local-only`, so
   nothing syncs to a remote. The project's `.gitignore` is never touched.
-- **Optional.** Without `bd` on PATH (`brew install beads`), agents skip it. To turn it off, delete the beads lines
-  from those prompts in ⚙ Settings (an empty `prompts.claude.approved` sends Claude nothing).
+- **Optional.** Without `bd` on PATH (`brew install beads`), agents skip it.
 - bd shares anonymous usage metrics by default; `bd metrics off` stops that.
 
 ## Settings
@@ -231,9 +269,9 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 
 | Tab | What it sets |
 |---|---|
-| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (pill, open it, wait in the inbox) |
+| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (open here and pill elsewhere, always a pill, open at once, wait in the inbox) |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
-| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, what pi is told when a plan is approved, the beads steps typed into Claude after approval, and the mode Claude switches to after approval |
+| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from
 [`mod/config.defaults.json`](mod/config.defaults.json) and points at [`mod/config.schema.json`](mod/config.schema.json),
@@ -273,7 +311,8 @@ node install.mjs config path
 Per session, `HERDR_PERUSE_PLACE=right` overrides `window.place` (the old `HERDR_REVIEW_PLACE` still works). Per document, so does `peruse.mjs --place …` (and the
 pi tool's `place`). If a floating window can't open, the review falls back to a split, then a tab.
 
-`ctrl-shift-r` (the review waiting on the pill, else the last agent reply) also follows `place`. `install herdr` rebinds it to
+`ctrl-shift-r` (the review waiting on the pill, else the last agent reply) goes to the review (its own space, tab and
+pane) and follows `place` for how it is shown. `install herdr` rebinds it to
 `mod.open {"name": "peruse"}` and binds `ctrl-shift-i` to `mod.open {"name": "peruse-inbox"}` in `keys.json`
 (unless that key is taken), keeping a backup in `keys.json.bak-peruse`.
 
