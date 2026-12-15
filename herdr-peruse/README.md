@@ -42,12 +42,19 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
   the agent and gives focus back to you. On another workspace only a small **pill** slides in at the top of the
   window; no space switch happens, and switching to that workspace later opens nothing.
-- **Show a pill** (`pill`): always wait on the pill. **Click** it (or press **ctrl-shift-r**) to go to the review: its
-  space, tab and terminal pane, and the review there (the floating window, or beside the agent for split/tab).
-  **Right-click** it to open the review here instead: a gentle floating window over the workspace you are on (no
-  keyboard steal), or a split beside the pane you are in / a new tab in your space; it never switches space. Its dot
-  pulses three times, then holds still. ✕ on the pill sends it to the inbox; `+N` opens the inbox when several are
-  waiting. (ctrl-shift-r opens the last agent reply when nothing is waiting.)
+- **Show a pill** (`pill`): always wait on the pill. Its dot pulses three times, then holds still. With one review
+  waiting, **click** it (or press **ctrl-shift-r**) to go to the review: its space, tab and terminal pane, and the
+  review there (the floating window, or beside the agent for split/tab). **Right-click** it to open the review here
+  instead: a gentle floating window over the workspace you are on (no keyboard steal), or a split beside the pane you
+  are in / a new tab in your space; it never switches space. ✕ on the pill sends it to the inbox. (ctrl-shift-r opens
+  the last agent reply when nothing is waiting.)
+- **Several waiting** collapse to one pill showing the newest plus `+N` (the collapsed count). Clicking the bar or
+  `+N` **unstacks them in place** into a vertical list, newest first, each row naming the agent, kind and
+  `space › tab`. Each row is clickable on its own: left goes to that review (origin), right opens it here. The list is
+  live: resolved or cancelled reviews disappear, it collapses itself when one review remains, and the pill closes
+  when none do. Collapse it again with the header toggle, **Esc** while the pill has focus, or by pressing outside
+  the list (`on_mouse_down_out`; focus loss also collapses when the platform reports it). `+N` no longer opens the
+  inbox; the inbox (ctrl-shift-i) remains the complete history and management view.
 - **Open at once** (`open`): open immediately in the review's workspace and take the keyboard per `window.focus`: a
   floating window over the current one, or a split/tab beside the agent. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).

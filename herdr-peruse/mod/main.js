@@ -13,7 +13,8 @@
 // Opened with `mod.open {name: "peruse"}` (no props, as an overlay), this copy is the launcher: it takes the reviews
 // the bridge queued in data/peruse/.float/ and decides how each arrives, without interrupting:
 //   arrive "inbox"          a toast; it waits in the inbox
-//   arrive "pill"           a pill at the top of the window (pill.js); click it, or ctrl-shift-r, to open it
+//   arrive "pill"           a pill at the top of the window (pill.js); click it (or +N to unstack several), or
+//                           ctrl-shift-r, to open the newest one
 //   arrive "auto" (default) on the review's workspace: open quietly here (a floating window fades in; a split or tab
 //                           opens beside the agent and gives focus back). Elsewhere: the pill, and switching to that
 //                           workspace later opens nothing.
@@ -57,9 +58,9 @@ import {
 } from "./ui.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
-import { Pill, newestOnPill } from "./pill.js";
+import { Pill, newestOnPill, onPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
-import { arriveAction, sameSpace } from "./arrival.js";
+import { arriveAction, pillHeight, PILL_WIDTH, sameSpace } from "./arrival.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
@@ -85,7 +86,7 @@ const KINDS = {
   choice: { icon: "check", label: "Decision", verb: "Decision" },
 };
 const WIDE = 940;
-const PILL = { width: 340, height: 40 };
+const PILL = { width: PILL_WIDTH };
 
 export default class Review extends View {
   /** @param {import("gpui-shell").Props | undefined} _props @param {import("gpui-kit").AsyncContext} cx */
@@ -260,13 +261,22 @@ export default class Review extends View {
     closeOverlay(self);
   }
 
-  /** Opens (or refreshes, in place) the arrival pill, centred at the top of the window.
+  /** Opens (or refreshes, in place) the arrival pill, centred at the top of the window. The expanded flag lives in
+ *  the store ("pill-expanded") so a new arrival does not reset an unstacked list; the overlay's height comes from
+ *  pillHeight for the waiting count, and props carry w/expanded/height so the pill can reopen at the same place.
  *  @param {import("gpui-kit").AsyncContext} cx */
   async openPill(cx) {
     await Promise.race([this.sized, new Promise((r) => cx.timer.after(300, () => r()))]);
     const w = this.winSize?.width ?? 1200;
-    openOverlay({ kind: "window", frame: "none", mod: "peruse", props: { pill: true }, key: "peruse-pill",
-      at: { x: Math.max(8, Math.round((w - PILL.width) / 2)), y: 10 }, ...PILL });
+    const waiting = await onPill();
+    const wantExpanded = store.get("pill-expanded") === "1";
+    const expanded = wantExpanded && waiting.length > 1;
+    if (wantExpanded && !expanded) store.set("pill-expanded", "0");
+    const geom = pillHeight(waiting.length, expanded);
+    openOverlay({ kind: "window", frame: "none", mod: "peruse",
+      props: { pill: true, expanded, w, height: geom.height }, key: "peruse-pill",
+      at: { x: Math.max(8, Math.round((w - PILL.width) / 2)), y: 10 },
+      width: geom.width, height: geom.height });
   }
 
   /** A review in a split or tab that the pill (or inbox) opened: run() couldn't say which pane it got, so record it
