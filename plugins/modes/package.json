@@ -1,0 +1,15 @@
+{
+  "name": "agentctl-modes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pick a pi mode: a named configuration of tools, MCP servers, skills and appended system prompt.",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./pi/index.ts"
+    ]
+  }
+}
