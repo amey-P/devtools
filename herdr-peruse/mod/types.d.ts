@@ -39,6 +39,8 @@ export interface Annotation {
   text: string;
   stale?: boolean;
   created?: number;
+  /** Absolute path of the linked page this note was made on (a hop); absent on the main page. Its block index is into that page. */
+  file?: string;
   /** choice only */
   question?: string;
   picked?: string[];

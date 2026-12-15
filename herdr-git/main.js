@@ -5,15 +5,17 @@
 // submodules and bare repos, locally or on a space's machine.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand } from "herdr";
+import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand, window as hostWindow } from "herdr";
+import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
 import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange, dirtyCount } from "./load.js";
-import { norm, base, repoName, samePath } from "./paths.js";
+import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
 import { snapshot, substantial } from "./pulse.js";
 import { overview, ordered, openWorktree } from "./overview.js";
+import { createNav } from "./nav.js";
 
 /** @import { Commit, Detail, NumStat, Ref, Status, Theme, Repo, RefsState, Operation, ExecResult, Insight, WorktreeSummary, BaseDelta } from "./types" */
 /** @import { Snapshot, Pulse } from "./pulse.js" */
@@ -57,6 +59,8 @@ const opLabel = (op) => {
   return verb + what;
 };
 
+/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, since: boolean }} NavEntry */
+
 export default class Git extends View {
   /**
    * @param {Props | undefined} _props
@@ -96,6 +100,13 @@ export default class Git extends View {
     this.viewChosen = inSidebar();
     /** The worktree drilled into from the overview (else the focused terminal's is shown). @type {{ path: string, on: string | null } | null} */
     this.target = null;
+    /** Back/forward history, seeded once the first load has chosen the view (window only). @type {ReturnType<typeof createNav<NavEntry>> | null} */
+    this.nav = null;
+    /** Above zero while an entry is restored: nothing is recorded. */
+    this.quiet = 0;
+    /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
+    this.pendingSel = undefined;
+    this.restoring = false;
     /** History shows only what HEAD has that the base branch doesn't. */
     this.since = false;
     /** @type {WorktreeSummary[]} */
@@ -110,10 +121,13 @@ export default class Git extends View {
     this.reset();
     this.refresh(cx);
     // The watch covers local repos; this timer covers remote ones and anything it missed.
-    cx.timer.every(10000, (cx) => this.refresh(cx, this.watched.length ? "status" : "all"));
-    cx.timer.every(30000, (cx) => this.refresh(cx));
+    // These three poll only while the window is visible; the gate timer does one full refresh on return.
+    this.gate = createGate();
+    cx.timer.every(2000, (cx) => { if (this.gate.step(hostWindow()?.visible ?? false) === "resume") this.refresh(cx); });
+    cx.timer.every(10000, (cx) => { if (!this.gate.paused) this.refresh(cx, this.watched.length ? "status" : "all"); });
+    cx.timer.every(30000, (cx) => { if (!this.gate.paused) this.refresh(cx); });
     // File edits in the other worktrees aren't watched: poll them while the overview shows.
-    cx.timer.every(8000, (cx) => { if (this.view === "overview") this.reloadOverview(cx); });
+    cx.timer.every(8000, (cx) => { if (!this.gate.paused && this.view === "overview") this.reloadOverview(cx); });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -121,12 +135,58 @@ export default class Git extends View {
         else if (c === "refresh") this.refresh(cx);
         else if (c === "next") this.view === "overview" ? this.moveCard(1) : this.move(1, cx);
         else if (c === "prev") this.view === "overview" ? this.moveCard(-1) : this.move(-1, cx);
-        else if (c === "close") { this.sel = null; this.detail = null; }
+        else if (c === "close") { this.sel = null; this.detail = null; this.mark(); }
         else if (c === "overview" || c === "back") this.back(cx);
         else if (c === "toggle-all") { this.all = !this.all; this.refresh(cx); }
         cx.notify();
       }
     });
+  }
+
+  /** The page as a history entry. @returns {NavEntry} */
+  entry() { return { view: this.view, target: this.target, sel: this.sel, since: this.since }; }
+  /** Records the current page in the history (a user-driven change; not while restoring). */
+  mark() { if (this.nav && !this.quiet) this.nav.push(this.entry()); }
+
+  /**
+   * Steps the history (the mouse's back and forward buttons). Sets view and target, refreshes,
+   * then applies the selection once the commits it needs have loaded. Records nothing.
+   * @param {"back" | "forward"} dir
+   * @param {Context} cx
+   */
+  step(dir, cx) {
+    if (inSidebar() || !this.nav) return;
+    const e = dir === "back" ? this.nav.back() : this.nav.forward();
+    if (!e) return;
+    let { view, target, sel } = e;
+    // A worktree that's gone lands on the overview.
+    if (target && this.refs.worktrees.length && !this.refs.worktrees.some((w) => samePath(w.path, target.path) && !w.prunable)) {
+      view = "overview"; target = null; sel = null;
+    }
+    if (view === "overview" && target === null && this.target) this.overviewSel = this.target.path;
+    // Ready now only if nothing changes what's loaded: same place, same mode, not mid-load.
+    const ready = this.loaded && !this.loading && view !== "overview" && JSON.stringify(location(target)) === this.context && Boolean(e.since) === this.since;
+    this.restoring = target !== null;
+    this.view = view; this.target = target; this.since = view === "overview" ? false : Boolean(e.since);
+    this.sel = null; this.detail = null;
+    this.pendingSel = view === "overview" ? undefined : sel;
+    this.handle.focus();
+    // Otherwise the pending selection waits for the refresh that loads the restored page.
+    if (ready) this.applyPending(cx);
+    this.refresh(cx);
+    cx.notify();
+  }
+
+  /** Applies a restored selection if its commit is loaded; otherwise nothing is selected. @param {Context} cx */
+  applyPending(cx) {
+    const s = this.pendingSel;
+    if (s === undefined) return;
+    this.pendingSel = undefined; this.restoring = false;
+    this.quiet++;
+    try {
+      if (s && this.commits.some((c) => c.hash === s)) this.select(s, cx, { toggle: false, reveal: true });
+      else { this.sel = null; this.detail = null; }
+    } finally { this.quiet--; }
   }
 
   /** Where to look for the repo now. */
@@ -151,7 +211,8 @@ export default class Git extends View {
     this.target = { path: w.path, on: this.on };
     this.view = "detail";
     this.since = Boolean(this.base) && !isBase && Boolean(w.base?.ahead);
-    this.sel = null; this.detail = null;
+    this.sel = null; this.detail = null; this.pendingSel = undefined; this.restoring = false;
+    this.mark();
     this.handle.focus();
     this.refresh(cx);
   }
@@ -164,8 +225,9 @@ export default class Git extends View {
     if (inSidebar()) return;
     const was = this.target;
     this.target = null; this.since = false; this.sel = null; this.detail = null;
-    this.view = "overview";
+    this.view = "overview"; this.pendingSel = undefined; this.restoring = false;
     if (was) this.overviewSel = was.path;
+    this.mark();
     this.refresh(cx);
     cx.notify();
   }
@@ -364,6 +426,12 @@ export default class Git extends View {
           const probe = (args, cwd) => exec("git", args, { cwd, on });
           const found = await discoverFirst(candidates, probe, (p) => readTextFile(p, { on }));
           if (this.key() !== context) return;
+          if (!found && this.restoring) {
+            // A restored worktree that's gone: land on the overview instead of the error.
+            this.restoring = false; this.pendingSel = undefined;
+            this.target = null; this.view = "overview"; this.since = false; this.again = "all";
+            return;
+          }
           if (!found) { this.reset(); this.error = "Not a git repository"; this.cwd = candidates[0]; return; }
           repo = found.repo;
           // Another repo: start clean. The same one (focus moved within it): keep what's shown.
@@ -405,7 +473,7 @@ export default class Git extends View {
         this.status = status; this.refs = refs; this.op = op; this.tip = tip; this.insight = insight;
         this.base = baseRef; this.baseDelta = delta;
         // The window's first page: the overview when there's more than one checkout.
-        if (!this.viewChosen) { this.viewChosen = true; if (this.hasOverview()) this.view = "overview"; }
+        if (!this.viewChosen) { this.viewChosen = true; if (this.hasOverview()) this.view = "overview"; if (!inSidebar() && !this.nav) this.nav = createNav(this.entry()); }
         this.head = status ? { branch: status.branch, oid: status.oid } : head;
         this.error = null; this.loaded = true;
         if (!sameHistory) {
@@ -416,6 +484,7 @@ export default class Git extends View {
         this.commits = commits;
         this.commits.forEach((c, i) => { c.row = this.graph.rows[i]; });
         if (this.sel && !commits.some((c) => c.hash === this.sel)) { this.sel = null; this.detail = null; }
+        this.applyPending(cx);
         this.watch(repo, cx);
         if (this.view === "overview") this.reloadOverview(cx);
       } catch (e) { if (this.key() === context) this.error = String(e.message ?? e); }
@@ -445,8 +514,9 @@ export default class Git extends View {
    * @param {{ toggle?: boolean, reveal?: boolean }} [opts]
    */
   select(hash, cx, { toggle = true, reveal = false } = {}) {
-    if (toggle && this.sel === hash) { this.sel = null; this.detail = null; cx.notify(); return; }
+    if (toggle && this.sel === hash) { this.sel = null; this.detail = null; this.mark(); cx.notify(); return; }
     this.sel = hash;
+    this.mark();
     if (reveal) { const i = this.commits.findIndex((c) => c.hash === hash); if (i >= 0) this.scroll.scroll_to_item(i); }
     const commit = this.commits.find((c) => c.hash === hash);
     if (!commit || commit.wip) { this.detail = commit ? { hash, wip: true } : null; cx.notify(); return; }
@@ -460,11 +530,39 @@ export default class Git extends View {
       if (this.sel !== hash) return;
       const [message, date, committer] = body.stdout.split(US);
       const stats = parseNumstat(files.stdout);
-      this.detail = { hash, message: (message ?? "").trim(), date: (date ?? "").trim(), committer: (committer ?? "").trim(),
-        files: Object.entries(stats).map(([path, s]) => ({ path, ...s })) };
+      const list = Object.entries(stats).map(([path, s]) => ({ path, ...s }));
+      this.detail = { hash, message: (message ?? "").trim(), date: (date ?? "").trim(), committer: (committer ?? "").trim(), files: list };
+      cx.notify();
+      const present = await this.presentFiles(list.map((f) => f.path));
+      if (this.sel !== hash || this.detail?.hash !== hash) return;
+      this.detail = { ...this.detail, present };
       cx.notify();
     });
     cx.notify();
+  }
+
+  /**
+   * Which of a commit's files still exist in the worktree: one `git ls-files`, minus
+   * anything with a D status entry (staged and unstaged entries are separate).
+   * Null when there is nothing to check or too many paths to drag.
+   * @param {string[]} paths
+   * @returns {Promise<Set<string> | null>}
+   */
+  async presentFiles(paths) {
+    if (!paths.length || paths.length > 500 || !this.repo) return null;
+    try {
+      const { git } = this.runners(this.repo, this.on);
+      const out = await git(["ls-files", "-z", "--", ...paths]);
+      if (out.code !== 0) return null;
+      const gone = this.deletedPaths();
+      return new Set(out.stdout.split("\0").filter((p) => p && !gone.has(p)));
+    } catch { return null; }
+  }
+
+  /** Paths with any D status entry. @returns {Set<string>} */
+  deletedPaths() {
+    const s = this.status;
+    return new Set(s ? [...s.conflicts, ...s.staged, ...s.modified, ...s.untracked].filter((f) => f.code === "D").map((f) => f.path) : []);
   }
 
   /**
@@ -615,6 +713,7 @@ export default class Git extends View {
     /** @type {import("gpui-kit").Element[]} */
     const rows = [];
     let height = 0;
+    const root = this.repo?.root ?? "", deleted = this.deletedPaths();
     for (const g of groups) {
       const open = !this.folded[g.id];
       rows.push(h_flex().id(`grp-${g.id}`).h(26).flex_none().px(10).gap(6).items_center().cursor_pointer().rounded(6)
@@ -629,7 +728,10 @@ export default class Git extends View {
       for (const f of g.files.slice(0, 300)) {
         const parts = f.path.split("/"), file = parts.pop();
         const color = f.code === "D" ? t.ansi1 : f.code === "A" || f.code === "?" ? t.ansi2 : f.code === "U" ? t.ansi1 : t.blocked;
-        rows.push(h_flex().h(24).flex_none().pl(28).pr(10).gap(8).items_center().text_size(12).rounded(6).hover((st) => st.bg(t.hover)).id(`f-${g.id}-${f.path}`)
+        const drag = root ? dragPath(root, f, { deleted }) : null;
+        const row = h_flex().h(24).flex_none().pl(28).pr(10).gap(8).items_center().text_size(12).rounded(6).hover((st) => st.bg(t.hover)).id(`f-${g.id}-${f.path}`);
+        if (drag) row.drag_paths([drag], { on: this.on });
+        rows.push(row
           .child(div().size(16).flex_none().rounded(4).flex().items_center().justify_center().bg(alpha(color, "22")).text_color(color).text_size(9.5).font_bold()
             .child(f.code === "?" ? "U" : f.code === "U" ? "!" : f.code))
           .child(h_flex().flex_1().min_w(0)
@@ -791,11 +893,14 @@ export default class Git extends View {
     const bar = (label) => h_flex().h(36).flex_none().px(16).gap(8).items_center().border_b(1).border_color(t.border).child(label)
       .child(div().flex_1())
       .child(div().id("git-close").px(6).h(20).flex().items_center().rounded(5).text_size(10.5).text_color(t.dim).cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.sel = null; this.detail = null; cx.notify(); }).child("Esc"));
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.sel = null; this.detail = null; this.mark(); cx.notify(); }).child("Esc"));
     if (d.wip) {
-      const s = this.status, files = [...s.conflicts, ...s.staged, ...s.modified, ...s.untracked];
+      const s = this.status;
+      /** @type {[string, import("./types").FileChange[]][]} */
+      const sections = [["c", s.conflicts], ["s", s.staged], ["m", s.modified], ["u", s.untracked]];
+      const files = sections.flatMap(([section, list]) => list.map((f) => ({ f, section })));
       return box.child(bar(div().text_size(12).font_semibold().child("Uncommitted changes")))
-        .child(this.fileList("git-wip-files", files.map((f) => ({ path: f.path, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
+        .child(this.fileList("git-wip-files", files.map(({ f, section }) => ({ key: section, path: f.path, code: f.code, add: f.add ?? 0, del: f.del ?? 0, binary: f.binary })), t));
     }
     const avatar = pal[hashOf(commit.email || commit.author) % pal.length];
     const [subject, ...rest] = (d.message ?? commit.subject).split("\n");
@@ -829,32 +934,37 @@ export default class Git extends View {
         .child(div().child(files.length ? `${files.length} file${files.length === 1 ? "" : "s"} changed` : commit.row.merge ? "Merge commit · no changes against the first parent" : "No file changes"))
         .when(add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)))
         .when(del > 0, (e) => e.child(div().text_color(t.ansi1).child(`−${del}`))))
-      .children(files.slice(0, 200).map((f) => this.fileRow(f, max, t)));
+      .children(files.slice(0, 200).map((f) => this.fileRow(f, max, t, "cf", this.detail?.present && this.repo?.root ? dragPath(this.repo.root, f, { present: this.detail.present }) : null)));
   }
 
   /**
    * @param {string} id
-   * @param {{ path: string, add: number, del: number, binary?: boolean }[]} files
+   * @param {{ key?: string, path: string, code?: string, add: number, del: number, binary?: boolean }[]} files
    * @param {Theme} t
    * @returns {Element}
    */
   fileList(id, files, t) {
+    const deleted = this.deletedPaths();
     const max = Math.max(1, ...files.map((f) => f.add + f.del));
     return div().flex_1().min_h(0).relative()
-      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().px(16).py(8).gap(2).children(files.slice(0, 300).map((f) => this.fileRow(f, max, t))))
+      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().px(16).py(8).gap(2).children(files.slice(0, 300).map((f) => this.fileRow(f, max, t, id, this.repo?.root ? dragPath(this.repo.root, f, { deleted }) : null))))
       .child(Scrollbar.vertical(id).absolute().inset_0());
   }
 
   /**
-   * @param {{ path: string, add: number, del: number, binary?: boolean }} f
+   * @param {{ key?: string, path: string, code?: string, add: number, del: number, binary?: boolean }} f
    * @param {number} max
    * @param {Theme} t
+   * @param {string} prefix id prefix, one per list
+   * @param {string | null} drag absolute path to drag into a terminal, if any
    * @returns {Element}
    */
-  fileRow(f, max, t) {
+  fileRow(f, max, t, prefix, drag) {
     const parts = f.path.split("/"), file = parts.pop();
     const w = 48, a = Math.round((f.add / max) * w), d = Math.round((f.del / max) * w);
-    return h_flex().h(22).flex_none().gap(8).items_center().text_size(12)
+    const row = h_flex().id(`${prefix}-${f.key ? f.key + "-" : ""}${f.path}`).h(22).flex_none().gap(8).items_center().text_size(12);
+    if (drag) row.drag_paths([drag], { on: this.on });
+    return row
       .child(h_flex().flex_1().min_w(0)
         .child(div().min_w(0).truncate().text_color(t.dim).child(parts.length ? parts.join("/") + "/" : ""))
         .child(div().flex_none().max_w(260).truncate().child(file)))
@@ -886,6 +996,7 @@ export default class Git extends View {
     const t = theme();
     const root = v_flex().id("git").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
+      .when(!inSidebar(), (e) => e.on_mouse_down("back", (_e, cx) => this.step("back", cx)).on_mouse_down("forward", (_e, cx) => this.step("forward", cx)))
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_key_down((e, cx) => {
         const k = e.key;
@@ -902,7 +1013,7 @@ export default class Git extends View {
         if (k === "escape" && !this.detail && this.hasOverview()) { this.back(cx); cx.stop_propagation(); return; }
         if (k === "down" || k === "j") this.move(1, cx);
         else if (k === "up" || k === "k") this.move(-1, cx);
-        else if (k === "escape" && this.detail) { this.sel = null; this.detail = null; cx.notify(); }
+        else if (k === "escape" && this.detail) { this.sel = null; this.detail = null; this.mark(); cx.notify(); }
         else if (k === "r") this.refresh(cx);
         else if (k === "a") { this.all = !this.all; this.refresh(cx); }
         else return;

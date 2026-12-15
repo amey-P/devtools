@@ -8,6 +8,8 @@ import { appHome, openOverlay, agents, panes, spaces, focused, run } from "herdr
 import * as core from "./config-core.js";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
 export { roles, TYPE, RADIUS, FILL, FILL_HOVER, kindColor } from "./tokens.js";
+import { safe } from "./links.js";
+export { safe };
 export const ICONS = "mods/peruse/icons";
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
 export const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
@@ -15,8 +17,6 @@ export const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code"
  *  element, so the pop is always a string — the callers (main.js fillText vars) need one.
  *  @param {string | null | undefined} f @returns {string} */
 export const base = (f) => /** @type {string} */ ((f ?? "").split(/[\\/]/).pop());
-/** @param {string} s @returns {string} */
-export const safe = (s) => String(s).replace(/[^\w.-]/g, "_");
 
 /** Approve / replacement green: the theme's ANSI green (its `done` is blue in some themes).
  *  @param {Theme} t @returns {Color} */

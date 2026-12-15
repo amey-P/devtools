@@ -101,6 +101,8 @@ no toast on top), and a floating window fades out as it closes. Nothing bounces 
 
 ## Read and annotate
 
+Drag the title in the header into a terminal to type the absolute path of the page you're looking at (the hopped file while you follow a link). Nothing drags when the page has no file.
+
 Open any markdown (or text) file yourself, from any terminal in Herdr:
 
 ```sh
@@ -112,6 +114,21 @@ It opens at once (where `window.place` says) and reloads when the file changes. 
 (the header says `to Claude Code`; click it to switch when there are several). With **no agent in the tab**, the main
 button is **Save notes** (⌘↵): your notes are appended to `notes.md.notes.md` beside the file, under a timestamp. Herdr's
 markdown viewer has a **Review** button that opens a file the same way.
+
+**Click a path.** Cmd/Ctrl-clicking an existing `.md`, `.markdown` or `.mdx` path printed in any terminal opens it in
+a peruse file view (where `window.place` says; floating by default), plain, with no inbox entry. Other links open as
+before. Each file keeps its own draft, keyed by its absolute path. File drafts that older versions keyed by pane are
+not migrated: notes written before this change won't reappear. The minimal layout lists peruse in `link_handlers`;
+on other personal layouts Herdr adds it the first time.
+
+**Links and notes on linked pages.** A link to a local markdown file inside a document opens that page in place; **← Back**
+returns one level. You can annotate a linked page like any other (hover toolbar, Global comment). Those notes belong to the
+main review: they are saved in its draft with the linked file's path, and the document view tints and marks only the notes
+of the page you're looking at. The sidebar lists every note, grouped by file; clicking a note on another page goes to that
+page (or back to the main one) and opens its editor. If that file can't be read any more you get a toast and stay put.
+The feedback lists the main page's notes first, then one `## From <path>` group per linked file (path relative to the main
+file's folder, or absolute with `~` for home when the review has no file), with the numbering continuing across groups.
+Notes on linked pages keep their own block numbers and are never re-anchored if the linked file changes.
 
 **Done reading** (shown while you have no unsent notes) marks a document read: it leaves *Needs you* in the inbox.
 
@@ -171,7 +188,7 @@ A pick is sent with the rest of your feedback (`Decision: "…"` · `Picked: …
 
 ## Review inbox
 
-`ctrl-shift-i` opens the **inbox**, a floating window that lists everything from the last week:
+`ctrl-shift-i` (or the command palette entry "Peruse inbox") opens the **inbox**, a floating window that lists everything from the last week:
 
 - **Needs you**: plans, asks and decisions an agent is waiting on (oldest first), then documents to read, with unsent notes or
   nothing sent yet (*To read*).
@@ -182,6 +199,8 @@ left off: the same origin rule as the pill's left click, so a review that is alr
 opened twice. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
 ↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
 cleaning up) shows as *Agent gone*. Discard it.
+
+The inbox, the pill and an open document only poll the spool folder when Herdr can't watch it. That fallback poll pauses while Herdr's window isn't visible and reloads once within about 2 seconds of it coming back.
 
 To skip the pill too, set **When a review arrives → Wait in the inbox** in Settings
 (or `node install.mjs config window.arrive inbox`): a toast instead, and the review waits in the inbox.
@@ -262,7 +281,7 @@ starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with t
 
 ## Settings
 
-Click **⚙** in a review's header (or in the inbox) to open the settings. Edits stay a draft until **Save** (⌘S).
+Click **⚙** in a review's header (or in the inbox), or pick "Peruse settings" in the command palette, to open the settings. Edits stay a draft until **Save** (⌘S).
 **Revert** undoes them, **Reset all** goes back to the defaults, and each changed field has its own *reset*. Saving
 updates every open review and the inbox straight away. To bind a key, add `mod.open {"name": "peruse-settings"}` to
 `keys.json`, or bind the `peruse.settings` command inside a review.

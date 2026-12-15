@@ -132,3 +132,19 @@ export function shortRemote(url) {
   if (web) return `${web[1]}/${web[2]}`;
   return base(u) || u;
 }
+
+/**
+ * The absolute path a dragged file row types into a terminal, or null when the
+ * file is not on disk: a deleted entry, a path in `deleted` (any status entry
+ * for it is a D), or one missing from `present` (commit details only).
+ * @param {string} root the worktree folder
+ * @param {{ path: string, code?: string }} entry
+ * @param {{ present?: Set<string> | null, deleted?: Set<string> | null }} [opts]
+ * @returns {string | null}
+ */
+export function dragPath(root, entry, { present, deleted } = {}) {
+  if (entry.code === "D") return null;
+  if (deleted && deleted.has(entry.path)) return null;
+  if (present && !present.has(entry.path)) return null;
+  return join(root, entry.path);
+}

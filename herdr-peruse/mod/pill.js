@@ -19,6 +19,7 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, watchFolder, closeOverlay, openOverlay, props, window } from "herdr";
 import { clickTarget, pillHeight, pillItems, pillLabel } from "./arrival.js";
+import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, stopPress, clip, openReviewPlaced,
   withFont, Appear, EXIT, CALM, kbd, pressable, roles, TYPE, RADIUS, store,
@@ -80,7 +81,15 @@ export class Pill {
         if (this.syncGeom()) return;
         cx.notify();
       }
-      cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => {
+      // Polling pauses while the window is hidden; one load() on return.
+      const gate = createGate();
+      cx.timer.every(2000, (cx) => { if (gate.step(window()?.visible ?? false) === "resume") cx.spawn(async (cx) => {
+        await this.load();
+        if (this.done()) return;
+        if (this.syncGeom()) return;
+        cx.notify();
+      }); });
+      cx.timer.every(3000, (cx) => { if (!gate.paused) cx.spawn(async (cx) => {
         await this.load();
         if (this.done()) return;
         if (this.syncGeom()) return;
