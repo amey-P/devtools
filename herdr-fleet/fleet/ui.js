@@ -12,24 +12,44 @@ import { buckets, glyph as cell } from "./activity.js";
 /** Fleet's type scale: nothing is drawn smaller than micro. */
 export const FS = { micro: 10, small: 11, body: 12, title: 13, big: 15 };
 
+/** Shipped UI and HUD families; the terminal family stays for braille/box/fixed columns. */
+export const FONT = { ui: "Geist", mono: "Geist Mono" };
+
+/** The terminal mono family, for glyphs and fixed-column cells. */
+export const term = () => settings().font_family ?? "JetBrains Mono";
+
+/** Native motion tokens: fast press cue, soft state, critically damped settle, restrained pulse. @typedef {import("gpui-shell").TransitionPolicy} TransitionPolicy */
+export const FAST = { duration: 120, easing: "ease-out" };
+/** @type {TransitionPolicy} */
+export const SOFT = { duration: 200, easing: "ease-out" };
+/** @typedef {import("gpui-shell").SpringPolicy} SpringPolicy */
+/** @type {SpringPolicy} */
+export const SETTLE = { response: 320, damping: 1 };
+/** @typedef {import("gpui-shell").LoopPolicy} LoopPolicy */
+/** @type {LoopPolicy} */
+export const PULSE = { from: 0.55, to: 1, period: 1800, easing: "ease-in-out" };
+
+/** Fleet-owned icon asset path. @param {string} name */
+export const ICON = (name) => `mods/fleet/icons/${name}.svg`;
+
+/** A Fleet icon, tinted by the surrounding text color. @param {string} name @param {number} size @param {import("gpui-kit").Color} color */
+export const ic = (name, size, color) => svg(ICON(name)).size(size).flex_none().text_color(color);
+
 /** A theme color at an alpha (0..1): themes give #rrggbb, so two hex digits go on the end. @param {import("gpui-kit").Color} color @param {number} a @returns {import("gpui-kit").Color} */
 export const alpha = (color, a) => `#${String(color).slice(1, 7)}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}`;
 
-/** The code font, as the git mod picks it. */
-export const mono = () => settings().font_family ?? "JetBrains Mono";
-
 /** Tracked-out caps: gpui has no letter-spacing, so hair spaces go between letters. @param {string} s */
-export const track = (s) => [...s.toUpperCase()].join(" ");
+export const track = (s) => [...s.toUpperCase()].join("\u200a");
 
 /** A tiny tracked label. @param {Theme} t @param {string} s */
-export const label = (t, s) => div().flex_none().text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
+export const label = (t, s) => div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
 /** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string }} [o] */
 export const tag = (t, s, hot = false, o = {}) => div()
   .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
   .when(!o.shrink, (e) => e.flex_none())
   .px(5).h(16).flex().items_center().border(1).rounded(2)
-  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
+  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).font_family(FONT.mono).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
   .tooltip(o.tip ?? s)
   .child(o.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
 
@@ -71,16 +91,20 @@ export function ink(t, s) {
 }
 
 /**
- * A state glyph: a spinning ring while working, ▲ blocked, ✕ error, ◉ done, ○ idle, · ended.
+ * A state glyph from the Fleet icon set: a spinning arc while working, blocked/error shapes
+ * with a restrained opacity pulse, done/idle/unknown shapes, and ended for non-live terminals.
  * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size]
  * @returns {Element}
  */
 export function glyph(t, s, live = true, size = 12) {
   const box = () => h_flex().w(size + 3).h(size + 3).flex_none().items_center().justify_center();
-  if (!live) return box().text_size(size).text_color(t.dim).child("·");
-  if (s === "working") return box().child(svg("mods/workspace-chrome/spinner.svg").size(size - 1).text_color(t.foreground).spin(900));
-  const ch = s === "blocked" ? "▲" : s === "error" ? "✕" : s === "done" ? "◉" : s === "idle" ? "○" : "–";
-  return box().text_size(size - 1).text_color(ink(t, s)).child(ch);
+  if (!live || s === "ended") return box().child(ic("status-ended", size, t.dim));
+  if (s === "working") return box().child(ic("status-working", size, ink(t, s)).spin(900));
+  if (s === "blocked" || s === "error") {
+    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, ink(t, s)).loop("opacity", PULSE));
+  }
+  const name = s === "done" ? "status-done" : s === "idle" ? "status-idle" : "status-unknown";
+  return box().child(ic(name, size, ink(t, s)));
 }
 
 /** A braille progress meter, `cells` wide. @param {number} pct 0..100 @param {number} [cells] */
@@ -89,13 +113,18 @@ export function meter(pct, cells = 12) {
   return "⣿".repeat(filled) + "⣀".repeat(cells - filled);
 }
 
-/** A HUD button: hairline box, tracked caps; it stops the press so the window doesn't drag. @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] */
-export function button(t, id, text, act, on = true) {
-  return div().id(id).flex_none().px(8).h(22).flex().items_center().border(1).rounded(2).border_color(alpha(t.muted, 0.5))
-    .text_size(FS.micro).text_color(on ? t.foreground : t.dim).whitespace_nowrap()
-    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); act(); }))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .child(track(text));
+/** A HUD button: hairline box, mono caps, optional leading icon; it stops the press so the window doesn't drag. @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico] */
+export function button(t, id, text, act, on = true, ico = null) {
+  const color = on ? t.foreground : t.dim;
+  return div().id(id).flex_none().px(8).h(22).flex().items_center().gap(5).border(1).rounded(2).border_color(alpha(t.muted, 0.5))
+    .font_family(FONT.mono).text_size(FS.micro).text_color(color).whitespace_nowrap()
+    .when(Boolean(ico), (e) => e.child(ic(ico, 11, color)))
+    .child(track(text))
+    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+      .active((s) => s.bg(t.hover).border_color(t.foreground).opacity(0.85))
+      .transition("opacity", FAST)
+      .on_click((_e, cx) => { cx.stop_propagation(); act(); }))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 }
 
 /** ~ for the home folder. @param {string | null} p @param {string} home */
@@ -115,5 +144,5 @@ export function spark(t, list, now, cols) {
     if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
     else runs.push({ color, text: ch });
   }
-  return h_flex().flex_none().text_size(FS.small).children(runs.map((r) => div().text_color(r.color).whitespace_nowrap().child(r.text)));
+  return h_flex().flex_none().font_family(term()).text_size(FS.small).children(runs.map((r) => div().font_family(term()).text_color(r.color).whitespace_nowrap().child(r.text)));
 }
