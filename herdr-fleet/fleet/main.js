@@ -108,6 +108,8 @@ export default class Fleet extends View {
     this.spaceOrder = [];
     /** A card to bring into view once the next layout exists. @type {string | null} */
     this.pendingReveal = null;
+    /** Measured dossier height (logical px), for reveal; cleared when the selection changes. @type {{ id: string | null, h: number }} */
+    this.openH = { id: null, h: 0 };
     /** Cards someone dragged: offsets from their automatic spot. @type {Record<string, { dx: number, dy: number }>} */
     this.moved = load("moved", {});
     /** A press in progress: panning, or a card being pressed or dragged. @type {any} */
@@ -263,13 +265,15 @@ export default class Fleet extends View {
     this.showSpace(o[((this.space ? o.indexOf(this.space) : -1) + d + o.length) % o.length]);
   }
 
-  /** Pans so a card (opened, so as wide as an open card) is in view. @param {string | null} id */
+  /** Pans so a card (opened, so as wide as an open card and as tall as its capped dossier) is in view. @param {string | null} id */
   reveal(id) {
     const c = this.cards.find((n) => n.id === id);
     if (!c) return;
     const vw = this.width - (this.scoped ? RAIL_W : 0), vh = this.height - HEADER - FOOTER;
+    const cap = Math.max(0, vh - 16);
+    const measured = this.openH.id === id ? Math.min(this.openH.h, cap) : 0;
     let { x, y } = this.getPan();
-    const w = Math.max(c.w, OPEN_W), h = Math.max(c.h, 360);
+    const w = Math.max(c.w, OPEN_W), h = Math.max(c.h, Math.min(measured > 0 ? measured : 360, cap));
     if (c.x + x < 12) x = 12 - c.x;
     else if (c.x + w + x > vw - 12) x = vw - 12 - w - c.x;
     if (c.y + y < 12) y = 12 - c.y;
@@ -281,6 +285,7 @@ export default class Fleet extends View {
   /** Opens a card; when scoped, on the space it lives in. @param {string | null} id */
   select(id) {
     if (id && this.scoped) this.showSpace(this.homeOf.get(id) ?? this.space);
+    if (id !== this.sel) this.openH = { id, h: 0 };
     this.sel = id;
     this.pendingReveal = id;
   }
@@ -463,11 +468,12 @@ export default class Fleet extends View {
   }
 
   /**
-   * The open card: the agent's whole dossier, in place and on top. Clicking its header closes it;
-   * its links select other agents.
-   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {Map<string, Term>} terms @param {number} now @param {number} maxX
+   * The open card: the agent's whole dossier, in place and on top, capped to the canvas height
+   * with a fixed header and actions around a scrolling body. Clicking its header closes it; its
+   * links select other agents.
+   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {Map<string, Term>} terms @param {number} now @param {number} maxX @param {number} vh
    */
-  openCard(t, n, c, terms, now, maxX) {
+  openCard(t, n, c, terms, now, maxX, vh) {
     const term = n.term;
     const f = flagsOf(term);
     const parent = term.parent ? terms.get(term.parent) : null;
@@ -489,9 +495,18 @@ export default class Fleet extends View {
     ].filter(Boolean).join(" · ");
     const progress = term.report?.progress;
     const x = Math.max(8, Math.min(c.x, maxX - OPEN_W - 8));
-    return stop(v_flex().id(`open-${n.id}`).absolute().left(x).top(c.y).w(OPEN_W).p(14).gap(5)
+    const cap = Math.max(0, vh - 16);
+    return stop(v_flex().id(`open-${n.id}`).absolute().left(x).top(c.y).w(OPEN_W).max_h(cap).p(14).gap(5)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
-      .child(h_flex().id(`open-head-${n.id}`).items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4)).cursor_pointer()
+      .on_size_change((size, cx) => {
+        if (this.sel !== n.id) return;
+        const h = Math.min(cap, Math.round(size.height / zoom()));
+        if (!(h > 0) || (this.openH.id === n.id && Math.abs(this.openH.h - h) < 1)) return;
+        this.openH = { id: n.id, h };
+        this.reveal(n.id);
+        cx.notify();
+      })
+      .child(h_flex().id(`open-head-${n.id}`).flex_none().items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4)).cursor_pointer()
         .on_click((_e, cx) => { this.sel = null; cx.notify(); })
         .child(glyph(t, n.status, term.live, 14))
         .when(Boolean(icon(term.program, 13, t.foreground)), (e) => e.child(icon(term.program, 13, t.foreground)))
@@ -499,27 +514,28 @@ export default class Fleet extends View {
         .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(n.id))
         .child(div().flex_1())
         .child(div().flex_none().text_size(FS.small).font_weight(700).text_color(hot ? t.blocked : ink(t, n.status)).child(track(state))))
-      .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c)))
-      .children(this.kv(t, "now", term.report?.msg ?? null))
-      .when(progress != null, (e) => e.children(this.kv(t, "progress", h_flex().gap(8).text_size(FS.body)
-        .child(div().text_color(t.foreground).child(meter(progress))).child(div().text_color(t.muted).child(`${progress}%`)))))
-      .children(this.kv(t, "title", clean(term.title) || null))
-      .children(this.kv(t, "task", task ? (task.length > 300 ? `${task.slice(0, 300)}…` : task) : null))
-      .children(this.kv(t, "agent", [term.program?.name ?? term.app, f.model && `model ${f.model}`, f.effort && `effort ${f.effort}`, f["permission-mode"] && `perm ${f["permission-mode"]}`].filter(Boolean).join(" · ") || null))
-      .children(this.kv(t, "parent", parent ? h_flex().gap(6).child(link(parent.address, `${parent.address} ${nameOf(parent)}`)).child(div().text_size(FS.small).text_color(t.muted).child(parent.live ? (parent.status ?? "") : "ended")) : term.parent))
-      .children(this.kv(t, "children", kids.length ? h_flex().flex_wrap().gap_x(10).children(kids.map((k) => h_flex().gap(3).items_center().child(glyph(t, k.status, k.term.live, 9)).child(link(k.id, k.label)))) : null))
-      .children(this.kv(t, "cwd", tilde(term.cwd, this.home)))
-      .children(this.kv(t, "running", term.foreground ? term.foreground.join(" ").slice(0, 110) : null))
-      .children(this.kv(t, "time", [
-        term.created && `up ${duration(now - term.created)}`,
-        term.live && term.statusAt && `${n.status ?? "unknown"} for ${duration(now - term.statusAt)}`,
-        `turn ${term.turn}`,
-      ].filter(Boolean).join(" · ")))
-      .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
-      .children(this.kv(t, "flags", flags))
-      .child(h_flex().gap(8).items_center().pt(6).child(label(t, "last hour")).child(spark(t, this.history[n.id], now, 48)))
-      .children(this.messageLog(t, n, terms))
-      .child(h_flex().gap(6).pt(10)
+      .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).overflow_y_scroll().gap(5)
+        .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c)))
+        .children(this.kv(t, "now", term.report?.msg ?? null))
+        .when(progress != null, (e) => e.children(this.kv(t, "progress", h_flex().gap(8).text_size(FS.body)
+          .child(div().text_color(t.foreground).child(meter(progress))).child(div().text_color(t.muted).child(`${progress}%`)))))
+        .children(this.kv(t, "title", clean(term.title) || null))
+        .children(this.kv(t, "task", task ? (task.length > 300 ? `${task.slice(0, 300)}…` : task) : null))
+        .children(this.kv(t, "agent", [term.program?.name ?? term.app, f.model && `model ${f.model}`, f.effort && `effort ${f.effort}`, f["permission-mode"] && `perm ${f["permission-mode"]}`].filter(Boolean).join(" · ") || null))
+        .children(this.kv(t, "parent", parent ? h_flex().gap(6).child(link(parent.address, `${parent.address} ${nameOf(parent)}`)).child(div().text_size(FS.small).text_color(t.muted).child(parent.live ? (parent.status ?? "") : "ended")) : term.parent))
+        .children(this.kv(t, "children", kids.length ? h_flex().flex_wrap().gap_x(10).children(kids.map((k) => h_flex().gap(3).items_center().child(glyph(t, k.status, k.term.live, 9)).child(link(k.id, k.label)))) : null))
+        .children(this.kv(t, "cwd", tilde(term.cwd, this.home)))
+        .children(this.kv(t, "running", term.foreground ? term.foreground.join(" ").slice(0, 110) : null))
+        .children(this.kv(t, "time", [
+          term.created && `up ${duration(now - term.created)}`,
+          term.live && term.statusAt && `${n.status ?? "unknown"} for ${duration(now - term.statusAt)}`,
+          `turn ${term.turn}`,
+        ].filter(Boolean).join(" · ")))
+        .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
+        .children(this.kv(t, "flags", flags))
+        .child(h_flex().gap(8).items_center().pt(6).child(label(t, "last hour")).child(spark(t, this.history[n.id], now, 48)))
+        .children(this.messageLog(t, n, terms)))
+      .child(h_flex().flex_none().gap(6).pt(10)
         .child(button(t, `act-focus-${n.id}`, "focus ↵", () => this.focusAgent(n), term.live))
         .child(button(t, `act-peek-${n.id}`, "peek p", () => this.peek(n), term.live))
         .when(Boolean(n.headless), (e) => e.child(button(t, `act-keep-${n.id}`, "give pane ⇧k", () => this.keep(n), term.live)))
@@ -577,8 +593,13 @@ export default class Fleet extends View {
       : { nodes: over.nodes, edges: over.edges, areas: over.areas, stubs: /** @type {import("./types").Stub[]} */ ([]), bounds: over.bounds };
     if (!this.scoped) {
       const cw = Math.max(0, ...over.areas.map((a) => a.x + a.w)) + 20;
-      this.autoPan = { x: over.fits ? Math.max(0, Math.round((this.width - cw) / 2)) : 0, y: 0 };
+      const ch = Math.max(0, ...over.areas.map((a) => a.y + a.h)) + 20;
+      this.autoPan = {
+        x: over.fits ? Math.max(0, Math.round((this.width - cw) / 2)) : 0,
+        y: over.fits ? Math.max(0, Math.round((vh - ch) / 2)) : 0,
+      };
     }
+    if (this.openH.id !== this.sel) this.openH = { id: this.sel, h: 0 };
     this.cards = g.nodes;
     if (this.pendingReveal && g.nodes.some((n) => n.id === this.pendingReveal)) { this.reveal(this.pendingReveal); this.pendingReveal = null; }
     const at = new Map(g.nodes.map((n) => [n.id, n]));
@@ -668,7 +689,10 @@ export default class Fleet extends View {
     // A double press on the label opens the space on its own.
     const areas = g.areas.map((a) => div().absolute().left(a.x).top(a.y).w(a.w).h(a.h).rounded(12)
       .bg(alpha(t.foreground, 0.045)).border(1).border_color(alpha(t.foreground, 0.11))
-      .child(this.areaLabel(t, a).id(`area-${a.id}`).absolute().left(14).top(10).max_w(a.w - 28)
+      .child(this.areaLabel(t, a).id(`area-${a.id}`).absolute().left(7).top(6).max_w(a.w - 21)
+        .px(6).py(3).rounded(4).border(1).border_color(alpha(t.foreground, 0)).cursor_pointer()
+        .hover((s) => s.bg(alpha(t.foreground, 0.08)).border_color(alpha(t.foreground, 0.22)))
+        .tooltip("Double-click to open this space")
         .on_mouse_down("left", (e, cx) => { if (e.click_count !== 2) return; cx.stop_propagation(); this.drag = null; this.space = a.id; this.setMode("space"); cx.notify(); })));
     const heading = scope?.group ? this.areaLabel(t, {
       id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
@@ -678,7 +702,7 @@ export default class Fleet extends View {
       const n = byAddress.get(c.id);
       return this.card(t, n, c, now, Boolean(q) && !matches(n, q));
     });
-    const open = !noMatch && sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w) : null;
+    const open = !noMatch && sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w, vh) : null;
 
     const pan = this.getPan();
     const plane = div().absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
@@ -727,6 +751,14 @@ export default class Fleet extends View {
       .border_r(1).border_color(alpha(t.muted, 0.35))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(div().px(14).pb(6).child(label(t, `spaces · ${live.length}`)))
+      .child(h_flex().id("rail-overview").mx(6).px(8).py(5).gap(6).items_center().rounded(4).cursor_pointer()
+        .hover((s) => s.bg(alpha(t.foreground, 0.05)))
+        .tooltip("Show all spaces (z)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.setMode("overview"); cx.notify(); })
+        .child(div().w(8).flex_none().text_size(FS.small).text_color(t.foreground).child("◂"))
+        .child(div().flex_1().min_w(0).truncate().text_size(FS.body).text_color(t.foreground).child("overview")))
+      .child(div().mx(14).mb(4).h(1).bg(alpha(t.muted, 0.3)))
       .children(live.map((n) => {
         const on = n.id === this.space;
         const blocked = countHot(n);
