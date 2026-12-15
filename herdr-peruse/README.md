@@ -42,13 +42,30 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
   the agent and gives focus back to you. On another workspace only a small **pill** slides in at the top of the
   window; no space switch happens, and switching to that workspace later opens nothing.
-- **Show a pill** (`pill`): always wait on the pill. Click it, or press **ctrl-shift-r**, to open the review: the
-  floating window, or (split/tab) Herdr takes you to the agent with the review beside it. Its dot pulses three
-  times, then holds still. ✕ on the pill sends it to the inbox; `+N` opens the inbox when several are waiting.
-  (ctrl-shift-r opens the last agent reply when nothing is waiting.)
+- **Show a pill** (`pill`): always wait on the pill. **Click** it (or press **ctrl-shift-r**) to go to the review: its
+  space, tab and terminal pane, and the review there (the floating window, or beside the agent for split/tab).
+  **Right-click** it to open the review here instead: a gentle floating window over the workspace you are on (no
+  keyboard steal), or a split beside the pane you are in / a new tab in your space; it never switches space. Its dot
+  pulses three times, then holds still. ✕ on the pill sends it to the inbox; `+N` opens the inbox when several are
+  waiting. (ctrl-shift-r opens the last agent reply when nothing is waiting.)
 - **Open at once** (`open`): open immediately in the review's workspace and take the keyboard per `window.focus`: a
   floating window over the current one, or a split/tab beside the agent. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
+
+**Go to the review, or open it here.** Left is origin, right is here, and ctrl-shift-r and an inbox row follow the
+same rule as a left click:
+
+- **Left (origin)**: select the review's space, then its tab, then its terminal pane, and open the review there. A
+  review that is already open is reused, never duplicated: a split or tab review gets focus (its space and tab
+  selected first, since `pane.focus` doesn't select them), and a floating review is reopened with its own window key,
+  which replaces it in place.
+- **Right (here)**: open the review in the space and window you are in, leaving your position alone: a gentle
+  floating window on top, or a split beside the focused pane (a new tab in your space for `place: tab`). It never
+  calls `agent.focus` and never selects another space or tab.
+
+The review's own place comes from its `request.json` (space, tab, terminal), so `meta.json` keeps only where a review
+opened (its pane, or its overlay) and no origin fields. Current Herdr has one OS window, so a review's own window is
+its space, tab and pane plus the review surface; a future multi-window Herdr would carry a window id in request/meta.
 
  The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
@@ -154,7 +171,8 @@ A pick is sent with the rest of your feedback (`Decision: "…"` · `Picked: …
 - **Resolved**: approved, changes requested, answered, sent, read, dismissed, replaced.
 
 Resubmitted versions fold into the newest one (`v3 · 3 versions`). Click a row, or press ↵, to reopen it where you
-left off. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
+left off: the same origin rule as the pill's left click, so a review that is already open is focused instead of
+opened twice. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
 ↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
 cleaning up) shows as *Agent gone*. Discard it.
 
@@ -286,7 +304,8 @@ node install.mjs config path
 Per session, `HERDR_PERUSE_PLACE=right` overrides `window.place` (the old `HERDR_REVIEW_PLACE` still works). Per document, so does `peruse.mjs --place …` (and the
 pi tool's `place`). If a floating window can't open, the review falls back to a split, then a tab.
 
-`ctrl-shift-r` (the review waiting on the pill, else the last agent reply) also follows `place`. `install herdr` rebinds it to
+`ctrl-shift-r` (the review waiting on the pill, else the last agent reply) goes to the review (its own space, tab and
+pane) and follows `place` for how it is shown. `install herdr` rebinds it to
 `mod.open {"name": "peruse"}` and binds `ctrl-shift-i` to `mod.open {"name": "peruse-inbox"}` in `keys.json`
 (unless that key is taken), keeping a backup in `keys.json.bak-peruse`.
 

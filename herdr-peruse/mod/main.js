@@ -247,8 +247,9 @@ export default class Review extends View {
     }
     if (pill) await this.openPill(cx);
     // ctrl-shift-r with nothing queued: the newest review waiting on the pill, if any, else the tab's last reply.
+    // It goes to the review (origin): the same rule as the pill's left click and an inbox row.
     const waiting = ids.length ? null : await newestOnPill();
-    if (waiting) await openReviewPlaced(waiting.id, waiting.req, cfg);
+    if (waiting) await openReviewPlaced(waiting.id, waiting.req, cfg, { target: "origin" });
     else if (!ids.length) {
       const f = focused();
       const reply = { kind: "reply", pane: f?.pane ?? null, tab: f?.tab ?? null };

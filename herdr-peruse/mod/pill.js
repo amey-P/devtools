@@ -2,8 +2,9 @@
 // over their work. The launcher (main.js launch) marks them meta.json {pill: true} and opens this as a small
 // frameless window at the top of the Herdr window (props {pill: true}, key "peruse-pill").
 //
-// Click (or ctrl-shift-r, main.js runLauncher): open the newest one where the settings say (a floating window, or
-// beside its agent: Herdr goes there). ✕: later, they wait in the review inbox. Arrivals are routed by the launcher
+// Click (or ctrl-shift-r, main.js runLauncher): go to the review: its workspace, tab and pane, and the review there
+// (reusing a review that is already open). Right-click: open the newest one here, in the current space/window, without
+// leaving where the person is. ✕: later, they wait in the review inbox. Arrivals are routed by the launcher
 // (main.js runLauncher): the pill only ever shows reviews that arrived elsewhere (or with arrive "pill"), and
 // switching to an item's workspace never opens it by itself.
 // Items that are decided, dismissed or cancelled elsewhere drop out; with none left the pill closes itself.
@@ -13,6 +14,7 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, watchFolder, closeOverlay, run } from "herdr";
+import { clickTarget } from "./arrival.js";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, tint, stopPress, clip, openReviewPlaced,
   openInboxAction, withFont, Appear, EXIT, CALM, kbd, pressable, roles, TYPE,
@@ -90,12 +92,23 @@ export class Pill {
 
   close() {}
 
-  /** Opens review `r` where the settings say (quietly when `gentle`).
-   *  @param {ReviewRecord} r @param {boolean} gentle */
-  async open(r, gentle) {
+  /** Opens review `r` at `target`: `"origin"` goes to the review, `"here"` opens it in this space without leaving
+   *  it. Either way an already-open review is reused, not duplicated.
+   *  @param {ReviewRecord} r @param {"origin" | "here"} target */
+  async open(r, target) {
     this.items = this.items.filter((x) => x.id !== r.id);
     // openReviewPlaced rewrites meta.json (no more `pill`), so the watcher won't bring it back.
-    await openReviewPlaced(r.id, r.req, this.cfg ?? (await readConfig()), { gentle });
+    await openReviewPlaced(r.id, r.req, this.cfg ?? (await readConfig()), { target });
+  }
+
+  /** A press on the bar (left: open at origin; right: open here) opens `r` at what the button asks for (arrival.js
+   *  clickTarget) and never reaches the window's drag; other buttons do nothing.
+   *  @param {ReviewRecord} r @param {import("gpui-kit").MouseButton} button @param {Context} cx */
+  press(r, button, cx) {
+    cx.stop_propagation();
+    const target = clickTarget(button);
+    if (!target) return;
+    cx.spawn(async (cx) => { await this.open(r, target); if (!this.done()) cx.notify(); });
   }
 
   /** ✕: every waiting review goes to the inbox. */
@@ -135,8 +148,12 @@ export class Pill {
       .hover((s) => s.border_color(rl.lineStrong))
       .active((s) => s.opacity(0.85))
       .on_mouse_down("left", stopPress)
-      .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => { await this.open(r, false); if (!this.done()) cx.notify(); }); })
-      .tooltip(more ? `Open the newest review (ctrl-shift-r; ${more} more in the inbox, ctrl-shift-i)` : "Open the review (ctrl-shift-r)")
+      .on_mouse_down("middle", stopPress)
+      .on_mouse_down("right", (e, cx) => this.press(r, e.button, cx))
+      .on_click((_e, cx) => this.press(r, "left", cx))
+      .tooltip(more
+        ? `Click to go to the review · right-click to open here (${more} more in the inbox, ctrl-shift-i)`
+        : "Click to go to the review · right-click to open here (ctrl-shift-r)")
       .child(div().flex_none().child(dot(color, pulsing, 7)))
       .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(5).text_size(TYPE.sm)
         .child(div().flex_none().font_medium().child(clip(what, 30)))
@@ -146,12 +163,16 @@ export class Pill {
         .flex().items_center().text_size(TYPE.xs).font_medium().bg(rl.sunken).text_color(rl.ink2)
         .hover((s) => s.text_color(rl.ink))
         .on_mouse_down("left", stopPress)
+        .on_mouse_down("middle", stopPress)
+        .on_mouse_down("right", stopPress)
         .on_click((_e, cx) => { cx.stop_propagation(); run(openInboxAction.name, openInboxAction.args); }))
         .child(`+${more}`)))
       .child(pressable(div().id("pill-later").flex_none().w(24).h(24).rounded_full().flex().items_center().justify_center()
         .text_color(rl.ink3).hover((s) => s.bg(rl.sunken).text_color(rl.ink)))
         .tooltip("Later: wait in the review inbox")
         .on_mouse_down("left", stopPress)
+        .on_mouse_down("middle", stopPress)
+        .on_mouse_down("right", stopPress)
         .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async () => this.later()); })
         .child(icon("x", 12)));
     return withFont(root, this.cfg).child(bar);

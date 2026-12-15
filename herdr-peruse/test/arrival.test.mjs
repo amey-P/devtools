@@ -2,7 +2,7 @@
 //   node --test herdr-peruse/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTIONS, ARRIVALS, TARGETS, arriveAction, sameSpace } from "../mod/arrival.js";
+import { ACTIONS, ARRIVALS, TARGETS, arriveAction, clickTarget, sameSpace } from "../mod/arrival.js";
 
 test("sameSpace compares the exact space id only", () => {
   assert.equal(sameSpace({ space: "w1" }, { space: "w1" }), true);
@@ -43,8 +43,21 @@ test("an unknown or missing arrival behaves like auto", () => {
 test("the exported constants cover every value the helpers return", () => {
   assert.deepEqual(ARRIVALS, ["auto", "pill", "open", "inbox"]);
   assert.deepEqual(ACTIONS, ["inbox", "pill", "open", "here"]);
-  assert.equal(TARGETS, ACTIONS);
+  assert.deepEqual(TARGETS, ["origin", "here"]);
   for (const arrive of ARRIVALS) {
     for (const here of [true, false]) assert.ok(ACTIONS.includes(arriveAction(arrive, here)));
+  }
+});
+
+test("left click goes to the review and right click opens here", () => {
+  assert.equal(clickTarget("left"), "origin");
+  assert.equal(clickTarget("right"), "here");
+  assert.ok(TARGETS.includes(clickTarget("left")));
+  assert.ok(TARGETS.includes(clickTarget("right")));
+});
+
+test("any other press does nothing", () => {
+  for (const button of ["middle", "back", "forward", "", null, undefined, "LEFT"]) {
+    assert.equal(clickTarget(button), null);
   }
 });

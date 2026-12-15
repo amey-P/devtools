@@ -9,10 +9,10 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, agents, panes, exec, run, notify, watchFolder, openOverlay, closeOverlay } from "herdr";
+import { theme, agents, exec, run, notify, watchFolder, openOverlay, closeOverlay } from "herdr";
 import {
   AGENT_NAMES, tint, plural, readJson, ago, readConfig, stopPress, icon, dot, btn,
-  spool, isReviewId, readReview, openReviewWindow, scaler, withFont,
+  spool, isReviewId, readReview, openReviewPlaced, scaler, withFont,
   Appear, SOFT, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS,
 } from "./ui.js";
 import { SETTINGS_WINDOW } from "./settings.js";
@@ -143,10 +143,9 @@ export class Inbox {
 
   /** @param {ReviewRecord} r */
   async open(r) {
-    // Already showing as a split or tab beside its agent: go there.
-    const meta = await readJson(`${r.dir}/meta.json`);
-    if (meta?.pane && panes().some((p) => p.pane === meta.pane)) { run("pane.focus", { pane: meta.pane }); return; }
-    await openReviewWindow(r.id, r.req, this.cfg ?? (await readConfig()));
+    // The pill's left click rule (ui.js openReviewPlaced, target "origin"): go to the review; if it is already
+    // open (a split/tab pane, or a floating window) reuse that instead of opening a duplicate.
+    await openReviewPlaced(r.id, r.req, this.cfg ?? (await readConfig()), { target: "origin" });
   }
 
   /** @param {ReviewRecord} r @param {Context} cx */

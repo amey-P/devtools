@@ -6,8 +6,8 @@
 export const ARRIVALS = ["auto", "pill", "open", "inbox"];
 /** What an arrival does: the answer the launcher writes to meta.json (main.js runLauncher). */
 export const ACTIONS = ["inbox", "pill", "open", "here"];
-/** The same values named as what an arrival targets. */
-export const TARGETS = ACTIONS;
+/** What a press on a waiting review targets: the review's own place (`origin`), or here where the person is. */
+export const TARGETS = ["origin", "here"];
 
 /** True when `req` came from the workspace the person is focused on: the exact space id, never a folder or cwd.
  *  A request without `space`, or a missing focus, is not here.
@@ -28,4 +28,14 @@ export function arriveAction(arrive, sameSpace) {
   if (arrive === "pill") return "pill";
   if (arrive === "open") return "open";
   return sameSpace ? "here" : "pill";
+}
+
+/** What a press on a waiting review does: a left press goes to the review (`origin`), a right press opens it here,
+ *  where the person is (`here`). Any other button (middle, back, forward) does nothing.
+ *  @param {string | null | undefined} button
+ *  @returns {"origin" | "here" | null} */
+export function clickTarget(button) {
+  if (button === "left") return "origin";
+  if (button === "right") return "here";
+  return null;
 }
