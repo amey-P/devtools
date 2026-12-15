@@ -12,7 +12,7 @@
 
 import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { terminals, agents, spaces, machines, run, hc, home, theme, props, closeOverlay, nextCommand } from "herdr";
+import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand } from "herdr";
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
@@ -449,7 +449,7 @@ export default class Fleet extends View {
         .child(div().flex_1())
         .when(c.folded, (e) => e.child(div().flex_none().px(5).h(16).flex().items_center().border(1).rounded(2).border_color(ink(t, n.rollup))
           .text_size(FS.micro).text_color(ink(t, n.rollup)).child(`+${c.hidden}`)))
-        .child(div().flex_none().text_size(FS.small).text_color(hot ? t.blocked : t.muted).child(live && since ? `${n.status ?? ""} ${duration(now - since)}`.trim() : ""))));
+        .child(div().flex_none().text_size(FS.small).text_color(hot ? t.blocked : t.muted).child(live && since ? `${n.status ?? "unknown"} ${duration(now - since)}`.trim() : ""))));
   }
 
   /**
@@ -502,7 +502,7 @@ export default class Fleet extends View {
       .children(this.kv(t, "running", term.foreground ? term.foreground.join(" ").slice(0, 110) : null))
       .children(this.kv(t, "time", [
         term.created && `up ${duration(now - term.created)}`,
-        term.live && term.statusAt && `${n.status ?? "state"} for ${duration(now - term.statusAt)}`,
+        term.live && term.statusAt && `${n.status ?? "unknown"} for ${duration(now - term.statusAt)}`,
         `turn ${term.turn}`,
       ].filter(Boolean).join(" · ")))
       .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
@@ -574,6 +574,8 @@ export default class Fleet extends View {
     const at = new Map(g.nodes.map((n) => [n.id, n]));
     const sel = this.sel && at.has(this.sel) ? this.sel : null;
     const q = this.filter;
+    const matched = q ? g.nodes.filter((c) => { const n = byAddress.get(c.id); return n && matches(n, q); }).length : g.nodes.length;
+    const noMatch = Boolean(q) && matched === 0;
 
     /** @type {Map<string, { b: any, color: Color }>} */
     const pens = new Map();
@@ -662,15 +664,16 @@ export default class Fleet extends View {
       id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
       count: over.areas.find((a) => a.id === scope.group.id)?.count ?? g.nodes.length, blocked: over.areas.find((a) => a.id === scope.group.id)?.blocked ?? 0,
     }).absolute().left(20).top(12) : null;
-    const cards = g.nodes.filter((c) => c.id !== sel).map((c) => {
+    const cards = noMatch ? [] : g.nodes.filter((c) => c.id !== sel).map((c) => {
       const n = byAddress.get(c.id);
       return this.card(t, n, c, now, Boolean(q) && !matches(n, q));
     });
-    const open = sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w) : null;
+    const open = !noMatch && sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w) : null;
 
     const pan = this.getPan();
     const plane = div().absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
-      .children(areas).when(Boolean(heading), (e) => e.child(heading)).children(paths).children(cards).children(counts)
+      .children(noMatch ? [] : areas).when(!noMatch && Boolean(heading), (e) => e.child(heading))
+      .children(noMatch ? [] : paths).children(cards).children(noMatch ? [] : counts)
       .when(Boolean(open), (e) => e.child(open));
 
     return div().id("fleet-canvas").relative().flex_1().min_w(0).min_h(0).overflow_hidden()
@@ -679,7 +682,7 @@ export default class Fleet extends View {
       .on_window_mouse_up("left", (_e, cx) => this.release(cx))
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(plane)
-      .when(g.nodes.length === 0, (e) => e.child(div().absolute().left(24).top(24).text_size(FS.body).text_color(t.muted)
+      .when(noMatch || g.nodes.length === 0, (e) => e.child(div().absolute().left(24).top(24).text_size(FS.body).text_color(t.muted)
         .child(q ? `Nothing matches "${q}".` : "No agents yet. They show up here when they report their status.")))
       // Fixed corners: empty spaces bottom left (the rail lists them when scoped), the legend bottom right.
       .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().absolute().left(14).bottom(8).gap(8).items_center()
@@ -764,6 +767,8 @@ export default class Fleet extends View {
       .child(bit(`${pad2(c.blocked)} ${track("blocked")}`, c.blocked ? t.blocked : t.muted))
       .child(bit(`${pad2(c.working)} ${track("working")}`, c.working ? t.foreground : t.muted))
       .when(c.done > 0, (e) => e.child(bit(`${pad2(c.done)} ${track("done")}`, t.muted)))
+      .when(c.idle > 0, (e) => e.child(bit(`${pad2(c.idle)} ${track("idle")}`, t.muted)))
+      .when(c.unknown > 0, (e) => e.child(bit(`${pad2(c.unknown)} ${track("unknown")}`, t.muted)))
       .when(c.headless > 0, (e) => e.child(bit(`${pad2(c.headless)} ${track("headless")}`, t.muted)))
       .child(bit(`${pad2(recent)} ${track("msgs 30m")}`, recent ? t.foreground : t.muted))
       .when(c.finished > 0, (e) => e.child(bit(`${pad2(c.finished)} ${track("ended")}`, t.muted)))
@@ -796,9 +801,10 @@ export default class Fleet extends View {
     const now = Date.now();
     const live = terminals();
     const paneAgents = agents();
+    const paneList = panes();
     this.trackEnded(live, now);
     const { roots, byAddress, terms } = buildTree({
-      terminals: live, extra: this.extra, agents: paneAgents, spaces: spaces(),
+      terminals: live, extra: this.extra, agents: paneAgents, panes: paneList, spaces: spaces(),
       showShells: this.showShells, showFinished: this.showFinished, ended: this.ended, now,
     });
     this.byAddress = byAddress;

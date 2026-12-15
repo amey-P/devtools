@@ -117,22 +117,57 @@ test("flatten folds, filters and draws tree lines", () => {
   assert.deepEqual(hits, ["space:s2", "t1", "t2", "t3"], "a filter shows matches and their ancestors, ignoring folds");
 });
 
-test("census counts done, idle and headless agents", () => {
+test("census counts done, idle, unknown and headless agents", () => {
   const terminals = [
     term("t1", { status: "done" }),
     term("t2", { parent: "t1", status: "done" }),
     term("t3", { status: "idle" }),
+    term("t4", { status: null, report: null }),
   ];
   const agents = [
     { address: "t1", space: "s1", tab: "a1", pane: "p1" },
     { address: "t3", space: "s1", tab: "a1", pane: "p2" },
+    { address: "t4", space: "s1", tab: "a1", pane: "p3" },
   ];
   const { roots } = buildTree({ terminals, agents, spaces });
   const c = census(roots);
-  assert.equal(c.live, 3);
+  assert.equal(c.live, 4);
   assert.equal(c.done, 1);
   assert.equal(c.idle, 2, "a headless sub-agent's done reads idle");
+  assert.equal(c.unknown, 1, "a pane terminal with no reported status is unknown");
   assert.equal(c.headless, 1);
+  assert.equal(c.blocked + c.working + c.done + c.idle + c.unknown, c.live);
+});
+
+test("a pane terminal absent from agents() is placed by its pane and is not headless", () => {
+  const terminals = [
+    term("t1", { status: "working" }),
+    term("t2", { parent: "t1", status: "done" }),
+    term("t1hc", { status: null, report: null }),
+  ];
+  const agents = [{ address: "t1", space: "s1", tab: "a1", pane: "p1" }];
+  const panes = [
+    { pane: "p1", terminal: "t1", tab: "a1", focused: false },
+    { pane: "p2", terminal: "t1hc", tab: "a2", focused: true },
+    { pane: "pm", terminal: null, tab: "a1", focused: false },
+  ];
+  const { roots, byAddress } = buildTree({ terminals, agents, panes, spaces });
+  const web = roots.find((r) => r.id === "space:s1");
+  const api = web.children.find((t) => t.label === "api");
+  assert.equal(api.children[0].id, "t1hc");
+  const hc = byAddress.get("t1hc");
+  assert.equal(hc.headless, false, "it has a pane even though agents() omits it");
+  assert.equal(hc.pane, "p2");
+  assert.equal(hc.focused, true);
+  assert.equal(hc.status, null);
+  const sub = byAddress.get("t2");
+  assert.equal(sub.headless, true, "a real headless sub-agent stays headless");
+  const c = census(roots);
+  assert.equal(c.live, 3);
+  assert.equal(c.headless, 1);
+  assert.equal(c.unknown, 1);
+  assert.equal(c.working, 1);
+  assert.equal(c.idle, 1);
 });
 
 test("normalize reads the report, task and flags", () => {
