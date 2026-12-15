@@ -14,8 +14,9 @@ import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand, settings } from "herdr";
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
-import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
-import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
+import { dossier as dossierModel } from "./dossier.js";
+import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, spark } from "./ui.js";
+import { parseHc, merge, edges as messageEdges } from "./messages.js";
 import { layoutCanvas, layoutSpace, parentCurve, messageCurve, arrowhead, elbow, heat, nearest, OPEN_W, CARD_W, CARD_H } from "./graph.js";
 import { record } from "./activity.js";
 
@@ -31,6 +32,11 @@ import { record } from "./activity.js";
 /** @typedef {import("gpui-shell").TransitionPolicy} TransitionPolicy */
 /** @typedef {import("gpui-shell").SpringPolicy} SpringPolicy */
 /** @typedef {{ scoped: false, pan: { x: number, y: number }, panned: boolean } | { scoped: true, space: string, hadSpacePan: boolean, spacePan: { x: number, y: number } | null }} RevealPan */
+/** @typedef {{ label: string, value: string, tip?: string }} DossierField */
+/** @typedef {{ label: string, value: string, tip?: string, hot?: boolean }} DossierMetric */
+/** @typedef {{ address: string, label: string, status: string | null, live: boolean }} DossierLink */
+/** @typedef {{ id: string, time: string, tip: string, arrow: string, other: string, otherName: string | null, text: string, full: string, note: boolean }} DossierMessage */
+/** @typedef {{ id: string, label: string, state: { word: string, hot: boolean }, reason: string | null, task: { metrics: DossierMetric[], fields: DossierField[], progress: { pct: number, value: string, tip: string } | null }, system: { fields: DossierField[], flags: string[], parent: DossierLink | null, children: DossierLink[] }, activity: { history: [number, string][] }, messages: { total: number, shown: number, items: DossierMessage[] }, sections: { id: string, label: string }[] }} Dossier */
 
 const HEADER = 38;
 const FOOTER = 26;
@@ -545,20 +551,52 @@ export default class Fleet extends View {
   }
 
   /**
-   * The dossier layer of a tile: the agent's whole dossier, capped to the canvas height with a
-   * fixed header and actions around a scrolling body. It stays mounted at zero opacity when the
-   * tile is closed so opening/closing crossfades without a remount. Clicking its header closes
-   * it; its links select other agents.
-   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {Map<string, Term>} terms @param {number} now @param {number} cap @param {boolean} active
+   * A dossier field as a labeled row: the model supplies label, value and optional tip. Omitted
+   * fields render nothing; running commands stay one line and recover the rest from their tip.
+   * @param {Theme} t @param {DossierField} f @param {{ nowrap?: boolean }} [o] @returns {Element[]}
    */
-  openCard(t, n, c, terms, now, cap, active) {
+  fieldRow(t, f, o = {}) {
+    if (!f || !f.value) return [];
+    const wrap = !o.nowrap;
+    const value = div().flex_1().min_w(0).text_size(FS.body).text_color(t.foreground)
+      .when(wrap, (e) => e.whitespace_normal())
+      .when(!wrap, (e) => e.truncate())
+      .when(Boolean(f.tip), (e) => e.tooltip(f.tip))
+      .child(f.value);
+    return this.kv(t, f.label, value);
+  }
+
+  /**
+   * A dossier section heading from model.sections: tracked micro caps and a hairline rule.
+   * @param {Theme} t @param {Dossier} model @param {string} id @param {string} owner @returns {Element[]}
+   */
+  sectionHead(t, model, id, owner) {
+    const s = model.sections.find((x) => x.id === id);
+    if (!s) return [];
+    return [h_flex().id(`open-section-${owner}-${id}`).flex_none().items_center().gap(8).pt(2)
+      .child(label(t, s.label))
+      .child(div().flex_1().h(1).bg(alpha(t.muted, 0.3)))];
+  }
+
+  /**
+   * The dossier layer of a tile: the agent's whole dossier, grouped into Task, System and
+   * Activity sections from the pure dossier model, capped to the canvas height with a fixed
+   * header and actions around a scrolling body. It stays mounted at zero opacity when the tile is
+   * closed so opening/closing crossfades without a remount. Clicking its header closes it; its
+   * links select other agents.
+   * @param {Theme} t @param {Node} n @param {number} now @param {number} cap @param {boolean} active @param {Dossier} model
+   */
+  openCard(t, n, now, cap, active, model) {
     const term = n.term;
-    const f = flagsOf(term);
-    const parent = term.parent ? terms.get(term.parent) : null;
     const kids = n.children.filter((k) => k.kind === "agent");
-    const task = taskOf(term);
-    const state = term.live ? (n.status ?? "unknown") : "ended";
-    const hot = n.status === "blocked" || n.status === "error";
+    const state = model.state;
+    const hot = state.hot;
+    const progress = model.task.progress;
+    const metrics = model.task.metrics;
+    const nowFields = model.task.fields.filter((f) => f.label === "now");
+    const restFields = model.task.fields.filter((f) => f.label !== "now");
+    const parent = model.system.parent;
+    const children = model.system.children;
     const link = (/** @type {string} */ addr, /** @type {string} */ text) => div().id(`go-${n.id}-${addr}`).text_size(FS.body).text_color(t.foreground)
       .when(active, (e) => e.cursor_pointer().hover((s) => s.text_color(t.muted))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -568,14 +606,49 @@ export default class Fleet extends View {
       ? button(t, id, text, fn, on)
       : div().id(id).flex_none().px(8).h(22).flex().items_center().border(1).rounded(2)
         .border_color(alpha(t.muted, 0.5)).text_size(FS.micro).text_color(on ? t.foreground : t.dim).whitespace_nowrap().child(track(text));
-    const flags = [
-      n.headless ? "headless" : n.pane ? "pane" : null,
-      term.keep ? "keep" : null,
-      term.notify ? "notifies parent" : null,
-      n.pinned ? "pinned" : null,
-      term.firstMessage ? (term.firstMessage.sent ? "task sent" : `task not sent${term.firstMessage.reason ? `: ${term.firstMessage.reason}` : ""}`) : null,
-    ].filter(Boolean).join(" · ");
-    const progress = term.report?.progress;
+    /** @type {Element[]} */
+    const alertRow = (state.hot || model.reason)
+      ? [h_flex().id(`open-alert-${n.id}`).items_center().gap(6).flex_wrap()
+        .child(glyph(t, state.word, term.live, 11))
+        .child(div().flex_none().text_size(FS.body).font_weight(700).text_color(t.blocked).child(track(state.word)))
+        .when(Boolean(model.reason), (e) => e.child(div().text_size(FS.body).text_color(t.blocked).child(model.reason)))]
+      : [];
+    /** @type {Element[]} */
+    const metricParts = [];
+    metrics.forEach((m, i) => {
+      if (i > 0) metricParts.push(div().flex_none().text_size(FS.small).text_color(t.dim).child("·"));
+      metricParts.push(h_flex().gap(4).items_center()
+        .child(div().text_size(FS.small).text_color(t.muted).child(m.label))
+        .child(div().text_size(FS.small).text_color(m.hot ? t.blocked : t.foreground)
+          .when(Boolean(m.hot), (e) => e.font_weight(700))
+          .when(Boolean(m.tip), (e) => e.tooltip(m.tip))
+          .child(m.value)));
+    });
+    /** @type {Element[]} */
+    const progressRow = progress
+      ? [h_flex().id(`open-progress-${n.id}`).items_center().gap(10).min_h(19)
+        .child(div().w(72).flex_none().child(label(t, "progress")))
+        .child(h_flex().gap(8).items_center().tooltip(progress.tip)
+          .child(div().text_size(FS.body).text_color(t.foreground).child(meter(progress.pct)))
+          .child(div().text_size(FS.body).text_color(t.muted).child(progress.value)))]
+      : [];
+    const parentStatus = parent ? (parent.live ? (parent.status ?? "") : "ended") : "";
+    const parentText = parent ? (parent.label && parent.label !== parent.address ? `${parent.address} ${parent.label}` : parent.address) : "";
+    /** @type {Element[]} */
+    const parentRow = parent
+      ? this.kv(t, "parent", h_flex().gap(6).items_center().flex_wrap()
+        .child(link(parent.address, parentText))
+        .when(Boolean(parentStatus), (e) => e.child(div().text_size(FS.small).text_color(t.muted).child(parentStatus))))
+      : [];
+    /** @type {Element[]} */
+    const childRow = children.length
+      ? this.kv(t, "children", h_flex().flex_wrap().gap_x(10).gap_y(2)
+        .children(children.map((k) => h_flex().gap(3).items_center().child(glyph(t, k.status, k.live, 9)).child(link(k.address, k.label)))))
+      : [];
+    /** @type {Element[]} */
+    const flagsRow = model.system.flags.length
+      ? this.kv(t, "flags", h_flex().flex_wrap().gap(4).children(model.system.flags.map((f) => tag(t, f))))
+      : [];
     return v_flex().id(`card-dossier-${n.id}`).absolute().left(0).top(0).w(OPEN_W).max_h(cap).p(14).gap(5)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
       .opacity(active ? 1 : 0).transition("opacity", FADE)
@@ -596,29 +669,26 @@ export default class Fleet extends View {
         .child(div().min_w(0).truncate().text_size(FS.big).font_weight(700).text_color(t.foreground).child(n.label))
         .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(n.id))
         .child(div().flex_1())
-        .child(div().flex_none().text_size(FS.small).font_weight(700).text_color(hot ? t.blocked : ink(t, n.status)).child(track(state))))
+        .child(div().flex_none().text_size(FS.small).font_weight(700).text_color(hot ? t.blocked : ink(t, n.status)).child(track(state.word))))
       .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).gap(5)
         .when(active, (e) => e.overflow_y_scrollbar().on_scroll_wheel((_e, cx) => cx.stop_propagation()))
-        .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c, false, active)))
-        .children(this.kv(t, "now", term.report?.msg ?? null))
-        .when(progress != null, (e) => e.children(this.kv(t, "progress", h_flex().gap(8).text_size(FS.body)
-          .child(div().text_color(t.foreground).child(meter(progress))).child(div().text_color(t.muted).child(`${progress}%`)))))
-        .children(this.kv(t, "title", clean(term.title) || null))
-        .children(this.kv(t, "task", task ? (task.length > 300 ? `${task.slice(0, 300)}…` : task) : null))
-        .children(this.kv(t, "agent", [term.program?.name ?? term.app, f.model && `model ${f.model}`, f.effort && `effort ${f.effort}`, f["permission-mode"] && `perm ${f["permission-mode"]}`].filter(Boolean).join(" · ") || null))
-        .children(this.kv(t, "parent", parent ? h_flex().gap(6).child(link(parent.address, `${parent.address} ${nameOf(parent)}`)).child(div().text_size(FS.small).text_color(t.muted).child(parent.live ? (parent.status ?? "") : "ended")) : term.parent))
-        .children(this.kv(t, "children", kids.length ? h_flex().flex_wrap().gap_x(10).children(kids.map((k) => h_flex().gap(3).items_center().child(glyph(t, k.status, k.term.live, 9)).child(link(k.id, k.label)))) : null))
-        .children(this.kv(t, "cwd", tilde(term.cwd, this.home)))
-        .children(this.kv(t, "running", term.foreground ? term.foreground.join(" ").slice(0, 110) : null))
-        .children(this.kv(t, "time", [
-          term.created && `up ${duration(now - term.created)}`,
-          term.live && term.statusAt && `${n.status ?? "unknown"} for ${duration(now - term.statusAt)}`,
-          `turn ${term.turn}`,
-        ].filter(Boolean).join(" · ")))
-        .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
-        .children(this.kv(t, "flags", flags))
-        .child(h_flex().gap(8).items_center().pt(6).child(label(t, "last hour")).child(spark(t, this.history[n.id], now, 48)))
-        .children(this.messageLog(t, n, terms, active)))
+        .children(this.sectionHead(t, model, "task", n.id))
+        .children(alertRow)
+        .children(nowFields.flatMap((f) => this.fieldRow(t, f)))
+        .when(metrics.length > 0, (e) => e.child(h_flex().id(`open-metrics-${n.id}`).flex_wrap().items_center().gap(6).children(metricParts)))
+        .children(progressRow)
+        .children(restFields.flatMap((f) => this.fieldRow(t, f, { nowrap: f.label === "running" })))
+        .children(this.sectionHead(t, model, "system", n.id))
+        .child(v_flex().id(`open-system-${n.id}`).gap(3)
+          .children(model.system.fields.flatMap((f) => this.fieldRow(t, f)))
+          .children(parentRow)
+          .children(childRow)
+          .children(flagsRow))
+        .children(this.sectionHead(t, model, "activity", n.id))
+        .child(h_flex().id(`open-activity-${n.id}`).gap(8).items_center()
+          .child(label(t, "last hour"))
+          .child(spark(t, model.activity.history, now, 48)))
+        .children(this.messageLog(t, n, model, active)))
       .child(h_flex().flex_none().gap(6).pt(10)
         .child(act(`act-focus-${n.id}`, "focus ↵", () => this.focusAgent(n), term.live))
         .child(act(`act-peek-${n.id}`, "peek p", () => this.peek(n), term.live))
@@ -629,28 +699,32 @@ export default class Fleet extends View {
 
   /**
    * What the agent sent and received, newest first: ← from, → to, • a note from hc about it.
-   * @param {Theme} t @param {Node} n @param {Map<string, Term>} terms @param {boolean} [active] @returns {Element[]}
+   * Rows and text come from the dossier model; the other party still opens when known.
+   * @param {Theme} t @param {Node} n @param {Dossier} model @param {boolean} [active] @returns {Element[]}
    */
-  messageLog(t, n, terms, active = true) {
-    const all = involving(this.log, n.id);
-    const msgs = all.slice(0, 8);
+  messageLog(t, n, model, active = true) {
+    const msgs = model.messages.items;
     if (!msgs.length) return [];
-    const who = (/** @type {string | null} */ a) => (a ? `${a}${terms.get(a) ? ` ${nameOf(terms.get(a))}` : ""}` : "hc");
-    return [v_flex().gap(5).pt(10)
-      .child(h_flex().gap(8).items_center().child(label(t, `messages · ${all.length}`)).child(div().flex_1().h(1).bg(alpha(t.muted, 0.4))))
+    const total = model.messages.total;
+    return [v_flex().id(`open-messages-${n.id}`).gap(5).pt(6)
+      .child(h_flex().gap(8).items_center()
+        .child(label(t, `messages · ${total}`))
+        .when(total > model.messages.shown, (e) => e.child(div().flex_none().text_size(FS.micro).text_color(t.muted).child(`latest ${model.messages.shown} of ${total}`)))
+        .child(div().flex_1().h(1).bg(alpha(t.muted, 0.4))))
       .children(msgs.map((m) => {
-        const out = m.from === n.id || (m.kind === "note" && m.about === n.id);
-        const other = out ? m.to : m.from ?? m.about;
-        const arrow = m.kind === "note" ? (out ? "•→" : "•") : out ? "→" : "←";
+        const other = m.other;
+        const who = other ? (m.otherName ? `${other} ${m.otherName}` : other) : "hc";
+        const known = Boolean(other) && Boolean(this.byAddress?.has(other));
         return h_flex().id(`msg-${n.id}-${m.id}`).items_start().gap(8)
-          .child(div().w(40).flex_none().text_size(FS.small).text_color(t.muted).child(clock(m.at).slice(0, 5)))
+          .child(div().w(68).flex_none().text_size(FS.small).text_color(t.muted).child(m.time))
           .child(div().id(`msgto-${n.id}-${m.id}`).w(110).flex_none().truncate().text_size(FS.small).text_color(t.muted)
             .when(active, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click((_e, cx) => { cx.stop_propagation(); if (other && this.byAddress?.has(other)) this.select(other); cx.notify(); }))
-            .child(`${arrow} ${who(other)}`))
-          .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.kind === "note" ? t.muted : t.foreground)
-            .child(m.text.length > 220 ? `${m.text.slice(0, 220)}…` : m.text));
+              .on_click((_e, cx) => { cx.stop_propagation(); if (known) this.select(other); cx.notify(); }))
+            .child(`${m.arrow} ${who}`))
+          .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
+            .tooltip(m.full || m.tip || m.text)
+            .child(m.text));
       }))];
   }
 
@@ -791,12 +865,21 @@ export default class Fleet extends View {
       id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
       count: over.areas.find((a) => a.id === scope.group.id)?.count ?? g.nodes.length, blocked: over.areas.find((a) => a.id === scope.group.id)?.blocked ?? 0,
     }).absolute().left(20).top(12) : null;
+    /** The card's own space context: overview area by id, else the scoped space's group. @param {CanvasNode} c @returns {{ label: string, branch: string | null } | null} */
+    const areaOf = (c) => {
+      if (this.scoped && scope?.group && c.area === scope.group.id) return { label: scope.group.label, branch: scope.group.branch ?? null };
+      const a = g.areas.find((x) => x.id === c.area);
+      return a ? { label: a.label, branch: a.branch ?? null } : null;
+    };
     const tiles = noMatch ? [] : g.nodes.map((c) => {
       const n = byAddress.get(c.id);
       const isSel = sel === c.id;
       const target = isSel && g.open ? g.open : c;
       const dim = Boolean(q) && !matches(n, q) && !isSel;
       const dragging = this.drag?.kind === "card" && this.drag.id === c.id;
+      const model = dossierModel(n, {
+        terms, messages: this.log, history: this.history, now, area: areaOf(c), tab: c.tab ?? null, home: this.home,
+      });
       return div().id(`card-${n.id}`).absolute().left(target.x).top(target.y).w(target.w).h(target.h)
         .when(!dragging, (e) => e.spring("left", SPRING).spring("top", SPRING))
         .spring("width", SPRING).spring("height", SPRING)
@@ -805,7 +888,7 @@ export default class Fleet extends View {
         .on_mouse_down("left", (e, cx) => this.pressTile(c.id, isSel, e, cx))
         .when(isSel, (e) => e.on_scroll_wheel((_e, cx) => cx.stop_propagation()))
         .child(this.card(t, n, c, now, !isSel))
-        .child(this.openCard(t, n, c, terms, now, cap, isSel));
+        .child(this.openCard(t, n, now, cap, isSel, model));
     });
 
     const pan = this.getPan();
