@@ -76,6 +76,8 @@ export default class Fleet extends View {
     this.showFinished = Boolean(load("finished", false));
     /** @type {string | null} the open card; Fleet opens on the overview, with none */
     this.sel = null;
+    /** The previously selected card, kept mounted for one dossier fade-out transition. @type {string | null} */
+    this.prevSel = null;
     this.filter = "";
     this.filtering = false;
     /** Finished terminals from `hc ls --all` (terminals() lists live ones only). @type {Record<string, any>[]} */
@@ -105,6 +107,8 @@ export default class Fleet extends View {
     this.panned = false;
     /** The centring offset for an overview that fits. */
     this.autoPan = { x: 0, y: 0 };
+    /** True when the current pan change is automatic (eased); false for user/drag pan (1:1). */
+    this.panAuto = false;
     /** Overview or one space at a time: auto picks by whether the overview fits; z pins one. @type {"auto" | "overview" | "space"} */
     this.mode = load("mode", "auto");
     /** The space shown when scoped. @type {string | null} */
@@ -248,6 +252,7 @@ export default class Fleet extends View {
   /** @param {{ x: number, y: number }} p @param {boolean} [save] */
   setPan(p, save = true) {
     this.takeUserPan();
+    this.panAuto = false;
     const v = { x: Math.round(p.x), y: Math.round(p.y) };
     if (this.scoped) {
       this.spacePans[this.space ?? ""] = v;
@@ -264,6 +269,7 @@ export default class Fleet extends View {
     const s = this.revealPan;
     if (!s) return;
     this.revealPan = null;
+    this.panAuto = true;
     if (s.scoped) {
       if (s.hadSpacePan && s.spacePan) this.spacePans[s.space] = { ...s.spacePan };
       else delete this.spacePans[s.space];
@@ -275,6 +281,7 @@ export default class Fleet extends View {
 
   /** A user pan takes over from any automatic reveal pan, for the current view or another. */
   takeUserPan() {
+    this.panAuto = false;
     const s = this.revealPan;
     if (!s) return;
     if (s.scoped !== this.scoped || (s.scoped && s.space !== (this.space ?? ""))) this.restoreRevealPan();
@@ -283,6 +290,7 @@ export default class Fleet extends View {
 
   /** Applies an automatic reveal pan without marking the overview as user-panned or saving it. @param {{ x: number, y: number }} p */
   applyRevealPan(p) {
+    this.panAuto = true;
     const v = { x: Math.round(p.x), y: Math.round(p.y) };
     if (this.scoped) {
       const key = this.space ?? "";
@@ -349,11 +357,14 @@ export default class Fleet extends View {
   select(id) {
     if (id && this.scoped) this.showSpace(this.homeOf.get(id) ?? this.space);
     if (id !== this.sel) {
+      const reopening = Boolean(id && id === this.prevSel && this.dossierH.has(id));
       if (this.sel) this.dossierShown.delete(this.sel);
+      this.prevSel = this.sel;
       this.restoreRevealPan();
       this.openH = { id, h: id ? this.dossierH.get(id) ?? 0 : 0 };
       this.sel = id;
       this.openRect = null;
+      if (reopening && id) this.dossierShown.add(id);
     }
     this.pendingReveal = id;
   }
@@ -388,7 +399,10 @@ export default class Fleet extends View {
     else if (k === "s") this.toggleShow("shells");
     else if (k === "f") this.toggleShow("finished");
     else if (k === "r") { this.moved = {}; localStorage.setItem("moved", "{}"); }
-    else if (k === "0") { if (this.scoped) this.setPan({ x: 0, y: 0 }); else { this.takeUserPan(); this.panned = false; } }
+    else if (k === "0") {
+      if (this.scoped) { this.setPan({ x: 0, y: 0 }); this.panAuto = true; }
+      else { this.takeUserPan(); this.panned = false; this.panAuto = true; }
+    }
     else if (k === "z") this.toggleMode();
     else if (k === "[") this.stepSpace(-1);
     else if (k === "]") this.stepSpace(1);
@@ -417,6 +431,7 @@ export default class Fleet extends View {
   pressCanvas(e, cx) {
     cx.stop_propagation();
     this.handle.focus();
+    this.panAuto = false;
     const p = this.getPan();
     const z = zoom();
     this.drag = { kind: "pan", sx: e.position.x / z, sy: e.position.y / z, x0: p.x, y0: p.y, moved: false };
@@ -587,12 +602,13 @@ export default class Fleet extends View {
   /**
    * The dossier layer of a tile: the agent's whole dossier, grouped into Task, System and
    * Activity sections from the pure dossier model, capped to the canvas height with a fixed
-   * header and actions around a scrolling body. It stays mounted at zero opacity when the tile is
-   * closed so opening/closing crossfades without a remount. Clicking its header closes it; its
-   * links select other agents.
-   * @param {Theme} t @param {Node} n @param {number} now @param {number} cap @param {boolean} active @param {Dossier} model
+   * header and actions around a scrolling body. The selected card and at most one previously
+   * selected card keep it mounted at zero opacity when closed so opening/closing crossfades
+   * without a remount; icons keep rendering while inactive so the fade-out is complete. Clicking
+   * its header closes it; its links select other agents.
+   * @param {Theme} t @param {Node} n @param {number} now @param {number} cap @param {boolean} active @param {Dossier} model @param {boolean} [icons]
    */
-  openCard(t, n, now, cap, active, model) {
+  openCard(t, n, now, cap, active, model, icons = active) {
     const term = n.term;
     const kids = n.children.filter((k) => k.kind === "agent");
     const state = model.state;
@@ -616,7 +632,7 @@ export default class Fleet extends View {
     /** @type {Element[]} */
     const alertRow = (state.hot || model.reason)
       ? [h_flex().id(`open-alert-${n.id}`).items_center().gap(6).flex_wrap()
-        .child(active ? glyph(t, state.word, term.live, 11) : div().w(14).h(14).flex_none())
+        .child(icons ? glyph(t, state.word, term.live, 11) : div().w(14).h(14).flex_none())
         .child(div().flex_none().font_family(FONT.mono).text_size(FS.body).font_weight(700).text_color(t.blocked).child(track(state.word)))
         .when(Boolean(model.reason), (e) => e.child(div().text_size(FS.body).text_color(t.blocked).child(model.reason)))]
       : [];
@@ -651,7 +667,7 @@ export default class Fleet extends View {
     const childRow = children.length
       ? this.kv(t, "children", h_flex().flex_wrap().gap_x(10).gap_y(2)
         .children(children.map((k) => h_flex().gap(3).items_center()
-          .child(active ? glyph(t, k.status, k.live, 9) : div().w(12).h(12).flex_none()).child(link(k.address, k.label)))))
+          .child(icons ? glyph(t, k.status, k.live, 9) : div().w(12).h(12).flex_none()).child(link(k.address, k.label)))))
       : [];
     /** @type {Element[]} */
     const flagsRow = model.system.flags.length
@@ -673,8 +689,8 @@ export default class Fleet extends View {
       })
       .child(h_flex().id(`open-head-${n.id}`).flex_none().items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4))
         .when(active, (e) => e.cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); this.select(null); cx.notify(); }))
-        .child(active ? glyph(t, n.status, term.live, 14) : div().w(17).h(17).flex_none())
-        .when(active && Boolean(icon(term.program, 13, t.foreground)), (e) => e.child(icon(term.program, 13, t.foreground)))
+        .child(icons ? glyph(t, n.status, term.live, 14) : div().w(17).h(17).flex_none())
+        .when(icons && Boolean(icon(term.program, 13, t.foreground)), (e) => e.child(icon(term.program, 13, t.foreground)))
         .child(div().min_w(0).truncate().text_size(FS.big).font_weight(700).text_color(t.foreground).child(n.label))
         .child(div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted).child(n.id))
         .child(div().flex_1())
@@ -683,13 +699,13 @@ export default class Fleet extends View {
         .when(active, (e) => e.overflow_y_scrollbar().on_scroll_wheel((_e, cx) => cx.stop_propagation()))
         .children(this.sectionHead(t, model, "task", n.id))
         .children(alertRow)
-        .children(nowFields.flatMap((f) => this.fieldRow(t, f)))
+        .children(nowFields.flatMap((f) => this.fieldRow(t, f, { icons })))
         .when(metrics.length > 0, (e) => e.child(h_flex().id(`open-metrics-${n.id}`).flex_wrap().items_center().gap(6).children(metricParts)))
         .children(progressRow)
-        .children(restFields.flatMap((f) => this.fieldRow(t, f, { nowrap: f.label === "running" })))
+        .children(restFields.flatMap((f) => this.fieldRow(t, f, { nowrap: f.label === "running", icons })))
         .children(this.sectionHead(t, model, "system", n.id))
         .child(v_flex().id(`open-system-${n.id}`).gap(3)
-          .children(model.system.fields.flatMap((f) => this.fieldRow(t, f, { icons: active })))
+          .children(model.system.fields.flatMap((f) => this.fieldRow(t, f, { icons })))
           .children(parentRow)
           .children(childRow)
           .children(flagsRow))
@@ -697,7 +713,7 @@ export default class Fleet extends View {
         .child(h_flex().id(`open-activity-${n.id}`).gap(8).items_center()
           .child(label(t, "last hour"))
           .child(spark(t, model.activity.history, now, 48)))
-        .children(this.messageLog(t, n, model, active)))
+        .children(this.messageLog(t, n, model, active, icons)))
       .child(h_flex().flex_none().gap(6).pt(10)
         .child(act(`act-focus-${n.id}`, "focus ↵", () => this.focusAgent(n), term.live, "focus"))
         .child(act(`act-peek-${n.id}`, "peek p", () => this.peek(n), term.live, "peek"))
@@ -709,9 +725,9 @@ export default class Fleet extends View {
   /**
    * What the agent sent and received, newest first: ← from, → to, • a note from hc about it.
    * Rows and text come from the dossier model; the other party still opens when known.
-   * @param {Theme} t @param {Node} n @param {Dossier} model @param {boolean} [active] @returns {Element[]}
+   * @param {Theme} t @param {Node} n @param {Dossier} model @param {boolean} [active] @param {boolean} [icons] @returns {Element[]}
    */
-  messageLog(t, n, model, active = true) {
+  messageLog(t, n, model, active = true, icons = active) {
     const msgs = model.messages.items;
     if (!msgs.length) return [];
     const total = model.messages.total;
@@ -731,7 +747,7 @@ export default class Fleet extends View {
             .when(active, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click((_e, cx) => { cx.stop_propagation(); if (known) this.select(other); cx.notify(); }))
-            .child(active ? ic(arrowIcon, 11, t.muted) : div().w(11).h(11).flex_none())
+            .child(icons ? ic(arrowIcon, 11, t.muted) : div().w(11).h(11).flex_none())
             .child(div().min_w(0).truncate().child(who)))
           .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
             .tooltip(m.full || m.tip || m.text)
@@ -766,10 +782,14 @@ export default class Fleet extends View {
     if (!this.scoped) {
       const cw = Math.max(0, ...over.areas.map((a) => a.x + a.w)) + 20;
       const ch = Math.max(0, ...over.areas.map((a) => a.y + a.h)) + 20;
-      this.autoPan = {
+      const nextAutoPan = {
         x: over.fits ? Math.max(0, Math.round((this.width - cw) / 2)) : 0,
         y: over.fits ? Math.max(0, Math.round((vh - ch) / 2)) : 0,
       };
+      if (nextAutoPan.x !== this.autoPan.x || nextAutoPan.y !== this.autoPan.y) {
+        this.autoPan = nextAutoPan;
+        if (!this.panned) this.panAuto = true;
+      }
     }
     this.openRect = g.open ?? null;
     this.cards = g.nodes;
@@ -890,12 +910,14 @@ export default class Fleet extends View {
     const tiles = noMatch ? [] : g.nodes.map((c) => {
       const n = byAddress.get(c.id);
       const isSel = sel === c.id;
+      const isPrev = this.prevSel === c.id && !isSel;
+      const isOpen = isSel || isPrev;
       const target = isSel && g.open ? g.open : c;
       const dim = Boolean(q) && !matches(n, q) && !isSel;
       const dragging = this.drag?.kind === "card" && this.drag.id === c.id;
-      const model = dossierModel(n, {
+      const model = isOpen ? dossierModel(n, {
         terms, messages: this.log, history: this.history, now, area: areaOf(c), tab: c.tab ?? null, home: this.home,
-      });
+      }) : null;
       return div().id(`card-${n.id}`).absolute().left(target.x).top(target.y).w(target.w).h(target.h)
         .when(!dragging, (e) => e.spring("left", SETTLE).spring("top", SETTLE))
         .spring("width", SETTLE).spring("height", SETTLE)
@@ -904,11 +926,13 @@ export default class Fleet extends View {
         .on_mouse_down("left", (e, cx) => this.pressTile(c.id, isSel, e, cx))
         .when(isSel, (e) => e.on_scroll_wheel((_e, cx) => cx.stop_propagation()))
         .child(this.card(t, n, c, now, !isSel))
-        .when(isSel, (e) => e.child(this.openCard(t, n, now, cap, true, model)));
+        .when(isOpen, (e) => e.child(this.openCard(t, n, now, cap, isSel, model, isOpen)));
     });
 
     const pan = this.getPan();
-    const plane = div().absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
+    const panning = this.drag?.kind === "pan";
+    const plane = div().id("fleet-plane").absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
+      .when(this.panAuto && !panning, (e) => e.transition("left", SOFT).transition("top", SOFT))
       .children(noMatch ? [] : areas).when(!noMatch && Boolean(heading), (e) => e.child(heading))
       .children(noMatch ? [] : paths).children(noMatch ? [] : counts).children(tiles);
 

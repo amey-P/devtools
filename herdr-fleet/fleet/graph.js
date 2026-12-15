@@ -2,8 +2,9 @@
 // children. Three layers of packing:
 //  1. a block per root agent: its tidy tree, a wide fan of sub-agents wrapped into columns hung off
 //     a trunk so one busy agent doesn't become a 2000px strip;
-//  2. a space's blocks packed into rows at the width whose shape best suits the view;
-//  3. spaces packed onto the canvas by a skyline packer, largest first, into the lowest gap.
+//  2. a space's blocks packed by a height-aware skyline packer at the width whose shape best suits
+//     the view;
+//  3. spaces packed onto the canvas by a skyline packer, in tree order, into the lowest gap.
 // layoutSpace lays one space out alone (space-scoped mode), with stubs for messages that leave it.
 // Pure (tested in Node); main.js draws it.
 
@@ -182,28 +183,47 @@ function rows(bs, k) {
 }
 
 /**
- * A space's root blocks, packed into rows. "shape" (the overview, where spaces pack together):
- * the count per row whose overall shape best suits the view (close to its aspect, little empty
- * room, never wider than it when that can be helped). "fill" (a space alone): as many to a row
- * as fit the width, so the space reads like a page.
+ * Packs blocks by height-aware skyline (HGAP across, VGAP down), in input order.
+ * @param {Block[]} bs @param {number} width
+ * @returns {{ w: number, h: number, at: { x: number, y: number }[] }}
+ */
+function pack(bs, width) {
+  const at = skyline(bs.map((b) => ({ w: b.w, h: b.h })), width, HGAP, VGAP);
+  let w = 0, h = 0;
+  bs.forEach((b, i) => { w = Math.max(w, at[i].x + b.w); h = Math.max(h, at[i].y + b.h); });
+  return { w, h, at };
+}
+
+/**
+ * A space's root blocks, packed by a height-aware skyline packer. "shape" (the overview, where
+ * spaces pack together): the candidate width whose overall shape best suits the view (close to its
+ * aspect, little empty room, never wider than it when that can be helped). "fill" (a space alone):
+ * the full width, so the space reads like a page.
  * @param {Block[]} bs @param {number} maxW @param {number} aspect view width / height
  * @param {"shape" | "fill"} [how]
  * @returns {Block}
  */
 export function interior(bs, maxW, aspect, how = "shape") {
-  let best = null, score = Infinity;
+  if (!bs.length) return { w: 0, h: 0, items: [], links: [] };
+  /** @type {{ w: number, h: number, at: { x: number, y: number }[] }} */
+  let best = null;
   if (how === "fill") {
-    for (let k = bs.length; k >= 1; k--) { best = rows(bs, k); if (best.w <= maxW) break; }
-    score = 0;
-  }
-  const area = bs.reduce((s, b) => s + b.w * b.h, 0);
-  for (let k = 1; how === "shape" && k <= bs.length; k++) {
-    const r = rows(bs, k);
-    const shape = Math.abs(Math.log(r.w / r.h / aspect));
-    const waste = 1 - area / (r.w * r.h);
-    const over = r.w > maxW && k > 1 ? 10 + (r.w - maxW) / maxW : 0;
-    const sc = shape + waste + over;
-    if (sc < score - 1e-9) { score = sc; best = r; }
+    best = pack(bs, maxW);
+  } else {
+    const area = bs.reduce((s, b) => s + b.w * b.h, 0);
+    const widest = Math.max(...bs.map((b) => b.w));
+    let ws = [maxW, maxW * 0.8, maxW * 0.6, maxW * 0.45, widest]
+      .filter((w) => w >= widest - 1e-9 && w <= maxW + 1e-9);
+    if (!ws.length) ws = [maxW];
+    let score = Infinity;
+    for (const w of ws) {
+      const r = pack(bs, w);
+      const shape = Math.abs(Math.log(r.w / r.h / aspect));
+      const waste = 1 - area / (r.w * r.h);
+      const over = r.w > maxW ? 10 + (r.w - maxW) / Math.max(1, maxW) : 0;
+      const sc = shape + waste + over;
+      if (sc < score - 1e-9) { score = sc; best = r; }
+    }
   }
   /** @type {Block} */
   const out = { w: best.w, h: best.h, items: [], links: [] };
@@ -212,19 +232,20 @@ export function interior(bs, maxW, aspect, how = "shape") {
 }
 
 /**
- * Skyline packing: each rectangle, largest first, goes where its top would be lowest (then
- * leftmost) within `width`. Returns positions in the input's order.
+ * Skyline packing: each rectangle, in input order, goes where its top would be lowest (then
+ * leftmost) within `width`. `gap` is the horizontal gap (and vertical unless `gapY` is given).
+ * Returns positions in the input's order.
  * @param {{ w: number, h: number }[]} rects @param {number} width @param {number} gap
+ * @param {number} [gapY]
  * @returns {{ x: number, y: number }[]}
  */
-export function skyline(rects, width, gap) {
+export function skyline(rects, width, gap, gapY = gap) {
   const W = Math.max(width, ...rects.map((r) => r.w));
   /** @type {{ x: number, w: number, y: number }[]} */
   let sky = [{ x: 0, w: W, y: 0 }];
   /** @type {{ x: number, y: number }[]} */
   const out = new Array(rects.length);
-  const order = rects.map((r, i) => i).sort((a, b) => rects[b].w * rects[b].h - rects[a].w * rects[a].h || a - b);
-  for (const i of order) {
+  for (let i = 0; i < rects.length; i++) {
     const r = rects[i];
     let bx = 0, by = Infinity;
     for (const seg of sky) {
@@ -234,7 +255,7 @@ export function skyline(rects, width, gap) {
       if (y < by || (y === by && x < bx)) { by = y; bx = x; }
     }
     out[i] = { x: bx, y: by };
-    const top = by + r.h + gap, x0 = bx, x1 = bx + r.w + gap;
+    const top = by + r.h + gapY, x0 = bx, x1 = bx + r.w + gap;
     /** @type {{ x: number, w: number, y: number }[]} */
     const next = [];
     for (const s of sky) {
@@ -359,17 +380,23 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   /** @param {Node} n @param {Group} grp */
   const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
   groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
-  const stubW = 190;
+  // Visible ids in the shown space; reserve the stub column only when a message will draw a stub.
+  /** @type {Set<string>} */
+  const inSpace = new Set();
+  /** @param {Node} n */
+  const markSpace = (n) => { inSpace.add(n.id); kids(n).forEach(markSpace); };
+  g.roots.forEach((r) => markSpace(r.node));
+  const hasStub = messages.some((m) => {
+    const inFrom = inSpace.has(m.from), inTo = inSpace.has(m.to);
+    if (inFrom === inTo) return false;
+    return home.has(inFrom ? m.to : m.from);
+  });
+  const stubW = hasStub ? 190 : 0;
   const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
   const at = new Map(nodes.map((n) => [n.id, n]));
   const chipX = MARGIN + b.w + 56;
   const selected = resolved ? at.get(resolved.id) ?? null : null;
-  const hasStub = messages.some((m) => {
-    const inFrom = at.has(m.from), inTo = at.has(m.to);
-    if (inFrom === inTo) return false;
-    return home.has(inFrom ? m.to : m.from);
-  });
   let right0 = Math.max(width, MARGIN + b.w + (hasStub ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
   /** @type {OpenRect | null} */
   let open = null;
