@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   filterSkills,
   loadModes,
@@ -21,30 +21,34 @@ test("multiple files merge by mode name; project replaces a global mode", () => 
     mkdirSync(agentDir);
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(agentDir, "modes.json"), JSON.stringify({
-      defaultSkills: ["!aws-*"],
       modes: {
-        plan: { tools: ["read", "grep"] },
+        plan: { tools: ["read", "grep"], skillPaths: ["global-skills"] },
         review: { tools: ["read"] },
       },
     }));
     writeFileSync(join(cwd, ".pi", "modes.json"), JSON.stringify({
-      defaultSkills: ["git"],
       modes: {
-        plan: { tools: ["read", "bash"], appendSystemPrompt: "project plan" },
-        release: { skills: ["git"] },
+        plan: { tools: ["read", "bash"], appendSystemPrompt: "project plan", skillPaths: ["project-skills"] },
+        release: { skills: ["git"], skillPaths: ["release-skills"] },
       },
     }));
 
     const trusted = loadModes({ agentDir, cwd, projectTrusted: true });
     assert.deepEqual(Object.keys(trusted.modes).sort(), ["plan", "release", "review"]);
-    assert.deepEqual(trusted.modes.plan, { tools: ["read", "bash"], appendSystemPrompt: "project plan" });
-    assert.deepEqual(trusted.defaultSkills, ["git"]);
+    assert.deepEqual(trusted.modes.plan, {
+      tools: ["read", "bash"],
+      appendSystemPrompt: "project plan",
+      skillPaths: [resolve(cwd, ".pi", "project-skills")],
+    });
+    assert.deepEqual(trusted.modes.release.skillPaths, [resolve(cwd, ".pi", "release-skills")]);
     assert.deepEqual(trusted.warnings, []);
 
     const untrusted = loadModes({ agentDir, cwd, projectTrusted: false });
     assert.deepEqual(Object.keys(untrusted.modes).sort(), ["plan", "review"]);
-    assert.deepEqual(untrusted.modes.plan, { tools: ["read", "grep"] });
-    assert.deepEqual(untrusted.defaultSkills, ["!aws-*"]);
+    assert.deepEqual(untrusted.modes.plan, {
+      tools: ["read", "grep"],
+      skillPaths: [resolve(agentDir, "global-skills")],
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -73,13 +77,20 @@ test("malformed modes are skipped while valid siblings load", () => {
   assert.ok(parsed.warnings.some((w) => w.includes('MCP server "jira"')));
 });
 
-test("mode validation keeps empty tools and skills lists distinct from omitted fields", () => {
-  const both = validateMode({ tools: [], skills: [] });
-  assert.deepEqual(both.mode, { tools: [], skills: [] });
+test("mode validation keeps empty tools, skills and skillPaths lists distinct from omitted fields", () => {
+  const both = validateMode({ tools: [], skills: [], skillPaths: [] });
+  assert.deepEqual(both.mode, { tools: [], skills: [], skillPaths: [] });
   const omitted = validateMode({});
   assert.deepEqual(omitted.mode, {});
   assert.equal("tools" in omitted.mode, false);
   assert.equal("skills" in omitted.mode, false);
+  assert.equal("skillPaths" in omitted.mode, false);
+  const cleaned = validateMode({ skillPaths: [" a ", "a", "~/shared/skills"] });
+  assert.deepEqual(cleaned.mode, { skillPaths: ["a", "~/shared/skills"] });
+  const bad = validateMode({ skillPaths: [""] });
+  assert.equal(bad.mode, undefined);
+  assert.match(bad.errors[0], /skillPaths/);
+  assert.equal(validateMode({ skillPaths: "skills" }).mode, undefined);
 });
 
 test("tool entries match exact names and * patterns", () => {
@@ -95,18 +106,42 @@ test("tool entries match exact names and * patterns", () => {
   ]), ["mcp__jira__search", "mcp__jira__get", "read", "bash"]);
 });
 
-test("defaultSkills parses at the top level and rejects malformed filters", () => {
+test("parse warns about stale top-level fields and skips a reserved default mode", () => {
   const parsed = parseModesText(JSON.stringify({
-    defaultSkills: ["!aws-*", "!amazon-bedrock", "*"],
-    modes: { cloud: { skills: ["*"] } },
+    defaultSkills: ["!aws-*"],
+    modes: {
+      default: { tools: ["read"] },
+      cloud: { skills: ["*"], skillPaths: ["cloud-skills"] },
+    },
   }), "test");
-  assert.deepEqual(parsed.defaultSkills, ["!aws-*", "!amazon-bedrock", "*"]);
-  assert.deepEqual(parsed.modes.cloud.skills, ["*"]);
-  assert.deepEqual(parsed.warnings, []);
+  assert.deepEqual(Object.keys(parsed.modes), ["cloud"]);
+  assert.deepEqual(parsed.modes.cloud.skillPaths, ["cloud-skills"]);
+  assert.ok(parsed.warnings.some((w) => w.includes('unknown top-level field "defaultSkills"')));
+  assert.ok(parsed.warnings.some((w) => w.includes('"default" is reserved')));
+});
 
-  const bad = parseModesText(JSON.stringify({ defaultSkills: ["!"], modes: {} }), "test");
-  assert.equal(bad.defaultSkills, undefined);
-  assert.match(bad.warnings[0], /defaultSkills/);
+test("skillPaths resolve relative to their modes file, expand ~ and keep absolute paths", () => {
+  const root = mkdtempSync(join(tmpdir(), "modes-paths-"));
+  try {
+    const agentDir = join(root, "agent");
+    const cwd = join(root, "project");
+    mkdirSync(agentDir);
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    const abs = resolve(root, "absolute-skills");
+    writeFileSync(join(agentDir, "modes.json"), JSON.stringify({
+      modes: {
+        cloud: { skillPaths: ["cloud-skills", "~/shared-skills", abs, "cloud-skills"] },
+      },
+    }));
+    const loaded = loadModes({ agentDir, cwd, projectTrusted: true });
+    assert.deepEqual(loaded.modes.cloud.skillPaths, [
+      resolve(agentDir, "cloud-skills"),
+      resolve(homedir(), "shared-skills"),
+      abs,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("skill filtering keeps all when omitted and none for an empty list", () => {

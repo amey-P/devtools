@@ -1,10 +1,18 @@
 // Mode config parsing, validation and pure matching helpers for the pi modes plugin.
 // Nothing here touches pi, so it can be tested without a pi process.
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Fields a mode may set. Anything else is reported as a warning. */
-export const MODE_FIELDS = new Set(["description", "tools", "mcpServers", "skills", "appendSystemPrompt"]);
+export const MODE_FIELDS = new Set([
+  "description",
+  "tools",
+  "mcpServers",
+  "skills",
+  "skillPaths",
+  "appendSystemPrompt",
+]);
 
 const MODE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MCP_SERVER_NAME = /^[A-Za-z0-9_-]+$/;
@@ -37,6 +45,31 @@ function validateSkillList(raw, field, label, errors) {
     entries.push(entry.trim());
   }
   return [...new Set(entries)];
+}
+
+/**
+ * Validate a list of skill paths: non-empty strings, trimmed and deduplicated.
+ * @param {unknown} raw
+ * @param {string} field
+ * @param {string} label
+ * @param {string[]} errors
+ * @returns {string[] | undefined}
+ */
+function validatePathList(raw, field, label, errors) {
+  if (!Array.isArray(raw)) {
+    errors.push(`${label}: "${field}" must be an array of paths`);
+    return undefined;
+  }
+  /** @type {string[]} */
+  const paths = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      errors.push(`${label}: every "${field}" entry must be a non-empty path`);
+      return undefined;
+    }
+    paths.push(entry.trim());
+  }
+  return [...new Set(paths)];
 }
 
 /**
@@ -89,6 +122,12 @@ export function validateMode(raw, label = "mode") {
     if (skills !== undefined && errors.length === before) mode.skills = skills;
   }
 
+  if (raw.skillPaths !== undefined) {
+    const before = errors.length;
+    const skillPaths = validatePathList(raw.skillPaths, "skillPaths", label, errors);
+    if (skillPaths !== undefined && errors.length === before) mode.skillPaths = skillPaths;
+  }
+
   if (raw.appendSystemPrompt !== undefined) {
     if (typeof raw.appendSystemPrompt !== "string") errors.push(`${label}: "appendSystemPrompt" must be a string`);
     else mode.appendSystemPrompt = raw.appendSystemPrompt;
@@ -126,33 +165,27 @@ export function validateMode(raw, label = "mode") {
  * Parse one modes.json document: `{ "modes": { "<name>": { ... } } }`.
  * @param {string} text
  * @param {string} source file path or label for diagnostics
- * @returns {{ modes: Record<string, Record<string, any>>, defaultSkills: string[] | undefined, warnings: string[] }}
+ * @returns {{ modes: Record<string, Record<string, any>>, warnings: string[] }}
  */
 export function parseModesText(text, source = "modes.json") {
   /** @type {string[]} */
   const warnings = [];
   /** @type {Record<string, Record<string, any>>} */
   const modes = {};
-  /** @type {string[] | undefined} */
-  let defaultSkills;
 
   let data;
   try {
     data = JSON.parse(text);
   } catch (error) {
-    return { modes, defaultSkills, warnings: [`${source}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    return { modes, warnings: [`${source}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`] };
   }
 
   if (!isRecord(data) || !isRecord(data.modes)) {
-    return { modes, defaultSkills, warnings: [`${source}: expected an object with a "modes" object`] };
+    return { modes, warnings: [`${source}: expected an object with a "modes" object`] };
   }
 
-  if (data.defaultSkills !== undefined) {
-    /** @type {string[]} */
-    const errors = [];
-    const skills = validateSkillList(data.defaultSkills, "defaultSkills", source, errors);
-    warnings.push(...errors);
-    if (skills !== undefined && errors.length === 0) defaultSkills = skills;
+  for (const key of Object.keys(data)) {
+    if (key !== "modes") warnings.push(`${source}: unknown top-level field "${key}" ignored`);
   }
 
   for (const [name, raw] of Object.entries(data.modes)) {
@@ -161,12 +194,51 @@ export function parseModesText(text, source = "modes.json") {
       warnings.push(`${label}: invalid mode name (use letters, digits, ., _ and -)`);
       continue;
     }
+    if (name === "default") {
+      warnings.push(`${label}: "default" is reserved for pi's base layer`);
+      continue;
+    }
     const result = validateMode(raw, label);
     warnings.push(...result.warnings, ...result.errors);
     if (result.mode) modes[name] = result.mode;
   }
 
-  return { modes, defaultSkills, warnings };
+  return { modes, warnings };
+}
+
+/**
+ * Resolve a mode's skill paths against the directory holding its modes file.
+ * @param {string[]} paths
+ * @param {string} baseDir
+ * @returns {string[]}
+ */
+function resolveSkillPaths(paths, baseDir) {
+  return [
+    ...new Set(
+      paths.map((entry) => {
+        if (entry === "~") return homedir();
+        if (entry.startsWith("~/")) return resolve(homedir(), entry.slice(2));
+        return isAbsolute(entry) ? entry : resolve(baseDir, entry);
+      }),
+    ),
+  ];
+}
+
+/**
+ * Resolve relative skill paths for every mode loaded from one file.
+ * @param {Record<string, Record<string, any>>} modes
+ * @param {string} baseDir
+ * @returns {Record<string, Record<string, any>>}
+ */
+function resolveModeSkillPaths(modes, baseDir) {
+  /** @type {Record<string, Record<string, any>>} */
+  const resolved = {};
+  for (const [name, mode] of Object.entries(modes)) {
+    resolved[name] = mode.skillPaths
+      ? { ...mode, skillPaths: resolveSkillPaths(mode.skillPaths, baseDir) }
+      : { ...mode };
+  }
+  return resolved;
 }
 
 /**
@@ -180,7 +252,7 @@ export function parseModesText(text, source = "modes.json") {
  *   readFile?: (path: string) => string,
  *   fileExists?: (path: string) => boolean,
  * }} options
- * @returns {{ modes: Record<string, Record<string, any>>, defaultSkills: string[] | undefined, warnings: string[], globalPath: string, projectPath: string }}
+ * @returns {{ modes: Record<string, Record<string, any>>, warnings: string[], globalPath: string, projectPath: string }}
  */
 export function loadModes({
   agentDir,
@@ -196,16 +268,11 @@ export function loadModes({
   const warnings = [];
   let globalModes = {};
   let projectModes = {};
-  /** @type {string[] | undefined} */
-  let globalDefaultSkills;
-  /** @type {string[] | undefined} */
-  let projectDefaultSkills;
 
   if (fileExists(globalPath)) {
     try {
       const parsed = parseModesText(readFile(globalPath), globalPath);
-      globalModes = parsed.modes;
-      globalDefaultSkills = parsed.defaultSkills;
+      globalModes = resolveModeSkillPaths(parsed.modes, dirname(globalPath));
       warnings.push(...parsed.warnings);
     } catch (error) {
       warnings.push(`${globalPath}: could not read: ${error instanceof Error ? error.message : String(error)}`);
@@ -215,8 +282,7 @@ export function loadModes({
   if (projectTrusted && fileExists(projectPath)) {
     try {
       const parsed = parseModesText(readFile(projectPath), projectPath);
-      projectModes = parsed.modes;
-      projectDefaultSkills = parsed.defaultSkills;
+      projectModes = resolveModeSkillPaths(parsed.modes, dirname(projectPath));
       warnings.push(...parsed.warnings);
     } catch (error) {
       warnings.push(`${projectPath}: could not read: ${error instanceof Error ? error.message : String(error)}`);
@@ -225,7 +291,6 @@ export function loadModes({
 
   return {
     modes: { ...globalModes, ...projectModes },
-    defaultSkills: projectDefaultSkills ?? globalDefaultSkills,
     warnings,
     globalPath,
     projectPath,
