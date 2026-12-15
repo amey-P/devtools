@@ -2,7 +2,7 @@
 
 ## Round 1 (G1, G2, G3 all ran)
 
-Findings files: `.egm/herdr-mod-apis-r1-G{1,2,3}.md`. Duplicates across the three Goldfish are merged below.
+Per-reviewer findings files were removed after the plan was built (in git history before this commit). Duplicates across the three Goldfish are merged below.
 
 | ID | Sev | Summary | Resolution |
 |---|---|---|---|
