@@ -397,19 +397,21 @@ export default class Fleet extends View {
       .child(typeof v === "string" ? div().flex_1().min_w(0).text_size(FS.body).text_color(t.foreground).whitespace_normal().child(v) : v)];
   }
 
-  /** The tags a card carries. @param {Theme} t @param {Node} n @param {CanvasNode} c */
-  tags(t, n, c) {
+  /** The tags a card carries. @param {Theme} t @param {Node} n @param {CanvasNode} c @param {boolean} [compact] */
+  tags(t, n, c, compact = false) {
     const term = n.term;
     const f = flagsOf(term);
     const hot = n.status === "blocked" || n.status === "error";
+    const o = compact ? { shrink: true } : undefined;
+    const model = f.model ? (compact && f.model.includes("/") ? f.model.slice(f.model.lastIndexOf("/") + 1) || f.model : f.model) : "";
     return [
-      hot && term.report?.kind ? tag(t, term.report.kind, true) : null,
-      n.headless ? tag(t, "headless") : null,
-      term.template ? tag(t, term.template) : null,
-      f.model ? tag(t, f.model) : null,
-      c.tab ? tag(t, /^\d+$/.test(c.tab) ? `tab ${c.tab}` : c.tab) : null,
-      term.machine ? tag(t, term.machine) : null,
-      !term.live ? tag(t, term.reason ?? "ended") : null,
+      hot && term.report?.kind ? tag(t, term.report.kind, true, o) : null,
+      n.headless ? tag(t, "headless", false, o) : null,
+      term.template ? tag(t, term.template, false, o) : null,
+      f.model ? tag(t, model, false, compact ? { shrink: true, tip: f.model } : undefined) : null,
+      c.tab ? tag(t, /^\d+$/.test(c.tab) ? `tab ${c.tab}` : c.tab, false, o) : null,
+      term.machine ? tag(t, term.machine, false, o) : null,
+      !term.live ? tag(t, term.reason ?? "ended", false, o) : null,
     ].filter(Boolean);
   }
 
@@ -421,6 +423,7 @@ export default class Fleet extends View {
     const term = n.term;
     const live = term.live;
     const hot = n.status === "blocked" || n.status === "error";
+    const done = live && n.status === "done";
     const pic = icon(term.program, 13, live ? t.foreground : t.dim);
     const line = term.report?.msg || clean(term.title) || taskOf(term) || "";
     const since = term.statusAt ?? term.created;
@@ -436,11 +439,11 @@ export default class Fleet extends View {
       .child(h_flex().gap(6).items_center()
         .child(glyph(t, n.status, live))
         .when(Boolean(pic), (e) => e.child(pic))
-        .child(div().flex_1().min_w(0).truncate().text_size(FS.title).font_weight(live && n.status !== "idle" ? 700 : 600)
+        .child(div().flex_1().min_w(0).truncate().text_size(FS.title).font_weight(live && (hot || n.status === "working") ? 700 : 600)
           .text_color(live ? t.foreground : t.muted).child(n.label))
         .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(n.id)))
-      .child(div().truncate().text_size(FS.body).text_color(live ? t.foreground : t.muted).opacity(live ? 0.82 : 1).child(line || "—"))
-      .child(h_flex().gap(4).items_center().min_w(0).overflow_hidden().children(this.tags(t, n, c)))
+      .child(div().truncate().text_size(FS.body).text_color(live && !done ? t.foreground : t.muted).opacity(live && !done ? 0.82 : 1).child(line || "—"))
+      .child(h_flex().gap(4).items_center().min_w(0).overflow_hidden().children(this.tags(t, n, c, true)))
       .child(h_flex().gap(6).items_center()
         .child(spark(t, this.history[n.id], now, 18))
         .child(div().flex_1())
@@ -758,9 +761,10 @@ export default class Fleet extends View {
       .child(div().flex_none().text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(alpha(t.muted, 0.4)))
       .child(bit(`${pad2(c.live)} ${track("live")}`, t.foreground))
-      .child(bit(`${pad2(c.blocked)} ${track("blocked")}`, c.blocked ? t.blocked : t.dim))
+      .child(bit(`${pad2(c.blocked)} ${track("blocked")}`, c.blocked ? t.blocked : t.muted))
       .child(bit(`${pad2(c.working)} ${track("working")}`, c.working ? t.foreground : t.muted))
-      .child(bit(`${pad2(c.headless)} ${track("headless")}`, t.muted))
+      .when(c.done > 0, (e) => e.child(bit(`${pad2(c.done)} ${track("done")}`, t.muted)))
+      .when(c.headless > 0, (e) => e.child(bit(`${pad2(c.headless)} ${track("headless")}`, t.muted)))
       .child(bit(`${pad2(recent)} ${track("msgs 30m")}`, recent ? t.foreground : t.muted))
       .when(c.finished > 0, (e) => e.child(bit(`${pad2(c.finished)} ${track("ended")}`, t.muted)))
       .child(div().flex_1())

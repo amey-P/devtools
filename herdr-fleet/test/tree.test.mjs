@@ -117,6 +117,24 @@ test("flatten folds, filters and draws tree lines", () => {
   assert.deepEqual(hits, ["space:s2", "t1", "t2", "t3"], "a filter shows matches and their ancestors, ignoring folds");
 });
 
+test("census counts done, idle and headless agents", () => {
+  const terminals = [
+    term("t1", { status: "done" }),
+    term("t2", { parent: "t1", status: "done" }),
+    term("t3", { status: "idle" }),
+  ];
+  const agents = [
+    { address: "t1", space: "s1", tab: "a1", pane: "p1" },
+    { address: "t3", space: "s1", tab: "a1", pane: "p2" },
+  ];
+  const { roots } = buildTree({ terminals, agents, spaces });
+  const c = census(roots);
+  assert.equal(c.live, 3);
+  assert.equal(c.done, 1);
+  assert.equal(c.idle, 2, "a headless sub-agent's done reads idle");
+  assert.equal(c.headless, 1);
+});
+
 test("normalize reads the report, task and flags", () => {
   const t = normalize(term("t1", {
     argv: ["claude", "--model", "opus", "--effort", "high", "Read BRIEF.md and build the reference implementation"],

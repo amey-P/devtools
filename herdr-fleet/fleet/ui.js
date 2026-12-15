@@ -24,9 +24,14 @@ export const track = (s) => [...s.toUpperCase()].join(" ");
 /** A tiny tracked label. @param {Theme} t @param {string} s */
 export const label = (t, s) => div().flex_none().text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
-/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] */
-export const tag = (t, s, hot = false) => div().flex_none().px(5).h(16).flex().items_center().border(1).rounded(2)
-  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap().child(s.toUpperCase());
+/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string }} [o] */
+export const tag = (t, s, hot = false, o = {}) => div()
+  .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
+  .when(!o.shrink, (e) => e.flex_none())
+  .px(5).h(16).flex().items_center().border(1).rounded(2)
+  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
+  .tooltip(o.tip ?? s)
+  .child(o.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
 
 /** Two digits, the way HUD readouts count. @param {number} n */
 export const pad2 = (n) => String(n).padStart(2, "0");
