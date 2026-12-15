@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createModesExtension } from "../pi/extension.mjs";
 
 const DEFAULT_TOOLS = [
@@ -28,10 +28,8 @@ function makeDirs() {
   return {
     agentDir,
     cwd,
-    writeGlobal(modes, { defaultSkills } = {}) {
-      const config = { modes };
-      if (defaultSkills !== undefined) config.defaultSkills = defaultSkills;
-      writeFileSync(join(agentDir, "modes.json"), JSON.stringify(config));
+    writeGlobal(modes) {
+      writeFileSync(join(agentDir, "modes.json"), JSON.stringify({ modes }));
     },
     writeProject(modes) {
       writeFileSync(join(cwd, ".pi", "modes.json"), JSON.stringify({ modes }));
@@ -51,6 +49,8 @@ function createHarness({
   active = ["read", "bash", "edit", "write"],
   hasUI = false,
   selectResult,
+  reloadError,
+  waitForIdleError,
 } = {}) {
   const handlers = new Map();
   const commands = new Map();
@@ -62,6 +62,8 @@ function createHarness({
     entries: [...entries],
     flag,
     selectResult,
+    reloadError,
+    waitForIdleError,
   };
   const calls = {
     setActiveTools: [],
@@ -71,6 +73,9 @@ function createHarness({
     notify: [],
     status: [],
     select: [],
+    waitForIdle: 0,
+    reload: 0,
+    order: [],
   };
 
   const pi = {
@@ -142,6 +147,16 @@ function createHarness({
         return state.entries;
       },
     },
+    async waitForIdle() {
+      calls.waitForIdle++;
+      calls.order.push("waitForIdle");
+      if (state.waitForIdleError) throw state.waitForIdleError;
+    },
+    async reload() {
+      calls.reload++;
+      calls.order.push("reload");
+      if (state.reloadError) throw state.reloadError;
+    },
   };
 
   createModesExtension(pi, { agentDir, configDirName: ".pi" });
@@ -151,6 +166,16 @@ function createHarness({
       await handler(payload, ctx);
     }
     return payload;
+  }
+
+  async function resourcesDiscover() {
+    /** @type {Record<string, any>} */
+    let result = {};
+    for (const handler of handlers.get("resources_discover") ?? []) {
+      const value = await handler({ type: "resources_discover", cwd, reason: "startup" }, ctx);
+      if (value) result = { ...result, ...value };
+    }
+    return result;
   }
 
   function promptEvent(skills = DEFAULT_SKILLS) {
@@ -195,8 +220,12 @@ function createHarness({
     return last?.[1];
   }
 
-  async function sessionStart() {
-    await emit("session_start", { type: "session_start", reason: "startup" });
+  async function sessionStart(reason = "startup") {
+    await emit("session_start", { type: "session_start", reason });
+  }
+
+  async function sessionShutdown(reason = "reload") {
+    await emit("session_shutdown", { type: "session_shutdown", reason });
   }
 
   async function runCommand(args) {
@@ -216,15 +245,17 @@ function createHarness({
     mcpServers,
     emit,
     promptEvent,
+    resourcesDiscover,
     addTool,
     setEntries,
     status,
     sessionStart,
+    sessionShutdown,
     runCommand,
   };
 }
 
-test("session start registers /mode and --agent-mode and leaves tools alone without a mode", async () => {
+test("session start registers /mode and --agent-mode, shows default and leaves the base untouched", async () => {
   const dirs = makeDirs();
   try {
     const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
@@ -232,17 +263,27 @@ test("session start registers /mode and --agent-mode and leaves tools alone with
     assert.ok(h.registeredFlags.has("agent-mode"));
     await h.sessionStart();
     assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
-    assert.equal(h.status(), undefined);
+    assert.equal(h.status(), "modes: default");
     assert.deepEqual(h.calls.appended, []);
+    assert.deepEqual(h.calls.setActiveTools, []);
+    assert.deepEqual(await h.resourcesDiscover(), {});
+
+    const event = await h.emit("before_agent_start", h.promptEvent());
+    assert.deepEqual(event.systemPromptOptions.selectedTools, ["read", "bash", "edit", "write"]);
+    assert.deepEqual(
+      event.systemPromptOptions.skills.map((skill) => skill.name),
+      ["git", "explainer", "andragogy"],
+    );
+    assert.equal(event.systemPromptOptions.sections.agentctl_mode, undefined);
 
     await h.runCommand("");
-    assert.match(h.calls.notify.at(-1)[0], /No modes defined/);
+    assert.match(h.calls.notify.at(-1)[0], /Available modes: default/);
   } finally {
     dirs.cleanup();
   }
 });
 
-test("a mode applies tools, MCP servers, skills and prompt; switching and clearing undo them", async () => {
+test("a mode layers tools, MCP servers, skills and prompt; switching and default undo it", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
@@ -264,10 +305,12 @@ test("a mode applies tools, MCP servers, skills and prompt; switching and cleari
     await h.sessionStart();
 
     await h.runCommand("plan");
-    assert.deepEqual(h.state.active, ["read", "grep"]);
+    assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
+    assert.deepEqual(h.calls.setActiveTools, []);
     assert.deepEqual([...h.mcpServers.keys()], ["jira"]);
     assert.equal(h.status(), "modes: plan");
     assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: "plan" }]);
+    assert.equal(h.calls.reload, 0);
 
     let event = await h.emit("before_agent_start", h.promptEvent());
     let options = event.systemPromptOptions;
@@ -279,29 +322,34 @@ test("a mode applies tools, MCP servers, skills and prompt; switching and cleari
     await h.runCommand("review");
     assert.deepEqual(h.calls.unregisterMcp.at(-1), "jira");
     assert.deepEqual([...h.mcpServers.keys()], ["docs"]);
-    assert.deepEqual(h.state.active, ["read"]);
     event = await h.emit("before_agent_start", h.promptEvent());
     options = event.systemPromptOptions;
+    assert.deepEqual(options.selectedTools, ["read"]);
     assert.deepEqual(options.skills, []);
     assert.equal(options.sections.agentctl_mode, "Review carefully.");
     assert.equal(h.status(), "modes: review");
 
-    await h.runCommand("none");
+    await h.runCommand("default");
     assert.deepEqual(h.calls.unregisterMcp.at(-1), "docs");
     assert.equal(h.mcpServers.size, 0);
     assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
-    assert.equal(h.status(), undefined);
+    assert.equal(h.status(), "modes: default");
     assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: null }]);
     event = await h.emit("before_agent_start", h.promptEvent());
     options = event.systemPromptOptions;
+    assert.deepEqual(options.selectedTools, ["read", "bash", "edit", "write"]);
     assert.deepEqual(options.skills.map((skill) => skill.name), ["git", "explainer", "andragogy"]);
     assert.equal(options.sections.agentctl_mode, undefined);
+
+    await h.runCommand("none");
+    assert.equal(h.status(), "modes: default");
+    assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: null }]);
   } finally {
     dirs.cleanup();
   }
 });
 
-test("MCP tool patterns resolve each turn and exclude direct tools outside the mode", async () => {
+test("MCP tool patterns resolve each turn without mutating pi's active tools", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
@@ -313,20 +361,26 @@ test("MCP tool patterns resolve each turn and exclude direct tools outside the m
     const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
     await h.sessionStart();
     await h.runCommand("jira");
-    assert.deepEqual(h.state.active, ["read"]);
+    assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
 
     h.addTool({ name: "mcp__jira__search", exposure: "direct" });
     h.addTool({ name: "mcp__other__secret", exposure: "direct" });
     h.addTool({ name: "mcp__jira__old", exposure: "hidden" }, { activate: false });
 
-    const event = await h.emit("before_agent_start", h.promptEvent());
+    let event = await h.emit("before_agent_start", h.promptEvent());
     assert.deepEqual(event.systemPromptOptions.selectedTools, ["read", "mcp__jira__search"]);
+
+    await h.runCommand("default");
+    event = await h.emit("before_agent_start", h.promptEvent());
+    assert.ok(event.systemPromptOptions.selectedTools.includes("mcp__jira__search"));
+    assert.ok(event.systemPromptOptions.selectedTools.includes("mcp__other__secret"));
+    assert.equal(event.systemPromptOptions.selectedTools.includes("read"), true);
   } finally {
     dirs.cleanup();
   }
 });
 
-test("omitting tools restores the baseline; omitted skills stay all and warnings appear once", async () => {
+test("omitted fields inherit the base and warnings appear once", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
@@ -337,11 +391,12 @@ test("omitting tools restores the baseline; omitted skills stay all and warnings
     const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
     await h.sessionStart();
     await h.runCommand("plan");
-    assert.deepEqual(h.state.active, ["read"]);
+    let event = await h.emit("before_agent_start", h.promptEvent());
+    assert.deepEqual(event.systemPromptOptions.selectedTools, ["read"]);
 
     await h.runCommand("chat");
-    assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
-    let event = await h.emit("before_agent_start", h.promptEvent());
+    event = await h.emit("before_agent_start", h.promptEvent());
+    assert.deepEqual(event.systemPromptOptions.selectedTools, ["read", "bash", "edit", "write"]);
     assert.deepEqual(
       event.systemPromptOptions.skills.map((skill) => skill.name),
       ["git", "explainer", "andragogy"],
@@ -360,62 +415,120 @@ test("omitting tools restores the baseline; omitted skills stay all and warnings
   }
 });
 
-test("defaultSkills hide AWS skills with no mode or an omitting mode; cloud restores all skills", async () => {
+test("skillPaths switch waits for idle, persists, reloads, and resources_discover follows the active mode", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
-      cloud: { description: "AWS work", skills: ["*"] },
-      other: { description: "No skill field" },
+      cloud: {
+        description: "AWS work",
+        skills: ["*"],
+        skillPaths: ["cloud-skills"],
+        mcpServers: { aws: { url: "https://example.test/aws" } },
+      },
       justgit: { skills: ["git"] },
-    }, {
-      defaultSkills: [
-        "!aws-*",
-        "!amazon-bedrock",
-        "!launch-with-aws",
-        "!ocr-document-processing-skill",
-        "!signing-in-to-aws",
-      ],
     });
-    const allSkills = [
-      { name: "aws-cdk" },
-      { name: "aws-iam" },
-      { name: "amazon-bedrock" },
-      { name: "launch-with-aws" },
-      { name: "ocr-document-processing-skill" },
-      { name: "signing-in-to-aws" },
-      { name: "git" },
-      { name: "explainer" },
-    ];
+    const cloudPath = resolve(dirs.agentDir, "cloud-skills");
+    const allSkills = [{ name: "aws-cdk" }, { name: "git" }, { name: "explainer" }];
     const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
     await h.sessionStart();
 
     let event = await h.emit("before_agent_start", h.promptEvent(allSkills));
-    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
-
-    await h.runCommand("other");
-    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
-    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["aws-cdk", "git", "explainer"]);
+    assert.deepEqual(await h.resourcesDiscover(), {});
 
     await h.runCommand("justgit");
     event = await h.emit("before_agent_start", h.promptEvent(allSkills));
     assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git"]);
+    assert.equal(h.calls.reload, 0);
 
     await h.runCommand("cloud");
+    assert.equal(h.calls.waitForIdle, 1);
+    assert.equal(h.calls.reload, 1);
+    assert.deepEqual(h.calls.order, ["waitForIdle", "reload"]);
+    assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: "cloud" }]);
+
+    await h.sessionShutdown("reload");
+    await h.sessionStart("reload");
+    assert.equal(h.status(), "modes: cloud");
+    assert.deepEqual([...h.mcpServers.keys()], ["aws"]);
+    assert.deepEqual(await h.resourcesDiscover(), { skillPaths: [cloudPath] });
     event = await h.emit("before_agent_start", h.promptEvent(allSkills));
-    assert.deepEqual(
-      event.systemPromptOptions.skills.map((skill) => skill.name),
-      allSkills.map((skill) => skill.name),
-    );
-    await h.runCommand("none");
-    event = await h.emit("before_agent_start", h.promptEvent(allSkills));
-    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["git", "explainer"]);
-    assert.equal(h.calls.notify.some(([msg]) => msg.includes("unknown skill")), false);
+    assert.deepEqual(event.systemPromptOptions.skills.map((skill) => skill.name), ["aws-cdk", "git", "explainer"]);
+
+    await h.runCommand("default");
+    assert.equal(h.calls.waitForIdle, 2);
+    assert.equal(h.calls.reload, 2);
+    assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: null }]);
+    await h.sessionShutdown("reload");
+    await h.sessionStart("reload");
+    assert.equal(h.status(), "modes: default");
+    assert.equal(h.mcpServers.size, 0);
+    assert.deepEqual(await h.resourcesDiscover(), {});
   } finally {
     dirs.cleanup();
   }
 });
 
-test("the picker shows descriptions and active marker, and applies the chosen mode", async () => {
+test("reload ignores --agent-mode and restores the stored switch", async () => {
+  const dirs = makeDirs();
+  try {
+    dirs.writeGlobal({
+      cloud: { skillPaths: ["cloud-skills"] },
+    });
+    const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd, flag: "cloud" });
+    await h.sessionStart();
+    assert.equal(h.status(), "modes: cloud");
+    assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: "cloud" }]);
+
+    await h.runCommand("default");
+    assert.equal(h.calls.reload, 1);
+    assert.deepEqual(h.calls.appended.at(-1), ["modes-state", { name: null }]);
+    await h.sessionStart("reload");
+    assert.equal(h.status(), "modes: default");
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("failed reload rolls the stored state back and keeps the old mode", async () => {
+  const dirs = makeDirs();
+  try {
+    dirs.writeGlobal({
+      cloud: { skillPaths: ["cloud-skills"], mcpServers: { aws: { url: "https://example.test/aws" } } },
+    });
+    const h = createHarness({
+      agentDir: dirs.agentDir,
+      cwd: dirs.cwd,
+      reloadError: new Error("reload rejected"),
+    });
+    await h.sessionStart();
+    await h.runCommand("cloud");
+    assert.equal(h.calls.reload, 1);
+    assert.deepEqual(h.calls.appended.slice(-2), [
+      ["modes-state", { name: "cloud" }],
+      ["modes-state", { name: null }],
+    ]);
+    assert.equal(h.status(), "modes: default");
+    assert.equal(h.mcpServers.size, 0);
+    assert.match(h.calls.notify.at(-1)[0], /Could not switch to mode "cloud": reload rejected/);
+
+    const h2 = createHarness({
+      agentDir: dirs.agentDir,
+      cwd: dirs.cwd,
+      waitForIdleError: new Error("busy"),
+    });
+    await h2.sessionStart();
+    await h2.runCommand("cloud");
+    assert.equal(h2.calls.reload, 0);
+    assert.deepEqual(h2.calls.appended, []);
+    assert.equal(h2.status(), "modes: default");
+    assert.match(h2.calls.notify.at(-1)[0], /Could not switch to mode "cloud": busy/);
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("the picker includes default with an active marker and applies the chosen mode", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
@@ -433,16 +546,18 @@ test("the picker shows descriptions and active marker, and applies the chosen mo
     await h.runCommand("");
     assert.equal(h.calls.select.length, 1);
     const options = h.calls.select[0].options;
+    assert.ok(options.some((option) => option.startsWith("default — Pi defaults")));
     assert.ok(options.some((option) => option.startsWith("(active) plan") && option.includes("Read-only planning")));
-    assert.ok(options.includes("(none)"));
+    assert.equal(options.includes("(none)"), false);
     assert.equal(h.status(), "modes: review");
-    assert.deepEqual(h.state.active, ["read", "grep"]);
+    const event = await h.emit("before_agent_start", h.promptEvent());
+    assert.deepEqual(event.systemPromptOptions.selectedTools, ["read", "grep"]);
   } finally {
     dirs.cleanup();
   }
 });
 
-test("session state restores from the branch; --agent-mode overrides it", async () => {
+test("session state restores from the branch and --agent-mode overrides it", async () => {
   const dirs = makeDirs();
   try {
     dirs.writeGlobal({
@@ -457,23 +572,35 @@ test("session state restores from the branch; --agent-mode overrides it", async 
     const restored = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd, entries });
     await restored.sessionStart();
     assert.equal(restored.status(), "modes: plan");
-    assert.deepEqual(restored.state.active, ["read"]);
+    assert.deepEqual(restored.state.active, ["read", "bash", "edit", "write"]);
     assert.deepEqual([...restored.mcpServers.keys()], ["jira"]);
     assert.deepEqual(restored.calls.appended, []);
 
     const flagged = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd, entries, flag: "review" });
     await flagged.sessionStart();
     assert.equal(flagged.status(), "modes: review");
-    assert.deepEqual(flagged.state.active, ["grep"]);
     assert.deepEqual([...flagged.mcpServers.keys()], ["docs"]);
     assert.deepEqual(flagged.calls.appended, [["modes-state", { name: "review" }]]);
 
     const forcedNone = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd, entries, flag: "none" });
     await forcedNone.sessionStart();
-    assert.equal(forcedNone.status(), undefined);
-    assert.deepEqual(forcedNone.state.active, ["read", "bash", "edit", "write"]);
+    assert.equal(forcedNone.status(), "modes: default");
     assert.equal(forcedNone.mcpServers.size, 0);
     assert.deepEqual(forcedNone.calls.appended, [["modes-state", { name: null }]]);
+
+    const forcedDefault = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd, entries, flag: "default" });
+    await forcedDefault.sessionStart();
+    assert.equal(forcedDefault.status(), "modes: default");
+    assert.deepEqual(forcedDefault.calls.appended, [["modes-state", { name: null }]]);
+
+    const storedDefault = createHarness({
+      agentDir: dirs.agentDir,
+      cwd: dirs.cwd,
+      entries: [{ type: "custom", customType: "modes-state", data: { name: null } }],
+    });
+    await storedDefault.sessionStart();
+    assert.equal(storedDefault.status(), "modes: default");
+    assert.equal(storedDefault.mcpServers.size, 0);
 
     const unknownStored = createHarness({
       agentDir: dirs.agentDir,
@@ -482,7 +609,7 @@ test("session state restores from the branch; --agent-mode overrides it", async 
     });
     await unknownStored.sessionStart();
     assert.match(unknownStored.calls.notify.at(-1)[0], /not defined/);
-    assert.equal(unknownStored.status(), undefined);
+    assert.equal(unknownStored.status(), "modes: default");
   } finally {
     dirs.cleanup();
   }
@@ -504,15 +631,30 @@ test("session replacement releases old MCP servers and applies the new session's
     await h.sessionStart();
     assert.deepEqual(h.calls.unregisterMcp, ["jira"]);
     assert.deepEqual([...h.mcpServers.keys()], ["docs"]);
-    assert.deepEqual(h.state.active, ["grep"]);
     assert.equal(h.status(), "modes: review");
 
     h.setEntries([]);
     await h.sessionStart();
     assert.deepEqual(h.calls.unregisterMcp, ["jira", "docs"]);
     assert.equal(h.mcpServers.size, 0);
-    assert.equal(h.status(), undefined);
+    assert.equal(h.status(), "modes: default");
     assert.deepEqual(h.state.active, ["read", "bash", "edit", "write"]);
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("session shutdown releases mode-owned MCP servers", async () => {
+  const dirs = makeDirs();
+  try {
+    dirs.writeGlobal({ plan: { mcpServers: { jira: { url: "https://example.test/jira" } } } });
+    const h = createHarness({ agentDir: dirs.agentDir, cwd: dirs.cwd });
+    await h.sessionStart();
+    await h.runCommand("plan");
+    assert.deepEqual([...h.mcpServers.keys()], ["jira"]);
+    await h.sessionShutdown("quit");
+    assert.equal(h.mcpServers.size, 0);
+    assert.deepEqual(h.calls.unregisterMcp, ["jira"]);
   } finally {
     dirs.cleanup();
   }

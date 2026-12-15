@@ -7,7 +7,6 @@ import {
   filterSkills,
   loadModes,
   parseModesText,
-  restoreTools,
   selectTools,
   toolMatches,
   validateMode,
@@ -167,20 +166,4 @@ test("skill filters support wildcards and order-sensitive ! exclusions", () => {
   assert.deepEqual(names(["git", "!git", "aws-*"]), ["aws-cdk", "aws-iam"]);
   assert.deepEqual(names(["!aws-*", "aws-iam"]), ["aws-iam"]);
   assert.deepEqual(names(["*"]), skills.map((skill) => skill.name));
-});
-
-test("restoring tools keeps the baseline and currently direct MCP tools only", () => {
-  const baseline = ["read", "bash", "edit", "write"];
-  const all = [
-    { name: "read", exposure: "direct" },
-    { name: "mcp__jira__search", exposure: "direct" },
-    { name: "mcp__old__gone", exposure: "hidden" },
-    { name: "mcp__codemode__tool", exposure: "codemode" },
-    { name: "list_mcp_resources", exposure: "direct" },
-    { name: "web", exposure: "direct" },
-  ];
-  assert.deepEqual(restoreTools(baseline, all), [
-    "read", "bash", "edit", "write", "mcp__jira__search", "list_mcp_resources",
-  ]);
-  assert.deepEqual(restoreTools(["read"], []), ["read"]);
 });

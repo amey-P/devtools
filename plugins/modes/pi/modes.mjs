@@ -367,35 +367,3 @@ export function filterSkills(skills, entries) {
   });
 }
 
-/** @param {string} name */
-function isMcpToolName(name) {
-  return (
-    name.startsWith("mcp__") ||
-    name === "list_mcp_resources" ||
-    name === "list_mcp_resource_templates" ||
-    name === "read_mcp_resource"
-  );
-}
-
-/**
- * The tool set to return to after leaving a mode: the session's baseline tools plus direct MCP
- * tools that are still registered (for example servers from mcp.json that connected after
- * startup). Hidden MCP tools from unregistered mode servers are left out.
- * @param {string[]} baseline
- * @param {{ name: string, exposure?: string }[]} allTools
- * @returns {string[]}
- */
-export function restoreTools(baseline, allTools) {
-  /** @type {string[]} */
-  const tools = [...new Set(baseline)];
-  for (const tool of allTools ?? []) {
-    if (
-      tool.exposure === "direct" &&
-      isMcpToolName(tool.name) &&
-      !tools.includes(tool.name)
-    ) {
-      tools.push(tool.name);
-    }
-  }
-  return tools;
-}
