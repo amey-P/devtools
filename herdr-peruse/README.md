@@ -55,8 +55,8 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   when none do. Collapse it again with the header toggle, **Esc** while the pill has focus, or by pressing outside
   the list (`on_mouse_down_out`; focus loss also collapses when the platform reports it). `+N` no longer opens the
   inbox; the inbox (ctrl-shift-i) remains the complete history and management view.
-- **Open at once** (`open`): open immediately in the review's workspace and take the keyboard per `window.focus`: a
-  floating window over the current one, or a split/tab beside the agent. Nothing waits for a workspace switch.
+- **Open at once** (`open`): open immediately and take the keyboard per `window.focus`: a floating window over the
+  current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
 
 **Go to the review, or open it here.** Left is origin, right is here, and ctrl-shift-r and an inbox row follow the
@@ -74,7 +74,7 @@ The review's own place comes from its `request.json` (space, tab, terminal), so 
 opened (its pane, or its overlay) and no origin fields. Current Herdr has one OS window, so a review's own window is
 its space, tab and pane plus the review surface; a future multi-window Herdr would carry a window id in request/meta.
 
- The header names the agent that asked for
+The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
 
 **Later, not now.** ✕ or Esc closes the window but keeps the review: the agent keeps waiting (the Claude hook allows
