@@ -6,8 +6,8 @@
 //   to markdown files inside the working directory;
 // - the footer shows `⏸ plan` (`👀 plan in peruse` while the review is open);
 // - the model is told to write the plan to a file and call `submit_plan`, which opens it in the Herdr app (mods/peruse)
-//   and waits: approve ends planning (the tools and footer go back to how they were), feedback comes back as the tool
-//   result so the model revises and submits again.
+//   and waits: approve ends planning (the tools and footer go back to how they were, and the next turn gets the
+//   plan-mode-off notice), feedback comes back as the tool result so the model revises and submits again.
 // The state is saved in the session (appendEntry), so a resumed session is still planning.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -112,20 +112,6 @@ const FRAMING = [
   "",
   "## Review",
   "- <Who reviewed it (reviewer subagents, or you), what they found, and what was fixed or rejected.>"
-].join("\n");
-const APPROVED = [
-  "Plan approved. Plan mode is over: implement the plan in {path} now, starting with Phase 0, and go phase by phase without waiting for the user in between.",
-  "- Follow the plan's Principles while implementing.",
-  "- Never push, force-push or rewrite history unless the approved plan says to. Don't commit the .plans/ folder unless the project keeps plans in git.",
-  "- A phase is done when its verification passes. Then commit it with the message the plan gives.",
-  "- If the repo no longer matches the plan's \"Starting point\" (new uncommitted changes, a different branch), stop and ask.",
-  "- If a check fails and the fix stays inside the phase, fix it. If the fix would change the plan (another approach, files the plan doesn't list, a new decision), stop. Leave no broken commit, and report what failed with options and a recommendation.",
-  "- Track the phases in beads, so progress survives an interrupted session. If `command -v bd` fails, skip these beads steps and say so once.",
-  "  - Setup, once per repo: if .beads/ is missing, run `bd init --stealth --skip-agents --quiet` then `bd config set dolt.local-only true`. If `git check-ignore -q .beads` still fails, add .beads/ to .git/info/exclude. Never commit .beads/ and never edit the project's .gitignore for it.",
-  "  - In Phase 0, mirror the plan: `bd create \"<plan title>\" -t epic -d \"{path}\" --silent` prints the epic's ID. Then, in order, one `bd create \"Phase N: <goal>\" --parent <epic> --deps <previous phase's ID> --silent` per phase after Phase 0 (the first has no --deps). Write each ID beside its phase heading in {path}.",
-  "  - Each phase: `bd update <id> --claim` before you start it, end its commit message with a `Bead: <id>` trailer, then `bd close <id> --reason \"<short sha>\"`. Close the epic after the last phase.",
-  "  - Resuming: `bd show <epic>` and `bd ready` say which phase is next.",
-  "- When every phase is done, write a short handoff to handoff.md in the same folder as {path}, never anywhere else: the beads epic, the commits per phase with their issue IDs, what was verified and how, and anything to check by hand. Then call peruse on it with wait=false, so it waits in the user's review inbox until they're free. Finally, open the demo for the user: the app, or a Herdr pane set up to try it."
 ].join("\n");
 const PLAN_OFF = "Plan mode is over. You may now edit files and run commands normally.";
 /** Fills {tool} / {path} in a fallback text, as the bridge does for the settings' text. */
@@ -376,12 +362,12 @@ export default function (pi) {
       }
       if (!result) return text("Not running inside the Herdr app, so no review pane opened. Ask the user to review the plan in chat before implementing.");
       if (result.decision === "approve") {
-        // Plan mode ends here: the tools and the footer go back to how they were. The approval text below already
-        // says planning is over, so no separate notice.
-        leave(ctx, { notice: false });
-        const said = bridge.prompts?.({ tool: TOOL, path }) ?? { approvedWithNotes: bridge.NOTES_PREFIX, deny: bridge.DENY_PREFIX };
-        const notes = result.notes?.trim() ? `\n\n${said.approvedWithNotes}${result.notes.trim()}` : "";
-        return text(`${said.approved ?? fill(APPROVED, { tool: TOOL, path })}${notes}`);
+        // Plan mode ends here: the tools and the footer go back to how they were, and the next turn gets the
+        // plan-mode-off notice (`offNotice`).
+        leave(ctx, { notice: true });
+        if (!result.notes?.trim()) return text("LGTM: the user approved it without changes.");
+        const said = bridge.prompts?.({ tool: TOOL, path }) ?? { approvedWithNotes: bridge.NOTES_PREFIX };
+        return text(`${said.approvedWithNotes}${result.notes.trim()}`);
       }
       if (result.decision === "deny") return text((bridge.prompts?.({ tool: TOOL })?.deny ?? bridge.DENY_PREFIX) + (result.feedback ?? "").trim() + `\n\nEdit ${path}, then call ${TOOL} again.`);
       return text("The user dismissed the review without deciding. Ask them in chat how to proceed.");

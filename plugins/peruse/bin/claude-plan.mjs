@@ -2,9 +2,9 @@
 // back. Prints nothing (Claude's own plan dialog shows) when not inside herdr-app, when the bridge is missing, or when
 // the person dismisses the review. Closing the window (✕, Esc) only puts it off: the hook keeps waiting.
 //
-// Approve leaves plan mode into the mode the settings name (`plan.claudeMode`, default auto), then types the
-// approved-plan steps (`prompts.claude.approved`) and any notes into Claude's terminal. Request changes denies
-// ExitPlanMode with the feedback, so Claude revises the plan and calls it again.
+// Approve leaves plan mode into the mode the settings name (`plan.claudeMode`, default auto), then types any notes
+// into Claude's terminal (no default post-approval steps). Request changes denies ExitPlanMode with the feedback, so
+// Claude revises the plan and calls it again.
 /** Claude's stdin payload for a PermissionRequest hook: `tool_input` is ExitPlanMode's input bag (`plan`, and
  *  `planFilePath` on newer versions), `cwd` / `session_id` identify the asking session. */
 /** @typedef {{ tool_input?: { plan?: unknown; planFilePath?: unknown; [k: string]: unknown }; cwd?: string; session_id?: string }} ClaudeHook */
@@ -68,20 +68,17 @@ try {
 } catch { process.exit(0); }
 if (!result || (result.decision !== "approve" && result.decision !== "deny")) process.exit(0);
 
-const planFile = typeof toolInput.planFilePath === "string" ? toolInput.planFilePath : "the approved plan";
 // What the agent is told comes from the review settings; the constants are the fallback for older bridges.
-const said = bridge.prompts?.({ path: planFile }) ?? { deny: bridge.DENY_PREFIX ?? "", approvedWithNotes: bridge.NOTES_PREFIX ?? "" };
+const said = bridge.prompts?.() ?? { deny: bridge.DENY_PREFIX ?? "", approvedWithNotes: bridge.NOTES_PREFIX ?? "" };
 
 if (result.decision === "approve") {
   let mode = "auto";
   try { const m = bridge.claudePlanMode?.(); if (MODES.includes(m)) mode = m; } catch {}
   // ExitPlanMode needs updatedInput with "allow", or Claude still shows its own plan dialog.
   out({ behavior: "allow", updatedInput: toolInput, updatedPermissions: [{ type: "setMode", mode, destination: "session" }] });
-  // An allow carries no message: queue the approved-plan steps and the notes as the next prompt.
-  const steps = (said.claudeApproved ?? "").trim();
+  // An allow carries no message: queue only any notes as the next prompt.
   const notes = result.notes?.trim() ? (said.approvedWithNotes ?? "") + result.notes.trim() : "";
-  const next = [steps, notes].filter(Boolean).join("\n\n");
-  if (next && typeof bridge.sendLater === "function") bridge.sendLater(terminal, next);
+  if (notes && typeof bridge.sendLater === "function") bridge.sendLater(terminal, notes);
 } else {
   out({ behavior: "deny", message: (said.deny ?? "") + (result.feedback ?? "").trim() });
 }

@@ -201,25 +201,26 @@ agent's own prompt.
     any active tool marked read-only) plus `write`/`edit`, which only touch markdown inside the working directory.
   - `submit_plan` appears.
   - The footer shows `⏸ plan`, or `👀 plan in peruse` while you review.
-  - Approving puts the tools and the footer back the way they were, and pi starts implementing. `/plan` again leaves
-    without a plan. A resumed session is still in plan mode.
+  - Approving puts the tools and the footer back the way they were, tells pi on its next turn that plan mode is over,
+    and returns only the approval and any notes (no default post-approval instructions). `/plan` again leaves without
+    a plan. A resumed session is still in plan mode.
 
 ## Plans and beads
 
 In plan mode, pi writes each plan to `.plans/<date>-<slug>/plan.md` and the handoff to `handoff.md` beside it.
-Once a plan is approved, the agent mirrors it in [beads](https://github.com/gastownhall/beads) (`bd`) so progress
-survives an interrupted session: one epic per plan, one issue per phase, each blocked by the one before. Each phase
-is claimed when it starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with the commit's SHA.
+If a plan should be tracked in [beads](https://github.com/gastownhall/beads) (`bd`) so progress survives an
+interrupted session, put the beads steps in the plan itself: approval sends only your decision and any notes, with
+no post-approval instructions appended by default, so anything the agent should do should be visible while planning.
+With beads: one epic per plan, one issue per phase, each blocked by the one before. Each phase is claimed when it
+starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with the commit's SHA.
 `git log --grep Bead:` finds the commits; `bd show <epic>` / `bd ready` show what's done and what's next.
 
-- **pi** gets this in `prompts.pi.planMode` / `prompts.pi.approved`. **Claude Code** gets it as a message typed
-  into its terminal right after you approve (`prompts.claude.approved`, joined with your notes), since Claude's own
-  plan mode can't be reworded.
+- **No post-approval prompt.** The old post-approval prompt defaults were removed; old values for those keys in a
+  user config are ignored. Both pi and Claude receive only the approval and your notes.
 - **Nothing goes into git.** The agent runs `bd init --stealth --skip-agents` (which only adds `.beads/` to
   `.git/info/exclude`, installs no git hooks and writes no AGENTS.md / CLAUDE.md) and sets `dolt.local-only`, so
   nothing syncs to a remote. The project's `.gitignore` is never touched.
-- **Optional.** Without `bd` on PATH (`brew install beads`), agents skip it. To turn it off, delete the beads lines
-  from those prompts in ⚙ Settings (an empty `prompts.claude.approved` sends Claude nothing).
+- **Optional.** Without `bd` on PATH (`brew install beads`), agents skip it.
 - bd shares anonymous usage metrics by default; `bd metrics off` stops that.
 
 ## Settings
@@ -233,7 +234,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 |---|---|
 | **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (pill, open it, wait in the inbox) |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
-| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, what pi is told when a plan is approved, the beads steps typed into Claude after approval, and the mode Claude switches to after approval |
+| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from
 [`mod/config.defaults.json`](mod/config.defaults.json) and points at [`mod/config.schema.json`](mod/config.schema.json),
