@@ -219,6 +219,14 @@ export function buildTree(input) {
     return p;
   };
 
+  // A child nests under its parent only in the parent's space; one placed in another valid space
+  // is a root of that space (its term.parent still names its parent in the dossier).
+  /** @param {Term} child @param {Term} parent */
+  const nestsUnder = (child, parent) => {
+    const cp = place(child), pp = place(parent);
+    return !(cp.space && spaceById.has(cp.space) && cp.space !== pp.space);
+  };
+
   /** @type {Map<string, Node>} */
   const byAddress = new Map();
   /** @param {Term} t @param {number} depth @param {Set<string>} seen @returns {Node} */
@@ -226,7 +234,7 @@ export function buildTree(input) {
     seen.add(t.address);
     const a = panes.get(t.address);
     const children = (kids.get(t.address) ?? [])
-      .filter((k) => !seen.has(k.address) && shown(k))
+      .filter((k) => !seen.has(k.address) && shown(k) && nestsUnder(k, t))
       .sort((x, y) => Number(y.live) - Number(x.live) || (x.created ?? 0) - (y.created ?? 0) || x.address.localeCompare(y.address))
       .map((k) => agentNode(k, depth + 1, seen));
     const status = shownStatus(t, Boolean(a));
@@ -250,8 +258,13 @@ export function buildTree(input) {
     return n;
   };
 
-  // Roots: shown terminals whose parent isn't a shown terminal.
-  const roots = [...terms.values()].filter((t) => shown(t) && !(t.parent && terms.has(t.parent) && shown(terms.get(t.parent))));
+  // Roots: shown terminals whose parent isn't a shown terminal they nest under.
+  const roots = [...terms.values()].filter((t) => {
+    if (!shown(t)) return false;
+    if (!t.parent || !terms.has(t.parent)) return true;
+    const p = terms.get(t.parent);
+    return !(shown(p) && nestsUnder(t, p));
+  });
   const order = new Map(input.agents.map((a, i) => [a.address, i]));
   roots.sort((x, y) => (order.get(x.address) ?? 1e9) - (order.get(y.address) ?? 1e9) || (x.created ?? 0) - (y.created ?? 0) || x.address.localeCompare(y.address));
 

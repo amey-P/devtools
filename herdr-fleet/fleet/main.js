@@ -12,7 +12,7 @@
 
 import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand } from "herdr";
+import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand, settings } from "herdr";
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
@@ -32,6 +32,9 @@ const HEADER = 38;
 const FOOTER = 26;
 const OPEN_W = 460;
 const RAIL_W = 184;
+
+/** Herdr's app zoom: event positions and window sizes are window px, layout is script px. */
+const zoom = () => Number(settings().zoom) || 1;
 
 /** The space nodes of the tree, in order (machines flattened). @param {Node[]} roots @returns {Node[]} */
 function spaceNodes(roots) {
@@ -73,6 +76,9 @@ export default class Fleet extends View {
     this.home = home();
     this.width = 1000;
     this.height = 700;
+    /** Window px from on_size_change; logical layout sizes are these over the current zoom. */
+    this.winWidth = null;
+    this.winHeight = null;
     /** Messages seen so far, oldest first. @type {Message[]} */
     this.log = load("log", []);
     /** The turn each terminal was last read at. @type {Record<string, number>} */
@@ -339,7 +345,8 @@ export default class Fleet extends View {
     cx.stop_propagation();
     this.handle.focus();
     const p = this.getPan();
-    this.drag = { kind: "pan", sx: e.position.x, sy: e.position.y, x0: p.x, y0: p.y, moved: false };
+    const z = zoom();
+    this.drag = { kind: "pan", sx: e.position.x / z, sy: e.position.y / z, x0: p.x, y0: p.y, moved: false };
   }
 
   /** A press on a card: drag it, or (no movement) open it; a double press focuses it. @param {string} id @param {any} e @param {Context} cx */
@@ -347,14 +354,16 @@ export default class Fleet extends View {
     cx.stop_propagation();
     this.handle.focus();
     const m = this.moved[id] ?? { dx: 0, dy: 0 };
-    this.drag = { kind: "card", id, sx: e.position.x, sy: e.position.y, dx0: m.dx, dy0: m.dy, moved: false, double: e.click_count === 2 };
+    const z = zoom();
+    this.drag = { kind: "card", id, sx: e.position.x / z, sy: e.position.y / z, dx0: m.dx, dy0: m.dy, moved: false, double: e.click_count === 2 };
   }
 
   /** @param {any} e @param {Context} cx */
   movePointer(e, cx) {
     const d = this.drag;
     if (!d) return;
-    const dx = e.position.x - d.sx, dy = e.position.y - d.sy;
+    const z = zoom();
+    const dx = e.position.x / z - d.sx, dy = e.position.y / z - d.sy;
     if (!d.moved && Math.hypot(dx, dy) < 3) return;
     d.moved = true;
     if (d.kind === "pan") this.setPan({ x: d.x0 + dx, y: d.y0 + dy }, false);
@@ -378,8 +387,9 @@ export default class Fleet extends View {
 
   /** @param {any} e @param {Context} cx */
   wheel(e, cx) {
-    const px = e.delta?.x || (e.delta_lines?.x ?? 0) * 24;
-    const py = e.delta?.y || (e.delta_lines?.y ?? 0) * 24;
+    const z = zoom();
+    const px = (e.delta?.x || (e.delta_lines?.x ?? 0) * 24) / z;
+    const py = (e.delta?.y || (e.delta_lines?.y ?? 0) * 24) / z;
     if (!px && !py) return;
     const p = this.getPan();
     this.setPan({ x: p.x + px, y: p.y + py });
@@ -409,7 +419,7 @@ export default class Fleet extends View {
       n.headless ? tag(t, "headless", false, o) : null,
       term.template ? tag(t, term.template, false, o) : null,
       f.model ? tag(t, model, false, compact ? { shrink: true, tip: f.model } : undefined) : null,
-      c.tab ? tag(t, /^\d+$/.test(c.tab) ? `tab ${c.tab}` : c.tab, false, o) : null,
+      c.tab ? tag(t, c.tab, false, o) : null,
       term.machine ? tag(t, term.machine, false, o) : null,
       !term.live ? tag(t, term.reason ?? "ended", false, o) : null,
     ].filter(Boolean);
@@ -799,6 +809,11 @@ export default class Fleet extends View {
   render(cx) {
     const t = theme();
     const now = Date.now();
+    const z = zoom();
+    if (this.winWidth != null && this.winHeight != null) {
+      this.width = this.winWidth / z;
+      this.height = this.winHeight / z;
+    }
     const live = terminals();
     const paneAgents = agents();
     const paneList = panes();
@@ -822,8 +837,11 @@ export default class Fleet extends View {
       .font_family(mono()).text_color(t.foreground).text_size(FS.body)
       .track_focus(this.handle)
       .on_size_change((size, cx) => {
-        if (Math.abs(size.width - this.width) < 4 && Math.abs(size.height - this.height) < 4) return;
-        this.width = size.width; this.height = size.height; cx.notify();
+        this.winWidth = size.width; this.winHeight = size.height;
+        const z = zoom();
+        const w = size.width / z, h = size.height / z;
+        if (Math.abs(w - this.width) < 4 && Math.abs(h - this.height) < 4) return;
+        this.width = w; this.height = h; cx.notify();
       })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(this.header(t, census(roots), now))
