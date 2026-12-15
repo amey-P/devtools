@@ -11,7 +11,10 @@ One folder, two agent targets:
 
 Plan mode: Claude's `ExitPlanMode` and pi's `/plan` (`Ctrl+Alt+P`, `pi --plan`) both open the plan in Herdr. Approving
 sends only the approval and any notes; no default post-approval instructions are appended, so workflow steps belong
-in the plan itself. See [Plan mode](../../herdr-peruse/README.md#plan-mode).
+in the plan itself. pi's planning prompt defaults to light (`plan.prompting: "minimal"`: write the plan file and call
+`submit_plan`); set `plan.prompting: "full"` in Settings or `config.json` for the full workflow (sizing,
+scouts/reviewers, template, `.plans/` layout, and beads/branch/handoff/demo guidance written into the plan for you to
+approve). See [Plan mode](../../herdr-peruse/README.md#plan-mode).
 
 Every target loads the bridge from `$HERDR_APP_HOME/mods/peruse/bin/bridge.mjs`, so it needs the peruse mods
 (`./install.sh install peruse`). Outside a Herdr terminal the hooks step aside and the agent's normal prompts show.

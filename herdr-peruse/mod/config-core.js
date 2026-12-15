@@ -12,6 +12,7 @@
 export const PLACES = ["float", "right", "down", "tab"];
 export const ARRIVALS = ["pill", "open", "inbox"];
 export const SIDEBARS = ["auto", "open", "closed"];
+export const PLAN_PROMPTINGS = ["minimal", "full"];
 /** The permission modes Claude Code can leave plan mode into once a plan is approved (setMode). */
 export const CLAUDE_MODES = ["auto", "acceptEdits", "default", "bypassPermissions"];
 export const LEGACY = { place: "window.place", width: "window.width", height: "window.height", focus: "window.focus", arrive: "window.arrive" };
@@ -35,6 +36,7 @@ export const RULES = {
   "ui.sidebarWidth": [between(200, 800), "between 200 and 800"],
   "ui.sidebar": [oneOf(SIDEBARS), `one of ${SIDEBARS.join(", ")}`],
   "plan.claudeMode": [oneOf(CLAUDE_MODES), `one of ${CLAUDE_MODES.join(", ")}`],
+  "plan.prompting": [oneOf(PLAN_PROMPTINGS), `one of ${PLAN_PROMPTINGS.join(", ")}`],
   "web.port": [(n) => Number.isInteger(n) && n >= 1024 && n <= 65535, "a whole number between 1024 and 65535"],
 };
 

@@ -46,6 +46,7 @@ const DESC = {
   "ui.readingTime": "Show \"N min read\" above the document.",
   plan: "Plan mode.",
   "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
+  "plan.prompting": "How much guidance pi gets in plan mode: minimal (default) = the read-only gate plus write the plan file and call submit_plan · full = adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
   web: "Peruse in the browser: a small server on 127.0.0.1 that shows the same reviews (reach it from elsewhere with `peruse.mjs web --tailscale`).",
   "web.enabled": "Start the web server when a review opens.",
   "web.port": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",
@@ -66,7 +67,7 @@ const DESC = {
   "prompts.pi.planOff": "Told to pi when plan mode ends.",
 };
 /** @type {Record<string, string[]>} */
-const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES };
+const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES, "plan.prompting": core.PLAN_PROMPTINGS };
 /** @type {Record<string, Schema>} */
 const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 }, "web.port": { minimum: 1024, maximum: 65535 } };
 /** Builds the schema subtree for a defaults value: headings recurse, leaves get their type, enum, range and

@@ -462,6 +462,15 @@ export function prompts({ tool = "submit_plan" } = {}) {
 export function claudePlanMode() {
   return loadConfig().plan?.claudeMode ?? "auto";
 }
+/** How much guidance pi gets in plan mode (config.json `plan.prompting`, default minimal). Falls back to minimal if
+ *  the settings can't be read, so an old or broken config still starts a light plan.
+ *  @returns {"minimal" | "full"} */
+export function planPrompting() {
+  try {
+    const v = loadConfig().plan?.prompting;
+    return v === "full" ? "full" : "minimal";
+  } catch { return "minimal"; }
+}
 // Kept for integrations installed before prompts() (Claude caches its plugin per version).
 export const DENY_PREFIX = prompts().deny;
 export const NOTES_PREFIX = prompts().approvedWithNotes;

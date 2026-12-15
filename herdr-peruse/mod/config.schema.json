@@ -135,6 +135,15 @@
           ],
           "description": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
           "default": "auto"
+        },
+        "prompting": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "full"
+          ],
+          "description": "How much guidance pi gets in plan mode: minimal (default) = the read-only gate plus write the plan file and call submit_plan · full = adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
+          "default": "minimal"
         }
       },
       "description": "Plan mode."
@@ -582,6 +591,12 @@
                 "- Git discipline: start from a clean tree (ask before committing or stashing what isn't yours), work on a branch, never the default one, and commit each phase once its check passes. If a check fails and the fix isn't obvious, roll back to the last good commit rather than piling fixes on top. Destructive steps are exact and reversible: name the SHAs, create a backup ref first, use --force-with-lease, and write down the rollback.",
                 "- Done is demonstrable: leave it ready for the user to try. For a UI, open it for them (e.g. herdr-app do mod.open …). For anything that runs in a terminal, open a Herdr pane (herdr-app do pane.split or tab.new) already set up to try it. Say plainly what wasn't verified.",
                 "",
+                "Workflow to write into the plan the user approves",
+                "- Branch and commits: name the new branch the work goes on (never the default branch), and say each phase is committed once its check passes.",
+                "- Beads, if `bd` is installed and the repo uses it: include the setup (once per repo: `bd init --stealth --skip-agents --quiet`, `bd config set dolt.local-only true`; add `.beads/` to `.git/info/exclude` if `git check-ignore -q .beads` fails; never commit `.beads/` or edit the project's `.gitignore`), one epic for the whole plan, one issue per phase after Phase 0 each blocked by the previous phase's ID, and each issue ID written beside its phase heading in plan.md. Each phase is claimed before work (`bd update <id> --claim`), its commit ends with a `Bead: <id>` trailer, and its issue closes after the commit (`bd close <id> --reason \"<short sha>\"`); close the epic after the last phase. `bd show <epic>` and `bd ready` show what is next.",
+                "- Handoff: say that when every phase is done the agent writes handoff.md beside plan.md (the beads epic, commits and issue IDs per phase, what was verified and how, and anything left to check by hand) and calls peruse on it with wait=false so it waits in the user's review inbox.",
+                "- Demo: say how the user can try the result; for a UI open it for them (e.g. herdr-app do mod.open …), for a terminal workflow open a Herdr pane (herdr-app do pane.split or tab.new) already set up to try it. Say plainly what was not verified.",
+                "",
                 "Get the plan reviewed before you submit it",
                 "- Reviewers: subagent with agent \"reviewer\", pointed at the plan file. Ask it to check the plan against the code for wrong assumptions, missed files or callers, phases that are too big or can't be verified, and risky steps.",
                 "- Fix what holds up, and note what you rejected under Review. If the review raises something only the user can decide, ask it as above.",
@@ -622,7 +637,7 @@
                 "### Phase 0: Prepare",
                 "- <Deal with uncommitted changes as planned above. Create <new branch>.>",
                 "- Keep .plans/ out of git: if `git check-ignore -q .plans` fails, add .plans/ to .git/info/exclude (local; leave the project's .gitignore alone), unless the project keeps plans in git.",
-                "- Track the phases in beads if `bd` is installed: set it up and create one issue per later phase, as the approval message describes.",
+                "- If the repo uses beads (`bd` installed) and the plan says to track it: set it up once per repo (`bd init --stealth --skip-agents --quiet`, `bd config set dolt.local-only true`; add `.beads/` to `.git/info/exclude` if `git check-ignore -q .beads` fails), create the epic and one issue per later phase with dependencies in order, and write each issue ID beside its phase heading.",
                 "- Verify: `git status` shows <new branch>, with nothing uncommitted outside .plans/.",
                 "",
                 "### Phase 1: <goal>",

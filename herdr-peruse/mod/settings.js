@@ -17,6 +17,7 @@ const PLACE_LABELS = { float: "Floating", right: "Split right", down: "Split dow
 const ARRIVE_LABELS = { pill: "Show a pill", open: "Open it", inbox: "Wait in the inbox" };
 const SIDEBAR_LABELS = { auto: "When wide", open: "Open", closed: "Closed" };
 const CLAUDE_MODE_LABELS = { auto: "Auto", acceptEdits: "Accept edits", default: "Ask", bypassPermissions: "Bypass" };
+const PLAN_PROMPTING_LABELS = { minimal: "Minimal", full: "Full" };
 
 // The Agent text tab: [section, [path, label, what it's for / its placeholders]].
 /** @type {[string, [string, string, string][]][]} */
@@ -452,6 +453,10 @@ export class Settings {
         .child("What the agent receives. Words in {braces} are filled in. Changes apply to the next review or decision; pi picks them up on its next turn."))
       .children(PROMPTS.map(([title, fields]) => v_flex()
         .child(this.section(t, title))
+        // pi's plan mode chooses between the light prompt and the full workflow.
+        .when(title === "pi plan mode", (el) => el.child(this.row(t, "plan.prompting", "Plan prompting",
+          "Minimal: the read-only gate, write the plan file and call submit_plan. Full: adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
+          this.segmented(t, "plan.prompting", PLAN_PROMPTING_LABELS))))
         // Claude's plan mode also picks the mode it switches to once you approve.
         .when(title === "Claude plan mode", (el) => el.child(this.row(t, "plan.claudeMode", "Mode after approval",
           "The permission mode Claude switches to when you approve its plan here. “Ask” is Claude's default mode (it asks before edits).",

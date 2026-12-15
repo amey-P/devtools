@@ -200,6 +200,11 @@ agent's own prompt.
   - The tools narrow to the read-only ones (`read`, `bash`, `grep`, `find`, `ls`, `ask_user`, `peruse`, `subagent`, and
     any active tool marked read-only) plus `write`/`edit`, which only touch markdown inside the working directory.
   - `submit_plan` appears.
+  - The planning prompt is light by default (`plan.prompting: "minimal"`): only the read-only gate, write the plan
+    file and call `submit_plan`, and wait for approval. Set **Plan prompting → Full** in ⚙ Settings › Agent text
+    (or `plan.prompting: "full"`) for the full workflow: sizing, scouts and reviewers, the plan template, `.plans/`
+    layout, and workflow guidance (beads, branch, handoff, demo) written into the plan for you to approve. There is
+    no per-plan prompt dialog; users who relied on the old always-full prompt need to opt in.
   - The footer shows `⏸ plan`, or `👀 plan in peruse` while you review.
   - Approving puts the tools and the footer back the way they were, tells pi on its next turn that plan mode is over,
     and returns only the approval and any notes (no default post-approval instructions). `/plan` again leaves without
@@ -207,10 +212,13 @@ agent's own prompt.
 
 ## Plans and beads
 
-In plan mode, pi writes each plan to `.plans/<date>-<slug>/plan.md` and the handoff to `handoff.md` beside it.
-If a plan should be tracked in [beads](https://github.com/gastownhall/beads) (`bd`) so progress survives an
-interrupted session, put the beads steps in the plan itself: approval sends only your decision and any notes, with
-no post-approval instructions appended by default, so anything the agent should do should be visible while planning.
+In plan mode with the full prompt (`plan.prompting: "full"`), pi writes each plan to `.plans/<date>-<slug>/plan.md`
+and the handoff to `handoff.md` beside it. The full prompt tells it to put the workflow in the plan itself, for you to
+approve: the branch and commits per phase, [beads](https://github.com/gastownhall/beads) (`bd`) setup and tracking
+(an epic, one issue per phase, `Bead: <id>` trailers), the handoff file, and the demo pane or app. The minimal default
+prompt only asks for the plan file and `submit_plan`; add those steps yourself if you want them tracked.
+Approval sends only your decision and any notes, with no post-approval instructions appended by default, so anything
+the agent should do must be visible while planning.
 With beads: one epic per plan, one issue per phase, each blocked by the one before. Each phase is claimed when it
 starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with the commit's SHA.
 `git log --grep Bead:` finds the commits; `bd show <epic>` / `bd ready` show what's done and what's next.
@@ -234,7 +242,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 |---|---|
 | **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (pill, open it, wait in the inbox) |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
-| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing, and the mode Claude switches to after approval |
+| **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from
 [`mod/config.defaults.json`](mod/config.defaults.json) and points at [`mod/config.schema.json`](mod/config.schema.json),
