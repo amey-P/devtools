@@ -32,6 +32,8 @@ const HEADER = 38;
 const FOOTER = 26;
 const OPEN_W = 460;
 const RAIL_W = 184;
+/** Below this logical width the footer swaps to a compact key hint so z and esc stay visible. */
+const COMPACT_HINT_W = 1500;
 
 /** Herdr's app zoom: event positions and window sizes are window px, layout is script px. */
 const zoom = () => Number(settings().zoom) || 1;
@@ -498,6 +500,7 @@ export default class Fleet extends View {
     const cap = Math.max(0, vh - 16);
     return stop(v_flex().id(`open-${n.id}`).absolute().left(x).top(c.y).w(OPEN_W).max_h(cap).p(14).gap(5)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .on_size_change((size, cx) => {
         if (this.sel !== n.id) return;
         const h = Math.min(cap, Math.round(size.height / zoom()));
@@ -514,7 +517,7 @@ export default class Fleet extends View {
         .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(n.id))
         .child(div().flex_1())
         .child(div().flex_none().text_size(FS.small).font_weight(700).text_color(hot ? t.blocked : ink(t, n.status)).child(track(state))))
-      .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).overflow_y_scroll().gap(5)
+      .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).overflow_y_scrollbar().gap(5)
         .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c)))
         .children(this.kv(t, "now", term.report?.msg ?? null))
         .when(progress != null, (e) => e.children(this.kv(t, "progress", h_flex().gap(8).text_size(FS.body)
@@ -763,6 +766,7 @@ export default class Fleet extends View {
         const on = n.id === this.space;
         const blocked = countHot(n);
         return v_flex().id(`rail-${n.id}`).mx(6).px(8).py(5).gap(1).rounded(4).cursor_pointer()
+          .tooltip(n.branch ? `${name(n)} / ${n.branch}` : name(n))
           .when(on, (e) => e.bg(alpha(t.foreground, 0.07)))
           .hover((s) => s.bg(alpha(t.foreground, 0.05)))
           .on_click((_e, cx) => { cx.stop_propagation(); this.showSpace(n.id); cx.notify(); })
@@ -775,7 +779,7 @@ export default class Fleet extends View {
           .when(Boolean(n.branch), (e) => e.child(div().pl(28).truncate().text_size(FS.micro).text_color(t.muted).child(`⎇ ${n.branch}`)));
       }))
       .when(idle.length > 0, (e) => e.child(div().px(14).pt(12).pb(4).child(label(t, "empty")))
-        .children(idle.map((n) => div().px(28).py(2).truncate().text_size(FS.small).text_color(t.dim).child(name(n)))));
+        .children(idle.map((n) => div().px(28).py(2).truncate().text_size(FS.small).text_color(t.dim).tooltip(name(n)).child(name(n)))));
   }
 
   /** A space's label: tracked name, agent count, blocked count in color, branch. @param {Theme} t @param {import("./types").CanvasArea} a */
@@ -802,7 +806,7 @@ export default class Fleet extends View {
   header(t, c, now) {
     const recent = this.log.filter((m) => m.kind === "message" && now - m.at < 30 * 60000).length;
     const bit = (/** @type {string} */ s, /** @type {Color} */ color) => div().flex_none().text_size(FS.small).text_color(color).child(s);
-    return h_flex().h(HEADER).flex_none().px(14).gap(16).items_center().border_b(1).border_color(alpha(t.muted, 0.35))
+    const left = h_flex().flex_1().min_w(0).overflow_hidden().gap(16).items_center()
       .child(div().flex_none().text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(alpha(t.muted, 0.4)))
       .child(bit(`${pad2(c.live)} ${track("live")}`, t.foreground))
@@ -813,8 +817,8 @@ export default class Fleet extends View {
       .when(c.unknown > 0, (e) => e.child(bit(`${pad2(c.unknown)} ${track("unknown")}`, t.muted)))
       .when(c.headless > 0, (e) => e.child(bit(`${pad2(c.headless)} ${track("headless")}`, t.muted)))
       .child(bit(`${pad2(recent)} ${track("msgs 30m")}`, recent ? t.foreground : t.muted))
-      .when(c.finished > 0, (e) => e.child(bit(`${pad2(c.finished)} ${track("ended")}`, t.muted)))
-      .child(div().flex_1())
+      .when(c.finished > 0, (e) => e.child(bit(`${pad2(c.finished)} ${track("ended")}`, t.muted)));
+    const right = h_flex().flex_none().gap(16).items_center()
       .children(machines().map((m) => bit(`${m.layout === "ready" ? "●" : m.layout === "loading" ? "◌" : "○"} ${m.name ?? "local"}`, m.layout === "ready" ? t.muted : t.dim)))
       .child(div().flex_none().w(1).h(14).bg(alpha(t.muted, 0.4)))
       .child(bit(clock(now), t.muted))
@@ -823,13 +827,18 @@ export default class Fleet extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.close(); })
         .child("✕"));
+    return h_flex().h(HEADER).flex_none().px(14).gap(16).items_center().border_b(1).border_color(alpha(t.muted, 0.35))
+      .child(left)
+      .child(right);
   }
 
   /** @param {Theme} t */
   footer(t) {
+    const full = `drag to pan · drag a card to move it · click opens · ←↑↓→ move · ⇥ next · ↵ focus · p peek · ⇧k pane · ␣ fold · n blocked · / filter · s shells ${this.showShells ? "on" : "off"} · f finished ${this.showFinished ? "on" : "off"}${this.scoped ? " · [ ] space" : ""} · z ${this.scoped ? "overview" : "one space"} · r relayout · 0 home · esc`;
+    const compact = `←↑↓→ move · ⇥ next · ↵ focus · p peek · n blocked · / filter · s shells ${this.showShells ? "on" : "off"} · f finished ${this.showFinished ? "on" : "off"}${this.scoped ? " · [ ] space" : ""} · z ${this.scoped ? "overview" : "one space"} · r · 0 · esc`;
     const hint = this.filtering
       ? `filter: ${this.filter}▏  ↵ keep · esc clear`
-      : `drag to pan · drag a card to move it · click opens · ←↑↓→ move · ⇥ next · ↵ focus · p peek · ⇧k pane · ␣ fold · n blocked · / filter · s shells ${this.showShells ? "on" : "off"} · f finished ${this.showFinished ? "on" : "off"}${this.scoped ? " · [ ] space" : ""} · z ${this.scoped ? "overview" : "one space"} · r relayout · 0 home · esc`;
+      : this.width < COMPACT_HINT_W ? compact : full;
     const view = `${this.scoped ? "space" : "overview"} · ${this.mode === "auto" ? "auto" : "pinned"}`;
     return h_flex().h(FOOTER).flex_none().px(14).items_center().gap(10).border_t(1).border_color(alpha(t.muted, 0.35))
       .child(div().flex_1().min_w(0).truncate().text_size(FS.micro).text_color(this.filtering ? t.foreground : t.muted).child(hint))
