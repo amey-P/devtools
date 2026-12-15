@@ -17,12 +17,12 @@
 //   meta.json      {pane, tab} or {overlay}   where the review opened (a split / tab, or a floating window)
 // Arrival queue: <spool>/.float/<id>  every new review goes to the mod's launcher (mod.open peruse), which knows where the
 //              person is and removes the marker. It answers in meta.json:
-//                {overlay}           opened as a floating window (quietly: it doesn't take the keyboard)
+//                {overlay}           opened as a floating window (quietly unless arrive is "open")
 //                {inbox: true}       config `arrive` is "inbox": a toast, and it waits in the inbox
-//                {pill: true}        the person is on another workspace: a pill at the top waits for them (mod/pill.js)
-//                {here: true, back}  a split / tab on the person's workspace: the bridge opens it, then gives focus
-//                                    back to pane `back`
-//                {direct: true}      opened by the person, as a split / tab: the bridge opens it and focuses it
+//                {pill: true}        the pill: arrive "pill", or "auto" with the review on another workspace
+//                {here: true, back}  arrive "auto" in the person's workspace, a split / tab: the bridge opens it, then
+//                                    gives focus back to pane `back`
+//                {direct: true}      opened at once as a split / tab: the person asked, or config `arrive` is "open"
 //   draft.json     the mod's unsent annotations
 //   seen.json      {opened_at, deferred_at}: when the person opened it / closed it to come back later (the mod writes it)
 //   decision.json  {decision: "approve" | "deny" | "dismissed", feedback, notes, at}   (the mod writes it)
@@ -198,11 +198,11 @@ async function openViaLauncher(id, dir) {
   return answered(dir);
 }
 
-/** meta.json once the launcher has answered: {overlay} | {inbox} | {pill} | {here, back}, else null.
+/** meta.json once the launcher has answered: {overlay} | {inbox} | {pill} | {here, back} | {direct}, else null.
  *  @param {string} dir @returns {RawTree | null} */
 function answered(dir) {
   const meta = readJson(join(dir, "meta.json"));
-  return meta?.overlay || meta?.inbox || meta?.pill || meta?.here ? meta : null;
+  return meta?.overlay || meta?.inbox || meta?.pill || meta?.here || meta?.direct ? meta : null;
 }
 
 /** Opens review `id` where `place` says; falls back to a split, then a tab. False when nothing opened.

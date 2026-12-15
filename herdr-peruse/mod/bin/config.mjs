@@ -2,7 +2,7 @@
 // defaults in ../config.defaults.json; the mod reads the same files (ui.js readConfig).
 //
 // File: <herdr-app home>/data/peruse/config.json, nested like the defaults, holding only what differs from them:
-//   window   place "float" | "right" | "down" | "tab" · width / height (px, or a share of the window up to 1) · focus · arrive "pill" | "open" | "inbox"
+//   window   place "float" | "right" | "down" | "tab" · width / height (px, or a share of the window up to 1) · focus · arrive "auto" | "pill" | "open" | "inbox"
 //   ui       font · textSize · contentWidth · sidebarWidth · sidebar "auto" | "open" | "closed" · readingTime
 //   prompts  what the agent is told: deny, approvedWithNotes, feedback.*, notes.*, pi.*
 // Precedence for window.place: defaults < config.json < $HERDR_PERUSE_PLACE < a per-call `place`.

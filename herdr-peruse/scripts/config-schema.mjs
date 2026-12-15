@@ -36,7 +36,7 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "pill: a small pill at the top of the window waits for you (click it, or ctrl-shift-r, to open) · open: a review sent to the workspace you're on opens where place says (elsewhere, the pill) · inbox: a toast, and it waits in the review inbox.",
+  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
   ui: "How the review and the inbox look.",
   "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",

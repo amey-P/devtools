@@ -3,15 +3,16 @@
 // frameless window at the top of the Herdr window (props {pill: true}, key "peruse-pill").
 //
 // Click (or ctrl-shift-r, main.js runLauncher): open the newest one where the settings say (a floating window, or
-// beside its agent: Herdr goes there). ✕: later, they wait in the review inbox. With arrive "open", switching to an
-// item's workspace opens it there quietly.
+// beside its agent: Herdr goes there). ✕: later, they wait in the review inbox. Arrivals are routed by the launcher
+// (main.js runLauncher): the pill only ever shows reviews that arrived elsewhere (or with arrive "pill"), and
+// switching to an item's workspace never opens it by itself.
 // Items that are decided, dismissed or cancelled elsewhere drop out; with none left the pill closes itself.
 /** @import { ReviewRecord } from "./types"
  *  @import { Context, AsyncContext } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, focused, watchFolder, closeOverlay, run } from "herdr";
+import { theme, watchFolder, closeOverlay, run } from "herdr";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, tint, stopPress, clip, openReviewPlaced,
   openInboxAction, withFont, Appear, EXIT, CALM, kbd, pressable, roles, TYPE,
@@ -47,7 +48,6 @@ export class Pill {
     /** @type {ReviewRecord | null} */
     this.last = null;     // the record last drawn: the leaving bar keeps showing it
     this.cfg = null;
-    this.busy = false;
     cx.spawn(async (cx) => {
       this.cfg = await readConfig();
       await this.load();
@@ -61,19 +61,6 @@ export class Pill {
         cx.notify();
       }
       cx.timer.every(3000, (cx) => { cx.spawn(async (cx) => { await this.load(); if (!this.done()) cx.notify(); }); });
-    });
-    // arrive "open": the person walked into an item's workspace, so open it there, quietly. (With arrive "pill" it
-    // waits for a click or ctrl-shift-r.) A data check (no redraw unless it changes).
-    cx.timer.every(400, (cx) => {
-      if (this.busy || !this.loaded || this.cfg?.window?.arrive !== "open") return;
-      const space = focused()?.space;
-      const here = space && this.items.find((r) => r.req.space === space);
-      if (!here) return;
-      this.busy = true;
-      cx.spawn(async (cx) => {
-        try { await this.open(here, true); } finally { this.busy = false; }
-        if (!this.done()) cx.notify();
-      });
     });
   }
 

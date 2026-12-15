@@ -38,13 +38,17 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 
 **Gentle arrivals.** Anything an agent sends never takes over the screen (what you open yourself does):
 
-- Nothing opens over your work. A small **pill** slides in at the top of the window; its dot pulses three times, then
-  holds still. Click it, or press **ctrl-shift-r**, to open the review: the floating window, or (split/tab) Herdr
-  takes you to the agent with the review beside it. ✕ on the pill sends it to the inbox; `+N` opens the inbox when
-  several are waiting. (ctrl-shift-r opens the last agent reply when nothing is waiting.)
-- **When a review arrives → Open it** (`window.arrive open`) is the older way: on the agent's workspace the review
-  fades in where `window.place` says (the keyboard stays where it was); on another workspace the pill waits, and
-  switching to that workspace opens it there quietly.
+- **When a review arrives → Open here, pill elsewhere** (`window.arrive auto`, the default): on the workspace you're
+  on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
+  the agent and gives focus back to you. On another workspace only a small **pill** slides in at the top of the
+  window; no space switch happens, and switching to that workspace later opens nothing.
+- **Show a pill** (`pill`): always wait on the pill. Click it, or press **ctrl-shift-r**, to open the review: the
+  floating window, or (split/tab) Herdr takes you to the agent with the review beside it. Its dot pulses three
+  times, then holds still. ✕ on the pill sends it to the inbox; `+N` opens the inbox when several are waiting.
+  (ctrl-shift-r opens the last agent reply when nothing is waiting.)
+- **Open at once** (`open`): open immediately in the review's workspace and take the keyboard per `window.focus`: a
+  floating window over the current one, or a split/tab beside the agent. Nothing waits for a workspace switch.
+- **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
 
  The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
@@ -105,8 +109,8 @@ arrive as the agent's next prompt. Or press **Done reading** if there's nothing 
 - **Anything else**: `peruse.mjs <file> [--wait] [--title T]`. Without `--wait` it opens and exits, and the notes are
   typed into that terminal later. With `--wait` it prints the notes (or `LGTM`) on stdout. Exit 2 dismissed, 3 not in Herdr.
 
-A document arrives gently, like a plan (below): a pill if you're on another workspace, or the inbox if you set
-**When a review arrives → Wait in the inbox**. Publishing the same file again replaces the earlier version.
+A document arrives gently, like a plan (below): quietly on your workspace, a pill if you're on another one, or the
+inbox if you set **When a review arrives → Wait in the inbox**. Publishing the same file again replaces the earlier version.
 
 ## Quick decisions
 
@@ -240,7 +244,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 
 | Tab | What it sets |
 |---|---|
-| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (pill, open it, wait in the inbox) |
+| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (open here and pill elsewhere, always a pill, open at once, wait in the inbox) |
 | **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 

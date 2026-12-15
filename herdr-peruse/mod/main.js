@@ -12,12 +12,14 @@
 // Placement (bin/config.mjs, <app home>/data/peruse/config.json): a floating window (default), a split or a tab.
 // Opened with `mod.open {name: "peruse"}` (no props, as an overlay), this copy is the launcher: it takes the reviews
 // the bridge queued in data/peruse/.float/ and decides how each arrives, without interrupting:
-//   arrive "inbox"            a toast; it waits in the inbox
-//   arrive "pill" (default)   a pill at the top of the window (pill.js); click it, or ctrl-shift-r, to open it
-//   arrive "open":
-//     on another workspace    the pill; going to that workspace also opens it there, quietly
-//     here, place "float"     a floating window that fades in and leaves the keyboard where it is
-//     here, a split or tab    meta {here, back}: the bridge opens it beside the agent and gives focus back
+//   arrive "inbox"          a toast; it waits in the inbox
+//   arrive "pill"           a pill at the top of the window (pill.js); click it, or ctrl-shift-r, to open it
+//   arrive "auto" (default) on the review's workspace: open quietly here (a floating window fades in; a split or tab
+//                           opens beside the agent and gives focus back). Elsewhere: the pill, and switching to that
+//                           workspace later opens nothing.
+//   arrive "open"           open at once in the review's workspace and take the keyboard per window.focus: a floating
+//                           window over the current one, or a split / tab beside the agent in its workspace
+// A request without req.space is never "here" (it falls back to the pill).
 // With none queued (ctrl-shift-r), it opens the newest review waiting on the pill, else the focused tab's reply review
 // where the config says. Then it closes.
 // Props {gentle: true}: a review that arrived on its own fades in and doesn't take the keyboard.
@@ -57,6 +59,7 @@ import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill, newestOnPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
+import { arriveAction, sameSpace } from "./arrival.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
@@ -222,16 +225,25 @@ export default class Review extends View {
         continue;
       }
       const f = focused();
-      if (cfg.window.arrive === "pill" || (req.space && f?.space && f.space !== req.space)) {
-        // A pill waits (arrive "pill", or the person is elsewhere): nothing covers their work or pulls them away.
-        // Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
+      const action = arriveAction(cfg.window.arrive, sameSpace(req, f));
+      if (action === "pill") {
+        // A pill waits (arrive "pill", or "auto" with the review in another workspace): nothing covers their work
+        // or pulls them away. Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
         await meta({ pill: true, pane: null });
         pill = true;
         continue;
       }
-      // Here: open quietly. One spot per agent: its next floating review opens where this one was dropped.
-      if (cfg.window.place === "float") await openReviewWindow(id, req, cfg, { gentle: true });
-      else await meta({ here: true, back: f?.pane ?? null });
+      if (action === "here") {
+        // Here (arrive "auto"): open quietly. One spot per agent: its next floating review opens where this one
+        // was dropped. A split or tab opens beside the agent and gives focus back to the person.
+        if (cfg.window.place === "float") await openReviewWindow(id, req, cfg, { gentle: true });
+        else await meta({ here: true, back: f?.pane ?? null });
+        continue;
+      }
+      // Open (arrive "open"): now, taking the keyboard per window.focus. A floating window opens over the current
+      // one; a split or tab opens beside the agent in its workspace via the bridge's direct path.
+      if (cfg.window.place === "float") await openReviewWindow(id, req, cfg);
+      else await meta({ direct: true, pane: null });
     }
     if (pill) await this.openPill(cx);
     // ctrl-shift-r with nothing queued: the newest review waiting on the pill, if any, else the tab's last reply.
