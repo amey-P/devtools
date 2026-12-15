@@ -16,7 +16,7 @@ import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
-import { layoutCanvas, layoutSpace, parentCurve, messageCurve, arrowhead, elbow, heat, nearest } from "./graph.js";
+import { layoutCanvas, layoutSpace, parentCurve, messageCurve, arrowhead, elbow, heat, nearest, OPEN_W, CARD_W, CARD_H } from "./graph.js";
 import { record } from "./activity.js";
 
 /** @typedef {import("./types").Theme} Theme */
@@ -24,14 +24,21 @@ import { record } from "./activity.js";
 /** @typedef {import("./types").Term} Term */
 /** @typedef {import("./types").Message} Message */
 /** @typedef {import("./types").CanvasNode} CanvasNode */
+/** @typedef {import("./types").OpenRect} OpenRect */
 /** @typedef {import("gpui-kit").Element} Element */
 /** @typedef {import("gpui-kit").Context} Context */
 /** @typedef {import("gpui-kit").Color} Color */
+/** @typedef {import("gpui-shell").TransitionPolicy} TransitionPolicy */
+/** @typedef {import("gpui-shell").SpringPolicy} SpringPolicy */
+/** @typedef {{ scoped: false, pan: { x: number, y: number }, panned: boolean } | { scoped: true, space: string, hadSpacePan: boolean, spacePan: { x: number, y: number } | null }} RevealPan */
 
 const HEADER = 38;
 const FOOTER = 26;
-const OPEN_W = 460;
 const RAIL_W = 184;
+/** Critically damped geometry: layout changes settle without overshoot. @type {SpringPolicy} */
+const SPRING = { response: 300, damping: 1 };
+/** Short native crossfade for tile layers and opacity changes. @type {TransitionPolicy} */
+const FADE = { duration: 160, easing: "ease-out" };
 /** Below this logical width the footer swaps to a compact key hint so z and esc stay visible. */
 const COMPACT_HINT_W = 1500;
 
@@ -110,8 +117,14 @@ export default class Fleet extends View {
     this.spaceOrder = [];
     /** A card to bring into view once the next layout exists. @type {string | null} */
     this.pendingReveal = null;
-    /** Measured dossier height (logical px), for reveal; cleared when the selection changes. @type {{ id: string | null, h: number }} */
+    /** Measured dossier height (logical px) for the open card. @type {{ id: string | null, h: number }} */
     this.openH = { id: null, h: 0 };
+    /** Natural dossier heights measured on every tile, so the open card sizes from its measured height at once. @type {Map<string, number>} */
+    this.dossierH = new Map();
+    /** The latest layout's shared open rect for the selected card. @type {OpenRect | null} */
+    this.openRect = null;
+    /** Pan snapshot taken before an automatic reveal pan, restored on close/switch unless the user pans. @type {RevealPan | null} */
+    this.revealPan = null;
     /** Cards someone dragged: offsets from their automatic spot. @type {Record<string, { dx: number, dy: number }>} */
     this.moved = load("moved", {});
     /** A press in progress: panning, or a card being pressed or dragged. @type {any} */
@@ -230,6 +243,7 @@ export default class Fleet extends View {
 
   /** @param {{ x: number, y: number }} p @param {boolean} [save] */
   setPan(p, save = true) {
+    this.takeUserPan();
     const v = { x: Math.round(p.x), y: Math.round(p.y) };
     if (this.scoped) {
       this.spacePans[this.space ?? ""] = v;
@@ -241,16 +255,61 @@ export default class Fleet extends View {
     }
   }
 
+  /** Restores the pan that was active before automatic reveal panned the view. */
+  restoreRevealPan() {
+    const s = this.revealPan;
+    if (!s) return;
+    this.revealPan = null;
+    if (s.scoped) {
+      if (s.hadSpacePan && s.spacePan) this.spacePans[s.space] = { ...s.spacePan };
+      else delete this.spacePans[s.space];
+    } else {
+      this.pan = { ...s.pan };
+      this.panned = s.panned;
+    }
+  }
+
+  /** A user pan takes over from any automatic reveal pan, for the current view or another. */
+  takeUserPan() {
+    const s = this.revealPan;
+    if (!s) return;
+    if (s.scoped !== this.scoped || (s.scoped && s.space !== (this.space ?? ""))) this.restoreRevealPan();
+    else this.revealPan = null;
+  }
+
+  /** Applies an automatic reveal pan without marking the overview as user-panned or saving it. @param {{ x: number, y: number }} p */
+  applyRevealPan(p) {
+    const v = { x: Math.round(p.x), y: Math.round(p.y) };
+    if (this.scoped) {
+      const key = this.space ?? "";
+      if (!this.revealPan || !this.revealPan.scoped || this.revealPan.space !== key) {
+        this.restoreRevealPan();
+        const had = Object.prototype.hasOwnProperty.call(this.spacePans, key);
+        this.revealPan = { scoped: true, space: key, hadSpacePan: had, spacePan: had ? { ...this.spacePans[key] } : null };
+      }
+      this.spacePans[key] = v;
+    } else {
+      if (!this.revealPan || this.revealPan.scoped) {
+        this.restoreRevealPan();
+        this.revealPan = { scoped: false, pan: { ...this.pan }, panned: this.panned };
+      }
+      this.pan = v;
+      this.panned = true;
+    }
+  }
+
   /** @param {string | null} id */
   showSpace(id) {
     if (!id || id === this.space) return;
+    this.restoreRevealPan();
     this.space = id;
     localStorage.setItem("space", JSON.stringify(id));
-    if (this.sel && this.homeOf.get(this.sel) !== id) this.sel = null;
+    if (this.sel && this.homeOf.get(this.sel) !== id) this.select(null);
   }
 
   /** @param {"auto" | "overview" | "space"} m */
   setMode(m) {
+    if (m !== this.mode) this.restoreRevealPan();
     this.mode = m;
     localStorage.setItem("mode", JSON.stringify(m));
   }
@@ -267,28 +326,30 @@ export default class Fleet extends View {
     this.showSpace(o[((this.space ? o.indexOf(this.space) : -1) + d + o.length) % o.length]);
   }
 
-  /** Pans so a card (opened, so as wide as an open card and as tall as its capped dossier) is in view. @param {string | null} id */
+  /** Pans just enough to keep a card, or its shared open rect, in view with 12px padding. @param {string | null} id */
   reveal(id) {
     const c = this.cards.find((n) => n.id === id);
     if (!c) return;
+    const r = this.openRect && this.openRect.id === id ? this.openRect : c;
     const vw = this.width - (this.scoped ? RAIL_W : 0), vh = this.height - HEADER - FOOTER;
-    const cap = Math.max(0, vh - 16);
-    const measured = this.openH.id === id ? Math.min(this.openH.h, cap) : 0;
-    let { x, y } = this.getPan();
-    const w = Math.max(c.w, OPEN_W), h = Math.max(c.h, Math.min(measured > 0 ? measured : 360, cap));
-    if (c.x + x < 12) x = 12 - c.x;
-    else if (c.x + w + x > vw - 12) x = vw - 12 - w - c.x;
-    if (c.y + y < 12) y = 12 - c.y;
-    else if (c.y + h + y > vh - 12) y = Math.max(12 - c.y, vh - 12 - h - c.y);
     const p = this.getPan();
-    if (x !== p.x || y !== p.y) this.setPan({ x, y });
+    let { x, y } = p;
+    if (r.x + x < 12) x = 12 - r.x;
+    else if (r.x + r.w + x > vw - 12) x = vw - 12 - r.w - r.x;
+    if (r.y + y < 12) y = 12 - r.y;
+    else if (r.y + r.h + y > vh - 12) y = Math.max(12 - r.y, vh - 12 - r.h - r.y);
+    if (Math.round(x) !== Math.round(p.x) || Math.round(y) !== Math.round(p.y)) this.applyRevealPan({ x, y });
   }
 
-  /** Opens a card; when scoped, on the space it lives in. @param {string | null} id */
+  /** Opens a card (or closes with null); when scoped, on the space it lives in. @param {string | null} id */
   select(id) {
     if (id && this.scoped) this.showSpace(this.homeOf.get(id) ?? this.space);
-    if (id !== this.sel) this.openH = { id, h: 0 };
-    this.sel = id;
+    if (id !== this.sel) {
+      this.restoreRevealPan();
+      this.openH = { id, h: id ? this.dossierH.get(id) ?? 0 : 0 };
+      this.sel = id;
+      this.openRect = null;
+    }
     this.pendingReveal = id;
   }
 
@@ -322,13 +383,13 @@ export default class Fleet extends View {
     else if (k === "s") this.toggleShow("shells");
     else if (k === "f") this.toggleShow("finished");
     else if (k === "r") { this.moved = {}; localStorage.setItem("moved", "{}"); }
-    else if (k === "0") { if (this.scoped) this.setPan({ x: 0, y: 0 }); else this.panned = false; }
+    else if (k === "0") { if (this.scoped) this.setPan({ x: 0, y: 0 }); else { this.takeUserPan(); this.panned = false; } }
     else if (k === "z") this.toggleMode();
     else if (k === "[") this.stepSpace(-1);
     else if (k === "]") this.stepSpace(1);
     else if (k === "escape") {
       if (this.filter) this.filter = "";
-      else if (this.sel) this.sel = null;
+      else if (this.sel) this.select(null);
       else { this.close(); return; }
     } else return;
     cx.stop_propagation();
@@ -356,10 +417,17 @@ export default class Fleet extends View {
     this.drag = { kind: "pan", sx: e.position.x / z, sy: e.position.y / z, x0: p.x, y0: p.y, moved: false };
   }
 
-  /** A press on a card: drag it, or (no movement) open it; a double press focuses it. @param {string} id @param {any} e @param {Context} cx */
-  pressCard(id, e, cx) {
+  /** A press on a tile: drag/open a closed card; a double press focuses; the open tile stops the canvas. @param {string} id @param {boolean} open @param {any} e @param {Context} cx */
+  pressTile(id, open, e, cx) {
     cx.stop_propagation();
     this.handle.focus();
+    if (open) {
+      if (e.click_count === 2) {
+        this.drag = null;
+        this.focusAgent(this.byAddress?.get(id));
+      }
+      return;
+    }
     const m = this.moved[id] ?? { dx: 0, dy: 0 };
     const z = zoom();
     this.drag = { kind: "card", id, sx: e.position.x / z, sy: e.position.y / z, dx0: m.dx, dy0: m.dy, moved: false, double: e.click_count === 2 };
@@ -385,10 +453,11 @@ export default class Fleet extends View {
     this.drag = null;
     if (d.kind === "pan") {
       if (d.moved) this.setPan(this.getPan());
-      else this.sel = null;
+      else this.select(null);
     } else if (d.moved) localStorage.setItem("moved", JSON.stringify(this.moved));
     else if (d.double) this.focusAgent(this.byAddress?.get(d.id));
-    else this.sel = this.sel === d.id ? null : d.id;
+    else if (this.sel === d.id) this.select(null);
+    else this.select(d.id);
     cx.notify();
   }
 
@@ -414,29 +483,37 @@ export default class Fleet extends View {
       .child(typeof v === "string" ? div().flex_1().min_w(0).text_size(FS.body).text_color(t.foreground).whitespace_normal().child(v) : v)];
   }
 
-  /** The tags a card carries. @param {Theme} t @param {Node} n @param {CanvasNode} c @param {boolean} [compact] */
-  tags(t, n, c, compact = false) {
+  /** The tags a card carries. @param {Theme} t @param {Node} n @param {CanvasNode} c @param {boolean} [compact] @param {boolean} [interactive] */
+  tags(t, n, c, compact = false, interactive = true) {
     const term = n.term;
     const f = flagsOf(term);
     const hot = n.status === "blocked" || n.status === "error";
     const o = compact ? { shrink: true } : undefined;
     const model = f.model ? (compact && f.model.includes("/") ? f.model.slice(f.model.lastIndexOf("/") + 1) || f.model : f.model) : "";
+    const make = (/** @type {string} */ s, /** @type {boolean} */ isHot, /** @type {{ shrink?: boolean, tip?: string }} */ opts) => interactive
+      ? tag(t, s, isHot, opts)
+      : div().px(5).h(16).flex().items_center().border(1).rounded(2)
+        .when(opts.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
+        .when(!opts.shrink, (e) => e.flex_none())
+        .border_color(isHot ? t.blocked : alpha(t.muted, 0.45)).text_size(FS.micro).text_color(isHot ? t.blocked : t.muted).whitespace_nowrap()
+        .child(opts.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
     return [
-      hot && term.report?.kind ? tag(t, term.report.kind, true, o) : null,
-      n.headless ? tag(t, "headless", false, o) : null,
-      term.template ? tag(t, term.template, false, o) : null,
-      f.model ? tag(t, model, false, compact ? { shrink: true, tip: f.model } : undefined) : null,
-      c.tab ? tag(t, c.tab, false, o) : null,
-      term.machine ? tag(t, term.machine, false, o) : null,
-      !term.live ? tag(t, term.reason ?? "ended", false, o) : null,
+      hot && term.report?.kind ? make(term.report.kind, true, o ?? {}) : null,
+      n.headless ? make("headless", false, o ?? {}) : null,
+      term.template ? make(term.template, false, o ?? {}) : null,
+      f.model ? make(model, false, compact ? { shrink: true, tip: f.model } : {}) : null,
+      c.tab ? make(c.tab, false, o ?? {}) : null,
+      term.machine ? make(term.machine, false, o ?? {}) : null,
+      !term.live ? make(term.reason ?? "ended", false, o ?? {}) : null,
     ].filter(Boolean);
   }
 
   /**
-   * A closed card: glyph, name, address; what it says it's doing; tags; its last hour.
-   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {number} now @param {boolean} dim
+   * The closed-card summary layer of a tile: glyph, name, address; what it says it's doing; tags;
+   * its last hour. It stays mounted inside the persistent tile and crossfades with the dossier.
+   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {number} now @param {boolean} active
    */
-  card(t, n, c, now, dim) {
+  card(t, n, c, now, active) {
     const term = n.term;
     const live = term.live;
     const hot = n.status === "blocked" || n.status === "error";
@@ -446,13 +523,11 @@ export default class Fleet extends View {
     const since = term.statusAt ?? term.created;
     // Two layers: the canvas color underneath so arrows and washes don't show through, then a
     // faint lift so the card reads as an object on its space.
-    return div().id(`card-${n.id}`).absolute().left(c.x).top(c.y).w(c.w).h(c.h).rounded(5).bg(t.background)
-      .when(dim, (e) => e.opacity(0.25))
+    return div().id(`card-summary-${n.id}`).absolute().left(0).top(0).w(CARD_W).h(CARD_H).rounded(5).bg(t.background)
+      .opacity(active ? 1 : 0).transition("opacity", FADE)
       .child(v_flex().size_full().px(10).py(9).gap(5).rounded(5).bg(alpha(t.foreground, 0.035)).border(1)
       .border_color(hot ? t.blocked : n.focused ? t.foreground : alpha(t.muted, 0.55))
-      .cursor_pointer()
-      .hover((s) => s.border_color(hot ? t.blocked : t.foreground))
-      .on_mouse_down("left", (e, cx) => this.pressCard(n.id, e, cx))
+      .when(active, (e) => e.cursor_pointer().hover((s) => s.border_color(hot ? t.blocked : t.foreground)))
       .child(h_flex().gap(6).items_center()
         .child(glyph(t, n.status, live))
         .when(Boolean(pic), (e) => e.child(pic))
@@ -470,12 +545,13 @@ export default class Fleet extends View {
   }
 
   /**
-   * The open card: the agent's whole dossier, in place and on top, capped to the canvas height
-   * with a fixed header and actions around a scrolling body. Clicking its header closes it; its
-   * links select other agents.
-   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {Map<string, Term>} terms @param {number} now @param {number} maxX @param {number} vh
+   * The dossier layer of a tile: the agent's whole dossier, capped to the canvas height with a
+   * fixed header and actions around a scrolling body. It stays mounted at zero opacity when the
+   * tile is closed so opening/closing crossfades without a remount. Clicking its header closes
+   * it; its links select other agents.
+   * @param {Theme} t @param {Node} n @param {CanvasNode} c @param {Map<string, Term>} terms @param {number} now @param {number} cap @param {boolean} active
    */
-  openCard(t, n, c, terms, now, maxX, vh) {
+  openCard(t, n, c, terms, now, cap, active) {
     const term = n.term;
     const f = flagsOf(term);
     const parent = term.parent ? terms.get(term.parent) : null;
@@ -483,11 +559,15 @@ export default class Fleet extends View {
     const task = taskOf(term);
     const state = term.live ? (n.status ?? "unknown") : "ended";
     const hot = n.status === "blocked" || n.status === "error";
-    const stop = (/** @type {any} */ el) => el.on_mouse_down("left", (/** @type {any} */ _e, /** @type {Context} */ cx) => cx.stop_propagation());
-    const link = (/** @type {string} */ addr, /** @type {string} */ text) => stop(div().id(`go-${n.id}-${addr}`).text_size(FS.body).text_color(t.foreground).cursor_pointer()
-      .hover((s) => s.text_color(t.muted))
-      .on_click((_e, cx) => { cx.stop_propagation(); if (this.byAddress?.has(addr)) this.select(addr); cx.notify(); }))
+    const link = (/** @type {string} */ addr, /** @type {string} */ text) => div().id(`go-${n.id}-${addr}`).text_size(FS.body).text_color(t.foreground)
+      .when(active, (e) => e.cursor_pointer().hover((s) => s.text_color(t.muted))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); if (this.byAddress?.has(addr)) this.select(addr); cx.notify(); }))
       .child(text);
+    const act = (/** @type {string} */ id, /** @type {string} */ text, /** @type {() => void} */ fn, /** @type {boolean} */ on = true) => active
+      ? button(t, id, text, fn, on)
+      : div().id(id).flex_none().px(8).h(22).flex().items_center().border(1).rounded(2)
+        .border_color(alpha(t.muted, 0.5)).text_size(FS.micro).text_color(on ? t.foreground : t.dim).whitespace_nowrap().child(track(text));
     const flags = [
       n.headless ? "headless" : n.pane ? "pane" : null,
       term.keep ? "keep" : null,
@@ -496,29 +576,30 @@ export default class Fleet extends View {
       term.firstMessage ? (term.firstMessage.sent ? "task sent" : `task not sent${term.firstMessage.reason ? `: ${term.firstMessage.reason}` : ""}`) : null,
     ].filter(Boolean).join(" · ");
     const progress = term.report?.progress;
-    const x = Math.max(8, Math.min(c.x, maxX - OPEN_W - 8));
-    const cap = Math.max(0, vh - 16);
-    return stop(v_flex().id(`open-${n.id}`).absolute().left(x).top(c.y).w(OPEN_W).max_h(cap).p(14).gap(5)
+    return v_flex().id(`card-dossier-${n.id}`).absolute().left(0).top(0).w(OPEN_W).max_h(cap).p(14).gap(5)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
-      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+      .opacity(active ? 1 : 0).transition("opacity", FADE)
       .on_size_change((size, cx) => {
-        if (this.sel !== n.id) return;
         const h = Math.min(cap, Math.round(size.height / zoom()));
-        if (!(h > 0) || (this.openH.id === n.id && Math.abs(this.openH.h - h) < 1)) return;
+        if (!(h > 0)) return;
+        this.dossierH.set(n.id, h);
+        if (this.sel !== n.id) return;
+        if (this.openH.id === n.id && Math.abs(this.openH.h - h) < 1) return;
         this.openH = { id: n.id, h };
-        this.reveal(n.id);
+        this.pendingReveal = n.id;
         cx.notify();
       })
-      .child(h_flex().id(`open-head-${n.id}`).flex_none().items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4)).cursor_pointer()
-        .on_click((_e, cx) => { this.sel = null; cx.notify(); })
+      .child(h_flex().id(`open-head-${n.id}`).flex_none().items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4))
+        .when(active, (e) => e.cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); this.select(null); cx.notify(); }))
         .child(glyph(t, n.status, term.live, 14))
         .when(Boolean(icon(term.program, 13, t.foreground)), (e) => e.child(icon(term.program, 13, t.foreground)))
         .child(div().min_w(0).truncate().text_size(FS.big).font_weight(700).text_color(t.foreground).child(n.label))
         .child(div().flex_none().text_size(FS.small).text_color(t.muted).child(n.id))
         .child(div().flex_1())
         .child(div().flex_none().text_size(FS.small).font_weight(700).text_color(hot ? t.blocked : ink(t, n.status)).child(track(state))))
-      .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).overflow_y_scrollbar().gap(5)
-        .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c)))
+      .child(v_flex().id(`open-body-${n.id}`).flex_1().flex_basis("auto").min_h(0).gap(5)
+        .when(active, (e) => e.overflow_y_scrollbar().on_scroll_wheel((_e, cx) => cx.stop_propagation()))
+        .child(h_flex().gap(4).flex_wrap().pb(4).children(this.tags(t, n, c, false, active)))
         .children(this.kv(t, "now", term.report?.msg ?? null))
         .when(progress != null, (e) => e.children(this.kv(t, "progress", h_flex().gap(8).text_size(FS.body)
           .child(div().text_color(t.foreground).child(meter(progress))).child(div().text_color(t.muted).child(`${progress}%`)))))
@@ -537,20 +618,20 @@ export default class Fleet extends View {
         .when(!term.live, (e) => e.children(this.kv(t, "ended", [term.reason, term.exit != null && `exit ${term.exit}`].filter(Boolean).join(" · ") || "finished")))
         .children(this.kv(t, "flags", flags))
         .child(h_flex().gap(8).items_center().pt(6).child(label(t, "last hour")).child(spark(t, this.history[n.id], now, 48)))
-        .children(this.messageLog(t, n, terms)))
+        .children(this.messageLog(t, n, terms, active)))
       .child(h_flex().flex_none().gap(6).pt(10)
-        .child(button(t, `act-focus-${n.id}`, "focus ↵", () => this.focusAgent(n), term.live))
-        .child(button(t, `act-peek-${n.id}`, "peek p", () => this.peek(n), term.live))
-        .when(Boolean(n.headless), (e) => e.child(button(t, `act-keep-${n.id}`, "give pane ⇧k", () => this.keep(n), term.live)))
-        .when(Boolean(n.pane), (e) => e.child(button(t, `act-pin-${n.id}`, n.pinned ? "unpin" : "pin", () => this.pin(n))))
-        .when(kids.length > 0, (e) => e.child(button(t, `act-fold-${n.id}`, this.folded.has(n.id) ? "unfold ␣" : "fold ␣", () => this.toggleFold(n.id))))));
+        .child(act(`act-focus-${n.id}`, "focus ↵", () => this.focusAgent(n), term.live))
+        .child(act(`act-peek-${n.id}`, "peek p", () => this.peek(n), term.live))
+        .when(Boolean(n.headless), (e) => e.child(act(`act-keep-${n.id}`, "give pane ⇧k", () => this.keep(n), term.live)))
+        .when(Boolean(n.pane), (e) => e.child(act(`act-pin-${n.id}`, n.pinned ? "unpin" : "pin", () => this.pin(n))))
+        .when(kids.length > 0, (e) => e.child(act(`act-fold-${n.id}`, this.folded.has(n.id) ? "unfold ␣" : "fold ␣", () => this.toggleFold(n.id)))));
   }
 
   /**
    * What the agent sent and received, newest first: ← from, → to, • a note from hc about it.
-   * @param {Theme} t @param {Node} n @param {Map<string, Term>} terms @returns {Element[]}
+   * @param {Theme} t @param {Node} n @param {Map<string, Term>} terms @param {boolean} [active] @returns {Element[]}
    */
-  messageLog(t, n, terms) {
+  messageLog(t, n, terms, active = true) {
     const all = involving(this.log, n.id);
     const msgs = all.slice(0, 8);
     if (!msgs.length) return [];
@@ -563,10 +644,10 @@ export default class Fleet extends View {
         const arrow = m.kind === "note" ? (out ? "•→" : "•") : out ? "→" : "←";
         return h_flex().id(`msg-${n.id}-${m.id}`).items_start().gap(8)
           .child(div().w(40).flex_none().text_size(FS.small).text_color(t.muted).child(clock(m.at).slice(0, 5)))
-          .child(div().id(`msgto-${n.id}-${m.id}`).w(110).flex_none().truncate().text_size(FS.small).text_color(t.muted).cursor_pointer()
-            .hover((s) => s.text_color(t.foreground))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); if (other && this.byAddress?.has(other)) this.select(other); cx.notify(); })
+          .child(div().id(`msgto-${n.id}-${m.id}`).w(110).flex_none().truncate().text_size(FS.small).text_color(t.muted)
+            .when(active, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => { cx.stop_propagation(); if (other && this.byAddress?.has(other)) this.select(other); cx.notify(); }))
             .child(`${arrow} ${who(other)}`))
           .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.kind === "note" ? t.muted : t.foreground)
             .child(m.text.length > 220 ? `${m.text.slice(0, 220)}…` : m.text));
@@ -583,17 +664,20 @@ export default class Fleet extends View {
   canvas(t, roots, byAddress, terms, now) {
     const msgs = messageEdges(this.log);
     const vh = this.height - HEADER - FOOTER;
+    const cap = Math.max(0, vh - 16);
     const opts = { moved: this.moved, folded: this.folded };
-    const over = layoutCanvas(roots, msgs, Math.max(480, this.width), { ...opts, height: vh });
+    if (this.openH.id !== this.sel) this.openH = { id: this.sel, h: this.sel ? this.dossierH.get(this.sel) ?? 0 : 0 };
+    const openOpt = this.sel ? { id: this.sel, h: this.openH.id === this.sel ? this.openH.h : 0, maxH: cap } : undefined;
+    const over = layoutCanvas(roots, msgs, Math.max(480, this.width), { ...opts, height: vh, open: openOpt });
     this.homeOf = new Map(over.nodes.map((n) => [n.id, n.area]));
     this.spaceOrder = over.areas.map((a) => a.id);
     this.scoped = over.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !over.fits));
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, over.areas);
 
-    const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, Math.max(420, this.width - RAIL_W), { ...opts, height: vh }) : null;
+    const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, Math.max(420, this.width - RAIL_W), { ...opts, height: vh, open: openOpt }) : null;
     const g = scope
-      ? { nodes: scope.nodes, edges: scope.edges, areas: /** @type {import("./types").CanvasArea[]} */ ([]), stubs: scope.stubs, bounds: scope.bounds }
-      : { nodes: over.nodes, edges: over.edges, areas: over.areas, stubs: /** @type {import("./types").Stub[]} */ ([]), bounds: over.bounds };
+      ? { nodes: scope.nodes, edges: scope.edges, areas: /** @type {import("./types").CanvasArea[]} */ ([]), stubs: scope.stubs, bounds: scope.bounds, open: scope.open }
+      : { nodes: over.nodes, edges: over.edges, areas: over.areas, stubs: /** @type {import("./types").Stub[]} */ ([]), bounds: over.bounds, open: over.open };
     if (!this.scoped) {
       const cw = Math.max(0, ...over.areas.map((a) => a.x + a.w)) + 20;
       const ch = Math.max(0, ...over.areas.map((a) => a.y + a.h)) + 20;
@@ -602,7 +686,7 @@ export default class Fleet extends View {
         y: over.fits ? Math.max(0, Math.round((vh - ch) / 2)) : 0,
       };
     }
-    if (this.openH.id !== this.sel) this.openH = { id: this.sel, h: 0 };
+    this.openRect = g.open ?? null;
     this.cards = g.nodes;
     if (this.pendingReveal && g.nodes.some((n) => n.id === this.pendingReveal)) { this.reveal(this.pendingReveal); this.pendingReveal = null; }
     const at = new Map(g.nodes.map((n) => [n.id, n]));
@@ -658,7 +742,9 @@ export default class Fleet extends View {
       p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
       const h = pen("msg", color, "fill");
       h.b = h.b.add_polygon(arrowhead(c), true);
-      counts.push(div().id(`edge-${e.from}-${e.to}`).absolute().left(c.mx - 14).top(c.my - 8).px(4).h(16).flex().items_center().rounded(2)
+      counts.push(div().id(`edge-${e.from}-${e.to}`).absolute().left(c.mx - 14).top(c.my - 8)
+        .spring("left", SPRING).spring("top", SPRING).transition("opacity", FADE).opacity(1)
+        .px(4).h(16).flex().items_center().rounded(2)
         .bg(t.background).border(1).border_color(color).text_size(FS.micro).text_color(dim ? t.muted : color)
         .tooltip(`${e.from} → ${e.to} · ${e.count} message${e.count === 1 ? "" : "s"} · last: ${(e.text ?? "").slice(0, 200)}`)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -676,7 +762,9 @@ export default class Fleet extends View {
       const h = pen("stub", color, "fill");
       h.b = h.b.add_polygon(st.out ? arrowhead(c) : arrowhead({ ...c, x1: c.x0, y1: c.y0, c2x: c.c1x, c2y: c.c1y }), true);
       const far = terms.get(st.far);
-      counts.push(h_flex().id(`stub-${st.local}-${st.far}`).absolute().left(st.x1 + 4).top(st.y1 - 9).h(18).px(6).gap(6).items_center().rounded(9)
+      counts.push(h_flex().id(`stub-${st.local}-${st.far}`).absolute().left(st.x1 + 4).top(st.y1 - 9)
+        .spring("left", SPRING).spring("top", SPRING).transition("opacity", FADE).opacity(1)
+        .h(18).px(6).gap(6).items_center().rounded(9)
         .bg(t.background).border(1).border_color(color).cursor_pointer()
         .hover((s) => s.border_color(t.foreground))
         .tooltip(`${st.out ? `${st.local} → ${st.far}` : `${st.far} → ${st.local}`} · ${st.count} · last: ${(st.text ?? "").slice(0, 200)}`)
@@ -690,7 +778,9 @@ export default class Fleet extends View {
 
     // Spaces: a faint wash with a hairline edge and a small label; subtle, but the boundary reads.
     // A double press on the label opens the space on its own.
-    const areas = g.areas.map((a) => div().absolute().left(a.x).top(a.y).w(a.w).h(a.h).rounded(12)
+    const areas = g.areas.map((a) => div().id(`area-box-${a.id}`).absolute().left(a.x).top(a.y).w(a.w).h(a.h)
+      .spring("left", SPRING).spring("top", SPRING).spring("width", SPRING).spring("height", SPRING)
+      .transition("opacity", FADE).opacity(1).rounded(12)
       .bg(alpha(t.foreground, 0.045)).border(1).border_color(alpha(t.foreground, 0.11))
       .child(this.areaLabel(t, a).id(`area-${a.id}`).absolute().left(7).top(6).max_w(a.w - 21)
         .px(6).py(3).rounded(4).border(1).border_color(alpha(t.foreground, 0)).cursor_pointer()
@@ -701,17 +791,27 @@ export default class Fleet extends View {
       id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
       count: over.areas.find((a) => a.id === scope.group.id)?.count ?? g.nodes.length, blocked: over.areas.find((a) => a.id === scope.group.id)?.blocked ?? 0,
     }).absolute().left(20).top(12) : null;
-    const cards = noMatch ? [] : g.nodes.filter((c) => c.id !== sel).map((c) => {
+    const tiles = noMatch ? [] : g.nodes.map((c) => {
       const n = byAddress.get(c.id);
-      return this.card(t, n, c, now, Boolean(q) && !matches(n, q));
+      const isSel = sel === c.id;
+      const target = isSel && g.open ? g.open : c;
+      const dim = Boolean(q) && !matches(n, q) && !isSel;
+      const dragging = this.drag?.kind === "card" && this.drag.id === c.id;
+      return div().id(`card-${n.id}`).absolute().left(target.x).top(target.y).w(target.w).h(target.h)
+        .when(!dragging, (e) => e.spring("left", SPRING).spring("top", SPRING))
+        .spring("width", SPRING).spring("height", SPRING)
+        .transition("opacity", FADE)
+        .opacity(isSel ? 1 : dim ? 0.25 : 1)
+        .on_mouse_down("left", (e, cx) => this.pressTile(c.id, isSel, e, cx))
+        .when(isSel, (e) => e.on_scroll_wheel((_e, cx) => cx.stop_propagation()))
+        .child(this.card(t, n, c, now, !isSel))
+        .child(this.openCard(t, n, c, terms, now, cap, isSel));
     });
-    const open = !noMatch && sel ? this.openCard(t, byAddress.get(sel), at.get(sel), terms, now, g.bounds.w, vh) : null;
 
     const pan = this.getPan();
     const plane = div().absolute().left(pan.x).top(pan.y).w(g.bounds.w).h(g.bounds.h)
       .children(noMatch ? [] : areas).when(!noMatch && Boolean(heading), (e) => e.child(heading))
-      .children(noMatch ? [] : paths).children(cards).children(noMatch ? [] : counts)
-      .when(Boolean(open), (e) => e.child(open));
+      .children(noMatch ? [] : paths).children(noMatch ? [] : counts).children(tiles);
 
     return div().id("fleet-canvas").relative().flex_1().min_w(0).min_h(0).overflow_hidden()
       .on_mouse_down("left", (e, cx) => this.pressCanvas(e, cx))
@@ -866,7 +966,7 @@ export default class Fleet extends View {
     this.byAddress = byAddress;
     const agentList = agentsIn(roots);
     this.order = agentList.map((n) => n.id);
-    if (this.sel && !byAddress.has(this.sel)) this.sel = null;
+    if (this.sel && !byAddress.has(this.sel)) this.select(null);
     this.watchTurns(terms, cx);
     // When an agent's state began: its status_ms, else what Herdr saw (agents().since, panes only).
     const since = new Map(paneAgents.map((a) => [a.address, a.since]));
