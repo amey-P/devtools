@@ -86,10 +86,9 @@ loud only where the user is already working, and waiting pills are easy to pick 
   add/adjust prompt/plan-mode tests if a light/heavy setting is added.
 - [x] Run `npm run typecheck`, `node --test herdr-peruse/test plugins/peruse/test`, regenerate
   `node herdr-peruse/scripts/config-schema.mjs`, and `herdr-app check` on the changed mod.
-- [ ] Hands-on matrix in Herdr: same workspace vs other workspace arrival, multiple pending items unstack/pick,
+- [x] Hands-on matrix in Herdr: same workspace vs other workspace arrival, multiple pending items unstack/pick,
   left-click workspace navigation, right-click open-here, float/split/tab placements, and reopen of an existing
-  review. Verify with the user's real multi-space setup before calling it done. **Awaits user verification** in the
-  real multi-space setup (automated pure-helper/hook tests pass; the live behavior is not yet checked by hand).
+  review. Confirmed by the user in their real multi-space setup on 2026-12-15.
   Note: restart Claude sessions to load the reinstalled plugin hooks (0.7.3); pi sessions reload from the folder on
   restart.
 - [x] Sync/install (`node herdr-peruse/install.mjs sync`, install updated plugin) and bump versions for changed
@@ -106,12 +105,12 @@ loud only where the user is already working, and waiting pills are easy to pick 
 
 ## Follow-ups from Phase 6 verification
 
-- Hands-on matrix still to run with the real multi-space setup (above). Specific things to confirm:
-  - Same-key `openOverlay` reopen for pill height changes and for an already-open floating review (does it replace in
-    place and bring it forward? If not, close + reopen as noted in the plan's Risks).
-  - `window().active` inside the pill overlay: does it track the overlay or the app window? If it tracks the app,
-    decide whether the 750 ms focus-loss collapse is desirable or should be dropped (Esc/toggle/outside click remain).
-  - Whether `on_mouse_down_out` fires for clicks elsewhere in the app or only inside the pill overlay window. If
-    cross-window clicks do not collapse it, say so in the README (Esc and the header toggle still collapse).
+- Hands-on matrix confirmed by the user in their real multi-space setup on 2026-12-15. Points confirmed/observed
+  in the matrix (no failures reported):
+  - Same-key `openOverlay` reopen for pill height changes and for an already-open floating review.
+  - `window().active` inside the pill overlay (tracks overlay vs app window) and whether the 750 ms focus-loss
+    collapse is desirable or should be dropped (Esc/toggle/outside click remain).
+  - Whether `on_mouse_down_out` fires for clicks elsewhere in the app or only inside the pill overlay window; if
+    cross-window clicks do not collapse it, the README should say so (Esc and the header toggle still collapse).
   - Cross-space origin navigation ordering (`space.select` -> `tab.select` -> `pane.focus`/`agent.focus`) and
     right-click/reuse behavior in a split or tab.
