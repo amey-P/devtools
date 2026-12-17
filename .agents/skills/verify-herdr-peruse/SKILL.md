@@ -66,7 +66,7 @@ Browser driving (headless Chrome via CDP, isolated profile under the runtime dir
 - `browser hover --selector <css> [--index N]` moves the real mouse over an element. **Hover a `.block` before clicking Comment/Delete/Replace**: the block toolbar only becomes visible/hoverable on hover (CSS `opacity`/`pointer-events`), like a real pointer.
 - `browser fill --placeholder <text> --value <text>` or `--selector <css> --value <text>` sets an input/textarea value and dispatches `input`/`change` so the page's note state updates.
 - `browser wait --text <text> [--absent] [--timeout MS]` polls the rendered body text; prevents sleeping on async decisions/sends.
-- `browser snapshot --path <file>`, `browser screenshot --path <file>`, `browser text [--path <file>]`, `browser url` produce evidence.
+- `browser snapshot --path <file>`, `browser screenshot --path <file>`, `browser text [--path <file>]`, `browser url` produce evidence. Snapshots include accessibility state properties such as `[disabled]`, `[checked]` and `[selected]`.
 
 Observation and side effects:
 
@@ -75,7 +75,7 @@ Observation and side effects:
 - `config <install.mjs config args>` runs the real settings CLI against the isolated app home, preserving its exit code/stdout/stderr (e.g. `config window.place right`, `config window.place`, `config window.place --reset`).
 - `inspect <review-id> [--out <file>]` prints raw spool side effects (`request.json` summary, `decision.json`, `sent.json`, `cancelled`, file list, fake `hc send` log, and saved `notes.json` content when present). This is the read-only second view of stored state.
 - `hc-log [--out <file>]` and `wait-hc --text <text> [--timeout MS]` inspect/wait on what `hc send` received (approve-with-notes uses `sendLater`, so wait for its entry rather than a fixed sleep).
-- `client-result <key> [--timeout MS] [--out <file>]` waits for a waiting publisher/ask client, then prints `{key, exit, stdout, stderr}` as JSON. For plan/ask hooks, stdout is the real hook decision JSON.
+- `client-result <key> [--timeout MS] [--out <file>]` waits for a waiting publisher/ask client, then prints `{key, exit, stdout, stderr}` as JSON. For plan/ask hooks, stdout is the real hook decision JSON. `--out` writes the JSON even when the client is still pending and the command exits `2`, so timeout evidence is kept.
 
 Interaction rules grounded in the app:
 
@@ -98,7 +98,7 @@ Every run writes evidence to `artifacts/verify-herdr-peruse/evidence/<RUN_ID>/` 
     node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" browser snapshot --path "artifacts/verify-herdr-peruse/evidence/$RUN_ID/plan-approved.aria.txt"
     node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" browser screenshot --path "artifacts/verify-herdr-peruse/evidence/$RUN_ID/plan-approved.png"
     ```
-  - CLI proof: save `client-result` to evidence (`--out`), which records exit code, stdout and stderr (hook decision JSON, `ask.mjs` JSON answers, `peruse.mjs --wait` feedback).
+  - CLI proof: save `client-result` to evidence (`--out`), which records exit code, stdout and stderr (hook decision JSON, `ask.mjs` JSON answers, `peruse.mjs --wait` feedback); on timeout it writes `{key, pending: true, stdout, stderr}` before exiting `2`.
   - Side-effect proof: `inspect <id> --out <evidence>/<name>.json` plus, where relevant, `wait-hc --text ...` / `hc-log --out ...` and `cat` of a saved `.notes.md`. Confirm the stored `decision.json`/`sent.json` and delivered `hc send` text agree with what the UI showed.
 - Mocks are allowed only at the production boundary already isolating the external system: the fake Herdr app (`herdr-app`) and `hc send` sink. Never mock Peruse's own HTTP server, bridge, or web app; never seed `request.json` directly.
 - A dry run or "done" banner alone is not proof. Verify files/messages actually written (`decision.json`, `sent.json`, `<file>.notes.md`, `hc-sent.jsonl`) and that `request.json` matches the fixture.

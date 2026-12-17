@@ -564,17 +564,17 @@ async function clientResult(runId, positional, flags) {
   const deadline = Date.now() + timeout;
   let result = readClient(dir);
   while (!result.exit && Date.now() < deadline) { await sleep(100); result = readClient(dir); }
-  if (!result.exit) {
-    console.log(JSON.stringify({ key, pending: true, stdout: result.stdout, stderr: result.stderr }));
-    process.exit(2);
-  }
-  const out = { key, exit: result.exit, stdout: result.stdout, stderr: result.stderr };
+  const pending = !result.exit;
+  const out = pending
+    ? { key, pending: true, stdout: result.stdout, stderr: result.stderr }
+    : { key, exit: result.exit, stdout: result.stdout, stderr: result.stderr };
   if (flags.out) {
     const outPath = isAbsolute(flags.out) ? flags.out : resolve(REPO, flags.out);
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, JSON.stringify(out, null, 2) + "\n");
   }
   console.log(JSON.stringify(out));
+  if (pending) process.exit(2);
 }
 
 function configCli(runId, args) {
@@ -951,6 +951,7 @@ async function browserCommand(runId, positional, flags) {
       await cdp.send("Accessibility.enable", {}, sid);
       const tree = await cdp.send("Accessibility.getFullAXTree", {}, sid);
       const lines = [`url: ${meta.url}`, `title: ${meta.title}`, "---"];
+      const AX_STATE = new Set(["disabled", "checked", "selected", "pressed", "expanded", "required", "readonly", "invalid"]);
       for (const n of tree.nodes ?? []) {
         if (n.ignored) continue;
         const role = n.role?.value ?? "";
@@ -958,7 +959,14 @@ async function browserCommand(runId, positional, flags) {
         const value = n.value?.value ?? "";
         if (!name && !value && !["button", "heading", "link", "textbox", "checkbox", "radio"].includes(role)) continue;
         if (role === "InlineTextBox") continue;
-        lines.push(`${role}${name ? ` ${JSON.stringify(name)}` : ""}${value ? ` value=${JSON.stringify(value)}` : ""}`);
+        const states = (n.properties ?? [])
+          .filter((pr) => AX_STATE.has(pr.name))
+          .map((pr) => ({ prop: pr.name, v: pr.value?.value }))
+          .filter(({ v }) => v === true || (typeof v === "string" && v !== "" && v !== "false"))
+          .map(({ prop, v }) => (v === true || v === "true" ? prop : `${prop}=${JSON.stringify(v)}`));
+        const valueText = value ? ` value=${JSON.stringify(value)}` : "";
+        const stateText = states.length ? ` [${states.join(", ")}]` : "";
+        lines.push(`${role}${name ? ` ${JSON.stringify(name)}` : ""}${valueText}${stateText}`);
       }
       const textOut = lines.join("\n") + "\n";
       if (flags.path) {

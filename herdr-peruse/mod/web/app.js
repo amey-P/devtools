@@ -223,7 +223,10 @@ function render() {
 function resultCard() {
   const d = S.data.decision;
   const sent = S.data.sent;
-  const text = d?.feedback || d?.notes || (d?.answers && Object.entries(d.answers).map(([q, a]) => `${q}\n→ ${a}`).join("\n\n")) || (!d && sent?.md) || "";
+  const notes = d?.notes && typeof d.notes === "object" ? d.notes : {};
+  const text = d?.decision === "answer"
+    ? Object.entries(d.answers ?? {}).map(([q, a]) => `${q}\n→ ${a}${notes[q] ? `\nNote: ${notes[q]}` : ""}`).join("\n\n")
+    : d?.feedback || d?.notes || (!d && sent?.md) || "";
   const st = RAIL[S.data.review.state];
   return h("div", { class: st === "ok" ? "banner done" : "banner" }, STATE[S.data.review.state] ?? "Closed", text ? h("div", { class: "result" }, text) : null);
 }
