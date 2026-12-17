@@ -236,10 +236,11 @@ export default class Fleet extends View {
 
   /** @param {string | null} id */
   showSpace(id) {
-    if (!id || id === this.space) return;
+    if (!id) return;
+    const changed = id !== this.space;
     this.space = id;
     localStorage.setItem("space", JSON.stringify(id));
-    if (this.sel && this.homeOf.get(this.sel) !== id) this.sel = null;
+    if (changed && this.sel && this.homeOf.get(this.sel) !== id) this.sel = null;
   }
 
   /** @param {"auto" | "overview" | "space"} m */
