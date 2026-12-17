@@ -13,6 +13,12 @@ export async function overview(run) {
     await run.type("x");
     run.expect("filter on empty layout reports no matches", run.hasText('Nothing matches "x".'));
     await run.key("escape");
+    await run.click("fleet-mode");
+    run.expect("empty fleet mode control is a no-op with OVERVIEW · AUTO", run.fleet.mode === "auto" && run.storageData.mode === undefined && run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"), { mode: run.fleet.mode, stored: run.storageData.mode ?? null, footer: run.textNorm().slice(-120) });
+    await run.key("z");
+    run.expect("empty fleet z is a no-op with OVERVIEW · AUTO", run.fleet.mode === "auto" && run.storageData.mode === undefined && run.hasText("O V E R V I E W · A U T O"));
+    const next = run.byId("fleet-next");
+    run.expect("empty fleet-next is disabled with no-urgent tooltip and no click handler", Boolean(next) && next.__node().calls.some((c) => c[0] === "disabled" && c[1] === true) && !next.__node().handlers.some((h) => h.event === "click") && /no blocked or errored agents/.test(String(next.__node().tooltip)), next ? { tip: next.__node().tooltip, calls: next.__node().calls } : null);
   });
 
   await run.step("overview renders cards, counts, spaces and parent arrows", async () => {

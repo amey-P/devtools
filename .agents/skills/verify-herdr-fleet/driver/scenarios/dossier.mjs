@@ -149,6 +149,7 @@ function railRowInfo(run, spaceId) {
   const blocked = headerKids.length >= 5 ? headerKids[headerKids.length - 2] : null;
   const branch = kids.find((c) => c !== header && norm(textOf(c)).length > 0);
   const n = nodeOf(row);
+  const labelCall = (n.calls ?? []).find((c) => c[0] === "accessibility_label");
   return {
     selected: name ? nodeOf(name).styles.font_weight === 700 && (n.styles.bg ?? null) !== null : false,
     marker: null,
@@ -158,6 +159,8 @@ function railRowInfo(run, spaceId) {
     blocked: blocked ? norm(textOf(blocked)) : null,
     branch: branch ? norm(textOf(branch)) : null,
     bg: n.styles.bg ?? null,
+    tooltip: n.tooltip ?? null,
+    a11yLabel: labelCall ? norm(String(labelCall[1])) : null,
   };
 }
 
@@ -173,7 +176,7 @@ function expectRailRow(run, spaceId, expected, label) {
       && (wantSelected ? row.bg !== null : row.bg === null),
     { actual: row, expected: { selected: wantSelected } },
   );
-  for (const key of ["name", "count", "blocked", "branch"]) {
+  for (const key of ["name", "count", "blocked", "branch", "tooltip", "a11yLabel"]) {
     if (!Object.prototype.hasOwnProperty.call(expected, key)) continue;
     run.expect(
       `${label}: rail row rail-${spaceId} ${key} is ${JSON.stringify(expected[key])}`,
@@ -425,6 +428,30 @@ export async function dossier(run) {
     const firstEsc = expectNoRunsOrClose(run, "first Esc");
     run.expect("first Esc cleared selection", !run.isOpen("t1"));
     run.expect("first Esc delta records zero closeOverlay", firstEsc.closed.length === 0, firstEsc.closed);
+    const closedTile = run.byId("card-t1");
+    run.expect("after Esc closed card-t1 returns to button role with aria_selected false",
+      Boolean(closedTile) && callArgs(nodeOf(closedTile), "role").some((a) => a[0] === "button")
+        && !callArgs(nodeOf(closedTile), "role").some((a) => a[0] === "group")
+        && callArgs(nodeOf(closedTile), "aria_selected").some((a) => a[0] === false),
+      closedTile ? nodeOf(closedTile).calls : null);
+    const staleControls = ["open-head-t1", "open-close-t1", "act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"].map((id) => {
+      const el = run.byId(id);
+      if (!el) return { id, present: false };
+      const n = nodeOf(el);
+      return {
+        id,
+        present: true,
+        opacity: run.byId("card-dossier-t1")?.__node().styles.opacity ?? null,
+        role: callArgs(n, "role").at(-1)?.[0] ?? null,
+        label: callArgs(n, "accessibility_label").at(-1)?.[0] ?? null,
+        tab: callArgs(n, "tab_stop").some((a) => a[0] === true),
+        click: Boolean(findHandler(el, "click")),
+        disabled: callArgs(n, "disabled").at(-1)?.[0] ?? null,
+      };
+    });
+    run.expect("after Esc the opacity-0 dossier leaves no stale enabled button semantics/labels/tab stops/handlers",
+      staleControls.every((c) => !c.present || (c.opacity === 0 && c.role !== "button" && c.label === null && !c.tab && !c.click && c.disabled === true)),
+      staleControls);
     await run.key("escape");
     const secondEsc = expectCloseOnceFleet(run, "second Esc");
     run.expect("second Esc dispatches no host runs", secondEsc.runs.length === 0, secondEsc.runs);
@@ -657,13 +684,13 @@ export async function dossier(run) {
 
     await run.resize(640, 360);
     run.expect("small window scopes and shows the rail", Boolean(run.byId("fleet-rail")) && !run.byId("area-space:s1"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "auto scope chooses blocked remote box");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "auto scope chooses blocked remote box");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "auto scope remote box membership");
 
     await run.click("rail-space:s1");
     expectNoRunsOrClose(run, "rail click web");
-    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main" }, "web rail selection");
-    expectRailRow(run, "space:pi/s9", { selected: false, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "web rail selection (remote box unselected)");
+    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "space web, 1 agents" }, "web rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "web rail selection (remote box unselected)");
     expectVisibleCards(run, ["card-t1"], "web membership");
     const outStub = run.byId("stub-t1-t3");
     const inStub = run.byId("stub-t1-pi/t7");
@@ -693,7 +720,7 @@ export async function dossier(run) {
     run.expect("local unplaced space has no stubs", idsWithPrefix(run, "stub-").length === 0 && strokeSubpaths(currentPaint(run, "local unplaced")).every((sp) => sp.dash === null), idsWithPrefix(run, "stub-"));
 
     await run.click("rail-space:pi/s9");
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "remote box rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "remote box rail selection");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
     const remoteIn = run.byId("stub-pi/t7-pi/t5");
     const remoteBoxOut = run.byId("stub-pi/t7-t1");
@@ -723,7 +750,7 @@ export async function dossier(run) {
     run.expect("qualified child link id is go-pi/t7-pi/t8", Boolean(run.byId("go-pi/t7-pi/t8")) && hasClickHandler(run, "go-pi/t7-pi/t8"));
 
     await run.click("rail-space:?:pi");
-    expectRailRow(run, "space:?:pi", { selected: true, name: "unplaced", count: "1" }, "remote unplaced rail selection");
+    expectRailRow(run, "space:?:pi", { selected: true, name: "pi · unplaced", count: "1", a11yLabel: "space pi · unplaced, 1 agents" }, "remote unplaced rail selection");
     expectVisibleCards(run, ["card-pi/t5"], "remote unplaced membership");
     const remoteOut = run.byId("stub-pi/t5-pi/t7");
     run.expect("remote unplaced has outbound qualified stub pi/t5->pi/t7", Boolean(remoteOut) && remoteOut.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteOut?.__node().tooltip ?? null);
@@ -736,7 +763,7 @@ export async function dossier(run) {
     await run.click("stub-t1-pi/t7");
     expectNoRunsOrClose(run, "remote stub chip jump");
     run.expect("remote stub jump selects qualified far agent pi/t7", run.isOpen("pi/t7"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "after remote stub jump");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "after remote stub jump");
     expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
   });
@@ -763,14 +790,22 @@ export async function dossier(run) {
     run.expect("close control closes only the dossier", !run.isOpen("t1") && run.fleet.sel === null, { sel: run.fleet.sel, open: run.isOpen("t1") });
     await run.clickCard("card-t1");
     const card = run.byId("card-t1");
-    run.expect("selected open card is a non-button group with label, aria_selected, focus ring and tab stop (no button-in-button)", Boolean(card) && hasCall(card, "role", "group") && !hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true) && hasFocusCall(nodeOf(card)), card ? card.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) : null);
+    run.expect("selected open card is a non-button group with label, aria_selected, focus ring/tab stop and a drawable tile border width", Boolean(card) && hasCall(card, "role", "group") && !hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true) && hasFocusCall(nodeOf(card)) && nodeOf(card).styles.border >= 1, card ? { styles: nodeOf(card).styles, calls: card.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
     const nested = nodesWithAncestors(run.root).filter(({ n }) => (callArgs(n, "role")[0]?.[0] === "button" || (n.handlers ?? []).some((h) => h.event === "click") || callArgs(n, "tab_stop")[0]?.[0] === true) && callArgs(n, "role")[0]?.[0] !== undefined)
       .filter(({ n, ancestors }) => ancestors.some((a) => callArgs(a, "role")[0]?.[0] === "button"));
     run.expect("no interactive control has a role=button ancestor", nested.length === 0, nested.map(({ n }) => n.id ?? (n.texts ?? []).join("")));
     const closeInsideHead = Boolean(find(run.byId("open-head-t1"), (_e, n) => n.id === "open-close-t1"));
     run.expect("open-close-t1 is a sibling outside open-head-t1 so the header button owns no nested close button", Boolean(run.byId("open-close-t1")) && !closeInsideHead, { closeInsideHead });
     const siblingCard = run.byId("card-t2");
-    run.expect("unselected card exposes button role, aria_selected false, focus ring and tab stop", Boolean(siblingCard) && hasCall(siblingCard, "role", "button") && hasCall(siblingCard, "accessibility_label") && hasCall(siblingCard, "aria_selected", false) && hasCall(siblingCard, "tab_stop", true) && hasFocusCall(nodeOf(siblingCard)), siblingCard ? siblingCard.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) : null);
+    const sibNode = siblingCard ? nodeOf(siblingCard) : null;
+    run.expect("unselected card exposes button role, aria_selected false, focus ring, tab stop and a declared border width",
+      Boolean(siblingCard) && hasCall(siblingCard, "role", "button") && hasCall(siblingCard, "accessibility_label") && hasCall(siblingCard, "aria_selected", false)
+        && hasCall(siblingCard, "tab_stop", true) && hasFocusCall(sibNode) && sibNode.styles.border >= 1,
+      siblingCard ? { styles: sibNode.styles, calls: sibNode.calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
+    const sibSummary = run.byId("card-summary-t2")?.__node().styles;
+    run.expect("card summary is inset inside the tile border so the focused tile ring is not covered by the opaque summary",
+      Boolean(sibSummary) && sibSummary.left >= 1 && sibSummary.top >= 1 && sibSummary.w <= sibNode.styles.w - 2 && sibSummary.h <= sibNode.styles.h - 2,
+      { summary: sibSummary, tile: sibNode.styles });
     const go = run.byId("go-t1-t2");
     run.expect("dossier link has role/label/tab and min height 24", hasCall(go, "role", "button") && hasCall(go, "accessibility_label") && hasCall(go, "tab_stop", true) && nodeOf(go).styles.min_h >= 24, go ? { styles: nodeOf(go).styles, calls: go.__node().calls } : null);
     for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
@@ -849,7 +884,8 @@ export async function dossier(run) {
       run.expect(`at ${w}x${h} the dossier width fits the scoped canvas with padding`, Boolean(dossier) && dossier.styles.w <= canvasW - 24 + 1e-6, { canvasW, dossier: dossier?.styles });
       run.expect(`at ${w}x${h} the dossier uses the full available width capped at 460`, Boolean(dossier) && dossier.styles.w === Math.min(460, canvasW - 24), { canvasW, w: dossier?.styles.w });
       run.expect(`at ${w}x${h} the dossier screen bounds sit inside the canvas`, Boolean(card) && plane.styles.left + card.styles.left >= 0 && plane.styles.left + card.styles.left + card.styles.w <= canvasW + 1e-6, { plane: { x: plane.styles.left, y: plane.styles.top }, card: card?.styles, canvasW });
-      run.expect(`at ${w}x${h} the dossier height is capped and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 38 - 26 - 16 + 1e-6, { max_h: dossier?.styles.max_h, h });
+      const legendH = run.byId("fleet-legend")?.__node()?.styles.h ?? 24;
+      run.expect(`at ${w}x${h} the dossier height is capped below the flow legend row and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 38 - 26 - legendH - 16 + 1e-6, { max_h: dossier?.styles.max_h, h, legendH });
       const body = run.byId("open-body-t1");
       run.expect(`at ${w}x${h} the dossier body is the vertical scroll container and stops wheel propagation`,
         Boolean(body) && nodeOf(body).calls.some((c) => c[0] === "overflow_y_scrollbar")
@@ -862,6 +898,14 @@ export async function dossier(run) {
         row ? { calls: row.calls.map((c) => String(c[0])), styles: row.styles } : null);
       const closeEl = run.byId("open-close-t1");
       run.expect(`at ${w}x${h} close control stays a 24x24 target`, Boolean(closeEl) && nodeOf(closeEl).styles.w >= 24 && nodeOf(closeEl).styles.h >= 24, closeEl ? nodeOf(closeEl).styles : null);
+      const legendEl = run.byId("fleet-legend");
+      const canvasH = h - 38 - 26 - legendH;
+      const dossierScreen = card ? { left: plane.styles.left + card.styles.left, top: plane.styles.top + card.styles.top, right: plane.styles.left + card.styles.left + (dossier?.styles.w ?? 0), bottom: plane.styles.top + card.styles.top + (dossier?.styles.max_h ?? 0) } : null;
+      run.expect(`at ${w}x${h} dossier clears the flow legend row and canvas bottom with action buttons inside the capped box`,
+        Boolean(legendEl) && !find(run.byId("fleet-canvas"), (_e, n) => n.id === "fleet-legend")
+          && Boolean(dossierScreen) && dossierScreen.bottom <= canvasH + 1e-6
+          && ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"].every((id) => Boolean(run.byId(id))),
+        { canvasH, dossierScreen, max_h: dossier?.styles.max_h, legendH });
       if (w <= 420) {
         const head = run.byId("open-head-t1");
         const headNode = head?.__node();

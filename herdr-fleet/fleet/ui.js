@@ -48,12 +48,13 @@ export const track = (s) => [...s.toUpperCase()].join("\u200a");
 /** A tiny tracked label. @param {Theme} t @param {string} s */
 export const label = (t, s) => div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
-/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string }} [o] */
+/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string, dim?: boolean }} [o] */
 export const tag = (t, s, hot = false, o = {}) => div()
   .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
   .when(!o.shrink, (e) => e.flex_none())
   .px(5).h(16).flex().items_center().border(1).rounded(2)
-  .border_color(hot ? t.blocked : (t.border ?? alpha(t.muted, 0.45))).font_family(FONT.mono).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
+  .border_color(o.dim ? (t.hairline ?? alpha(t.muted, 0.35)) : hot ? t.blocked : (t.border ?? alpha(t.muted, 0.45)))
+  .font_family(FONT.mono).text_size(FS.micro).text_color(o.dim ? t.muted : hot ? t.blocked : t.muted).whitespace_nowrap()
   .tooltip(o.tip ?? s)
   .child(o.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
 
@@ -97,18 +98,19 @@ export function ink(t, s) {
 /**
  * A state glyph from the Fleet icon set: a spinning arc while working, blocked/error shapes
  * with a restrained opacity pulse, done/idle/unknown shapes, and ended for non-live terminals.
- * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size]
+ * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size] @param {boolean} [dim]
  * @returns {Element}
  */
-export function glyph(t, s, live = true, size = 12) {
+export function glyph(t, s, live = true, size = 12, dim = false) {
   const box = () => h_flex().w(size + 3).h(size + 3).flex_none().items_center().justify_center();
+  const color = () => (dim ? t.dim : ink(t, s));
   if (!live || s === "ended") return box().child(ic("status-ended", size, t.dim));
-  if (s === "working") return box().child(ic("status-working", size, ink(t, s)).spin(900));
+  if (s === "working") return box().child(ic("status-working", size, color()).spin(900));
   if (s === "blocked" || s === "error") {
-    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, ink(t, s)).loop("opacity", PULSE));
+    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, color()).loop("opacity", PULSE));
   }
   const name = s === "done" ? "status-done" : s === "idle" ? "status-idle" : "status-unknown";
-  return box().child(ic(name, size, ink(t, s)));
+  return box().child(ic(name, size, color()));
 }
 
 /** A braille progress meter, `cells` wide. @param {number} pct 0..100 @param {number} [cells] */
