@@ -135,7 +135,7 @@ function footerFitCheck(run) {
   const items = childrenOf(foot);
   const gap = fn.styles.gap ?? 0;
   const px = fn.styles.px ?? 0;
-  const controlIds = ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"];
+  const controlIds = ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"];
   let fixed = 0;
   let hint = null;
   let pill = null;
@@ -148,7 +148,10 @@ function footerFitCheck(run) {
     if (n.id === "fleet-filter-pill") {
       const t = textOf(it); const natural = 11 + 5 + estMonoW(t, n.styles.text_size ?? 11); const cap = n.styles.max_w;
       const inner = childrenOf(it).find((c) => nodeOf(c).tag !== "svg");
-      pill = { cap, natural, effW: Math.min(natural, Number.isFinite(cap) ? cap : natural), truncate: inner ? (nodeOf(inner).calls ?? []).some((c) => c[0] === "truncate") : false, tooltip: n.tooltip ?? null, innerTooltip: inner?.__node().tooltip ?? null };
+      const icon = childrenOf(it).find((c) => nodeOf(c).tag === "svg");
+      const iconW = icon ? (nodeOf(icon).styles.size ?? 11) : 11;
+      const pillGap = n.styles.gap ?? 5;
+      pill = { cap, natural, effW: Math.min(natural, Number.isFinite(cap) ? cap : natural), iconW, gap: pillGap, textAvail: Number.isFinite(cap) ? +(cap - iconW - pillGap).toFixed(1) : null, text: normTextOf(it), truncate: inner ? (nodeOf(inner).calls ?? []).some((c) => c[0] === "truncate") : false, tooltip: n.tooltip ?? null, innerTooltip: inner?.__node().tooltip ?? null, overflowHidden: (n.calls ?? []).some((c) => c[0] === "overflow_hidden") };
       fixed += pill.effW; continue;
     }
     if (n.id === "fleet-filter-edit") {
@@ -191,7 +194,7 @@ function tabStops(root) {
         const probe = el("focusProbe");
         try { focusCalls[focusCalls.length - 1][1](probe); focusStyle = { ...probe.__node().styles }; } catch (err) { focusStyle = { error: String(err) }; }
       }
-      out.push({ id: n.id, index: tis.length ? tis[tis.length - 1] : null, tabIndexCalls: tis.length, tabStop: tss.some((v) => v === true), focusCalls: focusCalls.length, focusStyle, border: n.styles.border ?? null });
+      out.push({ id: n.id, index: tis.length ? tis[tis.length - 1] : null, tabIndexCalls: tis.length, tabStop: tss.some((v) => v === true), tabStopCalls: tss.length, focusCalls: focusCalls.length, focusStyle, border: n.styles.border ?? null });
     }
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
@@ -200,7 +203,7 @@ function tabStops(root) {
 }
 
 function expectFocusableStops(run, stops, label) {
-  run.expect(`${label}: every tab stop has exactly one tab_index and a focus style call`, stops.length > 0 && stops.every((s) => s.tabIndexCalls === 1 && s.tabStop === true && s.focusCalls >= 1 && !s.focusStyle?.error), stops);
+  run.expect(`${label}: every tab stop has exactly one tab_index, one tab_stop and a focus style call`, stops.length > 0 && stops.every((s) => s.tabIndexCalls === 1 && s.tabStop === true && s.tabStopCalls === 1 && s.focusCalls >= 1 && !s.focusStyle?.error), stops);
   run.expect(`${label}: every tab stop focus callback declares a visible border or background style`, stops.every((s) => s.focusStyle && (s.focusStyle.border_color !== undefined || s.focusStyle.bg !== undefined)), stops.map((s) => ({ id: s.id, focusStyle: s.focusStyle })));
   const indices = stops.map((s) => s.index);
   run.expect(`${label}: tab indices are unique and sequential from 0`, new Set(indices).size === stops.length && [...indices].sort((a, b) => a - b).every((v, i) => v === i), indices);
@@ -572,6 +575,14 @@ export async function filterAndNavigation(run) {
     expectStoredJson(run, "moved", {}, "after r resets moved offsets");
     expectPlane(run, repanned, "after r (plane unchanged)");
     run.expect("r has no host runs or close", rDelta.runs.length === 0 && rDelta.closed.length === 0, { runs: rDelta.runs, closed: rDelta.closed });
+
+    await run.drag("card-t3", 40, 12);
+    expectCardPos(run, "t3", { x: t3Home.x + 40, y: t3Home.y + 12 }, "after card-t3 drag for pointer relayout");
+    await run.click("fleet-relayout");
+    const relayoutDelta = lastAction(run).delta;
+    expectCardPos(run, "t3", t3Home, "after fleet-relayout resets moved offsets");
+    expectStoredJson(run, "moved", {}, "after fleet-relayout resets moved offsets");
+    run.expect("fleet-relayout pointer control has no host runs or close", relayoutDelta.runs.length === 0 && relayoutDelta.closed.length === 0, { runs: relayoutDelta.runs, closed: relayoutDelta.closed });
   });
 
   // Clear pan/moved storage left by the pan step so this independent fresh-start step begins empty.
@@ -862,11 +873,11 @@ export async function filterAndNavigation(run) {
     };
     await run.startFresh(overview());
     await run.resize(1100, 700);
-    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
+    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"]) {
       const el = run.byId(id);
       run.expect(`${id} is a visible pointer control with tooltip, button role, label, focus ring and tab stop`, Boolean(el) && Boolean(el.__node().tooltip) && hasCall(id, "role", "button") && hasCall(id, "accessibility_label") && hasCall(id, "tab_stop", true) && el.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), el ? { tip: el.__node().tooltip, calls: el.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
     }
-    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
+    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"]) {
       const el = run.byId(id);
       run.expect(`${id} is at least a 24x24 pointer target`, Boolean(el) && nodeOf(el).styles.h >= 24 && nodeOf(el).styles.min_h >= 24 && nodeOf(el).styles.min_w >= 24, el ? nodeOf(el).styles : null);
     }
@@ -900,6 +911,7 @@ export async function filterAndNavigation(run) {
     await run.type("docs");
     await run.click("fleet-filter-keep");
     run.expect("pointer keep control commits the filter and exits", !run.fleet.filtering && run.fleet.filter === "docs" && run.hasText("/ docs"), { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    run.expect("fleet-filter control shows an active state while the filter is committed", nodeOf(run.byId("fleet-filter")).styles.bg !== undefined, nodeOf(run.byId("fleet-filter")).styles);
     await run.click("fleet-filter");
     await run.clickCanvas();
     run.expect("clicking empty canvas commits/exits filter mode", !run.fleet.filtering && run.fleet.filter === "docs", { filtering: run.fleet.filtering, filter: run.fleet.filter });
@@ -908,6 +920,7 @@ export async function filterAndNavigation(run) {
     run.expect("Esc leaves pointer-opened filter mode and restores committed query", !run.fleet.filtering && run.fleet.filter === "docs", { filtering: run.fleet.filtering, filter: run.fleet.filter });
     await run.key("escape");
     run.expect("Esc outside filter edit clears the committed filter", run.fleet.filter === "");
+    run.expect("fleet-filter control returns to inactive after the committed filter clears", nodeOf(run.byId("fleet-filter")).styles.bg === undefined, nodeOf(run.byId("fleet-filter")).styles);
     await run.click("fleet-next");
     run.expect("fleet-next selects the next blocked agent t2 with no host effect", run.fleet.sel === "t2" && run.isOpen("t2") && lastAction(run).delta.runs.length === 0 && lastAction(run).delta.closed.length === 0, { sel: run.fleet.sel, runs: lastAction(run).delta.runs });
     await run.key("escape");
@@ -990,7 +1003,7 @@ export async function filterAndNavigation(run) {
           && htext.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
         htext);
       run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
-        ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"].every((id) => Boolean(run.byId(id)))
+        ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"].every((id) => Boolean(run.byId(id)))
           && /(O V E R V I E W|OVERVIEW|S P A C E|SPACE) · (A U T O|AUTO|P I N N E D|PINNED)/.test(ftext),
         { ftext, hint: hintSmall ? { calls: hintSmall.__node().calls.map((c) => String(c[0])), tooltip: hintSmall.__node__.tooltip } : null });
       run.expect(`at ${w}x${h} hint declares truncation with the full key hint tooltip`,
@@ -1110,7 +1123,32 @@ export async function filterAndNavigation(run) {
         run.expect(`footer edit ${label} at ${w}: keep/clear visible/clickable and edit box fits without overlap`, Boolean(run.byId("fleet-filter-keep") && run.byId("fleet-filter-clear")) && run.byId("fleet-filter-keep").__node().handlers.some((x) => x.event === "click") && run.byId("fleet-filter-clear").__node().handlers.some((x) => x.event === "click") && edit.editTotal <= w + 0.01, { width: w, ...edit });
         await run.key("enter");
         const committed = footerFitCheck(run);
-        run.expect(`footer committed ${label} at ${w}: pill is bounded/truncated with tooltip and fixed controls/view fit`, committed.fixedTotal <= w + 0.01 && Boolean(committed.pill) && Number.isFinite(committed.pill.cap) && committed.pill.cap > 0 && committed.pill.truncate && Boolean(committed.pill.tooltip && committed.pill.innerTooltip), { width: w, pill: committed.pill, fixedTotal: committed.fixedTotal });
+        run.expect(`footer committed ${label} at ${w}: pill leaves >=6 visible query chars, full tooltip, hint hidden, filter active and fixed controls/view fit`,
+          committed.fixedTotal <= w + 0.01 && Boolean(committed.pill) && Number.isFinite(committed.pill.cap) && committed.pill.cap > committed.pill.iconW + committed.pill.gap
+            && committed.pill.textAvail >= 6 * 0.62 * 11 - 0.01 && committed.pill.truncate && committed.pill.overflowHidden
+            && Boolean(committed.pill.tooltip && committed.pill.innerTooltip && committed.pill.tooltip === committed.pill.innerTooltip)
+            && !run.byId("fleet-hint") && nodeOf(run.byId("fleet-filter")).styles.bg !== undefined,
+          { width: w, pill: committed.pill, fixedTotal: committed.fixedTotal, hint: Boolean(run.byId("fleet-hint")) });
+      }
+    }
+    // Scoped committed pill sweep keeps meaningful query text and fixed controls/view inside the window.
+    for (const w of [400, 420, 440, 520, 620]) {
+      const h = w < 600 ? 300 : 320;
+      for (const [label, q] of [["docs", "docs"], ["long100", "q".repeat(100)]]) {
+        await run.startFresh(wide());
+        await run.resize(w, h);
+        await run.key("/");
+        await run.type(q);
+        await run.key("enter");
+        const scoped = footerFitCheck(run);
+        const pill = scoped.pill;
+        run.expect(`scoped committed ${label} at ${w}: pill is wider than icon+gap with visible query chars, full tooltip, hint hidden and fixed controls/view fit`,
+          Boolean(run.byId("fleet-rail")) && scoped.fixedTotal <= w + 0.01 && Boolean(pill) && Number.isFinite(pill.cap) && pill.cap > pill.iconW + pill.gap
+            && (label === "docs" ? pill.cap >= pill.natural - 0.01 : pill.textAvail >= 6 * 0.62 * 11 - 0.01)
+            && pill.truncate && pill.overflowHidden && Boolean(pill.tooltip && pill.innerTooltip && pill.tooltip === pill.innerTooltip)
+            && !run.byId("fleet-hint") && nodeOf(run.byId("fleet-filter")).styles.bg !== undefined,
+          { width: w, scoped, pill, fixedTotal: scoped.fixedTotal });
+        await run.key("escape");
       }
     }
 
@@ -1138,6 +1176,46 @@ export async function filterAndNavigation(run) {
           && Boolean(run.byId("fleet-help-close")),
         { w, h, contentH: +contentH.toFixed(1), ratio: +(contentH / s.max_h).toFixed(2), maxH: s.max_h, rows: rows.length, allSingleText });
       await run.click("fleet-help-close");
+    }
+
+    // Compact help under three stacked capture statuses stays <=3x max_h with 18 rows/scroll/close preserved.
+    {
+      const { setHcHook, clearHcHook } = await import("../fakes/herdr.mjs");
+      for (const [w, h] of [[400, 300], [420, 300]]) {
+        let resolveT1;
+        setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "down" }));
+        setHcHook("read", (args) => {
+          if (args[1] === "t1") return new Promise((resolve) => { resolveT1 = resolve; });
+          if (args[1] === "t2") return { code: 1, stdout: "", stderr: "fail" };
+          return { code: 0, stdout: "", stderr: "" };
+        });
+        await run.startFresh(crossSpace());
+        await run.resize(w, h);
+        const legendH = run.byId("fleet-legend").__node().styles.h;
+        await run.click("fleet-help");
+        const ov = run.byId("fleet-help-overlay");
+        const ovNode = nodeOf(ov);
+        const s = ovNode.styles;
+        const pad = lastNodeCall(ovNode, "p") ?? 12;
+        const gap = s.gap ?? 1;
+        const rk = childrenOf(ov).slice(1);
+        const innerW = Math.max(0, s.w - pad * 2);
+        let contentH = 24 + gap;
+        for (const r of rk) {
+          const lines = Math.max(1, Math.ceil(estMonoW(textOf(r), nodeOf(r).styles.text_size ?? 11, 0.58) / Math.max(1, innerW)));
+          contentH += lines * 15 + gap;
+        }
+        run.expect(`help ${w}x${h} under 3 stacked statuses: legend <=44px, compact single-text 18 rows, content <=3x max_h, scroll/close preserved`,
+          legendH <= 44.01 && rk.length === 18 && rk.every((r) => childrenOf(r).length === 0) && contentH <= s.max_h * 3 + 0.01
+            && s.max_h <= h - 38 - 26 - legendH - 20 + 1e-6
+            && (ovNode.calls ?? []).some((c) => c[0] === "overflow_y_scrollbar") && ovNode.handlers.some((x) => x.event === "scroll_wheel")
+            && Boolean(run.byId("fleet-help-close")),
+          { w, h, legendH, contentH: +contentH.toFixed(1), maxH: s.max_h, rows: rk.length });
+        resolveT1?.({ code: 0, stdout: "", stderr: "" });
+        clearHcHook("ls");
+        clearHcHook("read");
+        await run.click("fleet-help-close");
+      }
     }
 
     // Six-tag card collapses excess while keeping hot/identity tags readable.
@@ -1171,6 +1249,33 @@ export async function filterAndNavigation(run) {
         && tagInfo.some((x) => x.text === "OPUS" && !x.shrink && !x.truncate)
         && tagInfo.some((x) => x.text === "REVIEWER" && !x.shrink && !x.truncate),
       { tagInfo, tagCount: tagInfo.length });
+
+    // Long model name: permission stays full, +N badge stays visible/non-shrinking, model truncates with full tooltip.
+    const longModel = "claude-sonnet-4-5-20250929";
+    const longTagFx = { ...tagFx, terminals: tagFx.terminals.map((t) => t.address === "pi/t2" ? makeTerm("pi/t2", { now, parent: "t1", status: "blocked", kind: "permission", program: pi, argv: ["pi", "--model", longModel, "--effort", "low"], template: "reviewer", msg: "Waiting", title: "Worker", labels: { "herdr.space": "pi/s1", "herdr.tab": "pi/tab1" } }) : t) };
+    await run.startFresh(longTagFx);
+    await run.resize(1100, 700);
+    const longCardId = run.view().ids.find((id) => /^card-(?!summary|dossier)/.test(id) && id.includes("pi/t2"));
+    const longSummary = run.byId(`card-summary-${longCardId.slice(5)}`);
+    const longRow = childrenOf(childrenOf(longSummary)[0])[2];
+    const longGap = nodeOf(longRow).styles.gap ?? 4;
+    const longTags = childrenOf(longRow).map((x) => {
+      const kn = nodeOf(x);
+      const t = normTextOf(x).toUpperCase();
+      const natural = 12 + estMonoW(t, kn.styles.text_size ?? 11);
+      const cap = Number.isFinite(kn.styles.max_w) ? kn.styles.max_w : Infinity;
+      return { text: t, natural, eff: Math.min(natural, cap), cap: kn.styles.max_w ?? null, tooltip: kn.tooltip ?? null, flexNone: (kn.calls ?? []).some((c) => c[0] === "flex_none"), shrink: (kn.calls ?? []).some((c) => c[0] === "flex_shrink"), truncate: (kn.calls ?? []).some((c) => c[0] === "truncate") || childrenOf(x).some((c) => (nodeOf(c).calls ?? []).some((cc) => cc[0] === "truncate")) };
+    });
+    const longTotal = longTags.reduce((sum, x) => sum + x.eff, 0) + Math.max(0, longTags.length - 1) * longGap;
+    const longHot = longTags.find((x) => x.text === "PERMISSION");
+    const longBadge = longTags.find((x) => /^\+\d+$/.test(x.text));
+    const modelTag = longTags.find((x) => x.tooltip === longModel);
+    run.expect("long-model 5+ tag card keeps PERMISSION full, +N badge flex_none visible and model truncated with full tooltip inside 224px",
+      Boolean(longHot) && longHot.flexNone && !longHot.shrink && !longHot.truncate
+        && Boolean(longBadge) && longBadge.flexNone && !longBadge.shrink && /hidden tags:/.test(String(longBadge.tooltip))
+        && Boolean(modelTag) && modelTag.shrink && modelTag.truncate && modelTag.cap <= 224 && String(modelTag.tooltip) === longModel
+        && longTotal <= 224.5,
+      { longTags, longTotal });
   });
 
   run.storage.api.clear();
@@ -1216,17 +1321,17 @@ export async function filterAndNavigation(run) {
       cardStops.length > 0 && cardStops.every((s) => s.border >= 1 && s.focusStyle?.border_color !== undefined),
       cardStops.map((s) => ({ id: s.id, border: s.border, focusStyle: s.focusStyle })));
     const closeIndex = overviewStops.find((s) => s.id === "fleet-close")?.index;
-    const footerIds = new Set(["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]);
+    const footerIds = new Set(["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"]);
     const canvasStops = overviewStops.filter((s) => !footerIds.has(s.id) && s.id !== "fleet-close");
     const footerStops = overviewStops.filter((s) => footerIds.has(s.id));
-    run.expect("overview tab order goes header -> canvas -> footer", closeIndex === 0 && canvasStops.length > 0 && footerStops.length === 7 && Math.min(...footerStops.map((s) => s.index)) > Math.max(...canvasStops.map((s) => s.index)), { closeIndex, canvas: canvasStops.map((s) => [s.id, s.index]), footer: footerStops.map((s) => [s.id, s.index]) });
+    run.expect("overview tab order goes header -> canvas -> footer", closeIndex === 0 && canvasStops.length > 0 && footerStops.length === 8 && Math.min(...footerStops.map((s) => s.index)) > Math.max(...canvasStops.map((s) => s.index)), { closeIndex, canvas: canvasStops.map((s) => [s.id, s.index]), footer: footerStops.map((s) => [s.id, s.index]) });
 
     await run.clickCard("card-t1");
     const openStops = tabStops(run.root);
     expectFocusableStops(run, openStops, "open dossier");
     for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
       const s = openStops.find((x) => x.id === id);
-      run.expect(`${id} has a single tab_index call (no duplicate tab_index 0)`, Boolean(s) && s.tabIndexCalls === 1 && s.focusCalls >= 1, s ?? null);
+      run.expect(`${id} has exactly one tab_index and one tab_stop call`, Boolean(s) && s.tabIndexCalls === 1 && s.tabStopCalls === 1 && s.focusCalls >= 1, s ?? null);
     }
     const tabIndex = (id) => openStops.find((s) => s.id === id)?.index ?? -1;
     run.expect("dossier tab order follows visual order: header head -> header close -> body links -> actions",
@@ -1246,7 +1351,7 @@ export async function filterAndNavigation(run) {
     const canvas = scopedStops.filter((s) => (s.id ?? "").startsWith("card-") || (s.id ?? "").startsWith("stub-") || (s.id ?? "").startsWith("edge-"));
     const footer = scopedStops.filter((s) => footerIds.has(s.id));
     run.expect("scoped tab order places header before rail before canvas before footer",
-      Boolean(scopedStops.find((s) => s.id === "fleet-close")) && rail.length >= 3 && canvas.length > 0 && footer.length === 7
+      Boolean(scopedStops.find((s) => s.id === "fleet-close")) && rail.length >= 3 && canvas.length > 0 && footer.length === 8
         && scopedStops.find((s) => s.id === "fleet-close").index === 0
         && Math.max(...rail.map((s) => s.index)) < Math.min(...canvas.map((s) => s.index))
         && Math.max(...canvas.map((s) => s.index)) < Math.min(...footer.map((s) => s.index)),
@@ -1343,6 +1448,50 @@ export async function filterAndNavigation(run) {
   });
 
   // Clear log/history left by the crossSpace step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
+  await run.step("whitespace-only filter is treated as no filter and long no-match copy is constrained", async () => {
+    const { empty, overview } = await import("../fixtures.mjs");
+    await run.startFresh(empty());
+    await run.resize(900, 600);
+    await run.key("/");
+    await run.type(" ");
+    const beforeText = run.textNorm();
+    await run.key("enter");
+    const committedText = run.textNorm();
+    run.expect("whitespace-only edit on empty fleet keeps neutral empty copy and never shows Nothing matches", beforeText.includes("No agents yet") && !beforeText.includes("Nothing matches"), beforeText.slice(-200));
+    run.expect("whitespace-only query commits no filter, no pill and neutral empty copy", run.fleet.filter === "" && !run.byId("fleet-filter-pill") && committedText.includes("No agents yet") && !committedText.includes("Nothing matches"), { filter: run.fleet.filter, text: committedText.slice(-200) });
+    await run.key("escape");
+    const wsEsc = lastAction(run).delta.closed;
+    run.expect("Esc after whitespace-only filter closes Fleet in the normal ladder with one closeOverlay", wsEsc.length === 1 && wsEsc[0]?.id === "fleet", wsEsc);
+
+    await run.startFresh(overview());
+    await run.resize(900, 600);
+    await run.key("/");
+    await run.type(" ");
+    await run.key("enter");
+    run.expect("whitespace-only filter on populated fleet keeps all cards, no Nothing matches and no pill", Boolean(run.byId("card-t1")) && Boolean(run.byId("card-t2")) && Boolean(run.byId("card-t3")) && !run.hasText("Nothing matches") && !run.byId("fleet-filter-pill") && run.fleet.filter === "", { filter: run.fleet.filter, ids: run.view().ids });
+
+    for (const [w, h] of [[400, 700], [420, 700]]) {
+      await run.startFresh(overview());
+      await run.resize(w, h);
+      const q = "z".repeat(105);
+      await run.key("/");
+      await run.type(q);
+      const emptyEl = run.byId("fleet-empty");
+      const en = nodeOf(emptyEl);
+      const textEl = childrenOf(emptyEl)[0];
+      const tn = nodeOf(textEl);
+      const canvasW = run.byId("fleet-rail") ? w - 184 : w;
+      run.expect(`long no-match copy at ${w}x${h} is constrained to canvas width with wrap/tooltip`,
+        Number.isFinite(en.styles.max_w) && en.styles.max_w <= canvasW
+          && Number.isFinite(tn.styles.max_w) && tn.styles.max_w <= canvasW
+          && (tn.calls ?? []).some((c) => c[0] === "whitespace_normal")
+          && typeof tn.tooltip === "string" && tn.tooltip.includes(q),
+        { canvasW, emptyStyles: en.styles, textStyles: tn.styles, tooltipLen: tn.tooltip?.length ?? 0 });
+      await run.key("escape");
+    }
+  });
+
   run.storage.api.clear();
   await run.step("empty fleet filter shows Nothing matches and Esc clears it", async () => {
     await run.startFresh(empty());

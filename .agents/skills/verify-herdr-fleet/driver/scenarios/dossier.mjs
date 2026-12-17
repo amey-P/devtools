@@ -1083,6 +1083,139 @@ export async function dossier(run) {
 
   // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
   run.storage.api.clear();
+  await run.step("dossier body rows, truncation heading and PERMISSION label fit at 400/420/520/620/1100", async () => {
+    const est = (text, size = 11, k = 0.62) => { let w = 0; for (const ch of String(text)) w += (ch === "\u200a" ? 0.17 : ch === " " ? 0.34 : k) * size; return w; };
+    const callsOf = (el) => (nodeOf(el).calls ?? []).map((c) => String(c[0]));
+    const rawOf = (el) => { const out = []; const walk = (e) => { const n = nodeOf(e); for (const t of n.texts) out.push(t); for (const c of n.children) if (typeof c !== "string") walk(c); }; walk(el); return out.join(""); };
+    const audit = (addr) => {
+      const dEl = run.byId(`card-dossier-${addr}`);
+      const dn = dEl ? nodeOf(dEl) : null;
+      if (!dn) return null;
+      const pad = lastCall(dn, "p") ?? 14;
+      const contentW = dn.styles.w - pad * 2 - 2;
+      const out = { dossierW: dn.styles.w, contentW, rows: {}, labels: [] };
+      const activity = run.byId(`open-activity-${addr}`);
+      if (activity) {
+        const ak = childrenOf(activity);
+        const labelText = ak[0] ? rawOf(ak[0]) : "";
+        const sparkText = ak[1] ? rawOf(ak[1]) : "";
+        const gap = nodeOf(activity).styles.gap ?? 8;
+        const total = est(labelText, nodeOf(ak[0]).styles.text_size ?? 11) + gap + est(sparkText, nodeOf(ak[1]).styles.text_size ?? 12);
+        out.rows.activity = { sparkChars: [...sparkText].length, totalW: +total.toFixed(1), contentW, fits: total <= contentW + 0.5, constrained: nodeOf(activity).styles.min_w === 0 || callsOf(activity).includes("min_w") };
+      }
+      const progress = run.byId(`open-progress-${addr}`);
+      if (progress) {
+        const pk = childrenOf(progress);
+        const label = pk[0], inner = pk[1];
+        const ik = inner ? childrenOf(inner) : [];
+        const total = (nodeOf(label).styles.w ?? 72) + (nodeOf(progress).styles.gap ?? 10) + est(rawOf(ik[0]), nodeOf(ik[0]).styles.text_size ?? 13)
+          + (ik.length > 1 ? (nodeOf(inner).styles.gap ?? 8) : 0) + est(rawOf(ik[1]), nodeOf(ik[1]).styles.text_size ?? 13);
+        out.rows.progress = { meterChars: [...rawOf(ik[0])].length, totalW: +total.toFixed(1), contentW, fits: total <= contentW + 0.5 };
+      }
+      const msgs = run.byId(`open-messages-${addr}`);
+      if (msgs) {
+        const heading = childrenOf(msgs)[0];
+        const textEls = heading ? childrenOf(heading).filter((k) => rawOf(k)) : [];
+        const gap = heading ? (nodeOf(heading).styles.gap ?? 8) : 8;
+        const widths = textEls.map((k) => est(rawOf(k), nodeOf(k).styles.text_size ?? 11));
+        const total = widths.reduce((s, x) => s + x, 0) + Math.max(0, textEls.length - 1) * gap;
+        out.rows.messagesHeading = { texts: textEls.map((k) => norm(rawOf(k))), totalW: +total.toFixed(1), contentW, fits: total <= contentW + 0.5, tooltips: textEls.map((k) => nodeOf(k).tooltip ?? null) };
+      }
+      const sys = run.byId(`open-system-${addr}`);
+      if (sys) {
+        const walk = (e) => {
+          const n = nodeOf(e);
+          if (typeof n.styles.w === "number" && rawOf(e) && childrenOf(e).some((c) => callsOf(c).includes("truncate"))) {
+            const inner = childrenOf(e).find((c) => rawOf(c));
+            const raw = rawOf(inner ?? e);
+            const estW = est(raw, nodeOf(inner ?? e).styles.text_size ?? 11);
+            out.labels.push({ text: norm(raw), w: n.styles.w, estW: +estW.toFixed(1), fits: estW <= n.styles.w + 0.1, constrained: callsOf(e).includes("overflow_hidden") && Boolean(n.tooltip) && Boolean(inner && callsOf(inner).includes("truncate")) });
+          }
+          for (const c of n.children) if (typeof c !== "string") walk(c);
+        };
+        walk(sys);
+      }
+      return out;
+    };
+    for (const [name, fx, addr, scopedScale] of [
+      ["overview full-hour", null, "t1", true],
+      ["dossierFields", dossierFields(), "t1", true],
+      ["messages10", (() => { const f = overview(); let screen = ""; for (let i = 0; i < 10; i++) screen += `\n<hc from="t1 Claude Code">Message number ${i}</hc>\n`; f.screens = { t1: "\n<hc>t2 pi is blocked (permission). See: hc read t2</hc>\n", t2: screen }; f.terminals = f.terminals.map((t) => (t.address === "t2" ? { ...t, turn: 2 } : t)); return f; })(), "t2", true],
+    ]) {
+      for (const w of [400, 420, 520, 620, 1100]) {
+        await run.startFresh(overview());
+        if (name === "overview full-hour") {
+          run.storage.api.setItem("history", JSON.stringify({ t1: [[Date.now() - 3600000, "working"]] }));
+          await run.startWith(overview());
+        } else await run.startFresh(fx);
+        await run.resize(w, w < 500 ? 300 : w < 700 ? 320 : 700);
+        if (!run.byId(`card-${addr}`)) continue;
+        await run.clickCard(`card-${addr}`);
+        const a = audit(addr);
+        if (a.rows.activity) run.expect(`${name} at ${w}: activity row fits dossier content`, a.rows.activity.fits && a.rows.activity.constrained && a.rows.activity.sparkChars > 0, a.rows.activity);
+        if (a.rows.progress) run.expect(`${name} at ${w}: progress row fits 400/420/520/620/1100 content`, a.rows.progress.fits && a.rows.progress.meterChars >= 4 && a.rows.progress.meterChars <= 12, a.rows.progress);
+        if (a.rows.messagesHeading) run.expect(`${name} at ${w}: message heading with truncation label fits content`, a.rows.messagesHeading.fits, a.rows.messagesHeading);
+        if (name === "dossierFields") {
+          const perm = a.labels.find((l) => l.text.includes("P E R M I S S I O N"));
+          run.expect(`dossierFields at ${w}: PERMISSION label cell fits or truncates with tooltip without overlap`, Boolean(perm) && (perm.fits || perm.constrained) && perm.w <= a.contentW, { perm, contentW: a.contentW });
+          run.expect(`dossierFields at ${w}: all kv labels fit or are constrained with tooltip inside content`, a.labels.every((l) => (l.fits || l.constrained) && l.w <= a.contentW), a.labels);
+        }
+        await run.key("escape");
+      }
+    }
+  });
+
+  await run.step("three stacked capture statuses keep compact legend <=44px and dossier body >=40px at 400/420 (>0 at 520)", async () => {
+    const { setHcHook, clearHcHook } = await import("../fakes/herdr.mjs");
+    const rawOf = (el) => { const out = []; const walk = (e) => { const n = nodeOf(e); for (const t of n.texts) out.push(t); for (const c of n.children) if (typeof c !== "string") walk(c); }; walk(el); return out.join(""); };
+    const makeStatuses = () => {
+      let resolveT1;
+      setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "down" }));
+      setHcHook("read", (args) => {
+        if (args[1] === "t1") return new Promise((resolve) => { resolveT1 = resolve; });
+        if (args[1] === "t2") return { code: 1, stdout: "", stderr: "fail" };
+        return { code: 0, stdout: "", stderr: "" };
+      });
+      return () => { resolveT1?.({ code: 0, stdout: "", stderr: "" }); clearHcHook("ls"); clearHcHook("read"); };
+    };
+    for (const [w, h] of [[400, 300], [420, 300], [520, 300]]) {
+      for (const [name, fx, cardId] of [["crossSpace t1", crossSpace(), "card-t1"], ["overview t1", overview(), "card-t1"], ["messages t2", messages(), "card-t2"]]) {
+        const cleanup = makeStatuses();
+        await run.startFresh(fx);
+        await run.resize(w, h);
+        await run.clickCard(cardId);
+        const id = cardId.slice(5);
+        const m = narrowDossierMetrics(run, id);
+        const legend = run.byId("fleet-legend");
+        const legendH = nodeOf(legend).styles.h;
+        const statuses = [];
+        const walk = (e) => {
+          const n = nodeOf(e);
+          if ((n.calls ?? []).some((c) => c[0] === "role" && c[1] === "status")) {
+            statuses.push({ text: norm(rawOf(e)), label: String(callArgs(n, "accessibility_label")[0]?.[0] ?? ""), tooltip: String(n.tooltip ?? "") });
+          }
+          for (const c of n.children) if (typeof c !== "string") walk(c);
+        };
+        walk(legend);
+        const summary = statuses.find((s) => [s.text, s.label, s.tooltip].some((v) => v.includes("poll failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("message capture failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("scanning messages")));
+        const dor = nodeOf(run.byId(`card-dossier-${id}`));
+        const canvasH = h - 38 - 26 - legendH;
+        const actionsInside = m && m.acts.every((a) => Boolean(run.byId(a.id)));
+        run.expect(`${name} at ${w}x${h} with 3 statuses: legend <=44px, combined status has role/label/tooltip, body >=40px (or >0 at 520), actions inside cap/canvas and no legend overlap`,
+          legendH <= 44.01 && Boolean(summary) && Boolean(m) && m.minContent <= m.cap + 0.5 && (w === 520 ? m.bodyH > 0 : m.bodyH >= 40) && dor.styles.max_h <= canvasH - 16 + 1e-6 && actionsInside,
+          { legendH, statuses, summary: Boolean(summary), metrics: m, maxH: dor.styles.max_h, canvasH });
+        if (w === 520) {
+          const focusEl = run.byId(`act-focus-${id}`);
+          run.expect("520 dossier uses compact actions under stacked statuses", Boolean(focusEl) && plainText(textOf(focusEl)) === "FOCUS", focusEl ? plainText(textOf(focusEl)) : null);
+        }
+        cleanup();
+        await run.key("escape");
+      }
+    }
+  });
+
+  // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
+  run.storage.api.clear();
   await run.step("dense fan wraps parent arrows into three trunked columns with exact geometry and counts", async () => {
     await run.startFresh(denseFan());
     await run.resize(1400, 900);
