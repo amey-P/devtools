@@ -32,7 +32,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Capture the user action and the resulting state, not only the final screen.
 - UI proof includes an ARIA snapshot and a PNG screenshot with Peruse identity, the review kind/title, and the result state visible.
 - CLI proof includes the command, stdout, stderr, and exit code (`client-result --out`).
-- Mutation proof includes a read-only second view of stored state (`inspect`, `hc-log`, and the saved `.notes.md` where applicable).
+- Side-effect proof includes a read-only second view of stored state (`inspect`, `hc-log`, and the saved `.notes.md` where applicable).
 - Record the feature ID and entry point used with every artifact (use descriptive evidence filenames such as `plan-request-changes.json`).
 - Report an unreachable path with the attempted command and the unmet precondition. Do not report a skipped entry point as verified through a different path.
 - Never drive Peruse's HTTP API directly to decide/send/answer; use the browser UI. Read-only `curl` checks are allowed for health and the host/origin guard.

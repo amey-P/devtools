@@ -124,7 +124,7 @@ If `state.json` is missing, cleanup still removes the exact temp runtime for tha
 
 ## Helpers
 
-- `.agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs` — the executable driver (invoked above; `--help` prints the subcommand list). It has no npm dependencies, uses Node's built-in `fetch`/`WebSocket`, and requires Node 22+ (this repo's Node 26 is fine) plus Chrome/Chromium for browser commands.
+- `.agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs` — the executable driver (invoked above; `--help` prints the subcommand list). It has no npm dependencies, uses Node's built-in `fetch`/`WebSocket`, and requires Node 22+ (this repo's Node 26 is fine) plus Chrome/Chromium for browser commands. `doctor`/cleanup use `ps` and `lsof`; the feature recipes also use `jq` (settings assertions) and `curl` (health/host/origin guard); install `jq` if it is missing (stock macOS does not ship it).
 - `.agents/skills/verify-herdr-peruse/fixtures/` — deterministic fixtures used by the map: `release-plan.md`, `doc.md`, `doc.html`, `notes-target.md`, `ask-spec.json`.
 - `.agents/skills/verify-herdr-peruse/features/` — the maintained feature map and recipes.
 
