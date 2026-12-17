@@ -182,4 +182,93 @@ export function wide() {
   return { terminals, agents, spaces, machines: baseMachines(), screens: {} };
 }
 
-export const FIXTURES = { empty, overview, messages, crossSpace, wide };
+/**
+ * A finished terminal summary as `hc ls --all --json` returns it (no report or live status).
+ * @param {string} address
+ * @param {Record<string, any>} [o]
+ */
+export function finishedSummary(address, o = {}) {
+  const agent = o.agent ?? "claude-code";
+  return {
+    address,
+    state: "finished",
+    agent,
+    name: o.name ?? null,
+    parent: o.parent ?? null,
+    labels: o.labels ?? {},
+    title: o.title ?? null,
+    cwd: o.cwd ?? "/home/verify/app",
+    argv: o.argv ?? [agent],
+    reason: o.reason ?? "exited",
+    exit_code: o.exit_code ?? 0,
+    finished_ms: o.finished_ms ?? null,
+    created_ms: o.created_ms ?? null,
+    ...o,
+  };
+}
+
+/**
+ * Live agents for polling, ending and activity checks: t1 working with headless child t2, docs t3
+ * idle, plus one older finished card (t8, not recently seen ending) from `hc ls --all --json`.
+ */
+export function liveUpdates() {
+  const now = Date.now();
+  const spaces = baseSpaces();
+  const terminals = [
+    makeTerm("t1", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "--effort", "high", "Keep live updates visible"],
+      msg: "Watching agents",
+      title: "Fleet live",
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+      created_ms: now - 900000,
+      status_ms: now - 120000,
+    }),
+    makeTerm("t2", {
+      now,
+      parent: "t1",
+      status: "blocked",
+      program: PI,
+      argv: ["pi", "--model", "sonnet", "--effort", "low"],
+      msg: "Waiting for approval",
+      kind: "permission",
+      title: "Sub-agent worker",
+      created_ms: now - 600000,
+      status_ms: now - 60000,
+    }),
+    makeTerm("t3", {
+      now,
+      status: "idle",
+      program: CLAUDE,
+      argv: ["claude", "--model", "haiku"],
+      title: "Docs pass",
+      labels: { "herdr.space": "s2", "herdr.tab": "tab2" },
+      created_ms: now - 300000,
+      status_ms: now - 180000,
+    }),
+  ];
+  return {
+    terminals,
+    agents: [
+      { address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true },
+      { address: "t3", space: "s2", tab: "tab2", pane: "p2" },
+    ],
+    spaces,
+    machines: baseMachines(),
+    finished: [
+      finishedSummary("t8", {
+        agent: "claude-code",
+        name: "Old runner",
+        title: "Old runner",
+        labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+        reason: "exited",
+        exit_code: 0,
+      }),
+    ],
+    screens: {},
+  };
+}
+
+export const FIXTURES = { empty, overview, messages, crossSpace, wide, liveUpdates };

@@ -51,3 +51,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Space scope and rail](./space-scope.md) covers the one-space view, the rail, space switching and cross-space message chips.
 - [Messages and activity](./messages.md) covers message discovery from agent screens, dashed arrows, count navigation, the dossier message log and persistence.
 - [Filter and navigation](./filter-and-navigation.md) covers `/` filtering, shells/finished toggles, blocked jump, keyboard/mouse selection, folding, panning and dragging.
+- [Live updates and finished agents](./live-updates.md) covers finished-terminal polling (failure and recovery), live → ended cards, recent visibility and expiry, ended dossier details and disabled actions, `f` restoring older cards, delayed/queued screen reads and activity spark changes.

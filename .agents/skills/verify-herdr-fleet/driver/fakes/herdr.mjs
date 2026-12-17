@@ -11,6 +11,65 @@ export const THEME = {
   hover: "#313244",
 };
 
+// Controllable fake clock: Fleet reads Date.now() for durations, activity buckets, expiry and
+// message timestamps. Existing scenarios keep real time unless they call clock.set/advance.
+const realNow = Date.now.bind(Date);
+let clockNow = realNow();
+export const clock = {
+  now: () => clockNow,
+  set(ms) { clockNow = Number(ms); return clockNow; },
+  advance(ms) { clockNow += Number(ms); return clockNow; },
+};
+Date.now = () => clockNow;
+
+/** @type {Map<string, (args: string[]) => any>} */
+const hcHooks = new Map();
+/** @type {{ ms: number, fn: (cx: any) => any, cancelled: boolean }[]} */
+let timerList = [];
+/** @type {any} */
+let activeCx = null;
+
+/** Configure a controllable reply for one hc command (`ls` or `read`); return a Promise or response. */
+export function setHcHook(kind, fn) { hcHooks.set(kind, fn); }
+/** Remove one hc reply hook, or all when omitted. */
+export function clearHcHook(kind) { if (kind === undefined) hcHooks.clear(); else hcHooks.delete(kind); }
+
+/** Let Fleet register timers on a callable list instead of the driver's private list. */
+export function installTimers(cx) {
+  timerList = [];
+  activeCx = cx;
+  cx.timer = {
+    every(ms, fn) {
+      const t = { ms, fn, cancelled: false };
+      timerList.push(t);
+      return { cancel() { t.cancelled = true; } };
+    },
+  };
+  return timerList;
+}
+
+/** Wrap the Fleet class passed to a Run so init() installs callable timers on its context. */
+export function instrumentRun(run) {
+  const Base = run.Fleet;
+  if (Base.__verifyTimerWrapped) return Base;
+  class TimerInstrumentedFleet extends Base {
+    init(props, cx) {
+      installTimers(cx);
+      return super.init(props, cx);
+    }
+  }
+  Object.defineProperty(TimerInstrumentedFleet, "__verifyTimerWrapped", { value: true });
+  run.Fleet = TimerInstrumentedFleet;
+  return run.Fleet;
+}
+
+/** Fire every non-cancelled registered timer with this interval once; returns how many fired. */
+export async function fireTimers(ms) {
+  const matching = timerList.filter((t) => !t.cancelled && (ms === undefined || t.ms === ms));
+  for (const t of matching) await t.fn(activeCx);
+  return matching.length;
+}
+
 /** @type {any} */
 export let state = {
   terminals: [],
@@ -49,6 +108,8 @@ export function reset(next) {
   state.paintPaths = [];
   state.paintFrame = 0;
   state.paintTotals = { frames: 0, paths: 0, ops: 0, strokes: 0, fills: 0 };
+  timerList = [];
+  activeCx = null;
 }
 
 /** Mark the start of a render frame: keep per-frame paint paths separate from cumulative totals. */
@@ -76,9 +137,17 @@ export function run(cmd, args) {
   state.runs.push({ cmd, args: args ?? null });
 }
 
-/** @param {string[]} args returns a Promise, like the real host. */
+/** @param {string[]} args returns a Promise, like the real host. Hooks can delay or fail replies. */
 export function hc(args) {
   state.hcCalls.push(args);
+  const hook = hcHooks.get(args[0]);
+  if (hook) {
+    try {
+      return Promise.resolve(hook(args));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
   if (args[0] === "ls") {
     return Promise.resolve({ code: 0, stdout: JSON.stringify({ terminals: state.finished }), stderr: "" });
   }
