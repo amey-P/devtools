@@ -8,7 +8,7 @@ When the whole fleet cannot fit the window (or the user pins one space with `z`)
 - `scope-rail` lists each space with its rollup state, blocked count, agent count and branch; empty spaces sit at the bottom under `EMPTY`.
 - `scope-rail-click` selects a rail row and persists the shown space.
 - `scope-keys` switches spaces with `]`/`[`, pins a view with `z` (footer shows `PINNED`), and returns home with `0`.
-- `scope-label-open` double-clicks a space's label in the overview (`area-<space id>`) to open that space alone.
+- `scope-label-open` double-clicks a space's label in the overview (`area-<space id>`) to open that space alone and persist that choice across a cold reopen.
 - `scope-stub` draws a chip (`stub-<local>-<far>`) for a message leaving the shown space; clicking it switches to the other agent's space and selects that agent.
 
 ## How to get to it (user POV)
@@ -21,20 +21,23 @@ When the whole fleet cannot fit the window (or the user pins one space with `z`)
 Preconditions:
 
 - `doctor` passes.
-- Fixture `wide` at 620×320 forces scoping; fixture `overview` at 1100×700 has area labels; fixture `crossSpace` has `t1` in `web` and `t4` in `docs` with a parsed message from `t1` to `t4`.
-- Runs start from a fresh Fleet; storage may carry state between steps within a scenario.
+- Fixture `wide` at 620×320 forces automatic scoping (`space:s1` web holds `t10`–`t12`, `space:s2` docs holds `t13`–`t15`); fixture `overview` at 1100×700 has area labels (`t1`/`t2` in web, `t3` in docs); fixture `crossSpace` has `t1` in web, `t3`/`t4` in docs, and a parsed message from `t1` to `t4`.
+- Runs start from a fresh Fleet; storage may carry state between steps within a scenario. Storage `space` and `mode` are asserted as exact serialized values (`JSON.stringify("space:s2")`, `JSON.stringify("auto")`, etc.), not substrings; a missing key is asserted absent.
 
-- **Auto scope.** Run `node .agents/skills/verify-herdr-fleet/drive.mjs run spaceScope --run-id scope-1`. With `wide` at 620×320 assert `fleet-rail`, `rail-space:s1`, `rail-space:s2`, a `▸` selected marker and footer `SPACE`.
-- **Rail click and keys.** Click `rail-space:s2`; storage `space` contains `s2`. Press `]` and `[`; press `z`; storage `mode` changes and footer shows `PINNED`.
-- **Label double-click.** Start `overview` at 1100×700; press `area-space:s1` with click count 2 (`mouseDown(..., {clickCount:2})`); assert `fleet-rail` appears and storage `mode` is `"space"`.
-- **Cross-space chip.** Start `crossSpace` at 620×320, click `rail-space:s1` if needed, assert `stub-t1-t4` exists; click it and assert `open-t4` is shown and storage `space` moved to `s2`.
-- **Proof.** Artifacts in `artifacts/verify-herdr-fleet/scope-1/` list every assertion and the effects/snapshots for each step.
+- **Auto scope.** Run `node .agents/skills/verify-herdr-fleet/drive.mjs run spaceScope --run-id scope-1`. With `wide` at 620×320 assert `fleet-rail`; `rail-space:s1` is selected (marker `▸`, name weight 700, highlight `bg`) while `rail-space:s2` is unselected (marker empty, weight 400, no `bg`); visible cards are exactly `card-t10`, `card-t11`, `card-t12`; overview area labels are absent; footer shows `SPACE · AUTO`; storage `space` and `mode` are absent.
+- **Rail click and bracket keys.** Click `rail-space:s2`: `s2` row selected, cards exactly `card-t13`–`card-t15`, footer `SPACE · AUTO`, storage `space` is serialized `"space:s2"` and `mode` still absent. Press `]`: wraps to `s1`, row `s1` selected, cards exactly `card-t10`–`card-t12`, storage `space` serialized `"space:s1"`. Press `[`: returns to `s2`, row `s2` selected, cards exactly `card-t13`–`card-t15`, storage `space` serialized `"space:s2"`. Assert exact selected marker/style, cards, and storage after each key (a no-op `stepSpace` fails the `]` assertion).
+- **Pinning with `z`.** From scoped auto at `s2`, press `z`: storage `mode` is serialized `"overview"`, rail disappears, area labels and all six wide cards appear, footer shows `OVERVIEW · PINNED`, storage `space` stays serialized `"space:s2"`. Press `z` again: storage `mode` is serialized `"auto"`, rail returns with `s2` selected, cards are exactly `s2`'s, footer shows `SPACE · AUTO` and no `PINNED`.
+- **Label double-click and cold reopen.** With storage carrying `space` `"space:s2"` and mode `"auto"`, start `overview` at 1100×700: assert unscoped with area labels, cards `t1`, `t2`, `t3`, and stored `space` still `s2`. Press `area-space:s1` with click count 2 (`mouseDown("area-space:s1", { clickCount: 2 })`) then `render()`: rail shows `s1` selected, cards are exactly `card-t1`, `card-t2` (docs `card-t3` absent), footer `SPACE · PINNED`, storage `mode` serialized `"space"`. Call `coldReopen()` (same storage file, blank screens, fresh host log): assert `s1` is still selected, cards are still exactly `card-t1`, `card-t2`, `card-t3` is still absent, footer stays `SPACE · PINNED`, and storage `space` is serialized `"space:s1"` with `mode` serialized `"space"`. Reverting the label handler to assign `this.space` directly fails this cold-reopen chosen-space assertion.
+- **Cross-space chip.** Start `crossSpace` at 620×320; click `rail-space:s1` if needed and assert `s1` selected, cards exactly `card-t1`, `card-t2`, stored `space` `s1` and mode `"space"`; assert `stub-t1-t4` exists. Click `stub-t1-t4`: `open-t4` is shown, `s2` row is selected, visible closed cards are exactly `card-t3` (the open `t4` replaced `card-t4`, and web cards are absent), footer `SPACE · PINNED`, storage `space` serialized `"space:s2"` and `mode` serialized `"space"`.
+- **Proof.** Artifacts in `artifacts/verify-herdr-fleet/scope-1/` list every assertion and the effects/snapshots for each step, including per-action storage deltas and the cold-reopen action. Mutation proof (scratch copy only): making `stepSpace()` a no-op fails the `]`/`[` row/cards/storage assertions; reverting the `area-<space id>` handler to `this.space = a.id` fails the cold-reopen chosen-space assertion; the unmodified Fleet passes.
 
 ## Gotchas
 
-- Space ids are `space:s1` etc., so the rail handle is `rail-space:s1` and the area label handle is `area-space:s1`.
-- Space labels do not exist in the scoped view (the rail and heading replace them); the double-click-label path only applies in the overview.
-- A message chip appears only for a message that has been parsed into Fleet's log; the fixture must supply the `<hc>` screen block and the agent turns must differ.
-- `z` pins the *other* view: from automatic scoping it pins the overview, and pressing it again returns to automatic.
+- Space ids are `space:s1` etc., so the rail handle is `rail-space:s1` and the area label handle is `area-space:s1`; `rail-space:s1` and `area-space:s1` are different parts of the view.
+- Space labels do not exist in the scoped view (the rail and heading replace them); the double-click-label path only applies in the overview, and `mouseDown` does not render by itself, so call `render()` after it.
+- A rail click persists only `space`; `mode` is not written until `z` or the label double-click calls `setMode`. Do not assert `mode` exists after a rail click on fresh storage.
+- Label double-click must go through the persistence path (`showSpace` + `setMode`); direct assignment of `this.space` leaves storage on the old space and only shows up after `coldReopen()`.
+- A message chip appears only for a message that has been parsed into Fleet's log; the fixture must supply the `<hc>` screen block and the agent turns must differ. Clicking the chip selects the far agent, so that agent's closed card is replaced by its open dossier.
+- `z` pins the *other* view: from automatic scoping it pins the overview, and pressing it again returns to automatic. In an unscoped overview it pins one space instead.
 - `0` only resets the pan; it does not change which space is shown.
 - The harness drives handlers, not the actual pointer geometry; rail hover, label cursor, scrolling in the rail and window resizing behavior remain unverified.
