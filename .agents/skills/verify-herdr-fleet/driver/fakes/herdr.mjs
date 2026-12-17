@@ -27,6 +27,8 @@ export let state = {
   runs: [],
   closed: [],
   paintPaths: [],
+  paintFrame: 0,
+  paintTotals: { frames: 0, paths: 0, ops: 0, strokes: 0, fills: 0 },
 };
 
 /** @param {Partial<typeof state>} next */
@@ -45,7 +47,20 @@ export function reset(next) {
   state.runs = [];
   state.closed = [];
   state.paintPaths = [];
+  state.paintFrame = 0;
+  state.paintTotals = { frames: 0, paths: 0, ops: 0, strokes: 0, fills: 0 };
 }
+
+/** Mark the start of a render frame: keep per-frame paint paths separate from cumulative totals. */
+export function beginFrame() {
+  state.paintFrame++;
+  state.paintPaths = [];
+  state.paintTotals.frames++;
+  return state.paintFrame;
+}
+
+/** The harness never runs under herdr-app check; its shim reports a normal host run. */
+export const checking = () => false;
 
 export const terminals = () => state.terminals;
 export const agents = () => state.agents;
@@ -88,6 +103,10 @@ export function nextCommand() {
 globalThis.window = {
   paint_path(/** @type {any} */ path, /** @type {string} */ color) {
     state.paintPaths.push({ path, color });
+    state.paintTotals.paths++;
+    state.paintTotals.ops += path.ops.length;
+    if (path.kind === "fill") state.paintTotals.fills++;
+    else state.paintTotals.strokes++;
     return el("path").src(path);
   },
 };

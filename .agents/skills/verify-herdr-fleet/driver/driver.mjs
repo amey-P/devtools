@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as host from "./fakes/herdr.mjs";
 import { byId, childrenOf, find, findHandler, invoke, nodeOf, snapshot, textOf } from "./element.mjs";
 
-export const FLEET_MAIN = new URL("../../../herdr-fleet/fleet/main.js", import.meta.url).href;
+export const FLEET_MAIN = new URL("../../../../herdr-fleet/fleet/main.js", import.meta.url).href;
 
 /** @param {string} storageFile */
 function makeStorage(storageFile) {
@@ -58,6 +58,23 @@ function norm(s) {
   return s.replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
 }
 
+/** @template T @param {T} value @returns {T} */
+function clone(value) {
+  return value === undefined ? value : JSON.parse(JSON.stringify(value));
+}
+
+/** @param {any} value */
+function stable(value) { return JSON.stringify(value); }
+
+/** True when `after` is `before` with only new entries appended. */
+function isAppend(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after) || after.length < before.length) return false;
+  for (let i = 0; i < before.length; i++) if (stable(before[i]) !== stable(after[i])) return false;
+  return true;
+}
+
+const FIXTURE_KEYS = ["terminals", "agents", "spaces", "machines", "settings", "props", "home", "finished", "screens"];
+
 export class Run {
   /**
    * @param {{ fleet: any, outDir: string, workDir: string, fixtureName: string, fixture: any }} opts
@@ -74,6 +91,7 @@ export class Run {
     this.actions = [];
     this.current = null;
     this.started = false;
+    this.notifyBase = 0;
   }
 
   async init() {
@@ -86,15 +104,17 @@ export class Run {
     host.reset(this.fixture);
     globalThis.localStorage = this.storage.api;
     TIMERS.length = 0;
+    if (this.cx) this.notifyBase += this.cx.notified;
     this.fleet = new this.Fleet();
     this.cx = makeCx();
     this.fleet.init(host.props(), this.cx);
     await this.flush();
-    this.root = this.fleet.render(this.cx);
-    await this.flush();
-    this.root = this.fleet.render(this.cx);
-    await this.flush();
+    await this.frame();
     this.started = true;
+  }
+
+  notifyTotal() {
+    return this.notifyBase + (this.cx ? this.cx.notified : 0);
   }
 
   async flush() {
@@ -104,12 +124,25 @@ export class Run {
     }
   }
 
-  async render() {
+  /**
+   * Render one frame, flush pending promises, then render a follow-up frame only when async work
+   * requested a notify during the flush (for example an `hc read` result).
+   */
+  async frame() {
+    host.beginFrame();
     this.cx.stopped = false;
     this.root = this.fleet.render(this.cx);
+    const afterRenderNotify = this.cx.notified;
     await this.flush();
-    this.root = this.fleet.render(this.cx);
-    await this.flush();
+    if (this.cx.notified > afterRenderNotify) {
+      host.beginFrame();
+      this.root = this.fleet.render(this.cx);
+      await this.flush();
+    }
+  }
+
+  async render() {
+    await this.frame();
   }
 
   get host() { return host.state; }
@@ -122,13 +155,71 @@ export class Run {
   hasText(s) { return this.textNorm().includes(norm(s)); }
   byId(id) { return byId(this.root, id); }
   snapshot() { return snapshot(this.root); }
+
   effects() {
     return {
-      runs: [...this.host.runs],
-      closed: [...this.host.closed],
-      hcCalls: [...this.host.hcCalls],
-      paintPaths: this.host.paintPaths.map((p) => ({ color: p.color, kind: p.path.kind, ops: p.path.ops.length })),
-      storage: this.storageData,
+      runs: clone(this.host.runs),
+      closed: clone(this.host.closed),
+      hcCalls: clone(this.host.hcCalls),
+      paintPaths: this.host.paintPaths.map((p) => ({
+        color: p.color,
+        kind: p.path.kind,
+        width: p.path.width ?? null,
+        ops: clone(p.path.ops),
+      })),
+      paintTotals: clone(this.host.paintTotals),
+      paintFrame: this.host.paintFrame,
+      storage: clone(this.storageData),
+    };
+  }
+
+  fixtureSnapshot() {
+    const out = {};
+    for (const key of FIXTURE_KEYS) out[key] = clone(this.host[key]);
+    return out;
+  }
+
+  capture() {
+    return { effects: this.effects(), fixture: this.fixtureSnapshot() };
+  }
+
+  diffCapture(before, after, forceReset = false) {
+    const reset = forceReset
+      || !isAppend(before.effects.runs, after.effects.runs)
+      || !isAppend(before.effects.closed, after.effects.closed)
+      || !isAppend(before.effects.hcCalls, after.effects.hcCalls);
+    const fresh = (key) => (reset ? clone(after.effects[key]) : clone(after.effects[key].slice(before.effects[key].length)));
+    const closed = fresh("closed");
+
+    /** @type {Record<string, { before: any, after: any }>} */
+    const fixtureChanges = {};
+    for (const key of FIXTURE_KEYS) {
+      if (stable(before.fixture[key]) !== stable(after.fixture[key])) {
+        fixtureChanges[key] = { before: before.fixture[key], after: after.fixture[key] };
+      }
+    }
+
+    /** @type {Record<string, { before: any, after: any }>} */
+    const storageChanges = {};
+    for (const key of new Set([...Object.keys(before.effects.storage), ...Object.keys(after.effects.storage)])) {
+      if (stable(before.effects.storage[key]) !== stable(after.effects.storage[key])) {
+        storageChanges[key] = { before: before.effects.storage[key], after: after.effects.storage[key] };
+      }
+    }
+
+    return {
+      reset,
+      runs: fresh("runs"),
+      closed,
+      closedIds: closed.map((o) => (o && typeof o === "object" ? o.id ?? null : o ?? null)),
+      hcCalls: fresh("hcCalls"),
+      fixtureChanges,
+      storageChanges,
+      paint: {
+        frame: after.effects.paintFrame,
+        paths: clone(after.effects.paintPaths),
+        totals: clone(after.effects.paintTotals),
+      },
     };
   }
 
@@ -143,70 +234,118 @@ export class Run {
     return rec;
   }
 
+  /**
+   * Run one recorded action: capture effects/storage/fixture/paint before and after, record
+   * cx.notify() counts, and store the ordered action→delta trail on the current step.
+   */
+  async act(action, detail, fn, opts = {}) {
+    if (!this.current) {
+      return await fn((invokeFn) => invokeFn());
+    }
+    const entry = { action, ...detail, notify: 0, handlerNotify: 0, delta: null };
+    this.current.actions.push(entry);
+    const before = this.capture();
+    const notify0 = this.notifyTotal();
+    let failure = null;
+    let result;
+    try {
+      result = await fn((invokeFn) => {
+        const n0 = this.cx.notified;
+        try { return invokeFn(); }
+        finally { entry.handlerNotify += this.cx.notified - n0; }
+      });
+    } catch (e) {
+      failure = e;
+      entry.error = String(e?.message ?? e);
+    }
+    const after = this.capture();
+    entry.notify = this.notifyTotal() - notify0;
+    entry.delta = this.diffCapture(before, after, Boolean(opts.reset));
+    if (failure) throw failure;
+    return result;
+  }
+
   record(action, detail) {
-    this.actions.push({ action, ...detail });
+    if (this.current) this.actions.push({ action, ...detail });
   }
 
   async step(name, fn) {
-    this.current = { name, actions: [], assertions: [], effects: null, snapshot: null };
+    this.current = { name, actions: [], assertions: [], effectsBefore: null, effectsAfter: null, effects: null, notify: 0, snapshot: null };
     this.actions = this.current.actions;
+    const before = this.capture();
+    const notify0 = this.notifyTotal();
     let failure = null;
     try {
       await fn();
     } catch (e) {
       failure = e;
     }
-    this.current.effects = this.effects();
+    const after = this.capture();
+    this.current.effectsBefore = before.effects;
+    this.current.effectsAfter = after.effects;
+    this.current.effects = after.effects;
+    this.current.notify = this.notifyTotal() - notify0;
     this.current.snapshot = this.snapshot();
     this.steps.push(this.current);
     this.current = null;
     if (failure) throw failure;
   }
 
-  /** Click the nearest click handler at or under an id. */
+  /** Click the nearest click handler at or under an id. Throws when the control has no handler. */
   async click(id, { clickCount = 1 } = {}) {
-    const target = this.byId(id);
-    if (!target) throw new Error(`no element #${id}`);
-    const hit = find(target, (e, n) => n.handlers.some((h) => h.event === "click")) ?? target;
-    this.record("click", { id, clickCount });
-    invoke(hit, "click", [{ position: { x: 10, y: 10 }, click_count: clickCount }, this.cx]);
-    await this.render();
+    await this.act("click", { id, clickCount }, async (handler) => {
+      const target = this.byId(id);
+      if (!target) throw new Error(`no element #${id}`);
+      const hit = find(target, (e, n) => n.handlers.some((h) => h.event === "click"));
+      if (!hit) throw new Error(`#${id} has no click handler (missing or disabled control)`);
+      const handled = handler(() => invoke(hit, "click", [{ position: { x: 10, y: 10 }, click_count: clickCount }, this.cx]));
+      if (!handled) throw new Error(`#${id} click handler was not invoked`);
+      await this.render();
+    });
   }
 
-  /** Click any element found by predicate (for elements without an id). */
+  /** Click any element found by predicate (for elements without an id). Throws when it has no handler. */
   async clickWhere(label, pred, { clickCount = 1 } = {}) {
-    const hit = find(this.root, pred);
-    if (!hit) throw new Error(`no element for ${label}`);
-    this.record("click", { label, clickCount });
-    invoke(hit, "click", [{ position: { x: 10, y: 10 }, click_count: clickCount }, this.cx]);
-    await this.render();
+    await this.act("click", { label, clickCount }, async (handler) => {
+      const target = find(this.root, pred);
+      if (!target) throw new Error(`no element for ${label}`);
+      const hit = find(target, (e, n) => n.handlers.some((h) => h.event === "click"));
+      if (!hit) throw new Error(`${label} has no click handler (missing or disabled control)`);
+      const handled = handler(() => invoke(hit, "click", [{ position: { x: 10, y: 10 }, click_count: clickCount }, this.cx]));
+      if (!handled) throw new Error(`${label} click handler was not invoked`);
+      await this.render();
+    });
   }
 
   /** Press the mouse down on the nearest mouse_down left handler at or under an id (no release). */
   async mouseDown(id, { clickCount = 1, x = 0, y = 0 } = {}) {
-    const target = this.byId(id);
-    if (!target) throw new Error(`no element #${id}`);
-    const hit = findHandler(target, "mouse_down", "left") ?? target;
-    const handled = invoke(hit, "mouse_down", [{ position: { x, y }, click_count: clickCount }, this.cx], "left");
-    if (!handled) throw new Error(`no left mouse_down handler near #${id}`);
-    this.record("mouseDown", { id, clickCount, x, y });
+    await this.act("mouseDown", { id, clickCount, x, y }, async (handler) => {
+      const target = this.byId(id);
+      if (!target) throw new Error(`no element #${id}`);
+      const hit = findHandler(target, "mouse_down", "left");
+      if (!hit) throw new Error(`no left mouse_down handler near #${id}`);
+      const handled = handler(() => invoke(hit, "mouse_down", [{ position: { x, y }, click_count: clickCount }, this.cx], "left"));
+      if (!handled) throw new Error(`no left mouse_down handler near #${id}`);
+    });
   }
 
   async mouseMove(x, y) {
-    const canvas = this.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    invoke(canvas, "mouse_move", [{ position: { x, y } }, this.cx]);
-    this.record("mouseMove", { x, y });
+    await this.act("mouseMove", { x, y }, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      handler(() => invoke(canvas, "mouse_move", [{ position: { x, y } }, this.cx]));
+    });
   }
 
   async mouseUp() {
-    const canvas = this.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    const handled = invoke(canvas, "window_mouse_up", [{ position: { x: 0, y: 0 } }, this.cx], "left");
-    if (!handled) throw new Error("no window_mouse_up handler on #fleet-canvas");
-    this.cx.stopped = false;
-    this.record("mouseUp", {});
-    await this.render();
+    await this.act("mouseUp", {}, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      const handled = handler(() => invoke(canvas, "window_mouse_up", [{ position: { x: 0, y: 0 } }, this.cx], "left"));
+      if (!handled) throw new Error("no window_mouse_up handler on #fleet-canvas");
+      this.cx.stopped = false;
+      await this.render();
+    });
   }
 
   /** A full card click: mouse down on the card's handler, then window mouse up on the canvas. */
@@ -217,10 +356,12 @@ export class Run {
 
   /** Click the empty canvas and release without movement. */
   async clickCanvas() {
-    const canvas = this.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    invoke(canvas, "mouse_down", [{ position: { x: 2, y: 2 }, click_count: 1 }, this.cx], "left");
-    this.record("canvasDown", {});
+    await this.act("canvasDown", {}, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      const handled = handler(() => invoke(canvas, "mouse_down", [{ position: { x: 2, y: 2 }, click_count: 1 }, this.cx], "left"));
+      if (!handled) throw new Error("no left mouse_down handler on #fleet-canvas");
+    });
     await this.mouseUp();
   }
 
@@ -231,33 +372,36 @@ export class Run {
   }
 
   async dragCanvas(dx, dy) {
-    const canvas = this.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    invoke(canvas, "mouse_down", [{ position: { x: 5, y: 5 }, click_count: 1 }, this.cx], "left");
-    invoke(canvas, "mouse_move", [{ position: { x: 5 + dx, y: 5 + dy } }, this.cx]);
-    this.record("dragCanvas", { dx, dy });
-    await this.mouseUp();
+    await this.act("dragCanvas", { dx, dy }, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      handler(() => invoke(canvas, "mouse_down", [{ position: { x: 5, y: 5 }, click_count: 1 }, this.cx], "left"));
+      handler(() => invoke(canvas, "mouse_move", [{ position: { x: 5 + dx, y: 5 + dy } }, this.cx]));
+      await this.mouseUp();
+    });
   }
 
   async wheel(dx, dy) {
-    const canvas = this.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    invoke(canvas, "scroll_wheel", [{ delta: { x: dx, y: dy } }, this.cx]);
-    this.record("wheel", { dx, dy });
-    await this.render();
+    await this.act("wheel", { dx, dy }, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      handler(() => invoke(canvas, "scroll_wheel", [{ delta: { x: dx, y: dy } }, this.cx]));
+      await this.render();
+    });
   }
 
   async key(key, { keyChar, shift = false, control = false } = {}) {
-    const root = this.root;
-    const handled = invoke(root, "key_down", [{
-      key,
-      key_char: keyChar ?? (key.length === 1 ? key : undefined),
-      modifiers: { shift, control, platform: false },
-    }, this.cx]);
-    if (!handled) throw new Error(`no key_down handler on root`);
-    this.cx.stopped = false;
-    this.record("key", { key, keyChar: keyChar ?? null, shift });
-    await this.render();
+    await this.act("key", { key, keyChar: keyChar ?? null, shift }, async (handler) => {
+      const root = this.root;
+      const handled = handler(() => invoke(root, "key_down", [{
+        key,
+        key_char: keyChar ?? (key.length === 1 ? key : undefined),
+        modifiers: { shift, control, platform: false },
+      }, this.cx]));
+      if (!handled) throw new Error(`no key_down handler on root`);
+      this.cx.stopped = false;
+      await this.render();
+    });
   }
 
   async type(text) {
@@ -265,27 +409,66 @@ export class Run {
   }
 
   async resize(width, height) {
-    const root = this.root;
-    if (!invoke(root, "size_change", [{ width, height }, this.cx])) throw new Error("no size_change handler on root");
-    this.record("resize", { width, height });
-    await this.render();
+    await this.act("resize", { width, height }, async (handler) => {
+      const root = this.root;
+      const handled = handler(() => invoke(root, "size_change", [{ width, height }, this.cx]));
+      if (!handled) throw new Error("no size_change handler on root");
+      await this.render();
+    });
   }
 
-  /** Create a fresh Fleet on the same host data and storage (a reload). */
+  /**
+   * Warm reopen: create a fresh Fleet on the same fixture (including current screens) and the same
+   * storage file; host call history resets. Use coldReopen() for persistence proof without screens.
+   */
   async reload() {
-    this.record("reload", {});
-    const saved = { ...this.host };
-    const terminals = saved.terminals;
-    const agents = saved.agents;
-    const spaces = saved.spaces;
-    const machines = saved.machines;
-    const screens = saved.screens;
-    const finished = saved.finished;
-    const merged = { terminals, agents, spaces, machines, screens, finished };
-    await this.startWith(merged);
+    await this.act("reload", {}, async () => {
+      const saved = this.host;
+      const merged = {
+        terminals: clone(saved.terminals),
+        agents: clone(saved.agents),
+        spaces: clone(saved.spaces),
+        machines: clone(saved.machines),
+        settings: clone(saved.settings),
+        props: clone(saved.props),
+        home: saved.home,
+        screens: clone(saved.screens),
+        finished: clone(saved.finished),
+      };
+      await this._startWith(merged);
+    }, { reset: true });
+  }
+
+  /**
+   * Cold reopen: create a fresh Run-equivalent state on the same storage file and fixture data,
+   * with blank screens (`screens: {}`), a freshly read storage adapter, and a fresh host call log.
+   */
+  async coldReopen() {
+    await this.act("coldReopen", {}, async () => {
+      const saved = this.host;
+      const frozen = {
+        terminals: clone(saved.terminals),
+        agents: clone(saved.agents),
+        spaces: clone(saved.spaces),
+        machines: clone(saved.machines),
+        settings: clone(saved.settings),
+        props: clone(saved.props),
+        home: saved.home,
+        finished: clone(saved.finished),
+        screens: {},
+      };
+      this.storage = makeStorage(this.storageFile);
+      await this._startWith(frozen);
+    }, { reset: true });
   }
 
   async startWith(fixture) {
+    await this.act("startWith", {}, async () => {
+      await this._startWith(fixture);
+    }, { reset: true });
+  }
+
+  async _startWith(fixture) {
     const prev = this.fixture;
     this.fixture = fixture;
     await this.start();
