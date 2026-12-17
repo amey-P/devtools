@@ -402,6 +402,16 @@ export class Run {
     });
   }
 
+  /** Fire the canvas scroll handler with legacy line deltas (`delta_lines`, one line per unit). */
+  async wheelLines(dx, dy) {
+    await this.act("wheelLines", { dx, dy }, async (handler) => {
+      const canvas = this.byId("fleet-canvas");
+      if (!canvas) throw new Error("no #fleet-canvas");
+      handler(() => invoke(canvas, "scroll_wheel", [{ delta_lines: { x: dx, y: dy } }, this.cx]));
+      await this.render();
+    });
+  }
+
   async key(key, { keyChar, shift = false, control = false } = {}) {
     await this.act("key", { key, keyChar: keyChar ?? null, shift }, async (handler) => {
       const root = this.root;

@@ -1,5 +1,5 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { invoke, nodeOf } from "../element.mjs";
+import { nodeOf } from "../element.mjs";
 
 function lastAction(run) {
   const entry = run.actions[run.actions.length - 1];
@@ -105,17 +105,6 @@ function expectStoredJson(run, key, expected, label) {
     JSON.stringify(actual) === JSON.stringify(expected),
     { actual, expected },
   );
-}
-
-/** Drive the canvas scroll handler with legacy wheel lines, which the driver wheel() does not expose. */
-async function lineWheel(run, dx, dy) {
-  await run.act("lineWheel", { dx, dy }, async (handler) => {
-    const canvas = run.byId("fleet-canvas");
-    if (!canvas) throw new Error("no #fleet-canvas");
-    const handled = handler(() => invoke(canvas, "scroll_wheel", [{ delta_lines: { x: dx, y: dy } }, run.cx]));
-    if (!handled) throw new Error("no scroll_wheel handler on #fleet-canvas");
-    await run.render();
-  });
 }
 
 /** Overview with t3 as an error, so the tree has both a blocked (t2) and an error (t3) agent. */
@@ -279,7 +268,7 @@ export async function filterAndNavigation(run) {
     expectPlane(run, wheeled, "after wheel(40, 30)");
     expectStoredJson(run, "pan", wheeled, "after wheel(40, 30)");
 
-    await lineWheel(run, 2, -1);
+    await run.wheelLines(2, -1);
     const lined = { x: wheeled.x + 48, y: wheeled.y - 24 };
     expectPlane(run, lined, "after line-wheel delta_lines (2, -1)");
     expectStoredJson(run, "pan", lined, "after line-wheel delta_lines (2, -1)");

@@ -84,11 +84,11 @@ Scenarios live in `driver/scenarios/index.mjs` (registry exporting `SCENARIOS`) 
 | `filterAndNavigation` | `overview` | `.agents/skills/verify-herdr-fleet/features/filter-and-navigation.md` |
 | `liveUpdates` | `liveUpdates`, `wide` | `.agents/skills/verify-herdr-fleet/features/live-updates.md` |
 
-Driver primitives mirror the real handlers. Do not bypass them with private setters:
+Driver primitives mirror the real handlers. Drive actions only through them and never set private state; read-only `run.fleet` state is allowed for assertion convenience:
 
 - `clickCard(id)` is a left mouse-down on the press handler inside `card-<id>`, then a window mouse-up on `fleet-canvas` (the real press/release pair). `click(id)` invokes an element's or descendant's click handler (use for `open-head-*`, `go-*`, `msgto-*`, `edge-*`, `stub-*`, `act-*`, `rail-*`, `fleet-close`). `click()` and `clickWhere()` throw when no click handler exists (including disabled/inactive controls); `mouseDown` throws when no left mouse-down handler exists.
 - `key(key, {shift, keyChar, control})` fires the root `on_key_down` (`/` filter, arrows, `h`/`j`/`k`/`l`, `tab`, `escape`, `n`, `s`, `f`, `z`, `[`, `]`, `r`, `0`, `p`, `k`+shift, `space`).
-- `resize(width, height)` fires `on_size_change`; `wheel(dx, dy)` fires canvas scroll; `drag(id, dx, dy)` and `dragCanvas(dx, dy)` press, move and release; `clickCanvas()` presses and releases without movement.
+- `resize(width, height)` fires `on_size_change`; `wheel(dx, dy)` fires canvas scroll with `delta`, and `wheelLines(dx, dy)` fires it with legacy `delta_lines`; `drag(id, dx, dy)` and `dragCanvas(dx, dy)` press, move and release; `clickCanvas()` presses and releases without movement.
 - `reload()` is the warm reopen: a fresh Fleet on the same fixture/screens and same storage file, with host call history reset. `coldReopen()` is the cold path: fresh `Run`-equivalent state on the same storage file and fixture data, blank screens (`screens: {}`), a storage adapter re-read from disk, and a fresh host call log. Use `coldReopen()` for persistence proof.
 - `render()` renders one frame, flushes pending promises, and renders a follow-up frame only when async work (for example `hc read`) requested `cx.notify()` during the flush. It does not blindly re-render twice. Each action records `handlerNotify` (what the handler asked for) and `notify` (the whole action including async follow-up); each step records `notify`.
 
@@ -109,9 +109,9 @@ node .agents/skills/verify-herdr-fleet/drive.mjs run --scenario-file "$TMPDIR/pr
 - `--scenario-file <path>` is resolved from the current directory and must be an existing regular file. The module is an ES module with `export default async function (run)`.
 - Missing files, directories, import/syntax failures, and modules without a function default export are rejected with a clean error and exit `2`, before any run dir or artifact dir is created.
 - The runner creates an isolated `Run` on the default `overview` fixture and calls `run.init()` before invoking the scenario. A thrown assertion exits `1`; any other thrown error exits `2`. Artifacts are written exactly like a built-in scenario: `meta.json`, `steps.json`, `after.json`, `assertions.txt`, `error.txt` in the default artifact dir or `--out DIR`. Custom runs record `scenario: "file:<absolute path>"`, `scenarioFile`, and the selected `mod` directory in `meta.json`.
-- Run primitives sufficient for a probe (no private state needed):
+- Run primitives sufficient for a probe (drive actions through primitives; no private setters needed):
   - Steps/assertions/lifecycle: `step(name, fn)`, `expect(text, condition, details)` (records and throws on false), `render()`, `startWith(fixture)`, `reload()` (warm reopen), `coldReopen()` (persistence proof), `act(name, detail, fn, opts)`, `record(name, detail)`.
-  - User actions: `click(id, {clickCount})`, `clickCard(id, {clickCount})`, `clickWhere(label, pred, {clickCount})`, `mouseDown(id, {clickCount, x, y})`, `mouseMove(x, y)`, `mouseUp()`, `clickCanvas()`, `drag(id, dx, dy)`, `dragCanvas(dx, dy)`, `wheel(dx, dy)`, `key(key, {keyChar, shift, control})`, `type(text)`, `resize(width, height)`.
+  - User actions: `click(id, {clickCount})`, `clickCard(id, {clickCount})`, `clickWhere(label, pred, {clickCount})`, `mouseDown(id, {clickCount, x, y})`, `mouseMove(x, y)`, `mouseUp()`, `clickCanvas()`, `drag(id, dx, dy)`, `dragCanvas(dx, dy)`, `wheel(dx, dy)`, `wheelLines(dx, dy)`, `key(key, {keyChar, shift, control})`, `type(text)`, `resize(width, height)`.
   - Reads/state: `byId(id)`, `hasText(s)`, `text()`, `textNorm()`, `view()`, `snapshot()`, `storageData`, `storage.api`, `effects()`, `host`, `root`, `fixture`, `fleet`, `actions`, `current`, `steps`, `outDir`, `workDir`, `fixtureName`.
 - A simple probe needs no imports because `run` starts initialized on `overview`. For another fixture, import `.agents/skills/verify-herdr-fleet/driver/fixtures.mjs` by absolute path/URL and pass a fixture to `run.startWith(...)`; element-tree helpers (`nodeOf`, `find`, `childrenOf`, `textOf`) live in `.agents/skills/verify-herdr-fleet/driver/element.mjs`.
 
