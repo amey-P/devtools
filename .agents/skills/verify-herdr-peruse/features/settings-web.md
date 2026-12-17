@@ -33,15 +33,17 @@ Preconditions:
 - **Reject invalid values.** Run `config window.place sideways`; exit `1`, stderr is `error: window.place must be one of float, right, down, tab`, and `config window.place` still prints `right` (`jq` file unchanged). Also `config window.focus maybe` exits `1` with `error: window.focus must be boolean`. Do not continue as if the invalid write succeeded.
 - **Prompts text with newline and reset.** Run `config prompts.deny "Revise the plan:\n\n"`; exit `0`. Run `jq -e '.prompts.deny == "Revise the plan:\n\n"' "$CONFIG"`; exit `0`. Run `config prompts.deny --reset`; exit `0`; `jq -e 'has("prompts") | not' "$CONFIG"` exits `0` (the empty group is removed). Reset the window setting with `config window.place --reset`; `config window.place` prints `float`, and `jq -e 'has("window") | not' "$CONFIG"` exits `0` while `web.port` remains.
 - **Web URL and health.** Run `web-url`; stdout is `http://127.0.0.1:<port>/` and exits `0` (it runs the installed `peruse.mjs web`, which finds the running server and prints the configured URL). Confirm it matches `url` and run `curl -sS "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/health"`; stdout is `{"ok":true,"app":"peruse"}`. Save the health JSON to `artifacts/verify-herdr-peruse/evidence/$RUN_ID/web-health.json`.
-- **Host and origin guard (read-only checks).** Capture the codes:
+- **Host and origin guard (read-only checks).** Capture the status codes and refusal bodies:
   ```sh
   {
-    curl -s -o /dev/null -w 'foreign-host=%{http_code}\n' -H 'Host: evil.example' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews"
-    curl -s -o /dev/null -w 'foreign-origin=%{http_code}\n' -X POST -H 'Origin: https://evil.example' -H 'Content-Type: application/json' -d '{"action":"approve"}' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews/rv-x/decide"
-    curl -s -o /dev/null -w 'traversal=%{http_code}\n' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)../config.json"
+    curl -s -w '\nforeign-host=%{http_code}\n' -H 'Host: evil.example' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews"
+    curl -s -w '\nforeign-origin=%{http_code}\n' -X POST -H 'Origin: https://evil.example' -H 'Content-Type: application/json' -d '{"action":"approve"}' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews/rv-x/decide"
+    curl -s -w '\nno-origin=%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"action":"approve"}' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews/rv-x/decide"
+    curl -s -w '\ntraversal=%{http_code}\n' --path-as-is "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)../config.json"
+    curl -s -w '\nunknown-review=%{http_code}\n' "$(node .agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs --run-id "$RUN_ID" url)api/reviews/rv-unknown"
   } > "artifacts/verify-herdr-peruse/evidence/$RUN_ID/web-guard.txt"
   ```
-  The file contains `foreign-host=403`, `foreign-origin=403`, `traversal=404`. A write with no `Origin` also returns `403` (the page sends a same-origin `Origin`); use `curl` only for these read-only guard checks, never to decide/review/send.
+  The file contains `Host not allowed.` with `foreign-host=403`, `{"error":"Cross-origin request refused."}` with both `foreign-origin=403` and `no-origin=403`, `{"error":"Not found."}` with `traversal=404`, and `{"error":"No such review."}` with `unknown-review=404`. Use `curl` only for these read-only guard checks, never to decide/review/send.
 
 ## Gotchas
 
