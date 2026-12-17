@@ -1,5 +1,5 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { textOf } from "../element.mjs";
+import { find, textOf } from "../element.mjs";
 
 function norm(s) {
   return String(s ?? "").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
@@ -24,6 +24,19 @@ export async function overview(run) {
     run.expect("shell hidden by default", !run.byId("card-t9"));
     run.expect("web space wash", Boolean(run.byId("area-space:s1")));
     run.expect("docs space wash", Boolean(run.byId("area-space:s2")));
+    const webLabel = run.byId("area-space:s1");
+    const webLabelText = webLabel ? norm(textOf(webLabel)) : null;
+    run.expect(
+      "web area label names the space, counts and branch without text glyph markers",
+      Boolean(webLabel) && typeof webLabelText === "string" && webLabelText.startsWith("W E B ") && webLabelText.endsWith("main") && !/[\u25b2\u25cb\u25b8\u25c2\u2387]/.test(webLabelText),
+      webLabelText,
+    );
+    run.expect(
+      "area branch and blocked marks are SVG icons, not text glyphs",
+      Boolean(webLabel) && Boolean(find(webLabel, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("branch.svg"))))
+        && Boolean(find(webLabel, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("status-blocked.svg")))),
+      webLabel ? webLabel.__node().calls : null,
+    );
     run.expect("header says FLEET", run.hasText("F L E E T"));
     run.expect("header live count 03", run.hasText("03 L I V E") || run.hasText("0 3 L I V E"), run.textNorm().slice(0, 200));
     run.expect("header blocked count 01", run.hasText("01 B L O C K E D"));
