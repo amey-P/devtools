@@ -167,3 +167,107 @@ test("markup contracts: hidden toolbars, quick-decision controls, chips, read-on
   assert.match(app, /Nothing waiting on you\./);
   assert.match(app, /Plans, documents, and questions from your agents wait here\./);
 });
+
+// ---- Cycle 2 Task 3 contracts ---------------------------------------------------------------------------
+
+const choiceHelpers = (() => {
+  const start = app.indexOf("// --- choice hydration helpers");
+  const end = app.indexOf("// --- end choice hydration helpers ---");
+  assert.ok(start >= 0 && end > start, "choice hydration helper block present in app.js");
+  return new Function(`${app.slice(start, end)}; return { clipText, parseChoicePicks, choicePickFromMarkdown };`)();
+})();
+
+test("read-only choice picks hydrate from stored decision/sent markdown", () => {
+  const q = "Which storage backend should the verification fixture use?";
+  const feedback = `# Plan Feedback\n\n## 1. Decision: "${q}"\n\n**Picked:** SQLite\n`;
+  assert.deepEqual(choiceHelpers.parseChoicePicks(feedback).get(q), ["SQLite"]);
+  assert.deepEqual(choiceHelpers.choicePickFromMarkdown(q, [null, "", feedback]), ["SQLite"]);
+  // Approve-with-notes stores the same section in decision.notes; sends store it in sent.md.
+  const notes = `# Implementation notes\n\n## 4. Decision: "${q}"\n\n**Picked:** Postgres, SQLite\n`;
+  assert.deepEqual(choiceHelpers.choicePickFromMarkdown(q, [notes]), ["Postgres", "SQLite"]);
+  // Long questions are clipped to 89 chars + ellipsis by feedback.js; hydration matches the clipped heading.
+  const longQ = "Which storage backend should the verification fixture use when the question is deliberately longer than ninety characters?";
+  const clipped = longQ.slice(0, 89) + "…";
+  assert.deepEqual(choiceHelpers.choicePickFromMarkdown(longQ, [`## 2. Decision: "${clipped}"\n\n**Picked:** SQLite`]), ["SQLite"]);
+  assert.deepEqual(choiceHelpers.choicePickFromMarkdown("Some other question", [feedback]), []);
+  // Choice fences hydrate from stored data when no local choice annotation exists.
+  assert.match(app, /choicePickFromMarkdown\(b\.question, \[S\.data\.decision\?\.feedback, S\.data\.decision\?\.notes, S\.data\.sent\?\.md\]\)/);
+});
+
+test("edge content wraps inside the reading column; pre and tables keep their own scroll", () => {
+  const title = /h1\.doc-title\s*\{([^}]*)\}/.exec(html);
+  assert.ok(title, "doc-title rule present");
+  assert.match(title[1], /overflow-wrap:\s*(?:anywhere|break-word)/);
+  const sub = /\.sub\s*\{([^}]*)\}/.exec(html);
+  assert.ok(sub, "sub rule present");
+  assert.match(sub[1], /overflow-wrap:\s*(?:anywhere|break-word)/);
+  const content = /(?:^|\n)\s*\.content\s*\{([^}]*)\}/.exec(html);
+  assert.ok(content, "content rule present");
+  assert.match(content[1], /overflow-wrap:\s*(?:anywhere|break-word)/);
+  assert.match(html, /\.content :not\(pre\) > code\s*\{[^}]*overflow-wrap:\s*(?:anywhere|break-word)/);
+  assert.match(html, /\.content a\s*\{[^}]*overflow-wrap:\s*(?:anywhere|break-word)/);
+  assert.match(html, /\.content pre\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(html, /\.content table\s*\{[^}]*overflow-x:\s*auto/);
+});
+
+test("closed decisions drop local annotations, reveal the result, and keep unsent send state honest", () => {
+  // decide() and submitChoice() clear the local annotations/choice state once the decision is stored.
+  assert.match(app, /store\.del\(S\.key\);\s*S\.anns = \[\];\s*S\.choice = null;\s*await reload\(\);/);
+  assert.match(app, /S\.revealResult = true/);
+  assert.match(app, /scrollIntoView\(\{ block: "center" \}\)/);
+  // Open send-mode reviews with unsent browser notes show Unsent notes and drop the stale Sent banner.
+  assert.match(app, /const unsent = open && r\.mode === "send" && S\.anns\.length > 0/);
+  assert.match(app, /const stateText = unsent \? STATE\.draft/);
+  // Local annotation changes clear the transient sent message.
+  const saveEdit = /function saveEdit\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(saveEdit, /S\.msg = null;/);
+  const remove = /function remove\(id\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(remove, /S\.msg = null;/);
+  const pick = /function pick\(i, label\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(pick, /S\.msg = null;/);
+});
+
+test("editor save/cancel/remove restore focus and dirty drafts block silent editor switching", () => {
+  assert.match(app, /function focusAfterRender\(block\)/);
+  const saveEdit = /function saveEdit\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(saveEdit, /focusAfterRender\(block\)/);
+  const cancelEdit = /function cancelEdit\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(cancelEdit, /focusAfterRender\(block\)/);
+  const remove = /function remove\(id\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(remove, /focusAfterRender\(ann\?\.block \?\? null\)/);
+  // A non-empty changed draft keeps the editor open and names the reason instead of discarding it.
+  assert.match(app, /function editorDirty\(e\)/);
+  assert.match(app, /if \(S\.editing && editorDirty\(S\.editing\)\)/);
+  assert.match(app, /Save or cancel this note first\./);
+  assert.match(app, /original: text/);
+});
+
+test("local markdown links render inert text; external links keep target/rel safety", () => {
+  assert.match(app, /Local links open in Herdr/);
+  assert.match(app, /const EXTERNAL_LINK = \/\^\(https\?:\|mailto:\|#\)\/i/);
+  assert.match(app, /span\.append\(\.\.\.el\.childNodes\)/);
+  assert.match(app, /el\.setAttribute\("target", "_blank"\)/);
+  assert.match(app, /el\.setAttribute\("rel", "noopener noreferrer"\)/);
+});
+
+test("narrow toolbar clears the measured action bar and block spacing clears a preceding banner", () => {
+  assert.match(app, /document\.documentElement\.style\.setProperty\("--actions-h"/);
+  assert.match(html, /position:\s*sticky[^}]*bottom:\s*calc\(var\(--actions-h/);
+  const block = /\.block\s*\{([^}]*)\}/.exec(html);
+  assert.ok(block, ".block rule present");
+  const bannerBlock = /\.banner \+ \.block\s*\{([^}]*)\}/.exec(html);
+  assert.ok(bannerBlock, ".banner + .block rule present");
+  const margin = /margin-top:\s*(\d+)px/.exec(bannerBlock[1]);
+  assert.ok(margin, "block-after-banner top margin present");
+  assert.ok(Number(margin[1]) >= 26, `block-after-banner margin ${margin[1]}px must clear the -26px toolbar offset`);
+});
+
+test("unknown-review error is an alert with an All reviews recovery link", () => {
+  const start = app.indexOf("async function openReview");
+  const end = app.indexOf("const key = `peruse:", start);
+  const catchBlock = app.slice(start, end);
+  assert.match(catchBlock, /No such review: it may have been cleaned up\./);
+  assert.match(catchBlock, /role: "alert"/);
+  assert.match(catchBlock, /href: "\/"/);
+  assert.match(catchBlock, /All reviews/);
+});
