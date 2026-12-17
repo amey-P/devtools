@@ -122,44 +122,15 @@ const shift = (b, dx, dy) => ({
 });
 
 /**
- * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
- * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
- * `open` reserves an expanded dossier footprint for the matching agent card.
- * @param {Node} n @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} [open] @returns {Block}
+ * Wrapped child columns under a root card: each column is a stack hung off a trunk on its left.
+ * @param {Node} n @param {number} cardW @param {number} cardH @param {Block[][]} columns @param {number[]} colW @param {number} total @returns {Block}
  */
-export function block(n, kids, open = null) {
-  const ks = kids(n);
-  const own = open && open.id === n.id ? open : null;
-  const cardW = own ? own.w : CARD_W;
-  const cardH = own ? own.h : CARD_H;
+function wrappedColumns(n, cardW, cardH, columns, colW, total) {
+  const w = Math.max(cardW, total);
   /** @type {Block} */
-  const out = { w: cardW, h: cardH, items: [{ node: n, x: 0, y: 0 }], links: [] };
-  if (!ks.length) return out;
-  const bs = ks.map((k) => block(k, kids, open));
-  if (ks.length <= MAX_FAN) {
-    const total = bs.reduce((s, b) => s + b.w, 0) + HGAP * (bs.length - 1);
-    out.w = Math.max(cardW, total);
-    out.items[0].x = (out.w - cardW) / 2;
-    let cx = (out.w - total) / 2;
-    for (const b of bs) {
-      const p = shift(b, cx, cardH + VGAP);
-      out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
-      out.h = Math.max(out.h, cardH + VGAP + b.h);
-      cx += b.w + HGAP;
-    }
-    return out;
-  }
-  const cols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(bs.length)));
-  const per = Math.ceil(bs.length / cols);
-  /** @type {Block[][]} */
-  const columns = [];
-  for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
-  const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
-  const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
-  out.w = Math.max(cardW, total);
-  out.items[0].x = (out.w - cardW) / 2;
+  const out = { w, h: cardH, items: [{ node: n, x: (w - cardW) / 2, y: 0 }], links: [] };
   const top = cardH + VGAP * 0.75;
-  let cx = (out.w - total) / 2;
+  let cx = (w - total) / 2;
   columns.forEach((col, ci) => {
     let cy = top;
     for (const b of col) {
@@ -171,6 +142,78 @@ export function block(n, kids, open = null) {
     cx += colW[ci] + HGAP;
   });
   return out;
+}
+
+/**
+ * Packs children into as many columns as fit maxW (from startCols down to a single column).
+ * @param {Node} n @param {Node[]} ks @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} open @param {number} cardW @param {number} cardH @param {number} maxW @param {number} startCols @returns {Block}
+ */
+function wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols) {
+  const maxCols = Math.max(1, Math.min(startCols, ks.length));
+  for (let cols = maxCols; cols >= 1; cols--) {
+    const childMaxW = Math.max(0, (maxW - HGAP * (cols - 1)) / cols - TRUNK);
+    const bs = ks.map((k) => block(k, kids, open, childMaxW));
+    const per = Math.ceil(bs.length / cols);
+    /** @type {Block[][]} */
+    const columns = [];
+    for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
+    const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
+    const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
+    if (cols === 1 || total <= maxW + 1e-9) return wrappedColumns(n, cardW, cardH, columns, colW, total);
+  }
+  return wrappedColumns(n, cardW, cardH, [], [], 0);
+}
+
+/**
+ * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
+ * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
+ * `open` reserves an expanded dossier footprint for the matching agent card.
+ * `maxW`, when finite, caps the block's width: rows that would exceed it wrap into trunked
+ * columns, and dense fans use fewer columns (down to one) so a space-scoped view never clips.
+ * @param {Node} n @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} [open] @param {number} [maxW] @returns {Block}
+ */
+export function block(n, kids, open = null, maxW = Infinity) {
+  const ks = kids(n);
+  const own = open && open.id === n.id ? open : null;
+  const cardW = own ? own.w : CARD_W;
+  const cardH = own ? own.h : CARD_H;
+  /** @type {Block} */
+  const out = { w: cardW, h: cardH, items: [{ node: n, x: 0, y: 0 }], links: [] };
+  if (!ks.length) return out;
+  const finiteMax = Number.isFinite(maxW);
+  if (ks.length <= MAX_FAN) {
+    const gapTotal = HGAP * (ks.length - 1);
+    const perChild = finiteMax ? Math.max(0, (maxW - gapTotal) / ks.length) : Infinity;
+    const bs = ks.map((k) => block(k, kids, open, perChild));
+    const total = bs.reduce((s, b) => s + b.w, 0) + gapTotal;
+    if (!finiteMax || total <= maxW + 1e-9) {
+      out.w = Math.max(cardW, total);
+      out.items[0].x = (out.w - cardW) / 2;
+      let cx = (out.w - total) / 2;
+      for (const b of bs) {
+        const p = shift(b, cx, cardH + VGAP);
+        out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
+        out.h = Math.max(out.h, cardH + VGAP + b.h);
+        cx += b.w + HGAP;
+      }
+      return out;
+    }
+    const startCols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(ks.length)));
+    return wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols);
+  }
+  if (!finiteMax) {
+    const bs = ks.map((k) => block(k, kids, open));
+    const cols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(bs.length)));
+    const per = Math.ceil(bs.length / cols);
+    /** @type {Block[][]} */
+    const columns = [];
+    for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
+    const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
+    const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
+    return wrappedColumns(n, cardW, cardH, columns, colW, total);
+  }
+  const startCols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(ks.length)));
+  return wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols);
 }
 
 /**
@@ -415,7 +458,8 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   };
   const hasStub = messages.some((m) => crossOf(m) !== null);
   const stubW = hasStub ? STUB_MAX_W : 0;
-  const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
+  const avail = Math.max(0, width - MARGIN * 2);
+  const b = interior(g.roots.map((r) => block(r.node, kids, resolved, avail)), Math.max(0, avail - stubW), 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
   const at = new Map(nodes.map((n) => [n.id, n]));
   const selected = resolved ? at.get(resolved.id) ?? null : null;
