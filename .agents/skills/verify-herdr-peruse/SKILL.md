@@ -64,7 +64,7 @@ Browser driving (headless Chrome via CDP, isolated profile under the runtime dir
 - `browser click --role <role> --name <name> [--index N]` clicks a **visible** element by accessible name (exact match first, then substring). Roles used by this app: `button`, `link`, `option` (quick-decision `.opt` rows), `heading`, `textbox`. Use `--index` when several visible elements share a name.
 - `browser click --selector <css> [--index N] [--name <name>]` targets a stable CSS handle when no role/name fits (e.g. `.choice button` for a question's note button).
 - `browser hover --selector <css> [--index N]` moves the real mouse over an element. **Hover a `.block` before clicking Comment/Delete/Replace**: the block toolbar only becomes visible/hoverable on hover (CSS `opacity`/`pointer-events`), like a real pointer.
-- `browser fill --placeholder <text> --value <text>` or `--selector <css> --value <text>` sets an input/textarea value and dispatches `input`/`change` so the page's note state updates.
+- `browser fill --placeholder <text> --value <text>` or `--selector <css> --value <text>` sets an input/textarea value and dispatches `input`/`change` so the page's note state updates. Placeholder matching tries exact text after whitespace normalization, then substring, so shortened placeholders like `"Your comment"` match `"Your comment…"`.
 - `browser wait --text <text> [--absent] [--timeout MS]` polls the rendered body text; prevents sleeping on async decisions/sends.
 - `browser snapshot --path <file>`, `browser screenshot --path <file>`, `browser text [--path <file>]`, `browser url` produce evidence. Snapshots include accessibility state properties such as `[disabled]`, `[checked]` and `[selected]`.
 
