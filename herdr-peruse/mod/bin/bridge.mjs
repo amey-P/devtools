@@ -46,6 +46,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { loadConfig, text } from "./config.mjs";
 import { startWeb } from "./web.mjs";
+import { questionSignature } from "../review-key.js";
 
 export const APP_HOME = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
 export const SPOOL = join(APP_HOME, "data", "peruse");
@@ -359,8 +360,15 @@ export async function openReview({ kind = "plan", mode = "decision", agent = nul
   const cfg = loadConfig({ place });
   // A resubmission replaces the open review of the same terminal and kind. Documents and files are versions of each
   // other only when they're the same file: an agent can publish several docs, and the person can open several files.
+  // Quick decisions are versions of each other only when they ask the same questions: one terminal can ask several
+  // unrelated questions (ask.mjs passes no session), and those must coexist.
   const perFile = kind === "doc" || kind === "file";
-  const earlier = earlierFor(terminal, kind).filter((p) => !perFile || (file && p.req.file === file));
+  const questionsKey = kind === "choice" ? questionSignature(questions) : null;
+  const earlier = earlierFor(terminal, kind).filter((p) => {
+    if (perFile) return !!(file && p.req.file === file);
+    if (kind === "choice") return questionSignature(p.req.questions) === questionsKey;
+    return true;
+  });
   for (const p of earlier.filter((p) => !p.done)) { cancel(p.dir, "replaced"); await closePane(p.dir); }
   const version = earlier.filter((p) => (session ? p.req.session === session : true)).length + 1;
 
