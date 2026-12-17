@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Headless verification driver for the Fleet mod.
-//   node .agents/skills/verify-herdr-fleet/drive.mjs doctor [--native]
+//   node .agents/skills/verify-herdr-fleet/drive.mjs doctor [--native] [--mod DIR]
 //   node .agents/skills/verify-herdr-fleet/drive.mjs native-check
 //   node .agents/skills/verify-herdr-fleet/drive.mjs list
-//   node .agents/skills/verify-herdr-fleet/drive.mjs run <scenario> [--out DIR] [--run-id ID]
+//   node .agents/skills/verify-herdr-fleet/drive.mjs run <scenario> [--out DIR] [--run-id ID] [--mod DIR]
+//   node .agents/skills/verify-herdr-fleet/drive.mjs run --scenario-file PATH [--out DIR] [--run-id ID] [--mod DIR]
 //   node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --run-id ID | --all
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../../..");
@@ -18,6 +19,33 @@ const TMP_ROOT = join(tmpdir(), "herdr-fleet-verify");
 const RUNS_DIR = join(TMP_ROOT, "runs");
 const RUNS_ROOT = resolve(RUNS_DIR);
 const MAX_RUN_ID_LENGTH = 128;
+
+function parseArgs(argv) {
+  const args = [...argv];
+  const out = { _: [] };
+  while (args.length) {
+    const a = args.shift();
+    if (a === "--all") out.all = true;
+    else if (a === "--native") out.native = true;
+    else if (a === "--out" || a === "--run-id" || a === "--scenario-file" || a === "--mod") {
+      const key = { "--out": "out", "--run-id": "runId", "--scenario-file": "scenarioFile", "--mod": "mod" }[a];
+      const value = args.shift();
+      if (value === undefined || value.startsWith("--")) {
+        if (value !== undefined) args.unshift(value);
+        out._missing = out._missing ?? a;
+      } else out[key] = value;
+    } else if (a.startsWith("--")) out[a.slice(2)] = args.shift() ?? true;
+    else out._.push(a);
+  }
+  return out;
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (opts._missing) {
+  console.error(`${opts._missing} requires a value`);
+  process.exit(2);
+}
+if (opts.mod !== undefined) process.env.FLEET_MOD_DIR = resolve(process.cwd(), opts.mod);
 
 // Re-exec with the module hook if invoked directly without --import.
 if (!process.env.FLEET_HARNESS_LOADER) {
@@ -40,20 +68,6 @@ const FEATURE_MAP = {
   filterAndNavigation: { file: "features/filter-and-navigation.md", ids: ["nav-filter", "nav-filter-commit", "nav-toggles", "nav-blocked", "nav-keys", "nav-mouse", "nav-close", "nav-empty"] },
   liveUpdates: { file: "features/live-updates.md", ids: ["live-poll", "live-ended", "live-ended-details", "live-ended-actions", "live-expiry", "live-finished-toggle", "live-delayed-read", "live-read-queue", "live-spark"] },
 };
-
-function parseArgs(argv) {
-  const args = [...argv];
-  const out = { _: [] };
-  while (args.length) {
-    const a = args.shift();
-    if (a === "--all") out.all = true;
-    else if (a === "--out") out.out = args.shift();
-    else if (a === "--run-id") out.runId = args.shift();
-    else if (a.startsWith("--")) out[a.slice(2)] = args.shift() ?? true;
-    else out._.push(a);
-  }
-  return out;
-}
 
 /** A run id must be one safe path component under RUNS_DIR. */
 function validateRunId(id) {
@@ -102,22 +116,61 @@ function makeRun({ runId, outDir, fixtureName = "overview" }) {
     }
     throw e;
   }
+  writeFileSync(join(workDir, "run.json"), JSON.stringify({ runId, outDir, startedAt: new Date().toISOString() }, null, 2));
   return { runId, workDir, outDir, fixtureName, fixture: (FIXTURES[fixtureName] ?? FIXTURES.overview)() };
 }
 
-async function loadFleet() {
-  const mod = await import(new URL("../../../herdr-fleet/fleet/main.js", import.meta.url).href);
+function resolveModSelection() {
+  const raw = process.env.FLEET_MOD_DIR;
+  if (!raw) {
+    const dir = join(REPO, "herdr-fleet", "fleet");
+    return { dir, main: join(dir, "main.js"), override: false, source: "default" };
+  }
+  const dir = resolve(process.cwd(), raw);
+  const source = opts.mod !== undefined ? "--mod" : "FLEET_MOD_DIR";
+  let dirStat;
+  try { dirStat = statSync(dir); } catch { throw new Error(`mod directory not found (${source}): ${dir}`); }
+  if (!dirStat.isDirectory()) throw new Error(`mod path is not a directory (${source}): ${dir}`);
+  const main = join(dir, "main.js");
+  let mainStat;
+  try { mainStat = statSync(main); } catch { throw new Error(`mod directory does not contain main.js (${source}): ${dir}`); }
+  if (!mainStat.isFile()) throw new Error(`mod main.js is not a file (${source}): ${main}`);
+  return { dir, main, override: true, source };
+}
+
+async function resolveScenario() {
+  const name = opts._[1];
+  const fileArg = opts.scenarioFile;
+  if (name && fileArg !== undefined) throw new Error("give either a scenario name or --scenario-file, not both");
+  if (fileArg !== undefined) {
+    const file = resolve(process.cwd(), fileArg);
+    let fileStat;
+    try { fileStat = statSync(file); } catch { throw new Error(`scenario file not found: ${file}`); }
+    if (!fileStat.isFile()) throw new Error(`scenario file is not a regular file: ${file}`);
+    let mod;
+    try { mod = await import(pathToFileURL(file).href); }
+    catch (e) { throw new Error(`failed to load scenario file ${file}: ${e?.message ?? e}`); }
+    if (typeof mod.default !== "function") throw new Error(`scenario file ${file} must default-export async function(run)`);
+    return { scenario: mod.default, name: `file:${file}`, feature: null, scenarioFile: file };
+  }
+  if (!name) throw new Error("run needs <scenario> or --scenario-file <path>");
+  const scenario = SCENARIOS[name];
+  if (!scenario) throw new Error(`unknown scenario "${name}"; known: ${Object.keys(SCENARIOS).join(", ")}; or use --scenario-file <path>`);
+  return { scenario, name, feature: FEATURE_MAP[name] ?? null, scenarioFile: null };
+}
+
+async function loadFleet(modMain) {
+  const mod = await import(pathToFileURL(modMain).href);
   return mod.default;
 }
 
-const REQUIRED_FILES = [
-  "herdr-fleet/fleet/main.js", "herdr-fleet/fleet/mod.json", "herdr-fleet/fleet/graph.js",
-  "herdr-fleet/fleet/tree.js", "herdr-fleet/fleet/messages.js", "herdr-fleet/fleet/activity.js", "herdr-fleet/fleet/ui.js",
+const HARNESS_FILES = [
   ".agents/skills/verify-herdr-fleet/drive.mjs", ".agents/skills/verify-herdr-fleet/driver/loader.mjs",
   ".agents/skills/verify-herdr-fleet/driver/driver.mjs", ".agents/skills/verify-herdr-fleet/driver/element.mjs",
   ".agents/skills/verify-herdr-fleet/driver/fixtures.mjs", ".agents/skills/verify-herdr-fleet/driver/fakes/herdr.mjs",
   ".agents/skills/verify-herdr-fleet/driver/scenarios/index.mjs",
 ];
+const MOD_FILES = ["main.js", "mod.json", "graph.js", "tree.js", "messages.js", "activity.js", "ui.js"];
 
 /** Pure shim checks: no herdr-app process, no live window, no real host calls. */
 async function checkShim() {
@@ -125,15 +178,27 @@ async function checkShim() {
   const say = (good, text) => { console.log(`${good ? "PASS" : "FAIL"} ${text}`); if (!good) ok = false; };
   const [major, minor] = process.versions.node.split(".").map(Number);
   say(major > 22 || (major === 22 && minor >= 15), `node ${process.versions.node} (need >= 22.15 for module.registerHooks)`);
-  for (const rel of REQUIRED_FILES) say(existsSync(join(REPO, rel)), `file ${rel}`);
+  let selectedMod;
+  try {
+    selectedMod = resolveModSelection();
+    say(true, `mod source ${selectedMod.source}: ${selectedMod.dir}`);
+  } catch (e) {
+    say(false, e.message);
+    return false;
+  }
+  for (const rel of HARNESS_FILES) say(existsSync(join(REPO, rel)), `file ${rel}`);
+  for (const rel of MOD_FILES) {
+    const path = selectedMod.override ? join(selectedMod.dir, rel) : join(REPO, "herdr-fleet/fleet", rel);
+    say(existsSync(path), `file ${selectedMod.override ? path : `herdr-fleet/fleet/${rel}`}`);
+  }
 
   let Fleet = null;
   try {
     const resolved = fileURLToPath(FLEET_MAIN);
-    const expected = join(REPO, "herdr-fleet/fleet/main.js");
     const mod = await import(FLEET_MAIN);
     Fleet = mod.default;
-    say(resolved === expected && typeof Fleet === "function", `FLEET_MAIN imports herdr-fleet/fleet/main.js (${resolved})`);
+    const label = selectedMod.override ? `mod override main.js (${resolved})` : `herdr-fleet/fleet/main.js (${resolved})`;
+    say(resolved === selectedMod.main && typeof Fleet === "function", `FLEET_MAIN imports ${label}`);
   } catch (e) {
     say(false, `FLEET_MAIN import: ${e.stack ?? e}`);
   }
@@ -206,12 +271,21 @@ async function nativeCheck() {
   return ok ? 0 : 1;
 }
 
-async function runScenario(name, opts) {
-  const scenario = SCENARIOS[name];
-  if (!scenario) {
-    console.error(`unknown scenario "${name}"; known: ${Object.keys(SCENARIOS).join(", ")}`);
+async function runScenario(opts) {
+  let resolved;
+  try { resolved = await resolveScenario(); }
+  catch (e) { console.error(e.message); return 2; }
+  let modInfo;
+  try { modInfo = resolveModSelection(); }
+  catch (e) { console.error(e.message); return 2; }
+  let Fleet;
+  try { Fleet = await loadFleet(modInfo.main); }
+  catch (e) { console.error(`cannot load Fleet mod ${modInfo.main}: ${e?.message ?? e}`); return 2; }
+  if (typeof Fleet !== "function") {
+    console.error(`Fleet mod ${modInfo.main} does not default-export the Fleet view`);
     return 2;
   }
+  const { scenario, name, feature, scenarioFile } = resolved;
   const runId = opts.runId ?? makeRunId();
   const idError = validateRunId(runId);
   if (idError) {
@@ -226,13 +300,13 @@ async function runScenario(name, opts) {
     console.error(`cannot create run "${runId}": ${e.message}`);
     return 2;
   }
-  const Fleet = await loadFleet();
   const run = new Run({ fleet: Fleet, outDir, workDir: base.workDir, fixtureName: "overview", fixture: base.fixture });
-  const feature = FEATURE_MAP[name] ?? null;
   const meta = {
     runId,
     scenario: name,
     feature,
+    ...(scenarioFile ? { scenarioFile } : {}),
+    mod: modInfo.dir,
     entryPoint: "Fleet overlay (ctrl-shift-a / palette / herdr-app mod.open {name: \"fleet\"}); events fired on the real mod handlers",
     startedAt: new Date().toISOString(),
     repo: REPO,
@@ -276,7 +350,7 @@ function cleanup(opts) {
         rmSync(target, { recursive: true, force: true });
       }
     }
-    console.log("cleaned all harness temp work dirs; artifacts kept under artifacts/verify-herdr-fleet/");
+    console.log("cleaned all harness temp work dirs; artifacts are never deleted");
     return 0;
   }
   if (!opts.runId) {
@@ -295,15 +369,20 @@ function cleanup(opts) {
     console.error(e.message);
     return 2;
   }
+  let record = null;
+  try {
+    const recordPath = join(dir, "run.json");
+    if (existsSync(recordPath)) record = JSON.parse(readFileSync(recordPath, "utf8"));
+  } catch { record = null; }
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-  const artifacts = join(REPO, "artifacts", "verify-herdr-fleet", opts.runId);
+  const recordedOut = record && typeof record.outDir === "string" && record.outDir ? resolve(record.outDir) : null;
+  const artifacts = recordedOut ?? join(REPO, "artifacts", "verify-herdr-fleet", opts.runId);
   console.log(`removed temp work dir ${dir}`);
   if (existsSync(artifacts)) console.log(`artifacts kept at ${artifacts}`);
   else console.log(`no artifacts found at ${artifacts}`);
   return 0;
 }
 
-const opts = parseArgs(process.argv.slice(2));
 const cmd = opts._[0] ?? "help";
 let code = 2;
 if (cmd === "doctor") code = opts.native ? await nativeCheck() : await doctor();
@@ -313,11 +392,10 @@ else if (cmd === "list") {
   console.log(`fixtures: ${Object.keys(FIXTURES).join(", ")}`);
   code = 0;
 } else if (cmd === "run") {
-  if (!opts._[1]) console.error("usage: run <scenario>");
-  else code = await runScenario(opts._[1], opts);
+  code = await runScenario(opts);
 } else if (cmd === "cleanup") code = cleanup(opts);
 else {
-  console.log("usage: drive.mjs doctor [--native] | native-check | list | run <scenario> [--out DIR] [--run-id ID] | cleanup --run-id ID|--all");
+  console.log("usage: drive.mjs doctor [--native] [--mod DIR] | native-check | list | run (<scenario> | --scenario-file PATH) [--out DIR] [--run-id ID] [--mod DIR] | cleanup --run-id ID|--all");
   code = 2;
 }
 process.exit(code);

@@ -1,10 +1,13 @@
 // Headless driver around the real Fleet mod.
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as host from "./fakes/herdr.mjs";
 import { byId, childrenOf, find, findHandler, invoke, nodeOf, snapshot, textOf } from "./element.mjs";
 
-export const FLEET_MAIN = new URL("../../../../herdr-fleet/fleet/main.js", import.meta.url).href;
+const DEFAULT_FLEET_MAIN = new URL("../../../../herdr-fleet/fleet/main.js", import.meta.url).href;
+const MOD_DIR = process.env.FLEET_MOD_DIR ? resolve(process.env.FLEET_MOD_DIR) : null;
+export const FLEET_MAIN = MOD_DIR ? pathToFileURL(join(MOD_DIR, "main.js")).href : DEFAULT_FLEET_MAIN;
 
 /** @param {string} storageFile */
 function makeStorage(storageFile) {
