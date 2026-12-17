@@ -9,7 +9,7 @@ Send-mode reviews let the person read a markdown document, an HTML document, or 
 - `doc-html`: an `.html` file opens as a document with headings, paragraphs, list items and `<pre class="choice">` blocks.
 - `file-save-beside`: `peruse.mjs open <file>` with no agent in the tab saves notes by appending to `<file>.notes.md`.
 - `file-send-agent`: `peruse.mjs open <file>` with an agent in the tab sends notes to that agent instead of writing a notes file.
-- `doc-choice-fence`: a ` ```choice ` fence inside a send-mode document can be picked and sent; HTML uses `<pre class="choice">`.
+- `doc-choice-fence`: a ` ```choice ` fence inside a send-mode document can be picked and sent; HTML uses `<pre class="choice">`. Chips expose `aria-pressed="true"` when selected and `"false"` otherwise, without a `✓` glyph in their accessible names.
 
 ## How to get to it (user POV)
 
@@ -42,10 +42,10 @@ Preconditions:
 - `set-agent none` must be active when a person-opened file is sent with no agent; `sendNotes` resolves the tab's agent at send time via `herdr-app ls`. If `app: pi` is set, notes go to `t-verify` and no `.notes.md` is written.
 - A file-view request has `target: null`; a document published by `peruse.mjs <file>` has `target` equal to the asking terminal (`t-verify`). Both are send mode, but only `target: null` falls back to saving beside the file when no agent is present.
 - `Done reading` is disabled while unsent notes exist (and the server rejects `read` with notes: `"Send or delete your notes first, then mark it read."`). Send notes first, or delete notes, then mark read.
-- A send-mode review stays open after `Send notes`; you can add another round. `Send notes` requires at least one note; the server rejects empty sends.
+- A send-mode review stays open after `Send notes`; you can add another round, and the transient `Sent ...` message is shown on the open round. `Send notes` requires at least one note; the server rejects empty sends. Once marked `Done reading`, only the result card (`Marked as read.`) is shown, with no duplicate banner.
 - `publish doc` is synchronous and exits after opening; `publish open` is synchronous too. Their evidence is in `inspect` and the `publish-<id>.txt` file, not a waiting client. `publish doc --wait` is a decision review covered in [Review decisions and annotations](./review-decisions.md).
 - For a file-backed document (`doc.md`, `doc.html`, `open file.md`) the request title is the file basename, even when the HTML has a `<title>` or the markdown has a heading; plans get the first heading as title. Do not assert the HTML `<title>` as the review title.
-- HTML quotes use the element's own source (`<p>...</p>`), and `<head>`, `<script>`, `<style>`, comments and wrappers are skipped by `splitHtmlBlocks`; headings, paragraphs, list items, `<pre>`, tables, quotes, rules and `<pre class="choice">`/`data-choice` become blocks. `doc.html`'s `pre.choice` renders chips.
+- HTML quotes use the element's own source (`<p>...</p>`), and `<head>`, `<script>`, `<style>`, comments and wrappers are skipped by `splitHtmlBlocks`; headings, paragraphs, list items, `<pre>`, tables, quotes, rules and `<pre class="choice">`/`data-choice` become blocks. `doc.html`'s `pre.choice` renders chips; check `aria-pressed` for the picked chip rather than relying on the decorative check mark (which is `aria-hidden`).
 - If the fake terminal is `status: blocked`, `Send notes` returns HTTP 409 and the page shows `The agent is waiting on a prompt. Answer it first, then send.`; reset status with `set-agent pi --status idle`. This is a send-mode rejection path, not proof of a successful send.
 - Local markdown links in HTML/markdown are not hopped in the browser page; link hopping, live reload, drag-to-terminal and notes saved to the pane draft are native-pane behavior and remain unverified here.
 - Cleanup removes the runtime directory including `$FILE` and `$FILE.notes.md`; keep the proof by copying contents into evidence via `inspect`/`cat > "artifacts/verify-herdr-peruse/evidence/$RUN_ID/..."` before cleanup.
