@@ -27,6 +27,25 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Run a scratch probe without touching the checkout: `node .agents/skills/verify-herdr-fleet/drive.mjs run --scenario-file "$TMPDIR/probe.mjs" --run-id <id> [--out DIR] [--mod DIR]`. The path is resolved from the current directory and must be an existing regular ES module with `export default async function (run)`. Missing files, directories, import errors, or a non-function default export exit `2` cleanly without creating a run dir or artifacts.
 - The runner initializes `Run` on the default `overview` fixture and calls `run.init()` before the probe; a thrown assertion exits `1`, other errors exit `2`. Artifacts are identical to a built-in scenario (`meta.json`, `steps.json`, `after.json`, `assertions.txt`, `error.txt`) in the default or `--out` directory; custom runs record `scenario: "file:<absolute path>"`, `scenarioFile`, and the selected `mod` in `meta.json`.
 - Probe primitives (no private setters needed): `step`, `expect`, `render`, `startWith`, `reload`, `coldReopen`, `act`, `record`; actions `click`, `clickCard`, `clickWhere`, `mouseDown`, `mouseMove`, `mouseUp`, `clickCanvas`, `drag`, `dragCanvas`, `wheel`, `wheelLines`, `key`, `type`, `resize`; reads/state `byId`, `hasText`, `text`, `textNorm`, `view`, `snapshot`, `storageData`, `storage.api`, `effects()`, `host`, `root`, `fixture`, `fleet`, `actions`, `current`, `steps`, `outDir`, `workDir`, `fixtureName`. A simple probe needs no imports; for other fixtures import `.agents/skills/verify-herdr-fleet/driver/fixtures.mjs` by absolute path/URL and call `run.startWith(fixture())`, and element helpers `nodeOf`/`find`/`childrenOf`/`textOf`/`compactView` are in `.agents/skills/verify-herdr-fleet/driver/element.mjs`.
+- Host-state mutation goes inside `run.act`: mutate `run.host` (`screens`, a terminal's `turn`, etc.), `await run.render()`, then read `run.current.actions.at(-1).delta` for `hcCalls`, `storageChanges`, `runs`, `closed`, `fixtureChanges` and `paint`.
+- Worked probe (no imports; runs on `overview`):
+
+```js
+export default async function (run) {
+  await run.step("host message update", async () => {
+    await run.act("newMessage", { terminal: "t1" }, async () => {
+      run.host.screens.t1 = '<hc from="t2 pi">Follow-up</hc>';
+      run.host.terminals.find((t) => t.address === "t1").turn++;
+      await run.render();
+    });
+    const delta = run.current.actions.at(-1).delta;
+    run.expect("read issued for t1", delta.hcCalls.some((a) => a[0] === "read" && a[1] === "t1"), delta.hcCalls);
+    run.expect("storage log changed", Boolean(delta.storageChanges.log), delta.storageChanges);
+  });
+}
+```
+
+- Probe controls importable from `.agents/skills/verify-herdr-fleet/driver/fakes/herdr.mjs` (absolute path/URL): `clock` (`set`, `advance`, `now`; backs `Date.now`), `setHcHook(kind, fn)` / `clearHcHook(kind)` for `ls`/`read` replies, and timers through `instrumentRun(run)`, `installTimers(cx)` and `fireTimers(ms)`.
 - Mutation workflow: copy only the mod (`cp -R herdr-fleet/fleet "$TMPDIR/fleet-mutant"`), edit the copy, then run a shipped scenario or probe with `--mod "$TMPDIR/fleet-mutant"` or `FLEET_MOD_DIR="$TMPDIR/fleet-mutant"` (`--mod` wins). The directory must exist and contain a regular `main.js`; invalid paths exit non-zero before creating a run dir. A mutant expected to break a claim must fail the assertion (exit `1`) with failure details in the artifacts. Never copy the skill tree and never edit tracked product/scenario files for a mutation.
 
 ## Proof and skip reporting

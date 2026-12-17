@@ -115,6 +115,26 @@ node .agents/skills/verify-herdr-fleet/drive.mjs run --scenario-file "$TMPDIR/pr
   - Reads/state: `byId(id)`, `hasText(s)`, `text()`, `textNorm()`, `view()`, `snapshot()`, `storageData`, `storage.api`, `effects()`, `host`, `root`, `fixture`, `fleet`, `actions`, `current`, `steps`, `outDir`, `workDir`, `fixtureName`.
 - A simple probe needs no imports because `run` starts initialized on `overview`. For another fixture, import `.agents/skills/verify-herdr-fleet/driver/fixtures.mjs` by absolute path/URL and pass a fixture to `run.startWith(...)`; element-tree helpers (`nodeOf`, `find`, `childrenOf`, `textOf`) live in `.agents/skills/verify-herdr-fleet/driver/element.mjs`.
 
+Host-state mutation goes inside `run.act` so the render and its effects are recorded as one action: mutate `run.host` (`screens`, a terminal's `turn`, etc.), `await run.render()`, then read `run.current.actions.at(-1).delta` for `hcCalls`, `storageChanges`, `runs`, `closed`, `fixtureChanges` and `paint`.
+
+```js
+// $TMPDIR/probe.mjs (no imports; runs on overview)
+export default async function (run) {
+  await run.step("host message update", async () => {
+    await run.act("newMessage", { terminal: "t1" }, async () => {
+      run.host.screens.t1 = '<hc from="t2 pi">Follow-up</hc>';
+      run.host.terminals.find((t) => t.address === "t1").turn++;
+      await run.render();
+    });
+    const delta = run.current.actions.at(-1).delta;
+    run.expect("read issued for t1", delta.hcCalls.some((a) => a[0] === "read" && a[1] === "t1"), delta.hcCalls);
+    run.expect("storage log changed", Boolean(delta.storageChanges.log), delta.storageChanges);
+  });
+}
+```
+
+Time and host-reply controls are exported from `.agents/skills/verify-herdr-fleet/driver/fakes/herdr.mjs` (import by absolute path/URL): `clock` (`set`, `advance`, `now`; backs `Date.now`), `setHcHook(kind, fn)` and `clearHcHook(kind)` for `ls`/`read` replies, and timers via `instrumentRun(run)` (wraps the run's Fleet class), `installTimers(cx)` and `fireTimers(ms)`.
+
 ### Mutation workflow
 
 1. Copy only the mod to a disposable directory: `cp -R herdr-fleet/fleet "$TMPDIR/fleet-mutant"`.
