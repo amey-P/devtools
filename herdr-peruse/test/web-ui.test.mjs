@@ -137,7 +137,8 @@ test("body H1 stays at or below the page title at both breakpoints", () => {
 test("markup contracts: hidden toolbars, quick-decision controls, chips, read-only state, inbox rules", () => {
   // Hidden block toolbars are removed from the AX tree/tab order until hover/focus/open.
   assert.match(html, /\.block \.tools\s*\{[^}]*visibility:\s*hidden/);
-  assert.match(html, /\.block:hover \.tools,\s*\.block:focus-within \.tools,\s*\.block\.open \.tools\s*\{[^}]*visibility:\s*visible/);
+  assert.match(html, /\.block:hover \.tools,\s*\.block:focus-visible \.tools,\s*\.block:has\(:focus-visible\) \.tools,\s*\.block\.open \.tools\s*\{[^}]*visibility:\s*visible/);
+  assert.doesNotMatch(html, /\.block:focus-within \.tools/);
   assert.match(app, /tabindex:\s*"0"/);
   assert.match(app, /"aria-label":\s*`Comment on: \$\{snip\}`/);
 
@@ -314,15 +315,15 @@ test("selected chip hover keeps a distinct selected treatment", () => {
   assert.match(html, /\.chip\.on, \.opt\.on\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--ok\) 10%, var\(--surface\)\)/);
 });
 
-test("touch targets are at least 44px through 768px, including editor, general, chips and brand", () => {
-  const media = /@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n  \}/.exec(html);
-  assert.ok(media, "@media (max-width: 768px) block present");
+test("touch targets are at least 44px through 1024px, including editor, general, chips and brand", () => {
+  const media = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)\n  \}/.exec(html);
+  assert.ok(media, "@media (max-width: 1024px) block present");
   const block = media[1];
   for (const sel of [
     ".actions button", ".actions a", ".tools button", ".note .head .small", ".choice .small",
     ".editor .bar button", ".general .outline", ".chip", "header.top .brand",
   ]) {
-    assert.ok(block.includes(sel), `768px touch rule includes ${sel}`);
+    assert.ok(block.includes(sel), `1024px touch rule includes ${sel}`);
   }
   assert.match(block, /min-height:\s*44px/);
 });
@@ -366,4 +367,51 @@ test("main bottom clearance follows the measured action-bar height", () => {
   assert.ok(mainRule, "main rule present");
   assert.match(mainRule[1], /padding:[^;]*calc\(var\(--actions-h,\s*\d+px\) \+ 2[0-9]px\)/);
   assert.match(app, /new ResizeObserver\(syncActionsHeight\)\.observe\(\$actions\)/);
+});
+
+// ---- Cycle 4 Task 5 contracts ---------------------------------------------------------------------------
+
+test("inbox row metadata wraps as whole units inside the row", () => {
+  const meta = /\.row \.meta\s*\{([^}]*)\}/.exec(html);
+  assert.ok(meta, ".row .meta rule present");
+  assert.match(meta[1], /display:\s*flex/);
+  assert.match(meta[1], /flex-wrap:\s*wrap/);
+  assert.match(html, /\.row \.meta-item\s*\{[^}]*white-space:\s*(?:pre|nowrap)/);
+  assert.match(html, /\.meta-item\s*\{[^}]*white-space:\s*nowrap/);
+});
+
+test("bottom editor focus reveals the editor and bar above the fixed action bar", () => {
+  assert.match(app, /function revealEditor\(el\)/);
+  assert.match(app, /focus\(\{ preventScroll: true \}\)/);
+  assert.match(app, /const limit = actions && actions\.height > 0 \? actions\.top - 8/);
+  assert.match(app, /window\.scrollBy\(0, step\)/);
+  const edit = /function edit\(block, type, ann = null\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(edit, /render\(\);\s*focusEditor\(\);/);
+  const focusEditor = /function focusEditor\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(focusEditor, /focus\(\{ preventScroll: true \}\)/);
+  assert.match(focusEditor, /revealEditor\(document\.querySelector\("\.editor"\)\)/);
+});
+
+test("sub path metadata keeps its separator with the wrapping path", () => {
+  const sub = /\.sub\s*\{([^}]*)\}/.exec(html);
+  assert.ok(sub, ".sub rule present");
+  assert.match(sub[1], /display:\s*flex/);
+  assert.match(sub[1], /flex-wrap:\s*wrap/);
+  assert.match(html, /\.sub \.meta-item\.meta-path\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(html, /\.meta-sep\s*\{[^}]*white-space:\s*pre/);
+  assert.match(html, /\.meta-path-text\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(app, /class: "meta-item meta-path"[\s\S]*?class: "meta-sep"[\s\S]*?class: "meta-path-text"/);
+});
+
+test("toolbar reveal is gated on keyboard focus-visible, not plain focus-within", () => {
+  const reveal = /\.block:hover \.tools,\s*\.block:focus-visible \.tools,\s*\.block:has\(:focus-visible\) \.tools,\s*\.block\.open \.tools\s*\{([^}]*)\}/.exec(html);
+  assert.ok(reveal, "focus-visible toolbar reveal rule present");
+  assert.match(reveal[1], /visibility:\s*visible/);
+  assert.doesNotMatch(html, /\.block:focus-within \.tools/);
+  // Mouse save/cancel suppresses only hover reveal until the pointer moves again.
+  assert.match(html, /html:not\(\.pointer-action\) \.block:hover \.tools/);
+  assert.match(app, /classList\.add\("pointer-action"\)/);
+  assert.match(app, /addEventListener\("mousemove", clearPointerAction, true\)/);
+  const narrow = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)\n  \}/.exec(html)?.[1] ?? "";
+  assert.match(narrow, /\.block:hover \.tools,\s*\.block:focus-visible \.tools,\s*\.block:has\(:focus-visible\) \.tools,\s*\.block\.open \.tools/);
 });
