@@ -1,25 +1,53 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { find, textOf } from "../element.mjs";
+import { find, nodeOf, textOf } from "../element.mjs";
 
 const MESSAGE_TEXT = "Please check the login flow";
 const NOTE_TEXT = "t2 pi is blocked (permission). See: hc read t2";
 const MESSAGE_TOOLTIP = "t1 → t2 · 1 message · last: Please check the login flow";
+const T2_DOSSIER_ROWS = [
+  { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "← t1 Claude Code", body: MESSAGE_TEXT },
+  { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "•→ t1 Claude Code", body: NOTE_TEXT },
+];
+const T1_DOSSIER_ROWS = [
+  { id: "msg-t1-734d3739", arrowId: "msgto-t1-734d3739", arrow: "→ t2 pi", body: MESSAGE_TEXT },
+  { id: "msg-t1-0e3c09cc", arrowId: "msgto-t1-0e3c09cc", arrow: "• t2 pi", body: NOTE_TEXT },
+];
 
 export async function messages(run) {
-  const { messages } = await import("../fixtures.mjs");
+  const { messages, overview } = await import("../fixtures.mjs");
   const fixture = messages();
   const screens = { ...fixture.screens };
+
+  await run.step("empty log shows the no-messages legend, message edges hide it", async () => {
+    await run.startWith(overview());
+    await run.resize(1100, 700);
+    run.expect("empty log legend shows no messages seen yet", run.hasText("no messages seen yet"));
+    const emptyEdges = run.view().ids.filter((id) => id.startsWith("edge-"));
+    run.expect("empty log has no message edge ids", emptyEdges.length === 0, emptyEdges);
+
+    await run.startWith(fixture);
+    await run.resize(1100, 700);
+    run.expect("message legend hides the no-messages note once edges exist", !run.hasText("no messages seen yet"));
+    const edgeIds = run.view().ids.filter((id) => id.startsWith("edge-"));
+    run.expect("messages fixture shows both message edge ids", edgeIds.includes("edge-t1-t2") && edgeIds.includes("edge-t2-t1"), edgeIds);
+  });
 
   await run.step("screen reads find <hc> blocks and draw a dashed message edge", async () => {
     await run.startWith(fixture);
     await run.resize(1100, 700);
-    await run.render();
     const edge = run.byId("edge-t1-t2") ?? run.byId("edge-t2-t1");
     run.expect("message edge label present", Boolean(edge));
     run.expect("edge count x1", run.hasText("×1"));
     const en = edge.__node();
     run.expect("edge tooltip names both agents and last text", en.tooltip.includes(MESSAGE_TEXT) && en.tooltip.includes("t1") && en.tooltip.includes("t2"), en.tooltip);
-    run.expect("message path dashed", run.host.paintPaths.some((p) => p.path.ops.some((op) => op[0] === "dash")));
+    const resize = run.current.actions.at(-1);
+    const paint = resize?.delta?.paint;
+    const dashPath = paint?.paths?.find((p) => p.ops.some((op) => op[0] === "dash"));
+    run.expect(
+      "message path dashed",
+      Boolean(dashPath) && paint.frame === run.host.paintFrame,
+      { action: resize?.action ?? null, frame: paint?.frame ?? null, hostFrame: run.host.paintFrame, matchedPath: dashPath ?? null },
+    );
     const start = run.current.actions[0]?.delta;
     run.expect("hc read issued for t2", Boolean(start) && start.hcCalls.some((a) => a[0] === "read" && a[1] === "t2" && a[2] === "--lines" && a[3] === "600"), start?.hcCalls);
   });
@@ -40,10 +68,12 @@ export async function messages(run) {
     await run.clickCard("card-t2");
     run.expect("message log heading", run.hasText("M E S S A G E S · 2"));
     run.expect("message text shown", run.hasText(MESSAGE_TEXT));
+    expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "dossier");
     const link = findMsgTo(run);
     run.expect("recipient link exists", Boolean(link));
     await run.click(link.__node().id);
     run.expect("recipient link selected the other agent", Boolean(run.byId("open-t1")));
+    expectMessageRows(run, "t1", T1_DOSSIER_ROWS, "dossier");
   });
 
   await run.step("message log persists across a cold reopen with blank screens", async () => {
@@ -73,6 +103,11 @@ export async function messages(run) {
     run.expect("stored message kept in the storage file", msg?.from === "t1" && msg?.to === "t2" && msg?.text === MESSAGE_TEXT, msg ?? null);
     const note = Array.isArray(log) ? log.find((m) => m.kind === "note") : null;
     run.expect("stored hc note kept in the storage file", note?.about === "t2" && note?.to === "t1" && note?.text === NOTE_TEXT, note ?? null);
+
+    await run.clickCard("card-t2");
+    expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "cold reopen");
+    await run.clickCard("card-t1");
+    expectMessageRows(run, "t1", T1_DOSSIER_ROWS, "cold reopen");
   });
 
   await run.step("unchanged turns issue no reads and do not duplicate the message", async () => {
@@ -131,4 +166,36 @@ async function changeFixtureAndRender(run, action, detail, mutate) {
 /** Find the `msgto-*` link inside the open dossier, if any. */
 function findMsgTo(run) {
   return find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("msgto-"));
+}
+
+/** Dossier message rows for one agent, in rendered tree order. */
+function messageRows(run, addr) {
+  const prefix = `msg-${addr}-`;
+  const rows = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (typeof n.id === "string" && n.id.startsWith(prefix)) {
+      const suffix = n.id.slice(prefix.length);
+      const arrowId = `msgto-${addr}-${suffix}`;
+      const arrowEl = run.byId(arrowId);
+      const rowEl = run.byId(n.id);
+      rows.push({ id: n.id, arrowId, arrow: arrowEl ? textOf(arrowEl) : null, text: rowEl ? textOf(rowEl) : null });
+    }
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(run.root);
+  return rows;
+}
+
+function expectMessageRows(run, addr, expected, label) {
+  const rows = messageRows(run, addr);
+  const actual = rows.map(({ id, arrowId, arrow }) => ({ id, arrowId, arrow }));
+  const want = expected.map(({ id, arrowId, arrow }) => ({ id, arrowId, arrow }));
+  const orderOk = JSON.stringify(actual) === JSON.stringify(want);
+  const bodiesOk = rows.length === expected.length && rows.every((row, i) => typeof row.text === "string" && row.text.includes(expected[i].body));
+  run.expect(
+    `${label}: ${addr} dossier message rows in exact newest-first order with arrow text`,
+    orderOk && bodiesOk,
+    { actual, expected: want, bodiesOk },
+  );
 }
