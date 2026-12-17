@@ -434,6 +434,9 @@ export async function dossier(run) {
         && !callArgs(nodeOf(closedTile), "role").some((a) => a[0] === "group")
         && callArgs(nodeOf(closedTile), "aria_selected").some((a) => a[0] === false),
       closedTile ? nodeOf(closedTile).calls : null);
+    run.expect("closed card-t1 exposes a click activation handler for the keyboard/AT path",
+      Boolean(closedTile) && Boolean(findHandler(closedTile, "click")),
+      closedTile ? nodeOf(closedTile).handlers.map((h) => h.event) : null);
     const staleControls = ["open-head-t1", "open-close-t1", "act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"].map((id) => {
       const el = run.byId(id);
       if (!el) return { id, present: false };
