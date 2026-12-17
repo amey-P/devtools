@@ -40,8 +40,8 @@ Preconditions:
 
 ## Gotchas
 
-- On a populated fleet, filtering dims unmatched closed cards; it does not remove them. Only an empty layout shows `Nothing matches`.
-- Filtering ignores folds and shows the filter in the footer after Enter; while typing the footer says `filter: <text>▏  ↵ keep · esc clear`. While filtering, `Esc` clears only the active query; outside filtering, `Esc` clears a committed filter, then selection, then closes Fleet.
+- On a populated fleet, filtering dims only currently laid-out cards (unmatched closed cards to opacity 0.25); it does not remove them or reveal folded children. Folded children are excluded before the canvas filter runs: folding `t1` then filtering `worker` leaves `card-t2` absent, dims `card-t1` and `card-t3`, and shows no `Nothing matches`. Only a layout with zero nodes shows `Nothing matches`. (`tree.js` `flatten()`'s filter mode, matching agents plus ancestors with folds ignored, is not the canvas path.)
+- Filtering shows the filter in the footer after Enter; while typing the footer says `filter: <text>▏  ↵ keep · esc clear`. While filtering, `Esc` clears only the active query; outside filtering, `Esc` clears a committed filter, then selection, then closes Fleet.
 - The selected agent is visible as `open-<addr>` replacing `card-<addr>`; assert both the exact open id and the visible card set, not only `run.fleet.sel`.
 - `n` visits blocked and errored agents in tree order and wraps; it does not stop at the end or skip error status.
 - `Space` only folds when an agent is selected; `Shift-K` only applies to live headless agents; `Enter`/double-click focus only live agents and then close Fleet.
