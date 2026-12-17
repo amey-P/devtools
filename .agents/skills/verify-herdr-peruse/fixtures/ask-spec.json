@@ -1,0 +1,23 @@
+{
+  "questions": [
+    {
+      "question": "Which database should the fixture use?",
+      "header": "Database",
+      "multiSelect": false,
+      "options": [
+        { "label": "Postgres", "description": "Durable, needs a server" },
+        { "label": "SQLite", "description": "Zero setup, stored beside the run" }
+      ]
+    },
+    {
+      "question": "Which checks should run?",
+      "header": "Checks",
+      "multiSelect": true,
+      "options": [
+        { "label": "Unit tests", "description": "Node test suite" },
+        { "label": "Browser proof", "description": "Headless Chrome journey" },
+        { "label": "Evidence check", "description": "Artifacts survive cleanup" }
+      ]
+    }
+  ]
+}
