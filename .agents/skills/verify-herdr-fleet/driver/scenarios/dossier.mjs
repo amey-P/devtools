@@ -347,7 +347,7 @@ function expectWrappedFanGeometry(run, paint, { parentCardId, childCardIds, labe
 
 export async function dossier(run) {
   const { overview, dossierFields, remoteUnplaced, denseFan } = await import("../fixtures.mjs");
-  await run.startWith(overview());
+  await run.startFresh(overview());
   await run.resize(1200, 800);
 
   await run.step("clicking a card opens its dossier in place", async () => {
@@ -393,7 +393,7 @@ export async function dossier(run) {
     await run.key("escape");
     const secondEsc = expectCloseOnceFleet(run, "second Esc");
     run.expect("second Esc dispatches no host runs", secondEsc.runs.length === 0, secondEsc.runs);
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1200, 800);
     run.expect("Fleet reopened after Esc close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
   });
@@ -460,7 +460,7 @@ export async function dossier(run) {
     run.expect("focus delta has one new close (not a repeated cumulative count)",
       focus.reset === false && focus.closed.length === 1 && focusClose.closedIds.length === 1,
       { reset: focus.reset, closed: focus.closed, closedIds: focus.closedIds });
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1200, 800);
     run.expect("Fleet reopened after focus close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
   });
@@ -487,8 +487,7 @@ export async function dossier(run) {
   });
 
   await run.step("fold writes storage and persists across a cold reopen", async () => {
-    run.storage.api.clear();
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1200, 800);
     await run.clickCard("card-t1");
     run.expect("fold control has click handler", hasClickHandler(run, "act-fold-t1"));
@@ -508,6 +507,8 @@ export async function dossier(run) {
     run.expect("storage still holds folded t1 after cold reopen", storedArray(run, "folded")?.includes("t1"), run.storageData.folded);
   });
 
+  // Deliberately carries folded t1 storage from the previous fold step and its cold reopen (no fresh start);
+  // the precondition assertion below checks that carried folded state before unfolding.
   await run.step("unfold restores the child, clears stored folded and persists across a cold reopen", async () => {
     run.expect("precondition: folded t1 hides child after cold reopen", !run.byId("card-t2") && storedArray(run, "folded")?.includes("t1"), run.storageData.folded);
     await run.clickCard("card-t1");
@@ -527,9 +528,10 @@ export async function dossier(run) {
     run.expect("cold reopen keeps folded storage without t1", !(storedArray(run, "folded") ?? []).includes("t1"), run.storageData.folded);
   });
 
+  // Clear carried folded storage so this independent fresh-start step begins empty; startFresh clears again.
+  run.storage.api.clear();
   await run.step("dossier shows progress, permission mode, permission tag and ended details", async () => {
-    run.storage.api.clear();
-    await run.startWith(dossierFields());
+    await run.startFresh(dossierFields());
     await run.resize(1200, 800);
     await run.clickCard("card-t1");
     run.expect("progress fixture dossier open", Boolean(run.byId("open-t1")));
@@ -557,9 +559,10 @@ export async function dossier(run) {
       { focus: hasClickHandler(run, "act-focus-t4"), peek: hasClickHandler(run, "act-peek-t4"), keep: Boolean(run.byId("act-keep-t4")), pin: Boolean(run.byId("act-pin-t4")) });
   });
 
+  // Clear carried finished storage so this independent fresh-start step begins empty; startFresh clears again.
+  run.storage.api.clear();
   await run.step("remote/unplaced topology shows qualified ids, exact membership/counts and inbound/outbound stub geometry", async () => {
-    run.storage.api.clear();
-    await run.startWith(remoteUnplaced());
+    await run.startFresh(remoteUnplaced());
     await run.resize(1400, 900);
     run.expect("overview shows local and remote space and unplaced areas",
       Boolean(run.byId("area-space:s1"))
@@ -673,9 +676,10 @@ export async function dossier(run) {
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
   });
 
+  // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
+  run.storage.api.clear();
   await run.step("dense fan wraps parent arrows into three trunked columns with exact geometry and counts", async () => {
-    run.storage.api.clear();
-    await run.startWith(denseFan());
+    await run.startFresh(denseFan());
     await run.resize(1400, 900);
     run.expect("dense fan overview shows web with no rail and no docs area", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && !run.byId("area-space:s2"));
     expectVisibleCards(run, ["card-k0", "card-k1", "card-k2", "card-k3", "card-k4", "card-k5", "card-k6", "card-k7", "card-k8", "card-p"], "dense fan overview");

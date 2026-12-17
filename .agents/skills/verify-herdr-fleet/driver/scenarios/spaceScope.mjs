@@ -189,7 +189,7 @@ export async function spaceScope(run) {
   const { wide, overview, crossSpace } = await import("../fixtures.mjs");
 
   await run.step("a fleet that cannot fit opens scoped to web with a rail", async () => {
-    await run.startWith(wide());
+    await run.startFresh(wide());
     await run.resize(620, 320);
     run.expect("rail visible", Boolean(run.byId("fleet-rail")));
     run.expect("area labels absent in scoped view", !run.byId("area-space:s1") && !run.byId("area-space:s2"));
@@ -218,7 +218,7 @@ export async function spaceScope(run) {
   });
 
   await run.step("0 resets only the shown space's pan in the scoped view", async () => {
-    await run.startWith(wide());
+    await run.startFresh(wide());
     await run.resize(620, 320);
     run.expect("scoped view has rail before pan reset", Boolean(run.byId("fleet-rail")));
     run.expect("precondition: no stored spacePans before panning", storedValue(run, "spacePans") === undefined, { spacePans: run.storageData.spacePans });
@@ -246,6 +246,8 @@ export async function spaceScope(run) {
     expectRail(run, S1, "after 0 keeps s1 shown");
   });
 
+  // Continues the same scoped wide Fleet instance from the pan-reset step (carries spacePans and
+  // space in storage; both are asserted below and in the pin step).
   await run.step("rail click and both bracket keys switch the shown space and persist it", async () => {
     await run.click("rail-space:s2");
     expectRail(run, S2, "after rail click s2");
@@ -264,6 +266,7 @@ export async function spaceScope(run) {
     expectStorage(run, "after [", { space: S2, mode: null });
   });
 
+  // Same scoped wide instance as the previous step; carries stored space/spacePans into the pin toggle.
   await run.step("z pins the overview and pressing z again returns to auto", async () => {
     await run.key("z");
     run.expect("rail hidden while overview is pinned", !run.byId("fleet-rail"));
@@ -280,12 +283,20 @@ export async function spaceScope(run) {
     expectStorage(run, "after second z", { space: S2, mode: "auto" });
   });
 
+  // Deliberate storage carry: startWith preserves the prior rail/z steps' stored space ("space:s2"),
+  // mode ("auto") and spacePans so the label double-click starts from a persisted chosen space.
   await run.step("double-clicking a space label opens that space and persists it across a cold reopen", async () => {
     await run.startWith(overview());
     await run.resize(1100, 700);
     run.expect("overview starts unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     expectCards(run, ["card-t1", "card-t2", "card-t3"], "overview precondition");
     expectStorage(run, "overview precondition", { space: S2, mode: "auto" });
+    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "overview precondition (carried pan reset)");
+    run.expect(
+      "overview precondition carries exactly history, spacePans, space and mode",
+      JSON.stringify(Object.keys(run.storageData).sort()) === JSON.stringify(["history", "mode", "space", "spacePans"]),
+      Object.keys(run.storageData).sort(),
+    );
 
     await run.mouseDown("area-space:s1", { clickCount: 2 });
     await run.render();
@@ -303,6 +314,8 @@ export async function spaceScope(run) {
     expectStorage(run, "after cold reopen", { space: S1, mode: "space" });
   });
 
+  // Clear carried rail/z/pan storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
   await run.step("z from an unscoped overview pins one space and returns to auto", async () => {
     await run.startFresh(overview());
     await run.resize(1100, 700);
@@ -326,6 +339,8 @@ export async function spaceScope(run) {
     expectStorage(run, "after second z", { space: null, mode: "auto" });
   });
 
+  // Clear carried mode/log storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
   await run.step("cross-space chip step starts fresh, rail click persists web, and stub chip jumps to docs", async () => {
     await run.startFresh(crossSpace());
     await run.resize(620, 320);
@@ -383,6 +398,8 @@ export async function spaceScope(run) {
     expectSpacePans(run, undefined, "after cold reopen and resize");
   });
 
+  // Clear carried log/space/mode storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
   await run.step("cross-space msgto recipient link from a pinned dossier switches spaces and keeps mode", async () => {
     await run.startFresh(crossSpace());
     await run.resize(1100, 700);
@@ -428,6 +445,8 @@ export async function spaceScope(run) {
     );
   });
 
+  // Clear carried log/space/mode storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
   await run.step("unscoped cross-space edge selection writes no pan and restores the clean overview", async () => {
     await run.startFresh(crossSpace());
     await run.resize(700, 700);

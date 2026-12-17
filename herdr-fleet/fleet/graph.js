@@ -35,19 +35,19 @@ export const TRUNK = 18;
  * Spaces (and UNPLACED groups) with agents, in tree order, with their root agents.
  * A root's tab is named when its space has agents in more than one tab.
  * @param {Node[]} roots
- * @returns {{ groups: Group[], empty: string[] }}
+ * @returns {{ groups: Group[], empty: { id: string, label: string }[] }}
  */
 export function spacesOf(roots) {
   /** @type {Group[]} */
   const groups = [];
-  /** @type {string[]} */
+  /** @type {{ id: string, label: string }[]} */
   const empty = [];
   /** @param {Node} n @param {string} prefix */
   const walk = (n, prefix) => {
     if (n.kind === "machine") { n.children.forEach((c) => walk(c, n.label === "LOCAL" ? "" : `${n.label.toLowerCase()} · `)); return; }
     if (n.kind !== "space") return;
     const label = `${prefix}${n.unplaced ? "unplaced" : n.label}`;
-    if (!n.count) { empty.push(label); return; }
+    if (!n.count) { empty.push({ id: n.id, label }); return; }
     /** @type {{ node: Node, tab: string | null }[]} */
     const rs = [];
     for (const c of n.children) {
@@ -248,7 +248,7 @@ const kidsOf = (opts) => {
  * @param {MessageEdge[]} messages message edges (messages.js edges)
  * @param {number} width the view's width
  * @param {LayoutOpts & { height?: number }} [opts] `height`: the view's height, for `fits` and shapes
- * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: string[], bounds: { w: number, h: number }, fits: boolean }}
+ * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: { id: string, label: string }[], bounds: { w: number, h: number }, fits: boolean }}
  */
 export function layoutCanvas(roots, messages, width, opts = {}) {
   const height = opts.height ?? width * 0.6;

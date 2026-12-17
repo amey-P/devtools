@@ -2,7 +2,7 @@
 // Every gpui-kit/gpui-base builder call returns one of these; chain calls are recorded, not laid out.
 
 const STYLE_KEYS = new Set([
-  "bg", "border_color", "text_color", "opacity", "left", "top", "w", "h", "rounded", "border",
+  "bg", "border_color", "text_color", "opacity", "left", "top", "right", "bottom", "w", "h", "rounded", "border",
   "size", "font_weight", "text_size", "gap", "px", "py", "pt", "pb", "pl", "pr", "max_w",
 ]);
 

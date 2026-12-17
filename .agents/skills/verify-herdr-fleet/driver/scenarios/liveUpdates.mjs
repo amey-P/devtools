@@ -39,13 +39,15 @@ export async function liveUpdates(run) {
   const fixtures = await import("../fixtures.mjs");
   host.instrumentRun(run);
 
+  // Clear storage before each independent fresh-start step so steps.json effectsBefore is empty;
+  // startFresh also clears via storage.api.clear() before starting the fixture.
+  run.storage.api.clear();
   await run.step("poll failure recovers on the ten-second timer and f shows the older finished card", async () => {
     host.clearHcHook();
     host.clock.set(BASE_TIME);
-    run.storage.api.clear();
     host.setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core restarting" }));
-    await run.startWith(fixtures.liveUpdates());
-    const start = run.current.actions.find((a) => a.action === "startWith");
+    await run.startFresh(fixtures.liveUpdates());
+    const start = run.current.actions.find((a) => a.action === "startFresh");
     run.expect(
       "start polls finished terminals with hc ls --all --json",
       start.delta.hcCalls.some((a) => a[0] === "ls" && a[1] === "--all" && a[2] === "--json"),
@@ -91,11 +93,11 @@ export async function liveUpdates(run) {
     run.expect("second f persists finished=false", run.storageData.finished === "false", run.storageData.finished);
   });
 
+  run.storage.api.clear();
   await run.step("a live agent ending shows a recent ended card with details and disabled actions, then expires", async () => {
     host.clearHcHook();
     const base = host.clock.set(BASE_TIME + 1_000_000);
-    run.storage.api.clear();
-    await run.startWith(fixtures.liveUpdates());
+    await run.startFresh(fixtures.liveUpdates());
     run.expect("t2 is live before ending", Boolean(run.byId("card-t2")));
     run.expect("no ended timestamp before ending", !Object.prototype.hasOwnProperty.call(jsonStore(run.storageData.ended), "t2"), run.storageData.ended);
 
@@ -184,16 +186,16 @@ export async function liveUpdates(run) {
     );
   });
 
+  run.storage.api.clear();
   await run.step("a delayed hc read leaves the edge hidden until its response resolves", async () => {
     host.clearHcHook();
     host.clock.set(BASE_TIME + 2_000_000);
-    run.storage.api.clear();
     const pending = [];
     host.setHcHook("read", (args) => new Promise((resolve, reject) => {
       pending.push({ address: args[1], resolve, reject });
     }));
-    await run.startWith(fixtures.liveUpdates());
-    const start = run.current.actions.find((a) => a.action === "startWith");
+    await run.startFresh(fixtures.liveUpdates());
+    const start = run.current.actions.find((a) => a.action === "startFresh");
     const reads = start.delta.hcCalls.filter((a) => a[0] === "read");
     run.expect("start issues read requests for all live agents", reads.length === 3, reads);
     run.expect("all reads remain pending before resolution", pending.length === 3, pending.map((p) => p.address));
@@ -228,10 +230,10 @@ export async function liveUpdates(run) {
     host.clearHcHook();
   });
 
+  run.storage.api.clear();
   await run.step("screen reads run three at a time and drain the queued agents", async () => {
     host.clearHcHook();
     host.clock.set(BASE_TIME + 3_000_000);
-    run.storage.api.clear();
     let active = 0;
     let maxActive = 0;
     const pending = [];
@@ -246,8 +248,8 @@ export async function liveUpdates(run) {
         });
       });
     });
-    await run.startWith(fixtures.wide());
-    const start = run.current.actions.find((a) => a.action === "startWith");
+    await run.startFresh(fixtures.wide());
+    const start = run.current.actions.find((a) => a.action === "startFresh");
     const reads = start.delta.hcCalls.filter((a) => a[0] === "read");
     run.expect("start issues exactly three concurrent reads", reads.length === 3, reads);
     run.expect(
@@ -295,11 +297,11 @@ export async function liveUpdates(run) {
     host.clearHcHook();
   });
 
+  run.storage.api.clear();
   await run.step("activity spark changes with status and elapsed time", async () => {
     host.clearHcHook();
     const base = host.clock.set(BASE_TIME + 4_000_000);
-    run.storage.api.clear();
-    await run.startWith(fixtures.liveUpdates());
+    await run.startFresh(fixtures.liveUpdates());
     const initialRuns = sparkRuns(run.byId("card-t1"));
     const initialText = initialRuns.map((r) => r.text).join("");
     const hist0 = jsonStore(run.storageData.history);

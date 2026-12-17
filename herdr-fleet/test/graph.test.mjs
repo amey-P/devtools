@@ -31,7 +31,7 @@ test("tidy trees: parents above children, no overlapping cards, children centred
   assert.equal(mid("t1"), (mid("t2") + mid("t3")) / 2, "a parent sits over the middle of its children");
   assert.equal(at.t1.tab, "1", "roots name their tab when the space has two tabs with agents");
   assert.equal(at.t6.tab, null);
-  assert.deepEqual(g.empty, ["empty"]);
+  assert.deepEqual(g.empty, [{ id: "space:s3", label: "empty" }]);
   assert.deepEqual(g.areas.map((a) => a.label), ["web", "docs"]);
   for (const n of g.nodes) {
     const a = g.areas.find((x) => x.id === n.area);
