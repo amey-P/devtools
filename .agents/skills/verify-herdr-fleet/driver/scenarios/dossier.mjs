@@ -1163,6 +1163,38 @@ export async function dossier(run) {
         await run.key("escape");
       }
     }
+    // Long dossier flag tags shrink/truncate inside the dossier content width with the full flag tooltip.
+    const longReason = "waiting on a very long permission approval description that will not fit in the dossier content width";
+    const fullFlag = `task not sent: ${longReason}`;
+    const flagFx = overview();
+    flagFx.terminals = flagFx.terminals.map((t) => (t.address === "t1" ? { ...t, first_message: { sent: false, reason: longReason } } : t));
+    await run.startFresh(flagFx);
+    await run.resize(400, 300);
+    await run.clickCard("card-t1");
+    const sysEl = run.byId("open-system-t1");
+    const dorEl = run.byId("card-dossier-t1");
+    const dPad = lastCall(nodeOf(dorEl), "p") ?? 14;
+    const contentW = nodeOf(dorEl).styles.w - dPad * 2 - 2;
+    const flagTags = [];
+    const collectFlags = (e) => {
+      const n = nodeOf(e);
+      if (n.tooltip === fullFlag) {
+        flagTags.push({
+          text: norm(rawOf(e)), maxW: n.styles.max_w ?? null,
+          shrink: (n.calls ?? []).some((c) => c[0] === "flex_shrink"),
+          truncate: childrenOf(e).some((c) => (nodeOf(c).calls ?? []).some((cc) => cc[0] === "truncate")),
+          tooltip: n.tooltip,
+        });
+      }
+      for (const c of n.children) if (typeof c !== "string") collectFlags(c);
+    };
+    if (sysEl) collectFlags(sysEl);
+    const flagTag = flagTags[0];
+    run.expect("long dossier flag tag shrinks/truncates to content width with full flag tooltip",
+      Boolean(flagTag) && flagTag.shrink && flagTag.truncate && Number.isFinite(flagTag.maxW) && flagTag.maxW <= contentW
+        && String(flagTag.tooltip) === fullFlag && flagTag.text.endsWith("…"),
+      { contentW, flagTags });
+    await run.key("escape");
   });
 
   await run.step("three stacked capture statuses keep compact legend <=44px and dossier body >=40px at 400/420 (>0 at 520)", async () => {

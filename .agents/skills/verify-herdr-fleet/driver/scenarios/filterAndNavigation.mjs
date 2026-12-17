@@ -998,10 +998,16 @@ export async function filterAndNavigation(run) {
       const htext = run.textNorm().slice(0, 220);
       const ftext = run.textNorm().slice(-220);
       const hintSmall = run.byId("fleet-hint");
-      run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, machine and close while hiding the clock`,
+      const machineLocal = run.byId("machine-local");
+      const machineMore = run.byId("header-machines-more");
+      const machineStatus = machineLocal
+        ? true
+        : Boolean(machineMore && String(machineMore.__node().tooltip ?? "").includes("local ready")
+          && machineMore.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("local ready")));
+      run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, accessible machine status (visible bit or +M-only) and close while hiding the clock`,
         htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("B L O C K E D") && htext.includes("W O R K I N G")
-          && htext.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
-        htext);
+          && machineStatus && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
+        { htext, machine: machineLocal ? "local" : machineMore ? machineMore.__node().tooltip : null });
       run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
         ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"].every((id) => Boolean(run.byId(id)))
           && /(O V E R V I E W|OVERVIEW|S P A C E|SPACE) · (A U T O|AUTO|P I N N E D|PINNED)/.test(ftext),
