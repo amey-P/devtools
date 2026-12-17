@@ -346,6 +346,15 @@ export async function filterAndNavigation(run) {
     await run.key("f");
     run.expect("finished on persisted", run.storageData.finished === "true", run.storageData.finished);
     run.expect("footer says finished on", run.hasText("finished on"));
+    await run.key("s");
+    run.expect("shell appears again after second s toggle", Boolean(run.byId("card-t9")));
+    run.expect("shells on persisted again", run.storageData.shells === "true", run.storageData.shells);
+    run.expect("footer says shells on and finished on before cold reopen", run.hasText("shells on") && run.hasText("finished on"));
+    await run.coldReopen();
+    run.expect("shell card-t9 still appears after cold reopen", Boolean(run.byId("card-t9")));
+    run.expect("footer still says shells on and finished on after cold reopen", run.hasText("shells on") && run.hasText("finished on"));
+    run.expect("shells on persisted across cold reopen", run.storageData.shells === "true", run.storageData.shells);
+    run.expect("finished on persisted across cold reopen", run.storageData.finished === "true", run.storageData.finished);
   });
 
   await run.step("Space folds the selected agent and a parent with children", async () => {

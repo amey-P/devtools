@@ -1,8 +1,12 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { find, nodeOf } from "../element.mjs";
+import { find, nodeOf, textOf } from "../element.mjs";
 
 const S1 = "space:s1";
 const S2 = "space:s2";
+
+function norm(s) {
+  return s.replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
+}
 
 function railRow(run, spaceId) {
   const row = run.byId(`rail-${spaceId}`);
@@ -15,6 +19,8 @@ function railRow(run, spaceId) {
     marker: marker ? marker.__node().texts.join("") : null,
     weight: name ? name.__node().styles.font_weight : null,
     bg: n.styles.bg ?? null,
+    text: norm(textOf(row)),
+    tooltip: n.tooltip ?? null,
   };
 }
 
@@ -84,6 +90,40 @@ function expectStorage(run, label, expected) {
   }
 }
 
+function planePos(run) {
+  const canvas = run.byId("fleet-canvas");
+  if (!canvas) throw new Error("no #fleet-canvas");
+  const plane = canvas.__node().children.find((c) => typeof c !== "string");
+  if (!plane) throw new Error("no canvas plane under #fleet-canvas");
+  const n = plane.__node();
+  return { x: n.styles.left, y: n.styles.top };
+}
+
+function expectPlane(run, expected, label) {
+  const actual = planePos(run);
+  run.expect(
+    `${label}: rendered plane origin is (${expected.x}, ${expected.y})`,
+    actual.x === expected.x && actual.y === expected.y,
+    { actual, expected },
+  );
+}
+
+function storedValue(run, key) {
+  const raw = run.storageData[key];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") return raw;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+function expectSpacePans(run, expected, label) {
+  const actual = storedValue(run, "spacePans");
+  run.expect(
+    `${label}: stored spacePans is ${JSON.stringify(expected)}`,
+    JSON.stringify(actual) === JSON.stringify(expected),
+    { actual: actual ?? null, expected },
+  );
+}
+
 export async function spaceScope(run) {
   const { wide, overview, crossSpace } = await import("../fixtures.mjs");
 
@@ -93,9 +133,56 @@ export async function spaceScope(run) {
     run.expect("rail visible", Boolean(run.byId("fleet-rail")));
     run.expect("area labels absent in scoped view", !run.byId("area-space:s1") && !run.byId("area-space:s2"));
     expectRail(run, S1, "auto scope");
+    const s1Row = railRow(run, S1);
+    const s2Row = railRow(run, S2);
+    const railText = norm(textOf(run.byId("fleet-rail")));
+    run.expect(
+      "auto scope: rail-space:s1 content is ▸ ▲ web ▲1 3 ⎇ main",
+      s1Row !== null && s1Row.text === "▸ ▲ web ▲1 3 ⎇ main",
+      s1Row,
+    );
+    run.expect(
+      "auto scope: rail-space:s2 content is ○ docs 3 ⎇ docs",
+      s2Row !== null && s2Row.text === "○ docs 3 ⎇ docs",
+      s2Row,
+    );
+    run.expect(
+      "auto scope: EMPTY section lists scratch and scratch has no rail row",
+      railText.includes("E M P T Y scratch") && !run.byId("rail-space:s3"),
+      { railText },
+    );
     expectCards(run, ["card-t10", "card-t11", "card-t12"], "auto scope");
     run.expect("footer shows space auto", run.hasText("S P A C E · A U T O"));
     expectStorage(run, "auto scope", { space: null, mode: null });
+  });
+
+  await run.step("0 resets only the shown space's pan in the scoped view", async () => {
+    await run.startWith(wide());
+    await run.resize(620, 320);
+    run.expect("scoped view has rail before pan reset", Boolean(run.byId("fleet-rail")));
+    run.expect("precondition: no stored spacePans before panning", storedValue(run, "spacePans") === undefined, { spacePans: run.storageData.spacePans });
+    expectRail(run, S1, "before scoped pan");
+    const home = planePos(run);
+
+    await run.wheel(40, 30);
+    expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "after scoped wheel(40, 30) on s1");
+    expectSpacePans(run, { [S1]: { x: 40, y: 30 } }, "after scoped wheel(40, 30) on s1");
+
+    await run.key("]");
+    expectRail(run, S2, "after ] from panned s1");
+    expectPlane(run, home, "s2 starts at home without its own pan");
+    await run.wheel(13, -7);
+    expectPlane(run, { x: home.x + 13, y: home.y - 7 }, "after scoped wheel(13, -7) on s2");
+    expectSpacePans(run, { [S1]: { x: 40, y: 30 }, [S2]: { x: 13, y: -7 } }, "after scoped wheel(13, -7) on s2");
+
+    await run.key("[");
+    expectRail(run, S1, "after [ back to s1");
+    expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "s1 keeps its pan");
+
+    await run.key("0");
+    expectPlane(run, home, "after 0 resets the scoped view home");
+    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "after 0 resets only s1");
+    expectRail(run, S1, "after 0 keeps s1 shown");
   });
 
   await run.step("rail click and both bracket keys switch the shown space and persist it", async () => {
