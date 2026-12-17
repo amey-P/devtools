@@ -166,6 +166,29 @@ export function textOf(root) {
   return out.join(" ");
 }
 
+/** Compact rendered view: visible element ids in tree order plus normalized text. @param {any} root */
+export function compactView(root) {
+  if (!root) return { ids: [], text: "" };
+  /** @type {string[]} */
+  const ids = [];
+  const seen = new Set();
+  /** @type {string[]} */
+  const texts = [];
+  /** @param {any} e */
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (typeof n.id === "string" && !seen.has(n.id)) {
+      seen.add(n.id);
+      ids.push(n.id);
+    }
+    for (const t of n.texts) texts.push(t);
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(root);
+  const text = texts.join(" ").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
+  return { ids, text };
+}
+
 /** Flatten the tree to a serializable snapshot. @param {any} root */
 export function snapshot(root) {
   /** @param {any} e */

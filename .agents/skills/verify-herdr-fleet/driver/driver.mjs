@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as host from "./fakes/herdr.mjs";
-import { byId, childrenOf, find, findHandler, invoke, nodeOf, snapshot, textOf } from "./element.mjs";
+import { byId, childrenOf, compactView, find, findHandler, invoke, nodeOf, snapshot, textOf } from "./element.mjs";
 
 const DEFAULT_FLEET_MAIN = new URL("../../../../herdr-fleet/fleet/main.js", import.meta.url).href;
 const MOD_DIR = process.env.FLEET_MOD_DIR ? resolve(process.env.FLEET_MOD_DIR) : null;
@@ -158,6 +158,7 @@ export class Run {
   hasText(s) { return this.textNorm().includes(norm(s)); }
   byId(id) { return byId(this.root, id); }
   snapshot() { return snapshot(this.root); }
+  view() { return compactView(this.root); }
 
   effects() {
     return {
@@ -227,9 +228,12 @@ export class Run {
   }
 
   expect(text, cond, details) {
-    const rec = { text, ok: Boolean(cond), details: details ?? null };
+    const observed = this.view();
+    const rec = { text, ok: Boolean(cond), details: details ?? null, observed };
     if (this.current) this.current.assertions.push(rec);
     if (!rec.ok) {
+      const action = this.activeAction ?? this.current?.actions.at(-1) ?? null;
+      if (action) action.assertionObserved = observed;
       const err = new Error(`assertion failed: ${text}${details ? ` (${JSON.stringify(details)})` : ""}`);
       err.assertion = true;
       throw err;
@@ -245,10 +249,12 @@ export class Run {
     if (!this.current) {
       return await fn((invokeFn) => invokeFn());
     }
-    const entry = { action, ...detail, notify: 0, handlerNotify: 0, delta: null };
+    const entry = { action, ...detail, notify: 0, handlerNotify: 0, delta: null, view: null };
     this.current.actions.push(entry);
     const before = this.capture();
     const notify0 = this.notifyTotal();
+    const prevActive = this.activeAction ?? null;
+    this.activeAction = entry;
     let failure = null;
     let result;
     try {
@@ -260,16 +266,19 @@ export class Run {
     } catch (e) {
       failure = e;
       entry.error = String(e?.message ?? e);
+    } finally {
+      this.activeAction = prevActive;
     }
     const after = this.capture();
     entry.notify = this.notifyTotal() - notify0;
     entry.delta = this.diffCapture(before, after, Boolean(opts.reset));
+    entry.view = this.view();
     if (failure) throw failure;
     return result;
   }
 
   record(action, detail) {
-    if (this.current) this.actions.push({ action, ...detail });
+    if (this.current) this.actions.push({ action, ...detail, view: this.view() });
   }
 
   async step(name, fn) {
