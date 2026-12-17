@@ -9,6 +9,8 @@ Drive the real `herdr-fleet/fleet/main.js` through a headless harness that loads
 
 This does not start a Herdr window, does not touch the person's live window or `~/.config/herdr-app`, and does not run the GPUI layout/paint or QuickJS host. See **Evidence** for what that means for a proof claim.
 
+The maintained feature map is at `.agents/skills/verify-herdr-fleet/features/README.md`; all feature files below live under `.agents/skills/verify-herdr-fleet/features/`.
+
 ## Launch
 
 From the repo root (`agentctl`). No install or build step; the harness imports the checkout's current `herdr-fleet/fleet/*.js`.
@@ -30,7 +32,7 @@ Each drive is its own process:
 node .agents/skills/verify-herdr-fleet/drive.mjs run <scenario> --run-id <run-id>
 ```
 
-Ready means the process exits `0` and wrote `artifacts/verify-herdr-fleet/<run-id>/` (`meta.json`, `steps.json`, `after.json`, `assertions.txt`). Its temp storage lives in `${TMPDIR:-/tmp}/herdr-fleet-verify/runs/<run-id>/storage.json`. Teardown:
+Ready means the process exits `0` and wrote its artifact directory (`artifacts/verify-herdr-fleet/<run-id>/` by default, or the `--out DIR` path) with `meta.json`, `steps.json`, `after.json`, `assertions.txt` and `error.txt`. Its temp work dir lives in `${TMPDIR:-/tmp}/herdr-fleet-verify/runs/<run-id>/` (`storage.json` plus the `run.json` record naming the actual artifact directory). Teardown:
 
 ```sh
 node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --run-id <run-id>
@@ -44,10 +46,11 @@ The live Herdr window is a shared instance. Do not run bare `herdr-app` or drive
 node .agents/skills/verify-herdr-fleet/drive.mjs doctor
 ```
 
-Default `doctor` is pure shim work: it makes no real host call and starts no `herdr-app` process.
+Default `doctor` is pure shim work: it makes no real host call and starts no `herdr-app` process. It defaults to the checkout's `herdr-fleet/fleet`; with `--mod <dir>` or `FLEET_MOD_DIR=<dir>` it validates and renders the selected mod directory instead and reports the chosen mod source.
 
-- Node version (`>= 22.15`) and required Fleet/harness files.
-- Imports `FLEET_MAIN` from `driver/driver.mjs` and requires it to resolve to the repo's `herdr-fleet/fleet/main.js` and export the Fleet view.
+- Node version (`>= 22.15`) and required harness files.
+- The selected mod directory contains `main.js` and the other Fleet modules (`--mod` or `FLEET_MOD_DIR` overrides the default checkout mod).
+- Imports `FLEET_MAIN` from `driver/driver.mjs` and requires it to resolve to the selected `main.js` and export the Fleet view.
 - Renders the `overview` fixture through the recording shims and requires `card-t1` and the `fleet` header.
 - Prints `INFO live-window verification: unavailable by design (no proven dedicated core/app home)` and exits `0` only if every check passes.
 
@@ -57,7 +60,7 @@ node .agents/skills/verify-herdr-fleet/drive.mjs native-check
 node .agents/skills/verify-herdr-fleet/drive.mjs doctor --native
 ```
 
-`native-check` is opt-in and runs the **real host** process `herdr-app check` on a disposable copy of `herdr-fleet/fleet` (filtering generated `*.d.ts`, `jsconfig.json`, `tsconfig.json`), then removes the copy and asserts it is gone. `herdr-app check` semantics: it renders the initial view and runs `init()`; side effects run unless guarded, so it is **not** an init-only sandbox. Fleet's `init()` returns after state setup when `checking()` (the `herdr` module export) is true, skipping `pollFinished`, timers and the `nextCommand` spawn; the harness's `herdr` shim returns `false`. `native-check` fails if `herdr-app check` reports the `mod called hc; it runs for real` warning. Existing unrelated `WARN`s are printed as notes.
+`native-check` is opt-in and runs the **real host** process `herdr-app check` on a disposable copy of the checkout's `herdr-fleet/fleet` (filtering generated `*.d.ts`, `jsconfig.json`, `tsconfig.json`), then removes the copy and asserts it is gone. `herdr-app check` semantics: it renders the initial view and runs `init()`; side effects run unless guarded, so it is **not** an init-only sandbox. Fleet's `init()` returns after state setup when `checking()` (the `herdr` module export) is true, skipping `pollFinished`, timers and the `nextCommand` spawn; the harness's `herdr` shim returns `false`. `native-check` fails if `herdr-app check` reports the `mod called hc; it runs for real` warning. Existing unrelated `WARN`s are printed as notes.
 
 ## Drive
 
@@ -70,16 +73,16 @@ node .agents/skills/verify-herdr-fleet/drive.mjs run messages --run-id msgs-1
 node .agents/skills/verify-herdr-fleet/drive.mjs run filterAndNavigation --run-id nav-1
 ```
 
-Scenarios live in `driver/scenarios/index.mjs` (registry exporting `SCENARIOS`) plus one module per scenario (`overview.mjs`, `dossier.mjs`, `spaceScope.mjs`, `messages.mjs`, `filterAndNavigation.mjs`). Fixtures are in `driver/fixtures.mjs`.
+Scenarios live in `driver/scenarios/index.mjs` (registry exporting `SCENARIOS`) plus one module per scenario (`overview.mjs`, `dossier.mjs`, `spaceScope.mjs`, `messages.mjs`, `filterAndNavigation.mjs`, `liveUpdates.mjs`). Fixtures are in `driver/fixtures.mjs`. Feature files live under `.agents/skills/verify-herdr-fleet/features/` (map: `.agents/skills/verify-herdr-fleet/features/README.md`).
 
 | Scenario | Fixture(s) | Feature file |
 |---|---|---|
-| `overview` | `empty`, `overview` | `features/overview.md` |
-| `dossier` | `overview` | `features/dossier.md` |
-| `spaceScope` | `wide`, `overview`, `crossSpace` | `features/space-scope.md` |
-| `messages` | `messages` | `features/messages.md` |
-| `filterAndNavigation` | `overview` | `features/filter-and-navigation.md` |
-| `liveUpdates` | `liveUpdates`, `wide` | `features/live-updates.md` |
+| `overview` | `empty`, `overview` | `.agents/skills/verify-herdr-fleet/features/overview.md` |
+| `dossier` | `overview` | `.agents/skills/verify-herdr-fleet/features/dossier.md` |
+| `spaceScope` | `wide`, `overview`, `crossSpace` | `.agents/skills/verify-herdr-fleet/features/space-scope.md` |
+| `messages` | `messages` | `.agents/skills/verify-herdr-fleet/features/messages.md` |
+| `filterAndNavigation` | `overview` | `.agents/skills/verify-herdr-fleet/features/filter-and-navigation.md` |
+| `liveUpdates` | `liveUpdates`, `wide` | `.agents/skills/verify-herdr-fleet/features/live-updates.md` |
 
 Driver primitives mirror the real handlers. Do not bypass them with private setters:
 
@@ -91,7 +94,34 @@ Driver primitives mirror the real handlers. Do not bypass them with private sett
 
 Stable handles already in the mod: `fleet`, `fleet-canvas`, `fleet-rail`, `fleet-close`, `card-<addr>`, `open-<addr>`, `open-head-<addr>`, `act-focus-<addr>`, `act-peek-<addr>`, `act-pin-<addr>`, `act-fold-<addr>`, `act-keep-<addr>`, `go-<addr>-<addr>`, `edge-<from>-<to>`, `stub-<local>-<far>`, `msg-<addr>-<id>`, `msgto-<addr>-<id>`, `rail-<space id>`, `area-<space id>`. Footer and header text (tracked caps with hair spaces) are normalized to single spaces in assertions.
 
-The runner re-imports the checkout's current `herdr-fleet/fleet/main.js` on every process, so it always tests the code in the working tree. To drive a path not covered by a scenario, add or extend the matching module under `driver/scenarios/` with the same primitives and a fixture precondition, then run it and update the matching feature file.
+The runner re-imports the selected Fleet mod (`herdr-fleet/fleet/main.js` by default, or `--mod DOM`/`FLEET_MOD_DIR`) on every process, so it tests the code in the working tree or disposable mod copy. Maintainers adding a shipped path add or extend the matching module under `driver/scenarios/` with the same primitives and a fixture precondition, then run it and update the matching feature file. Read-only reviewers must not edit `driver/scenarios/`; use an out-of-tree scenario file as below.
+
+## Out-of-tree probes and mutation runs
+
+Read-only reviewers can add a scratch probe under `$TMPDIR` and point the harness at a disposable mutant mod without touching tracked files:
+
+```sh
+node .agents/skills/verify-herdr-fleet/drive.mjs run --scenario-file "$TMPDIR/probe.mjs" --run-id probe-1 [--out DIR] [--mod DIR]
+```
+
+### Probe contract
+
+- `--scenario-file <path>` is resolved from the current directory and must be an existing regular file. The module is an ES module with `export default async function (run)`.
+- Missing files, directories, import/syntax failures, and modules without a function default export are rejected with a clean error and exit `2`, before any run dir or artifact dir is created.
+- The runner creates an isolated `Run` on the default `overview` fixture and calls `run.init()` before invoking the scenario. A thrown assertion exits `1`; any other thrown error exits `2`. Artifacts are written exactly like a built-in scenario: `meta.json`, `steps.json`, `after.json`, `assertions.txt`, `error.txt` in the default artifact dir or `--out DIR`. Custom runs record `scenario: "file:<absolute path>"`, `scenarioFile`, and the selected `mod` directory in `meta.json`.
+- Run primitives sufficient for a probe (no private state needed):
+  - Steps/assertions/lifecycle: `step(name, fn)`, `expect(text, condition, details)` (records and throws on false), `render()`, `startWith(fixture)`, `reload()` (warm reopen), `coldReopen()` (persistence proof), `act(name, detail, fn, opts)`, `record(name, detail)`.
+  - User actions: `click(id, {clickCount})`, `clickCard(id, {clickCount})`, `clickWhere(label, pred, {clickCount})`, `mouseDown(id, {clickCount, x, y})`, `mouseMove(x, y)`, `mouseUp()`, `clickCanvas()`, `drag(id, dx, dy)`, `dragCanvas(dx, dy)`, `wheel(dx, dy)`, `key(key, {keyChar, shift, control})`, `type(text)`, `resize(width, height)`.
+  - Reads/state: `byId(id)`, `hasText(s)`, `text()`, `textNorm()`, `snapshot()`, `storageData`, `storage.api`, `effects()`, `host`, `root`, `fixture`, `fleet`, `actions`, `current`, `steps`, `outDir`, `workDir`, `fixtureName`.
+- A simple probe needs no imports because `run` starts initialized on `overview`. For another fixture, import `.agents/skills/verify-herdr-fleet/driver/fixtures.mjs` by absolute path/URL and pass a fixture to `run.startWith(...)`; element-tree helpers (`nodeOf`, `find`, `childrenOf`, `textOf`) live in `.agents/skills/verify-herdr-fleet/driver/element.mjs`.
+
+### Mutation workflow
+
+1. Copy only the mod to a disposable directory: `cp -R herdr-fleet/fleet "$TMPDIR/fleet-mutant"`.
+2. Edit the copy's `main.js` (never tracked product code).
+3. Drive it with `--mod "$TMPDIR/fleet-mutant"`, or the environment equivalent `FLEET_MOD_DIR="$TMPDIR/fleet-mutant" node .agents/skills/verify-herdr-fleet/drive.mjs run <scenario> ...`; `--mod` overrides `FLEET_MOD_DIR`.
+4. The mod directory must exist and contain a regular `main.js`; otherwise the run exits non-zero before creating a run dir or artifacts. `doctor` also honors `--mod`/`FLEET_MOD_DIR` and reports the selected mod.
+5. A mutant expected to break a claim must make the matching assertion fail (exit `1`), with the failure recorded in `assertions.txt`, `steps.json` and `error.txt`. Do not copy the skill tree; the checkout harness drives the selected mod directory directly.
 
 ## Evidence
 
@@ -114,15 +144,15 @@ node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --run-id <run-id>
 node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --all
 ```
 
-`cleanup --run-id` validates the id as one safe path component, asserts the resolved path is contained under `${TMPDIR:-/tmp}/herdr-fleet-verify/runs/`, and removes only that run's temp work dir (its `storage.json` scratch state). `cleanup --all` removes only direct children of the runs directory. Both refuse paths outside the runs directory, never remove artifacts, and print whether the artifact directory still exists. Invalid ids exit non-zero without touching the filesystem. The harness starts no background processes, servers or Herdr windows, so there is nothing else to kill. Run cleanup after every run, including failed iterations, then confirm the artifacts path still exists.
+`cleanup --run-id` validates the id as one safe path component, asserts the resolved path is contained under `${TMPDIR:-/tmp}/herdr-fleet-verify/runs/`, reads the temp `run.json` record for the actual artifact directory (including a resolved `--out DIR`), removes only that run's temp work dir (`storage.json` and `run.json`), and prints whether that recorded artifact directory still exists. Without a record it falls back to `artifacts/verify-herdr-fleet/<id>`. `cleanup --all` removes only direct children of the runs directory. Both refuse paths outside the runs directory and never remove artifacts. Invalid ids exit non-zero without touching the filesystem. The harness starts no background processes, servers or Herdr windows, so there is nothing else to kill. Run cleanup after every run, including failed iterations, then confirm the artifacts path still exists.
 
 ## Helpers
 
-- `drive.mjs` — CLI: `doctor [--native]`, `native-check`, `list`, `run <scenario> [--out DIR] [--run-id ID]`, `cleanup --run-id ID|--all`. Validates and confines run ids, creates run dirs exclusively, and re-execs with the loader if run without `--import`.
+- `drive.mjs` — CLI: `doctor [--native] [--mod DIR]`, `native-check`, `list`, `run (<scenario> | --scenario-file PATH) [--out DIR] [--run-id ID] [--mod DIR]`, `cleanup --run-id ID|--all`. Validates and confines run ids, creates run dirs exclusively with a `run.json` outDir record, rejects invalid scenario/mod paths cleanly, honors `FLEET_MOD_DIR`, and re-execs with the loader if run without `--import`.
 - `driver/loader.mjs` — Node module hooks mapping `gpui-kit`, `gpui-base`, `herdr` to the shims below.
 - `driver/element.mjs` — recording element builder (`div`, `v_flex`, `h_flex`, styles, handlers, tooltips), `PathBuilder` with full path ops, snapshot and lookup helpers (`byId`, `find`, `invoke`, `textOf`).
 - `driver/fakes/gpui-kit.mjs`, `gpui-base.mjs`, `herdr.mjs` — host shims; `herdr.mjs` holds mutable fixture state, records `run`/`closeOverlay`/`hc`/`paint_path` calls, marks render frames (`beginFrame()`), keeps cumulative paint totals, exports `checking() => false`, and returns Promises for `hc` like the real host.
 - `driver/fixtures.mjs` — fixture fleets (`empty`, `overview`, `messages`, `crossSpace`, `wide`); add a fixture when a journey needs a precondition the others lack.
-- `driver/driver.mjs` — `Run` class: isolated storage, `FLEET_MAIN`, render/flush follow-up rules, strict click/mouse/key/wheel/resize/drag primitives, `reload()` warm reopen, `coldReopen()` cold reopen, per-action effect deltas/notify, frame-scoped paint evidence, step/assert recording and artifact writing.
+- `driver/driver.mjs` — `Run` class: isolated storage, `FLEET_MAIN` (honors `FLEET_MOD_DIR`), render/flush follow-up rules, strict click/mouse/key/wheel/resize/drag primitives, `reload()` warm reopen, `coldReopen()` cold reopen, per-action effect deltas/notify, frame-scoped paint evidence, step/assert recording and artifact writing.
 - `driver/scenarios/index.mjs` and per-scenario modules — the scenario recipes listed under **Drive**.
 - `features/` — maintained feature map; start at `features/README.md`.
