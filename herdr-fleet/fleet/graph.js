@@ -374,23 +374,32 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   const { groups } = spacesOf(roots);
   const g = groups.find((x) => x.id === spaceId) ?? null;
   if (!g) return { nodes: [], edges: [], stubs: [], bounds: { w: width, h: height }, group: null, open: null };
-  // Where every visible agent lives, to name the far end of a stub.
+  // Where every agent lives in the full tree, even when folded: names the far end of a stub and
+  // supplies the parent chain that anchors a folded descendant on its visible ancestor.
   /** @type {Map<string, Group>} */
   const home = new Map();
-  /** @param {Node} n @param {Group} grp */
-  const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
-  groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
-  // Visible ids in the shown space; reserve the stub column only when a message will draw a stub.
-  /** @type {Set<string>} */
-  const inSpace = new Set();
-  /** @param {Node} n */
-  const markSpace = (n) => { inSpace.add(n.id); kids(n).forEach(markSpace); };
-  g.roots.forEach((r) => markSpace(r.node));
-  const hasStub = messages.some((m) => {
-    const inFrom = inSpace.has(m.from), inTo = inSpace.has(m.to);
-    if (inFrom === inTo) return false;
-    return home.has(inFrom ? m.to : m.from);
-  });
+  /** @type {Map<string, string | null>} */
+  const parents = new Map();
+  /** @param {Node} n @param {Group} grp @param {string | null} parent */
+  const mark = (n, grp, parent) => {
+    if (n.kind !== "agent") { n.children.forEach((c) => mark(c, grp, parent)); return; }
+    home.set(n.id, grp);
+    parents.set(n.id, parent);
+    n.children.forEach((c) => mark(c, grp, n.id));
+  };
+  groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp, null)));
+  // A message is a stub when exactly one endpoint belongs to the shown space and the other has a
+  // known space. Space membership comes from the full tree, so folding never drops a stub.
+  /** @param {MessageEdge} m @returns {{ local: string, far: string, out: boolean, grp: Group } | null} */
+  const crossOf = (m) => {
+    const fromGrp = home.get(m.from), toGrp = home.get(m.to);
+    const inFrom = fromGrp?.id === g.id, inTo = toGrp?.id === g.id;
+    if (inFrom === inTo) return null;
+    const local = inFrom ? m.from : m.to, far = inFrom ? m.to : m.from;
+    const grp = inFrom ? toGrp : fromGrp;
+    return grp ? { local, far, out: inFrom, grp } : null;
+  };
+  const hasStub = messages.some((m) => crossOf(m) !== null);
   const stubW = hasStub ? 190 : 0;
   const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
@@ -404,16 +413,36 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
     open = openRectFor(selected, openOpt, right0);
     if (open) { selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h; }
   }
+  /** @type {Map<string, { local: string, far: string, space: string, spaceLabel: string, out: boolean, count: number, last: number, text: string }>} */
+  const byPair = new Map();
+  for (const m of messages) {
+    const cr = crossOf(m);
+    if (!cr) continue;
+    // A folded descendant borrows the nearest visible ancestor that still draws it; a folded
+    // agent that is drawn itself anchors its own stub.
+    let local = cr.local;
+    /** @type {Set<string>} */
+    const seen = new Set();
+    while (local && !at.has(local) && !seen.has(local)) {
+      seen.add(local);
+      local = parents.get(local) ?? "";
+    }
+    if (!local || !at.has(local)) continue;
+    const key = `${local}\u0000${cr.far}`;
+    const prev = byPair.get(key);
+    if (prev) {
+      prev.count += m.count;
+      if (m.last >= prev.last) { prev.last = m.last; prev.text = m.text; prev.out = cr.out; }
+    } else {
+      byPair.set(key, { local, far: cr.far, space: cr.grp.id, spaceLabel: cr.grp.label, out: cr.out, count: m.count, last: m.last, text: m.text });
+    }
+  }
   /** @type {Stub[]} */
   const stubs = [];
-  for (const m of messages) {
-    const inFrom = at.has(m.from), inTo = at.has(m.to);
-    if (inFrom === inTo) continue;
-    const local = inFrom ? m.from : m.to, far = inFrom ? m.to : m.from;
-    const grp = home.get(far);
-    if (!grp) continue;
-    const c = at.get(local);
-    stubs.push({ local, far, space: grp.id, spaceLabel: grp.label, out: inFrom, count: m.count, last: m.last, text: m.text, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX, y1: c.y + c.h / 2 });
+  for (const s of byPair.values()) {
+    const c = at.get(s.local);
+    if (!c) continue;
+    stubs.push({ ...s, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX, y1: c.y + c.h / 2 });
   }
   // Stack chips so they don't collide.
   stubs.sort((a, b) => a.y1 - b.y1);
