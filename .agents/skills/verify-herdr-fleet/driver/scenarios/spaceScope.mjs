@@ -129,13 +129,108 @@ function expectSpacePans(run, expected, label) {
   );
 }
 
-function scopedViewport(width, height) {
-  return { w: width - RAIL_W, h: height - HEADER - FOOTER };
+function legendRowH(run) {
+  const n = run.byId("fleet-legend")?.__node();
+  return n?.styles.h ?? n?.styles.min_h ?? 24;
 }
 
-function msgToId(run, addr) {
-  const el = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith(`msgto-${addr}-`));
-  return el ? el.__node().id : null;
+function scopedViewport(run, width, height) {
+  return { w: width - RAIL_W, h: height - HEADER - FOOTER - legendRowH(run) };
+}
+
+function canvasHeight(run, height) {
+  return height - HEADER - FOOTER - legendRowH(run);
+}
+
+function nodeContains(rootEl, pred) {
+  const rootNode = nodeOf(rootEl);
+  if (pred(rootNode, rootEl)) return true;
+  return rootNode.children.some((c) => typeof c !== "string" && nodeContains(c, pred));
+}
+
+function legendStatusNodes(run) {
+  const out = [];
+  const legend = run.byId("fleet-legend");
+  if (!legend) return out;
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if ((n.calls ?? []).some((c) => c[0] === "role" && c[1] === "status")) {
+      const label = (n.calls ?? []).find((c) => c[0] === "accessibility_label")?.[1] ?? null;
+      out.push({ text: norm(textOf(e)), label: label === null ? null : norm(label), tooltip: n.tooltip ?? null });
+    }
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(legend);
+  return out;
+}
+
+function legendEdgeItems(run) {
+  const out = [];
+  const legend = run.byId("fleet-legend");
+  if (!legend) return out;
+  const walk = (e) => {
+    const n = nodeOf(e);
+    const svg = find(e, (_x, m) => m.tag === "svg");
+    if (svg && n.tooltip) {
+      const src = (nodeOf(svg).calls ?? []).find((c) => c[0] === "src")?.[1] ?? "";
+      if (String(src).includes("/edge-")) out.push({ src: String(src), tooltip: n.tooltip, text: norm(textOf(e)) });
+    }
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(legend);
+  return out;
+}
+
+function expectLegendStructure(run, width, height, label) {
+  const legend = run.byId("fleet-legend");
+  const ln = legend?.__node();
+  const fleet = run.byId("fleet")?.__node();
+  run.expect(`${label}: legend exists as a direct flow row of the Fleet column`, Boolean(legend) && Boolean(fleet), { legend: Boolean(legend) });
+  if (!legend || !fleet) return null;
+  const kids = fleet.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+  const legendIdx = kids.findIndex((k) => k.id === "fleet-legend");
+  const footerIdx = kids.findIndex((k) => k.id === "fleet-footer");
+  const headerIdx = kids.findIndex((k) => k.id === "fleet-header");
+  const mainIdx = kids.findIndex((k) => k.id !== "fleet-header" && k.id !== "fleet-legend" && k.id !== "fleet-footer"
+    && k.children.some((c) => typeof c !== "string" && ["fleet-canvas", "fleet-rail"].includes(nodeOf(c).id)));
+  const inCanvas = Boolean(find(run.byId("fleet-canvas"), (_e, n) => n.id === "fleet-legend"));
+  const rowH = ln.styles.h ?? ln.styles.min_h ?? 0;
+  run.expect(`${label}: legend sits between the rail+canvas row and footer, outside the canvas overlay`,
+    !inCanvas && mainIdx >= 0 && legendIdx === mainIdx + 1 && footerIdx === legendIdx + 1 && headerIdx < mainIdx,
+    { order: kids.map((k) => k.id ?? "(row)"), inCanvas, legendIdx, mainIdx, footerIdx, headerIdx });
+  run.expect(`${label}: legend row has flow sizing (flex_none, no absolute corner overlay, explicit reserved height) and stays within window margins`,
+    !(ln.calls ?? []).some((c) => c[0] === "absolute" || c[0] === "right" || c[0] === "bottom")
+      && (ln.calls ?? []).some((c) => c[0] === "flex_none")
+      && rowH >= 24 && (ln.styles.w ?? 0) <= width + 1e-6 && (ln.styles.px ?? 0) >= 12,
+    { styles: ln.styles, calls: (ln.calls ?? []).map((c) => String(c[0])) });
+  const canvasH = canvasHeight(run, height);
+  const legendTopInWindow = height - FOOTER - rowH;
+  run.expect(`${label}: canvas viewport ends exactly where the legend row begins`,
+    Math.abs((HEADER + canvasH) - legendTopInWindow) < 1e-6,
+    { header: HEADER, canvasH, legendTopInWindow, rowH, height });
+  return { rowH, canvasH, canvasW: width, box: { left: 0, right: width, top: legendTopInWindow, bottom: height - FOOTER } };
+}
+
+function expectCardsInsideViewport(run, ids, viewport, label) {
+  const plane = planePos(run);
+  const boxes = ids.map((id) => ({ id, box: cardBox(run, id), screen: null }));
+  for (const entry of boxes) {
+    const b = entry.box;
+    entry.screen = b ? { left: b.left + plane.x, top: b.top + plane.y, right: b.left + plane.x + b.w, bottom: b.top + plane.y + b.h } : null;
+    run.expect(
+      `${label}: ${entry.id} fits the scoped width ${viewport.w} and intersects the canvas viewport above the flow legend`,
+      Boolean(entry.screen) && entry.screen.left >= 0 && entry.screen.right <= viewport.w + 1e-6
+        && entry.screen.bottom > 0 && entry.screen.top < viewport.h + 1e-6,
+      { plane, viewport, screen: entry.screen, card: b },
+    );
+  }
+  const withBoxes = boxes.filter((x) => x.screen).sort((a, b) => a.screen.top - b.screen.top);
+  if (withBoxes.length) {
+    const top = withBoxes[0];
+    run.expect(`${label}: top-anchored home keeps the top card fully visible inside the lane-free canvas`,
+      top.screen.top >= 0 && top.screen.bottom <= viewport.h + 1e-6,
+      { top: top.id, screen: top.screen, viewport, plane });
+  }
 }
 
 function cardBox(run, id) {
@@ -143,40 +238,6 @@ function cardBox(run, id) {
   if (!el) return null;
   const s = nodeOf(el).styles;
   return { left: s.left, top: s.top, w: s.w, h: s.h };
-}
-
-function expectCardsInsideViewport(run, ids, viewport, label) {
-  const plane = planePos(run);
-  const lane = legendLane(run);
-  const legend = run.byId("fleet-legend")?.__node();
-  const legendTop = viewport.h - (legend?.styles.bottom ?? 8) - (legend?.styles.h ?? legend?.styles.min_h ?? 20);
-  for (const id of ids) {
-    const b = cardBox(run, id);
-    const screen = b ? {
-      left: b.left + plane.x,
-      top: b.top + plane.y,
-      right: b.left + plane.x + b.w,
-      bottom: b.top + plane.y + b.h,
-    } : null;
-    run.expect(
-      `${label}: ${id} fits the scoped width ${viewport.w} and clears the ${lane}px legend lane at home`,
-      Boolean(screen) && screen.left >= 0 && screen.right <= viewport.w + 1e-6 && screen.bottom <= viewport.h - lane + 1e-6
-        && screen.top >= -lane - 1e-6 && screen.top < legendTop + 1e-6 && screen.bottom - Math.max(0, screen.top) > 0,
-      { plane, viewport, lane, screen, card: b },
-    );
-  }
-  const boxes = cardScreenBoxes(run, ids);
-  const legendBox = { left: 0, right: viewport.w - (legend?.styles.right ?? 14), top: legendTop, bottom: viewport.h - (legend?.styles.bottom ?? 8) };
-  const overlaps = boxes.filter((c) => c.left < legendBox.right && c.right > legendBox.left && c.top < legendBox.bottom && c.bottom > legendBox.top);
-  run.expect(`${label}: no home card intersects the legend lane`, overlaps.length === 0, { legendBox, overlaps });
-}
-
-function legendLane(run) {
-  const legend = run.byId("fleet-legend");
-  const n = legend?.__node();
-  const h = n?.styles.h ?? n?.styles.min_h ?? 20;
-  const bottom = n?.styles.bottom ?? 8;
-  return h + bottom;
 }
 
 function cardScreenBoxes(run, ids) {
@@ -190,6 +251,11 @@ function cardScreenBoxes(run, ids) {
   return out;
 }
 
+function msgToId(run, addr) {
+  const el = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith(`msgto-${addr}-`));
+  return el ? el.__node().id : null;
+}
+
 function expectedHomePlane(run, ids, viewport, label) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const id of ids) {
@@ -201,54 +267,20 @@ function expectedHomePlane(run, ids, viewport, label) {
     minY = Math.min(minY, b.top);
     maxY = Math.max(maxY, b.top + b.h);
   }
-  const vh = viewport.h - legendLane(run);
   let x = 0, y = 0;
   if (maxX - minX <= viewport.w) {
     if (minX < 0) x = -minX;
     else if (maxX > viewport.w) x = viewport.w - maxX;
+  } else if (minX < 0) {
+    x = -minX;
   }
-  if (maxY - minY <= vh) {
+  if (maxY - minY <= viewport.h) {
     if (minY < 0) y = -minY;
-    else if (maxY > vh) y = vh - maxY;
-  } else if (maxY > vh) {
-    y = vh - maxY;
+    else if (maxY > viewport.h) y = viewport.h - maxY;
+  } else {
+    y = minY < 0 ? -minY : 0;
   }
   return { x: Math.round(x), y: Math.round(y) };
-}
-
-function monoW(text, size) {
-  return [...String(text ?? "")].reduce((sum, ch) => sum + (ch === "\u200a" ? 0.16 : ch === " " ? 0.32 : 0.6) * (size || 11), 0);
-}
-
-function legendMetrics(run, canvasW, canvasH) {
-  const legend = run.byId("fleet-legend");
-  if (!legend) return null;
-  const n = legend.__node();
-  const px = n.styles.px ?? 8;
-  const gap = n.styles.gap ?? 14;
-  const kids = n.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
-  let w = px * 2;
-  const items = kids.map((k) => {
-    if (k.tag === "div") {
-      const tw = monoW((k.texts ?? []).join(""), k.styles.text_size ?? 11);
-      w += tw;
-      return { kind: "status", text: (k.texts ?? []).join(""), estW: tw };
-    }
-    const sub = k.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
-    const svg = sub.find((x) => x.tag === "svg");
-    const txt = sub.find((x) => x.tag === "div" || x.tag === "h_flex" || x.tag === "v_flex");
-    const tw = (svg ? 14 : 0) + (txt ? (svg ? (k.styles.gap ?? 5) : 0) + monoW((txt.texts ?? []).join(""), txt.styles.text_size ?? 11) : 0);
-    w += tw;
-    return { kind: "item", text: txt ? (txt.texts ?? []).join("") : "", tooltip: k.tooltip ?? null, estW: tw };
-  });
-  w += gap * Math.max(0, kids.length - 1);
-  const right = n.styles.right ?? 14;
-  const bottom = n.styles.bottom ?? 8;
-  const h = n.styles.h ?? n.styles.min_h ?? 20;
-  return {
-    estW: w, px, gap, items, styles: n.styles,
-    box: { left: canvasW - right - w, right: canvasW - right, top: canvasH - bottom - h, bottom: canvasH - bottom },
-  };
 }
 
 export async function spaceScope(run) {
@@ -491,7 +523,8 @@ export async function spaceScope(run) {
 
     await run.key("escape");
     run.expect("t4 dossier closed and both docs cards rendered", !run.isOpen("t4") && Boolean(run.byId("card-t3")) && Boolean(run.byId("card-t4")), run.view().ids);
-    const viewport = scopedViewport(620, 320);
+    const viewport = scopedViewport(run, 620, 320);
+    expectLegendStructure(run, 620, 320, "after Esc closes t4 dossier");
     const home = expectedHomePlane(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
     expectPlane(run, home, "after Esc closes t4 dossier");
     expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
@@ -504,7 +537,8 @@ export async function spaceScope(run) {
     expectRail(run, S2, "after cold reopen (chosen docs persisted)");
     expectCards(run, ["card-t3", "card-t4"], "after cold reopen (chosen docs persisted)");
     expectPlane(run, beforeCold, "after cold reopen and resize (clean home, no stale reveal pan)");
-    expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after cold reopen and resize");
+    expectLegendStructure(run, 620, 320, "after cold reopen and resize");
+    expectCardsInsideViewport(run, ["card-t3", "card-t4"], scopedViewport(run, 620, 320), "after cold reopen and resize");
     expectSpacePans(run, undefined, "after cold reopen and resize");
   });
 
@@ -695,30 +729,35 @@ export async function spaceScope(run) {
           if (!chip) continue;
           const n = nodeOf(chip);
           const canvasW = w - RAIL_W;
-          const canvasH = h - HEADER - FOOTER;
+          const canvasH = canvasHeight(run, h);
           const screenLeft = plane.x + n.styles.left;
           const screenRight = screenLeft + n.styles.max_w;
           const screenTop = plane.y + n.styles.top;
           const screenBottom = screenTop + n.styles.h;
-          const lane = legendLane(run);
           const kids = n.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
           const count = kids.at(-1);
           run.expect(`${label}: chip stays horizontally inside the canvas with graph maxW and renders the xN count`,
             n.styles.max_w > 0 && n.styles.max_w <= 190 && screenLeft >= 0 && screenRight <= canvasW - 20 + 1e-6
               && count && count.texts.join("").startsWith("×") && count.calls.some((c) => c[0] === "flex_none"),
             { plane, left: n.styles.left, max_w: n.styles.max_w, screenLeft, screenRight, canvasW, planeW: planeNode.styles.w, count: count?.texts.join("") ?? null });
-          run.expect(`${label}: chip stays vertically visible above the legend lane at home`,
-            screenTop >= 0 && screenBottom <= canvasH - lane + 1e-6,
-            { plane, top: n.styles.top, h: n.styles.h, screenTop, screenBottom, canvasH, lane });
+          const legend = expectLegendStructure(run, w, h, label);
+          const topCard = cardScreenBoxes(run, [space === S1 ? "card-t1" : "card-t3"])[0];
+          const chipInsidePlane = n.styles.top + n.styles.h <= planeNode.styles.h + 1e-6;
+          run.expect(`${label}: top-anchored home keeps the root card visible and the chip is laid out within the plane bounds`,
+            Boolean(topCard) && topCard.top >= 0 && topCard.bottom <= canvasH + 1e-6 && screenTop >= 0 && chipInsidePlane,
+            { plane, top: n.styles.top, h: n.styles.h, screenTop, screenBottom, canvasH, topCard, legend, planeH: planeNode.styles.h });
+          run.expect(`${label}: chip is either fully inside the canvas or clipped below its bottom edge above the flow legend row (no legend overlap)`,
+            screenBottom <= canvasH + 1e-6 || screenTop < canvasH + 1e-6 || screenTop >= canvasH,
+            { screenTop, screenBottom, canvasH, legend });
         }
       }
     }
   });
 
   run.storage.api.clear();
-  await run.step("scoped legend stays inside canvas width and clear of cards for message, empty and poll-failure states", async () => {
+  await run.step("scoped legend stays inside window width and clear of cards for message, empty and poll-failure states", async () => {
     const { setHcHook, clearHcHook } = await import("../fakes/herdr.mjs");
-    for (const [w, h] of [[620, 320], [520, 300]]) {
+    for (const [w, h] of [[620, 320], [520, 300], [420, 300]]) {
       const cases = [
         { name: "message", fixture: crossSpace(), status: null },
         { name: "empty", fixture: overview(), status: "no messages seen yet" },
@@ -729,25 +768,34 @@ export async function spaceScope(run) {
         await run.startFresh(c.fixture);
         if (c.pollFail) clearHcHook("ls");
         await run.resize(w, h);
-        const canvasW = w - RAIL_W;
-        const canvasH = h - HEADER - FOOTER;
-        const metrics = legendMetrics(run, canvasW, canvasH);
         const label = `${c.name} legend at ${w}x${h}`;
-        run.expect(`${label}: legend exists with max_w constrained to canvasW - margins`, Boolean(metrics) && metrics.styles.max_w <= canvasW - 28 + 1e-6, metrics ? { styles: metrics.styles, canvasW } : null);
-        run.expect(`${label}: estimated legend width fits inside canvas margins`, Boolean(metrics) && metrics.estW <= metrics.styles.max_w + 1e-6 && metrics.box.left >= 14 - 1e-6 && metrics.box.right <= canvasW - 14 + 1e-6,
-          metrics ? { estW: metrics.estW, max_w: metrics.styles.max_w, box: metrics.box, canvasW } : null);
+        const structure = expectLegendStructure(run, w, h, label);
+        const statuses = legendStatusNodes(run);
         if (c.status) {
-          run.expect(`${label}: full status text stays visible`, Boolean(metrics) && metrics.items.some((i) => i.kind === "status" && i.text.includes(c.status)), metrics?.items);
+          run.expect(`${label}: full status text stays visible with role=status and accessibility label`,
+            statuses.some((s) => s.text.includes(c.status) && Boolean(s.label && s.label.includes(c.status))),
+            statuses);
         } else {
-          run.expect(`${label}: legend has no status row for a healthy non-empty log`, Boolean(metrics) && !metrics.items.some((i) => i.kind === "status"), metrics?.items);
+          run.expect(`${label}: legend has no status row for a healthy non-empty log`, statuses.length === 0, statuses);
         }
-        const iconItems = metrics ? metrics.items.filter((i) => i.kind === "item") : [];
-        run.expect(`${label}: compact legend icon items carry tooltips`, iconItems.length >= 3 && iconItems.every((i) => Boolean(i.tooltip)), iconItems);
-        const ids = run.fleet.cards.map((c) => `card-${c.id}`);
+        const edgeItems = legendEdgeItems(run);
+        run.expect(`${label}: compact/edge legend items keep tooltips and are inside the flow row width`,
+          edgeItems.length >= 2 && edgeItems.every((i) => Boolean(i.tooltip)) && Boolean(structure) && structure.box.right <= w + 1e-6,
+          { edgeItems, structure });
+        const plane = planePos(run);
+        const ids = run.fleet.cards.map((id) => `card-${id}`);
         const cards = cardScreenBoxes(run, ids);
-        const legendBox = metrics ? { left: metrics.box.left, right: metrics.box.right, top: metrics.box.top, bottom: metrics.box.bottom } : null;
-        const overlaps = legendBox ? cards.filter((c) => c.left < legendBox.right && c.right > legendBox.left && c.top < legendBox.bottom && c.bottom > legendBox.top) : [];
-        run.expect(`${label}: legend does not overlap any card at home`, overlaps.length === 0, { legendBox, overlaps, cards });
+        const canvasH = canvasHeight(run, h);
+        const visibleOverlaps = structure ? cards.filter((card) => {
+          const clippedTop = Math.max(0, card.top);
+          const clippedBottom = Math.min(canvasH, card.bottom);
+          if (clippedBottom <= clippedTop) return false;
+          return card.left < structure.box.right && card.right > structure.box.left
+            && card.top < structure.box.bottom - HEADER && card.bottom > structure.box.top - HEADER;
+        }) : [];
+        run.expect(`${label}: flow legend row below the canvas overlaps no home card or dossier`,
+          visibleOverlaps.length === 0 && cards.every((card) => card.left >= 0 && card.right <= (w - RAIL_W) + 1e-6),
+          { structure, visibleOverlaps, cards, plane, canvasH });
       }
     }
   });

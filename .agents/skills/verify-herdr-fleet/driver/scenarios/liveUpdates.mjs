@@ -56,6 +56,15 @@ export async function liveUpdates(run) {
     run.expect("failed poll leaves no finished extras", run.fleet.extra.length === 0, run.fleet.extra);
     run.expect("older finished card is hidden by default", !run.byId("card-t8"));
     run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    const statusNodes = [];
+    const walkLegend = (e) => {
+      const n = nodeOf(e);
+      if (n.calls.some((c) => c[0] === "role" && c[1] === "status")) statusNodes.push({ text: norm(textOf(e)), label: n.calls.find((c) => c[0] === "accessibility_label")?.[1] ?? null });
+      for (const c of n.children) if (typeof c !== "string") walkLegend(c);
+    };
+    walkLegend(run.byId("fleet-legend"));
+    run.expect("capture status row exposes role=status and an accessibility label with its full text",
+      statusNodes.some((s) => s.text.includes("poll failed · retrying") && String(s.label).includes("poll failed · retrying")), statusNodes);
 
     host.clearHcHook("ls");
     let fired = 0;

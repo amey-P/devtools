@@ -74,7 +74,7 @@ function tabStops(root) {
         const probe = el("focusProbe");
         try { focusCalls[focusCalls.length - 1][1](probe); focusStyle = { ...probe.__node().styles }; } catch (err) { focusStyle = { error: String(err) }; }
       }
-      out.push({ id: n.id, index: tis.length ? tis[tis.length - 1] : null, tabIndexCalls: tis.length, tabStop: tss.some((v) => v === true), focusCalls: focusCalls.length, focusStyle });
+      out.push({ id: n.id, index: tis.length ? tis[tis.length - 1] : null, tabIndexCalls: tis.length, tabStop: tss.some((v) => v === true), focusCalls: focusCalls.length, focusStyle, border: n.styles.border ?? null });
     }
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
@@ -720,11 +720,40 @@ export async function filterAndNavigation(run) {
     run.expect("header close is a 24x24 button with tooltip, role, label, focus ring and tab stop", Boolean(closeBtn) && nodeOf(closeBtn).styles.w >= 24 && nodeOf(closeBtn).styles.h >= 24 && Boolean(closeBtn.__node().tooltip) && hasCall("fleet-close", "role", "button") && hasCall("fleet-close", "accessibility_label") && hasCall("fleet-close", "tab_stop", true) && closeBtn.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), closeBtn ? { styles: nodeOf(closeBtn).styles, calls: closeBtn.__node().calls } : null);
     await run.click("fleet-filter");
     const filterEdit = run.byId("fleet-filter-edit");
-    run.expect("fleet-filter opens filter mode with search_input role and label plus footer filter text",
-      run.fleet.filtering && run.hasText("filter:") && Boolean(filterEdit) && filterEdit.__node().calls.some((c) => c[0] === "role" && c[1] === "search_input") && filterEdit.__node().calls.some((c) => c[0] === "accessibility_label"),
-      filterEdit ? { filtering: run.fleet.filtering, calls: filterEdit.__node().calls, footer: run.textNorm().slice(-160) } : null);
+    run.expect("fleet-filter opens filter mode with search_input role/label, click/focus/tab semantics, keep/clear controls and footer filter text",
+      run.fleet.filtering && run.hasText("filter:") && Boolean(filterEdit)
+        && filterEdit.__node().calls.some((c) => c[0] === "role" && c[1] === "search_input")
+        && filterEdit.__node().calls.some((c) => c[0] === "accessibility_label")
+        && filterEdit.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true)
+        && filterEdit.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function")
+        && filterEdit.__node().handlers.some((h) => h.event === "click") && filterEdit.__node().handlers.some((h) => h.event === "mouse_down")
+        && Boolean(run.byId("fleet-filter-keep")) && Boolean(run.byId("fleet-filter-clear"))
+        && run.byId("fleet-filter-keep").__node().handlers.some((h) => h.event === "click")
+        && run.byId("fleet-filter-clear").__node().handlers.some((h) => h.event === "click"),
+      filterEdit ? { filtering: run.fleet.filtering, calls: filterEdit.__node().calls, handlers: filterEdit.__node().handlers.map((h) => h.event), footer: run.textNorm().slice(-200) } : null);
+    await run.click("fleet-filter");
+    run.expect("second pointer click on fleet-filter commits/exits filter mode", !run.fleet.filtering && !run.byId("fleet-filter-edit"), { filtering: run.fleet.filtering });
+    await run.click("fleet-filter");
+    await run.key("s");
+    run.expect("typing while pointer-opened edit is active still edits", run.fleet.filter === "s", run.fleet.filter);
+    await run.click("fleet-shells");
+    run.expect("clicking another footer control commits/exits filter mode and runs that control", !run.fleet.filtering && run.fleet.filter === "s" && Boolean(run.byId("card-t9")) && run.storageData.shells === "true", { filtering: run.fleet.filtering, filter: run.fleet.filter, shells: run.storageData.shells });
+    await run.click("fleet-shells");
+    await run.click("fleet-filter");
+    await run.click("fleet-filter-clear");
+    run.expect("pointer clear control clears and exits filter mode", !run.fleet.filtering && run.fleet.filter === "", { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    await run.click("fleet-filter");
+    await run.type("docs");
+    await run.click("fleet-filter-keep");
+    run.expect("pointer keep control commits the filter and exits", !run.fleet.filtering && run.fleet.filter === "docs" && run.hasText("/ docs"), { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    await run.click("fleet-filter");
+    await run.clickCanvas();
+    run.expect("clicking empty canvas commits/exits filter mode", !run.fleet.filtering && run.fleet.filter === "docs", { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    await run.click("fleet-filter");
     await run.key("escape");
-    run.expect("Esc leaves pointer-opened filter mode", !run.fleet.filtering);
+    run.expect("Esc leaves pointer-opened filter mode and restores committed query", !run.fleet.filtering && run.fleet.filter === "docs", { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    await run.key("escape");
+    run.expect("Esc outside filter edit clears the committed filter", run.fleet.filter === "");
     await run.click("fleet-next");
     run.expect("fleet-next selects the next blocked agent t2 with no host effect", run.fleet.sel === "t2" && run.isOpen("t2") && lastAction(run).delta.runs.length === 0 && lastAction(run).delta.closed.length === 0, { sel: run.fleet.sel, runs: lastAction(run).delta.runs });
     await run.key("escape");
@@ -784,8 +813,9 @@ export async function filterAndNavigation(run) {
     const help620 = run.byId("fleet-help-overlay");
     const canvasW620 = run.byId("fleet-rail") ? 620 - 184 : 620;
     run.expect("help overlay opens at 620 and fits inside the canvas horizontally", Boolean(help620) && help620.__node().styles.left >= 0 && help620.__node().styles.left + help620.__node().styles.w <= canvasW620 + 1e-6 && help620.__node().styles.w <= canvasW620 - 32 + 1e-6, help620 ? { styles: help620.__node().styles, canvasW620 } : null);
+    const legendH620 = run.byId("fleet-legend")?.__node()?.styles.h ?? 24;
     run.expect("help overlay height is bounded and scrollable at 620, lists the full shortcut surface and has a close control",
-      Boolean(help620) && help620.__node().styles.max_h <= 320 - 38 - 26 - 20 + 1e-6
+      Boolean(help620) && help620.__node().styles.max_h <= 320 - 38 - 26 - legendH620 - 20 + 1e-6
         && hasCall("fleet-help-overlay", "role", "dialog") && hasCall("fleet-help-overlay", "accessibility_label")
         && hasCall("fleet-help-overlay", "overflow_y_scrollbar") && help620.__node().handlers.some((h) => h.event === "scroll_wheel")
         && run.hasText("Shift+P (⇧p)") && run.hasText("Shift+K (⇧k)") && run.hasText("message peer") && run.hasText("toggle this shortcut help")
@@ -796,6 +826,23 @@ export async function filterAndNavigation(run) {
     await run.resize(520, 300);
     const header520 = run.textNorm().slice(0, 220);
     run.expect("header at 520 still keeps FLEET, primary counts, machine and close", header520.includes("F L E E T") && header520.includes("L I V E") && header520.includes("B L O C K E D") && header520.includes("W O R K I N G") && header520.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
+    for (const [w, h] of [[420, 300], [400, 300]]) {
+      await run.resize(w, h);
+      const htext = run.textNorm().slice(0, 220);
+      const ftext = run.textNorm().slice(-220);
+      const hintSmall = run.byId("fleet-hint");
+      run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, machine and close while hiding the clock`,
+        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("B L O C K E D") && htext.includes("W O R K I N G")
+          && htext.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
+        htext);
+      run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
+        ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"].every((id) => Boolean(run.byId(id)))
+          && /(O V E R V I E W|OVERVIEW|S P A C E|SPACE) · (A U T O|AUTO|P I N N E D|PINNED)/.test(ftext),
+        { ftext, hint: hintSmall ? { calls: hintSmall.__node().calls.map((c) => String(c[0])), tooltip: hintSmall.__node__.tooltip } : null });
+      run.expect(`at ${w}x${h} hint declares truncation with the full key hint tooltip`,
+        Boolean(hintSmall) && hintSmall.__node().calls.some((c) => c[0] === "truncate") && Boolean(hintSmall.__node().tooltip) && /0/.test(String(hintSmall.__node().tooltip)),
+        hintSmall ? { calls: hintSmall.__node().calls.map((c) => String(c[0])), tip: hintSmall.__node().tooltip } : null);
+    }
     await run.resize(1100, 700);
     const header1100 = run.textNorm().slice(0, 260);
     run.expect("header at 1100 shows secondary counts", header1100.includes("H E A D L E S S") && header1100.includes("M S G S"), header1100);
@@ -816,22 +863,22 @@ export async function filterAndNavigation(run) {
 
   // Clear filter/space storage for help/header/focus steps.
   run.storage.api.clear();
-  await run.step("help overlay owns key precedence over filtering, fits small scoped canvases and scrolls", async () => {
+  await run.step("pointer help exits filter edit while help owns key precedence, small overlays fit above the legend row and scroll", async () => {
     await run.startFresh(overview());
     await run.resize(1100, 700);
     await run.key("/");
     await run.type("work");
     await run.click("fleet-help");
-    run.expect("overlay opens while filter edit remains active underneath", Boolean(run.byId("fleet-help-overlay")) && run.fleet.helpOpen && run.fleet.filtering && run.fleet.filter === "work");
+    run.expect("pointer fleet-help commits/exits filter edit and opens the overlay over the committed filter", Boolean(run.byId("fleet-help-overlay")) && run.fleet.helpOpen && !run.fleet.filtering && run.fleet.filter === "work", { filtering: run.fleet.filtering, filter: run.fleet.filter, helpOpen: run.fleet.helpOpen });
     await run.key("x");
-    run.expect("keys typed while help is open do not edit the hidden filter", run.fleet.filter === "work" && run.fleet.helpOpen && Boolean(run.byId("fleet-help-overlay")), { filter: run.fleet.filter, helpOpen: run.fleet.helpOpen });
+    run.expect("keys typed while help is open do not edit the filter", run.fleet.filter === "work" && run.fleet.helpOpen && Boolean(run.byId("fleet-help-overlay")), { filter: run.fleet.filter, helpOpen: run.fleet.helpOpen });
     await run.key("?");
-    run.expect("? closes help without changing filter/filtering", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering, helpOpen: run.fleet.helpOpen });
+    run.expect("? closes help without changing filter/filtering", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && !run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering, helpOpen: run.fleet.helpOpen });
     await run.click("fleet-help");
     await run.key("escape");
-    run.expect("Esc closes help without clearing the active filter edit", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering });
+    run.expect("Esc closes help without clearing the committed filter or closing Fleet", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && !run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering });
     await run.key("escape");
-    run.expect("after help closes, Esc resumes the filter edit and restores the committed query", !run.fleet.filtering && run.fleet.filter === "");
+    run.expect("after help closes, Esc clears the committed filter", !run.fleet.filtering && run.fleet.filter === "");
 
     for (const [w, h] of [[620, 320], [520, 300], [420, 300], [400, 300]]) {
       await run.startFresh(crossSpace());
@@ -840,8 +887,9 @@ export async function filterAndNavigation(run) {
       const ov = run.byId("fleet-help-overlay");
       const canvasW = w - 184;
       run.expect(`help at ${w}x${h} stays inside the scoped canvas width`, Boolean(ov) && ov.__node().styles.left >= 0 && ov.__node().styles.left + ov.__node().styles.w <= canvasW + 1e-6 && ov.__node().styles.w === Math.min(420, canvasW - 32), ov ? { styles: ov.__node().styles, canvasW } : null);
-      run.expect(`help at ${w}x${h} declares vertical scroll with wheel stop, bounded max_h and all 18 rows reachable`,
-        Boolean(ov) && ov.__node().styles.max_h <= h - 38 - 26 - 20 + 1e-6
+      const legendH = run.byId("fleet-legend")?.__node()?.styles.h ?? 24;
+      run.expect(`help at ${w}x${h} declares vertical scroll with wheel stop, bounded max_h above the legend flow row and all 18 rows reachable`,
+        Boolean(ov) && ov.__node().styles.max_h <= h - 38 - 26 - legendH - 20 + 1e-6
           && ov.__node().calls.some((c) => c[0] === "overflow_y_scrollbar") && ov.__node().handlers.some((h) => h.event === "scroll_wheel")
           && ov.__node().children.filter((c) => typeof c !== "string").length === 19
           && run.hasText("Mouse") && run.hasText("Esc") && run.hasText("Shift+P (⇧p)") && run.hasText("Shift+K (⇧k)"),
@@ -891,6 +939,10 @@ export async function filterAndNavigation(run) {
     await run.resize(1100, 700);
     const overviewStops = tabStops(run.root);
     expectFocusableStops(run, overviewStops, "overview");
+    const cardStops = overviewStops.filter((s) => (s.id ?? "").startsWith("card-"));
+    run.expect("card tile tab stops declare a drawable border width and focused border colour",
+      cardStops.length > 0 && cardStops.every((s) => s.border >= 1 && s.focusStyle?.border_color !== undefined),
+      cardStops.map((s) => ({ id: s.id, border: s.border, focusStyle: s.focusStyle })));
     const closeIndex = overviewStops.find((s) => s.id === "fleet-close")?.index;
     const footerIds = new Set(["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]);
     const canvasStops = overviewStops.filter((s) => !footerIds.has(s.id) && s.id !== "fleet-close");
@@ -904,6 +956,11 @@ export async function filterAndNavigation(run) {
       const s = openStops.find((x) => x.id === id);
       run.expect(`${id} has a single tab_index call (no duplicate tab_index 0)`, Boolean(s) && s.tabIndexCalls === 1 && s.focusCalls >= 1, s ?? null);
     }
+    const tabIndex = (id) => openStops.find((s) => s.id === id)?.index ?? -1;
+    run.expect("dossier tab order follows visual order: header head -> header close -> body links -> actions",
+      tabIndex("open-head-t1") >= 0 && tabIndex("open-head-t1") < tabIndex("open-close-t1")
+        && tabIndex("open-close-t1") < tabIndex("go-t1-t2") && tabIndex("go-t1-t2") < tabIndex("act-focus-t1"),
+      { head: tabIndex("open-head-t1"), close: tabIndex("open-close-t1"), go: tabIndex("go-t1-t2"), focus: tabIndex("act-focus-t1"), order: openStops.map((s) => [s.id, s.index]) });
     const selectedTile = run.byId("card-t1").__node();
     run.expect("open tile uses group role and the dossier controls have no button role ancestor",
       selectedTile.calls.some((c) => c[0] === "role" && c[1] === "group") && !selectedTile.calls.some((c) => c[0] === "role" && c[1] === "button"),
