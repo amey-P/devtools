@@ -29,11 +29,28 @@ export async function overview(run) {
     run.expect("empty space listed bottom-left", run.hasText("scratch"));
   });
 
-  await run.step("a small window switches to one space with a rail", async () => {
+  await run.step("a small window switches to one space with a rail and growing back restores the overview", async () => {
     await run.resize(520, 300);
     run.expect("space rail visible", Boolean(run.byId("fleet-rail")));
     run.expect("rail row for web", Boolean(run.byId("rail-space:s1")));
     run.expect("footer says space", run.hasText("S P A C E"));
     run.expect("both spaces present in rail", Boolean(run.byId("rail-space:s2")));
+
+    await run.resize(1100, 700);
+    const back = run.current.actions.filter((a) => a.action === "resize").at(-1)?.delta;
+    run.expect("resize back removes the rail", !run.byId("fleet-rail"));
+    run.expect("area labels return after resize back", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    run.expect("cards return after resize back", Boolean(run.byId("card-t1")) && Boolean(run.byId("card-t2")) && Boolean(run.byId("card-t3")));
+    run.expect("footer shows overview auto after resize back", run.hasText("O V E R V I E W · A U T O"));
+    run.expect(
+      "resize back writes no view storage",
+      !("space" in run.storageData) && !("mode" in run.storageData) && !("spacePans" in run.storageData) && !("pan" in run.storageData),
+      run.storageData,
+    );
+    run.expect(
+      "resize-back action changes no view storage key",
+      Object.keys(back?.storageChanges ?? {}).filter((k) => k !== "history").length === 0,
+      back?.storageChanges,
+    );
   });
 }

@@ -10,7 +10,7 @@ Fleet opens on one canvas showing every agent and sub-agent as a card, its space
 - `overview-spaces` draws each space as a washed area with its name, exact agent count, blocked count and branch; remote machines prefix their spaces and UNPLACED groups with the machine name, and empty spaces sit as chips at bottom-left.
 - `overview-arrows` paints a solid parent-to-child path with an arrowhead at the child edge for each parent/child link: a cubic curve normally, or wrapped down/across a column trunk/down/right elbows when a dense fan exceeds four children; message and cross-space stub paths are dashed `[4,3]` curves.
 - `overview-autoscope` shows a space rail instead of the whole overview when the fleet cannot fit the window.
-- `overview-resize` reacts to `on_size_change`: a smaller window switches from overview to one space.
+- `overview-resize` reacts to `on_size_change` in both directions: a smaller window switches from overview to one space, and growing back to fit returns to the unscoped overview without writing view storage.
 
 ## How to get to it (user POV)
 
@@ -31,7 +31,7 @@ Preconditions:
 - **Header counts.** Assert normalized header text contains `F L E E T`, `03 L I V E`, `01 B L O C K E D`, `01 H E A D L E S S`.
 - **Spaces and arrows.** Assert `area-space:s1` and `area-space:s2` exist, `scratch` appears as an empty chip, and at least one painted stroke path includes a cubic Bezier (a parent curve).
 - **Exact topology and arrow geometry (dossier scenario).** Run the `dossier` scenario for `remoteUnplaced` (1400×900 overview and 640×360 scoped rail) and `denseFan` (1400×900). Assert qualified ids (`card-pi/t7`, `card-pi/t8`, `go-pi/t8-pi/t7`), exact area/rail counts and membership for local, remote and unplaced spaces, solid width-1.25 parent cubics and wrapped elbows with exact endpoints and arrowhead triangles, and dashed `[4,3]` inbound/outbound stub curves with arrowheads at the local card or chip end. See `features/dossier.md` for the exact steps and mutation proof.
-- **Automatic scoping.** Resize to 520×300 with `resize(520, 300)`. `fleet-rail`, `rail-space:s1` and `rail-space:s2` appear and the footer shows `SPACE` (normalized).
+- **Automatic scoping and resize back.** Resize to 520×300 with `resize(520, 300)`. `fleet-rail`, `rail-space:s1` and `rail-space:s2` appear and the footer shows `SPACE` (normalized). Then resize back with `resize(1100, 700)`: `fleet-rail` disappears, `area-space:s1`/`area-space:s2` and `card-t1`/`card-t2`/`card-t3` return, the footer shows `OVERVIEW · AUTO`, and no view storage (`space`, `mode`, `spacePans`, `pan`) is written by the resize-back action (only `history` may change). An `on_size_change` that ignores size increases fails this assertion.
 - **Proof.** Run `node .agents/skills/verify-herdr-fleet/drive.mjs run overview --run-id overview-1`; exit `0`, `artifacts/verify-herdr-fleet/overview-1/assertions.txt` all `PASS`, `steps.json` holds the actions and snapshots.
 
 ## Gotchas
