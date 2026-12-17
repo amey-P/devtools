@@ -284,7 +284,7 @@ function expectedHomePlane(run, ids, viewport, label) {
 }
 
 export async function spaceScope(run) {
-  const { wide, overview, crossSpace } = await import("../fixtures.mjs");
+  const { wide, overview, crossSpace, denseFan } = await import("../fixtures.mjs");
   let scopedHome = null;
 
   await run.step("a fleet that cannot fit opens scoped to web with a rail", async () => {
@@ -798,6 +798,98 @@ export async function spaceScope(run) {
           { structure, visibleOverlaps, cards, plane, canvasH });
       }
     }
+  });
+
+  run.storage.api.clear();
+  await run.step("tall and dense scoped homes top-anchor, 0 uses closed-layout home while open, long space names truncate", async () => {
+    // Tall space: wide at 620x320 has three 104px roots in one 232px canvas viewport.
+    await run.startFresh(wide());
+    await run.resize(620, 320);
+    const tallViewport = scopedViewport(run, 620, 320);
+    const tallHeading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === "web");
+    run.expect("tall scoped home shows the space heading at the top inside the canvas width",
+      Boolean(tallHeading) && (nodeOf(tallHeading).styles.max_w ?? 0) <= tallViewport.w - 40 + 1e-6 && norm(textOf(tallHeading)).startsWith("W E B"),
+      { heading: tallHeading ? { styles: nodeOf(tallHeading).styles, text: norm(textOf(tallHeading)) } : null, viewport: tallViewport });
+    const tallTop = cardScreenBoxes(run, ["card-t10"])[0];
+    run.expect("tall scoped home anchors at the top so the top/root card is fully visible",
+      Boolean(tallTop) && tallTop.top >= 0 && tallTop.bottom <= tallViewport.h + 1e-6,
+      { top: tallTop, viewport: tallViewport, plane: planePos(run) });
+
+    // Dense fan wraps to fit the scoped canvas width at 620 (436px canvas) and 520 (336px canvas).
+    for (const [w, h] of [[620, 320], [520, 300]]) {
+      await run.startFresh(denseFan());
+      await run.resize(w, h);
+      const canvasW = w - RAIL_W;
+      const canvasH = canvasHeight(run, h);
+      const label = `denseFan scoped at ${w}x${h}`;
+      const ids = ["p", ...Array.from({ length: 9 }, (_, i) => `k${i}`)];
+      run.expect(`${label}: every card renders in the scoped fan`, ids.every((id) => Boolean(run.byId(`card-${id}`))), run.view().ids);
+      const boxes = ids.map((id) => ({ id, box: cardBox(run, `card-${id}`) }));
+      run.expect(`${label}: every card lies horizontally inside the scoped canvas width`,
+        boxes.every(({ box }) => box && box.left >= 0 && box.left + box.w <= canvasW + 1e-6),
+        { canvasW, boxes });
+      const overlaps = [];
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i].box, b = boxes[j].box;
+          if (a && b && a.left < b.left + b.w && a.left + a.w > b.left && a.top < b.top + b.h && a.top + a.h > b.top) overlaps.push([boxes[i].id, boxes[j].id]);
+        }
+      }
+      run.expect(`${label}: wrapped cards do not overlap`, overlaps.length === 0, overlaps);
+      const root = cardScreenBoxes(run, ["card-p"])[0];
+      run.expect(`${label}: top-anchored home keeps the root card visible above the legend row`,
+        Boolean(root) && root.top >= 0 && root.bottom <= canvasH + 1e-6,
+        { root, canvasH, plane: planePos(run) });
+    }
+
+    // Scoped 0 while a dossier is open writes the closed-layout homePan, not the open footprint.
+    await run.startFresh(crossSpace());
+    await run.resize(620, 320);
+    const cleanHome = planePos(run);
+    await run.clickCard("card-t1");
+    await run.wheel(15, 9);
+    const panned = planePos(run);
+    const storedWheel = storedValue(run, "spacePans")?.[S1];
+    run.expect("precondition: wheel while dossier open pans and stores that spacePans value",
+      run.isOpen("t1") && Boolean(storedWheel) && storedWheel.x === panned.x && storedWheel.y === panned.y && (panned.x !== cleanHome.x || panned.y !== cleanHome.y),
+      { cleanHome, pan: panned, stored: storedWheel });
+    await run.key("0");
+    expectPlane(run, cleanHome, "after 0 while t1 dossier is open");
+    expectSpacePans(run, { [S1]: { x: cleanHome.x, y: cleanHome.y } }, "after 0 while t1 dossier is open");
+    await run.key("escape");
+    run.expect("closing t1 after 0 leaves the clean closed-layout home", !run.isOpen("t1") && Boolean(run.byId("card-t1")));
+    expectPlane(run, cleanHome, "after closing t1 following scoped 0");
+    expectSpacePans(run, { [S1]: { x: cleanHome.x, y: cleanHome.y } }, "after closing t1 following scoped 0");
+
+    // Long space name truncates with full-name tooltips in the overview area label and scoped heading.
+    const long = crossSpace();
+    const longSpace = "documentation-and-release-engineering-space-with-a-very-long-name";
+    const longBranch = "feature/an-extremely-long-branch-name-for-space-tooltips";
+    long.spaces = long.spaces.map((sp) => (sp.id === "s2" ? { ...sp, name: longSpace, branch: longBranch } : sp));
+    await run.startFresh(long);
+    await run.resize(1100, 700);
+    const area = run.byId("area-space:s2");
+    const areaName = area ? find(area, (_e, n) => n.tooltip === longSpace && n.calls.some((c) => c[0] === "truncate")) : null;
+    run.expect("overview long space name truncates with a full-name tooltip while counts/branch stay rendered",
+      Boolean(area) && Boolean(areaName) && areaName.__node().tooltip === longSpace
+        && Boolean(find(area, (_e, n) => n.tooltip === longBranch))
+        && /Click or double-click to open this space/.test(String(area.__node().tooltip)) && String(area.__node().tooltip).includes(longSpace)
+        && norm(textOf(area)).includes("2") && norm(textOf(area)).includes(longBranch),
+      area ? { tip: area.__node().tooltip, text: norm(textOf(area)), styles: area.__node().styles } : null);
+    await run.resize(620, 320);
+    await run.click(`rail-space:s2`);
+    const heading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === longSpace);
+    const headingName = heading ? find(heading, (_e, n) => n.tooltip === longSpace && n.calls.some((c) => c[0] === "truncate")) : null;
+    const scopedW = 620 - RAIL_W;
+    run.expect("scoped long space heading is width-constrained, truncates its name and carries the full-name tooltip",
+      Boolean(heading) && nodeOf(heading).styles.max_w <= scopedW - 40 + 1e-6 && Boolean(headingName) && headingName.__node().tooltip === longSpace
+        && Boolean(find(heading, (_e, n) => n.tooltip === longBranch)),
+      { heading: heading ? { styles: nodeOf(heading).styles, tip: heading.__node().tooltip, text: norm(textOf(heading)) } : null, scopedW });
+    const railRow = run.byId("rail-space:s2");
+    run.expect("scoped rail long-name row keeps full-name/branch tooltip and accessible label",
+      Boolean(railRow) && String(railRow.__node().tooltip) === `${longSpace} / ${longBranch}`
+        && railRow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(longSpace)),
+      railRow ? { tip: railRow.__node().tooltip, calls: railRow.__node().calls } : null);
   });
 
   run.storage.api.clear();

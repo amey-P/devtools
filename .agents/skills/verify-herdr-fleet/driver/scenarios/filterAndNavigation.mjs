@@ -209,6 +209,11 @@ export async function filterAndNavigation(run) {
   await run.resize(1100, 700);
 
   await run.step("slash filter dims unmatched cards, backspace edits, Enter commits, Esc clears", async () => {
+    const preBlockedTag = find(run.byId("card-summary-t2"), (_e, n) => n.tooltip === "permission" && n.styles?.border_color !== undefined && n.styles?.text_color !== undefined);
+    const preBlockedGlyph = find(run.byId("card-summary-t2"), (_e, n) => n.tag === "svg" && (n.calls ?? []).some((c) => c[0] === "src" && String(c[1]).includes("status-blocked.svg")));
+    run.expect("precondition: unmatched blocked card starts with a bright blocked tag and state glyph",
+      Boolean(preBlockedTag) && Boolean(preBlockedGlyph) && Boolean(preBlockedTag.__node().styles.text_color) && Boolean(preBlockedGlyph.__node().styles.text_color),
+      { tag: preBlockedTag?.__node().styles ?? null, glyph: preBlockedGlyph?.__node().styles ?? null });
     await run.key("/");
     run.expect("footer enters filter mode", run.hasText("filter:"));
     await run.type("worker");
@@ -237,6 +242,23 @@ export async function filterAndNavigation(run) {
     await run.key("escape");
     run.expect("Esc clears the committed filter", run.fleet.filter === "");
     run.expect("clearing filter keeps all cards visible", cardIds(run).join(",") === "t1,t2,t3", cardIds(run));
+
+    // An unmatched blocked card dims its blocked state glyph, tag border and tag tone consistently while text stays readable.
+    await run.key("/");
+    await run.type("docs");
+    const dimmedBlockedTag = find(run.byId("card-summary-t2"), (_e, n) => n.tooltip === "permission" && n.styles?.border_color !== undefined && n.styles?.text_color !== undefined);
+    const dimmedBlockedGlyph = find(run.byId("card-summary-t2"), (_e, n) => n.tag === "svg" && (n.calls ?? []).some((c) => c[0] === "src" && String(c[1]).includes("status-blocked.svg")));
+    run.expect("unmatched blocked card dims its blocked state glyph and tag cues instead of keeping bright blocked color",
+      Boolean(dimmedBlockedTag) && Boolean(dimmedBlockedGlyph)
+        && dimmedBlockedTag.__node().styles.text_color !== preBlockedTag.__node().styles.text_color
+        && dimmedBlockedTag.__node().styles.border_color !== preBlockedTag.__node().styles.border_color
+        && dimmedBlockedGlyph.__node().styles.text_color !== preBlockedGlyph.__node().styles.text_color,
+      { before: { tag: preBlockedTag.__node().styles, glyph: preBlockedGlyph.__node().styles }, after: { tag: dimmedBlockedTag?.__node().styles ?? null, glyph: dimmedBlockedGlyph?.__node().styles ?? null } });
+    const docsBase = nodeOf(run.root).styles.bg;
+    const docsAudit = textAudit(run.byId("card-t2"), docsBase);
+    run.expect("filter-dimmed blocked card text keeps >=4.5:1 contrast", docsAudit.count > 5 && docsAudit.min >= 4.5 && docsAudit.lowOpacity === 0, docsAudit);
+    await run.key("escape");
+    run.expect("Esc clears the docs query", run.fleet.filter === "");
   });
 
   // Deliberately continues the same Fleet instance from the filter step (same-instance Esc ladder).
