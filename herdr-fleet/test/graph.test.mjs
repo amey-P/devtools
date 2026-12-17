@@ -324,6 +324,50 @@ test("layoutSpace fills rows to the width: two roots side by side, many wrap", (
   assert.ok(new Set(m.nodes.map((n) => n.y)).size > 1);
 });
 
+// denseFan fixture shape: parent p with nine children in web (more than MAX_FAN).
+function denseFanTree() {
+  const sp = [{ id: "s1", name: "web", machine: null, tabs: [{ id: "tab1", name: "1", index: 1 }] }];
+  const ts = [
+    term("p", { labels: { "herdr.space": "s1", "herdr.tab": "tab1" } }),
+    ...Array.from({ length: 9 }, (_, i) => term(`k${i}`, { parent: "p", name: `kid ${i}` })),
+  ];
+  return buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
+}
+
+test("layoutSpace: dense fan fits scoped canvas widths 686, 436 and 336 with no overlap and valid parent links", () => {
+  const roots = denseFanTree();
+  const ids = ["p", ...Array.from({ length: 9 }, (_, i) => `k${i}`)];
+  /** @type {Map<number, number>} */
+  const childColumns = new Map();
+  for (const width of [686, 436, 336]) {
+    const g = layoutSpace(roots, "space:s1", [], width, { height: 610 });
+    assert.deepEqual(g.nodes.map((n) => n.id).sort(), [...ids].sort(), `${width}: every agent placed`);
+    assert.equal(g.stubs.length, 0);
+    for (const n of g.nodes) {
+      assert.ok(n.x >= 0 && n.y >= 0, `${width}: ${n.id} starts inside the canvas`);
+      assert.ok(n.x + n.w <= width, `${width}: ${n.id} right ${n.x + n.w} <= ${width}`);
+      assert.equal(n.w, CARD_W, `${width}: ${n.id} keeps card width`);
+      assert.equal(n.h, CARD_H, `${width}: ${n.id} keeps card height`);
+    }
+    for (const a of g.nodes) for (const b of g.nodes) if (a !== b) assert.ok(!overlap(a, b), `${width}: ${a.id} overlaps ${b.id}`);
+    const parentEdges = g.edges.filter((e) => e.kind === "parent");
+    assert.equal(parentEdges.length, 9, `${width}: nine parent links`);
+    for (const k of ids.slice(1)) {
+      const e = parentEdges.find((x) => x.to === k);
+      assert.ok(e && e.from === "p", `${width}: ${k} links from p`);
+      assert.equal(typeof e.trunk, "number", `${width}: ${k} hangs off a trunk`);
+      const child = g.nodes.find((n) => n.id === k);
+      assert.ok(e.trunk >= 0 && e.trunk < child.x, `${width}: ${k} trunk ${e.trunk} left of child ${child.x}`);
+    }
+    childColumns.set(width, new Set(g.nodes.filter((n) => n.id !== "p").map((n) => n.x)).size);
+    assert.ok(g.bounds.w >= width, `${width}: bounds keep the view width`);
+    assert.ok(g.bounds.h >= Math.max(...g.nodes.map((n) => n.y + n.h)), `${width}: bounds include every card`);
+  }
+  assert.equal(childColumns.get(686), 2, "686 wraps the nine children into two columns");
+  assert.equal(childColumns.get(436), 1, "436 wraps to a single column");
+  assert.equal(childColumns.get(336), 1, "336 wraps to a single column");
+});
+
 test("layoutSpace: stub-free equal roots stay on one row at width 900", () => {
   const roots = buildTree({
     terminals: Array.from({ length: 3 }, (_, i) => term(`r${i}`, { labels: { "herdr.space": "s3" } })),
