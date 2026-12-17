@@ -271,4 +271,181 @@ export function liveUpdates() {
   };
 }
 
-export const FIXTURES = { empty, overview, messages, crossSpace, wide, liveUpdates };
+/**
+ * Dossier field fixture: t1 working with report progress and a permission mode, headless blocked
+ * child t2 with a permission tag, plus a finished t4 in docs (shown after `f`) with reason/exit.
+ */
+export function dossierFields() {
+  const now = Date.now();
+  const spaces = baseSpaces();
+  const terminals = [
+    makeTerm("t1", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "--effort", "high", "--permission-mode", "acceptEdits", "Implement the verification skill carefully"],
+      msg: "Mapping the mod",
+      progress: 63,
+      title: "Fleet work",
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+      created_ms: now - 900000,
+      status_ms: now - 120000,
+    }),
+    makeTerm("t2", {
+      now,
+      parent: "t1",
+      status: "blocked",
+      program: PI,
+      argv: ["pi", "--model", "sonnet", "--effort", "low"],
+      msg: "Waiting for approval",
+      kind: "permission",
+      title: "Sub-agent worker",
+      created_ms: now - 600000,
+      status_ms: now - 60000,
+    }),
+  ];
+  return {
+    terminals,
+    agents: [{ address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true }],
+    spaces,
+    machines: baseMachines(),
+    finished: [
+      finishedSummary("t4", {
+        agent: "claude-code",
+        name: "Ended worker",
+        title: "Ended worker",
+        labels: { "herdr.space": "s2", "herdr.tab": "tab2" },
+        reason: "killed",
+        exit_code: 137,
+      }),
+    ],
+    screens: {},
+  };
+}
+
+/**
+ * Remote and unplaced topology: local web/docs/stray agents, remote machine pi with a space
+ * (pi/t7 parent of headless pi/t8 via bare parent "t7") and a stray pi/t5, plus messages that
+ * produce local inbound/outbound stubs and a remote-qualified stub.
+ */
+export function remoteUnplaced() {
+  const now = Date.now();
+  const spaces = [
+    ...baseSpaces(),
+    space("pi/s9", "box", [{ id: "pi/x1", name: "1", index: 1 }], { machine: "pi", branch: "remote-main" }),
+  ];
+  const terminals = [
+    makeTerm("t1", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "--effort", "high", "Local lead"],
+      msg: "Local work",
+      title: "Local lead",
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+      created_ms: now - 900000,
+      status_ms: now - 120000,
+    }),
+    makeTerm("t3", {
+      now,
+      status: "idle",
+      program: CLAUDE,
+      argv: ["claude", "--model", "haiku"],
+      title: "Docs pass",
+      labels: { "herdr.space": "s2", "herdr.tab": "tab2" },
+      created_ms: now - 300000,
+    }),
+    makeTerm("t5", {
+      now,
+      status: "idle",
+      program: PI,
+      argv: ["pi", "--model", "sonnet"],
+      title: "Local stray",
+      created_ms: now - 200000,
+    }),
+    makeTerm("pi/t7", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "Remote parent"],
+      msg: "Remote work",
+      title: "Remote parent",
+      labels: { "herdr.space": "pi/s9", "herdr.tab": "pi/x1" },
+      created_ms: now - 800000,
+      status_ms: now - 100000,
+    }),
+    makeTerm("pi/t8", {
+      now,
+      parent: "t7",
+      status: "blocked",
+      program: PI,
+      argv: ["pi", "--model", "sonnet"],
+      msg: "Remote wait",
+      kind: "permission",
+      title: "Remote kid",
+      created_ms: now - 400000,
+      status_ms: now - 50000,
+    }),
+    makeTerm("pi/t5", {
+      now,
+      status: "idle",
+      program: PI,
+      argv: ["pi", "--model", "haiku"],
+      title: "Remote stray",
+      created_ms: now - 100000,
+    }),
+  ];
+  return {
+    terminals,
+    agents: [
+      { address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true },
+      { address: "t3", space: "s2", tab: "tab2", pane: "p2" },
+      { address: "pi/t7", space: "pi/s9", tab: "pi/x1", pane: "p3" },
+    ],
+    spaces,
+    machines: baseMachines(),
+    finished: [],
+    screens: {
+      t1: '\n<hc from="pi/t7 Claude Code">Remote hello</hc>\n',
+      t3: '\n<hc from="t1 Claude Code">Local handoff</hc>\n',
+      "pi/t7": '\n<hc from="t5 Claude Code">From unplaced</hc>\n',
+    },
+  };
+}
+
+/**
+ * Dense fan: parent p with nine headless children, more than MAX_FAN, so the layout wraps them
+ * into three trunked columns in web (s1).
+ */
+export function denseFan() {
+  const now = Date.now();
+  const spaces = baseSpaces();
+  const terminals = [
+    makeTerm("p", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "Fan lead"],
+      title: "Fan lead",
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+      created_ms: now - 900000,
+      status_ms: now - 120000,
+    }),
+  ];
+  const agents = [{ address: "p", space: "s1", tab: "tab1", pane: "p0", focused: true }];
+  for (let i = 0; i < 9; i++) {
+    const addr = `k${i}`;
+    terminals.push(makeTerm(addr, {
+      now,
+      parent: "p",
+      status: i % 3 === 0 ? "blocked" : "idle",
+      program: i % 2 ? PI : CLAUDE,
+      argv: [i % 2 ? "pi" : "claude", "--model", "sonnet", `Kid ${i} task long enough`],
+      title: `Fan kid ${i}`,
+      created_ms: now - 700000 + i * 1000,
+    }));
+  }
+  return { terminals, agents, spaces, machines: baseMachines(), screens: {} };
+}
+
+export const FIXTURES = { empty, overview, messages, crossSpace, wide, liveUpdates, dossierFields, remoteUnplaced, denseFan };
