@@ -1,0 +1,483 @@
+// Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
+import { find, nodeOf, textOf } from "../element.mjs";
+
+const S1 = "space:s1";
+const S2 = "space:s2";
+// Fleet layout geometry (documented in features/space-scope.md): header 38, footer 26, rail 184.
+const HEADER = 38;
+const FOOTER = 26;
+const RAIL_W = 184;
+
+function norm(s) {
+  return s.replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
+}
+
+function railRow(run, spaceId) {
+  const row = run.byId(`rail-${spaceId}`);
+  if (!row) return null;
+  const n = row.__node();
+  const marker = find(row, (_e, c) => c.styles?.w === 8 && c.styles?.text_size === 11);
+  const name = find(row, (_e, c) => c.styles?.font_weight !== undefined);
+  return {
+    id: n.id,
+    marker: marker ? marker.__node().texts.join("") : null,
+    weight: name ? name.__node().styles.font_weight : null,
+    bg: n.styles.bg ?? null,
+    text: norm(textOf(row)),
+    tooltip: n.tooltip ?? null,
+  };
+}
+
+function expectRail(run, selected, label) {
+  const rows = [S1, S2].map((space) => ({ space, row: railRow(run, space) }));
+  run.expect(
+    `${label}: rail rows are space:s1 and space:s2`,
+    rows.every(({ row }) => row !== null),
+    rows.map(({ space, row }) => ({ space, present: Boolean(row), row })),
+  );
+  const on = rows.find(({ row }) => row && row.marker === "▸");
+  run.expect(
+    `${label}: selected rail row is ${selected}`,
+    Boolean(on) && on.space === selected && on.row.weight === 700 && on.row.bg !== null,
+    { selected, rows },
+  );
+  for (const { space, row } of rows) {
+    if (!row || space === selected) continue;
+    run.expect(
+      `${label}: ${space} row is unselected (empty marker, weight 400, no highlight)`,
+      row.marker === "" && row.weight === 400 && row.bg === null,
+      row,
+    );
+  }
+}
+
+function cardIds(run) {
+  const out = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (typeof n.id === "string" && n.id.startsWith("card-")) out.push(n.id);
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(run.root);
+  return out.sort();
+}
+
+function expectCards(run, expected, label) {
+  const actual = cardIds(run);
+  const want = [...expected].sort();
+  run.expect(
+    `${label}: visible cards are ${want.join(", ")}`,
+    actual.length === want.length && actual.every((id, i) => id === want[i]),
+    { actual, expected: want },
+  );
+}
+
+function expectStorage(run, label, expected) {
+  const data = run.storageData;
+  if (Object.prototype.hasOwnProperty.call(expected, "space")) {
+    const want = expected.space;
+    const wantRaw = want === null ? undefined : JSON.stringify(want);
+    run.expect(
+      `${label}: storage space is ${want === null ? "absent" : want}`,
+      data.space === wantRaw,
+      { actual: data.space ?? null, expected: want },
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(expected, "mode")) {
+    const want = expected.mode;
+    const wantRaw = want === null ? undefined : JSON.stringify(want);
+    run.expect(
+      `${label}: storage mode is ${want === null ? "absent" : want}`,
+      data.mode === wantRaw,
+      { actual: data.mode ?? null, expected: want },
+    );
+  }
+}
+
+function planePos(run) {
+  const canvas = run.byId("fleet-canvas");
+  if (!canvas) throw new Error("no #fleet-canvas");
+  const plane = canvas.__node().children.find((c) => typeof c !== "string");
+  if (!plane) throw new Error("no canvas plane under #fleet-canvas");
+  const n = plane.__node();
+  return { x: n.styles.left, y: n.styles.top };
+}
+
+function expectPlane(run, expected, label) {
+  const actual = planePos(run);
+  run.expect(
+    `${label}: rendered plane origin is (${expected.x}, ${expected.y})`,
+    actual.x === expected.x && actual.y === expected.y,
+    { actual, expected },
+  );
+}
+
+function storedValue(run, key) {
+  const raw = run.storageData[key];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") return raw;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+function expectSpacePans(run, expected, label) {
+  const actual = storedValue(run, "spacePans");
+  run.expect(
+    `${label}: stored spacePans is ${JSON.stringify(expected)}`,
+    JSON.stringify(actual) === JSON.stringify(expected),
+    { actual: actual ?? null, expected },
+  );
+}
+
+function scopedViewport(width, height) {
+  return { w: width - RAIL_W, h: height - HEADER - FOOTER };
+}
+
+function msgToId(run, addr) {
+  const el = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith(`msgto-${addr}-`));
+  return el ? el.__node().id : null;
+}
+
+function cardBox(run, id) {
+  const el = run.byId(id);
+  if (!el) return null;
+  const s = nodeOf(el).styles;
+  return { left: s.left, top: s.top, w: s.w, h: s.h };
+}
+
+function expectCardsInsideViewport(run, ids, viewport, label) {
+  const plane = planePos(run);
+  for (const id of ids) {
+    const b = cardBox(run, id);
+    const screen = b ? {
+      left: b.left + plane.x,
+      top: b.top + plane.y,
+      right: b.left + plane.x + b.w,
+      bottom: b.top + plane.y + b.h,
+    } : null;
+    run.expect(
+      `${label}: ${id} is fully inside the scoped viewport ${viewport.w}x${viewport.h}`,
+      Boolean(screen) && screen.left >= 0 && screen.top >= 0 && screen.right <= viewport.w && screen.bottom <= viewport.h,
+      { plane, viewport, screen, card: b },
+    );
+  }
+}
+
+function expectedHomePlane(run, ids, viewport, label) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const id of ids) {
+    const b = cardBox(run, id);
+    run.expect(`${label}: ${id} exists for home-plane geometry`, Boolean(b), { id, view: run.view().ids });
+    if (!b) continue;
+    minX = Math.min(minX, b.left);
+    maxX = Math.max(maxX, b.left + b.w);
+    minY = Math.min(minY, b.top);
+    maxY = Math.max(maxY, b.top + b.h);
+  }
+  let x = 0, y = 0;
+  if (maxX - minX <= viewport.w) {
+    if (minX < 0) x = -minX;
+    else if (maxX > viewport.w) x = viewport.w - maxX;
+  }
+  if (maxY - minY <= viewport.h) {
+    if (minY < 0) y = -minY;
+    else if (maxY > viewport.h) y = viewport.h - maxY;
+  }
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+export async function spaceScope(run) {
+  const { wide, overview, crossSpace } = await import("../fixtures.mjs");
+
+  await run.step("a fleet that cannot fit opens scoped to web with a rail", async () => {
+    await run.startFresh(wide());
+    await run.resize(620, 320);
+    run.expect("rail visible", Boolean(run.byId("fleet-rail")));
+    run.expect("area labels absent in scoped view", !run.byId("area-space:s1") && !run.byId("area-space:s2"));
+    expectRail(run, S1, "auto scope");
+    const s1Row = railRow(run, S1);
+    const s2Row = railRow(run, S2);
+    const railText = norm(textOf(run.byId("fleet-rail")));
+    run.expect(
+      "auto scope: rail-space:s1 content is ▸ ▲ web ▲1 3 ⎇ main",
+      s1Row !== null && s1Row.text === "▸ ▲ web ▲1 3 ⎇ main",
+      s1Row,
+    );
+    run.expect(
+      "auto scope: rail-space:s2 content is ○ docs 3 ⎇ docs",
+      s2Row !== null && s2Row.text === "○ docs 3 ⎇ docs",
+      s2Row,
+    );
+    run.expect(
+      "auto scope: EMPTY section lists scratch and scratch has no rail row",
+      railText.includes("E M P T Y scratch") && !run.byId("rail-space:s3"),
+      { railText },
+    );
+    expectCards(run, ["card-t10", "card-t11", "card-t12"], "auto scope");
+    run.expect("footer shows space auto", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "auto scope", { space: null, mode: null });
+  });
+
+  await run.step("0 resets only the shown space's pan in the scoped view", async () => {
+    await run.startFresh(wide());
+    await run.resize(620, 320);
+    run.expect("scoped view has rail before pan reset", Boolean(run.byId("fleet-rail")));
+    run.expect("precondition: no stored spacePans before panning", storedValue(run, "spacePans") === undefined, { spacePans: run.storageData.spacePans });
+    expectRail(run, S1, "before scoped pan");
+    const home = planePos(run);
+
+    await run.wheel(40, 30);
+    expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "after scoped wheel(40, 30) on s1");
+    expectSpacePans(run, { [S1]: { x: 40, y: 30 } }, "after scoped wheel(40, 30) on s1");
+
+    await run.key("]");
+    expectRail(run, S2, "after ] from panned s1");
+    expectPlane(run, home, "s2 starts at home without its own pan");
+    await run.wheel(13, -7);
+    expectPlane(run, { x: home.x + 13, y: home.y - 7 }, "after scoped wheel(13, -7) on s2");
+    expectSpacePans(run, { [S1]: { x: 40, y: 30 }, [S2]: { x: 13, y: -7 } }, "after scoped wheel(13, -7) on s2");
+
+    await run.key("[");
+    expectRail(run, S1, "after [ back to s1");
+    expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "s1 keeps its pan");
+
+    await run.key("0");
+    expectPlane(run, home, "after 0 resets the scoped view home");
+    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "after 0 resets only s1");
+    expectRail(run, S1, "after 0 keeps s1 shown");
+  });
+
+  // Continues the same scoped wide Fleet instance from the pan-reset step (carries spacePans and
+  // space in storage; both are asserted below and in the pin step).
+  await run.step("rail click and both bracket keys switch the shown space and persist it", async () => {
+    await run.click("rail-space:s2");
+    expectRail(run, S2, "after rail click s2");
+    expectCards(run, ["card-t13", "card-t14", "card-t15"], "after rail click s2");
+    run.expect("footer shows space auto after rail click", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "after rail click s2", { space: S2, mode: null });
+
+    await run.key("]");
+    expectRail(run, S1, "after ]");
+    expectCards(run, ["card-t10", "card-t11", "card-t12"], "after ]");
+    expectStorage(run, "after ]", { space: S1, mode: null });
+
+    await run.key("[");
+    expectRail(run, S2, "after [");
+    expectCards(run, ["card-t13", "card-t14", "card-t15"], "after [");
+    expectStorage(run, "after [", { space: S2, mode: null });
+  });
+
+  // Same scoped wide instance as the previous step; carries stored space/spacePans into the pin toggle.
+  await run.step("z pins the overview and pressing z again returns to auto", async () => {
+    await run.key("z");
+    run.expect("rail hidden while overview is pinned", !run.byId("fleet-rail"));
+    run.expect("area labels visible while overview is pinned", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t10", "card-t11", "card-t12", "card-t13", "card-t14", "card-t15"], "after first z (pinned overview)");
+    run.expect("footer shows overview pinned", run.hasText("O V E R V I E W · P I N N E D"));
+    expectStorage(run, "after first z", { space: S2, mode: "overview" });
+
+    await run.key("z");
+    run.expect("rail visible again after second z", Boolean(run.byId("fleet-rail")));
+    expectRail(run, S2, "after second z");
+    expectCards(run, ["card-t13", "card-t14", "card-t15"], "after second z");
+    run.expect("footer shows space auto and no pinned", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "after second z", { space: S2, mode: "auto" });
+  });
+
+  // Deliberate storage carry: startWith preserves the prior rail/z steps' stored space ("space:s2"),
+  // mode ("auto") and spacePans so the label double-click starts from a persisted chosen space.
+  await run.step("double-clicking a space label opens that space and persists it across a cold reopen", async () => {
+    await run.startWith(overview());
+    await run.resize(1100, 700);
+    run.expect("overview starts unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t1", "card-t2", "card-t3"], "overview precondition");
+    expectStorage(run, "overview precondition", { space: S2, mode: "auto" });
+    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "overview precondition (carried pan reset)");
+    run.expect(
+      "overview precondition carries exactly history, spacePans, space and mode",
+      JSON.stringify(Object.keys(run.storageData).sort()) === JSON.stringify(["history", "mode", "space", "spacePans"]),
+      Object.keys(run.storageData).sort(),
+    );
+
+    await run.mouseDown("area-space:s1", { clickCount: 2 });
+    await run.render();
+    expectRail(run, S1, "after label double-click Web");
+    expectCards(run, ["card-t1", "card-t2"], "after label double-click Web");
+    run.expect("docs card absent after choosing Web", !run.byId("card-t3"));
+    run.expect("footer shows space pinned after label double-click", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after label double-click Web", { mode: "space" });
+
+    await run.coldReopen();
+    expectRail(run, S1, "after cold reopen (chosen Web persisted)");
+    expectCards(run, ["card-t1", "card-t2"], "after cold reopen (chosen Web persisted)");
+    run.expect("docs card still absent after cold reopen", !run.byId("card-t3"));
+    run.expect("footer still shows space pinned after cold reopen", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after cold reopen", { space: S1, mode: "space" });
+  });
+
+  // Clear carried rail/z/pan storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
+  await run.step("z from an unscoped overview pins one space and returns to auto", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    run.expect("fresh overview is unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t1", "card-t2", "card-t3"], "fresh overview before z");
+    run.expect("footer shows overview auto before z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "fresh overview before z", { space: null, mode: null });
+
+    await run.key("z");
+    run.expect("rail appears after z from the unscoped overview", Boolean(run.byId("fleet-rail")));
+    expectRail(run, S1, "after z from the unscoped overview");
+    expectCards(run, ["card-t1", "card-t2"], "after z from the unscoped overview");
+    run.expect("footer shows space pinned after z from overview", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after z from the unscoped overview", { space: null, mode: "space" });
+
+    await run.key("z");
+    run.expect("rail gone after second z", !run.byId("fleet-rail"));
+    run.expect("area labels return after second z", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t1", "card-t2", "card-t3"], "after second z");
+    run.expect("footer shows overview auto after second z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "after second z", { space: null, mode: "auto" });
+  });
+
+  // Clear carried mode/log storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
+  await run.step("cross-space chip step starts fresh, rail click persists web, and stub chip jumps to docs", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(620, 320);
+    run.expect("rail present before choosing a space", Boolean(run.byId("fleet-rail")));
+    expectRail(run, S1, "auto scope on fresh crossSpace");
+    expectCards(run, ["card-t1", "card-t2"], "auto scope on fresh crossSpace (web)");
+    run.expect("footer shows space auto on fresh crossSpace", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "auto scope on fresh crossSpace", { space: null, mode: null });
+
+    await run.click("rail-space:s1");
+    expectRail(run, S1, "after rail click on the already-shown web row");
+    expectCards(run, ["card-t1", "card-t2"], "after rail click on web");
+    run.expect("footer shows space auto after rail click on web", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "after rail click on web", { space: S1, mode: null });
+
+    await run.coldReopen();
+    expectStorage(run, "after cold reopen", { space: S1, mode: null });
+    await run.resize(620, 320);
+    expectRail(run, S1, "after cold reopen (chosen web persisted)");
+    expectCards(run, ["card-t1", "card-t2"], "after cold reopen (chosen web persisted)");
+    run.expect("footer shows space auto after cold reopen", run.hasText("S P A C E · A U T O"));
+    run.expect("stub chip for t1 -> t4", Boolean(run.byId("stub-t1-t4")));
+
+    await run.click("stub-t1-t4");
+    run.expect("far agent t4 is open", Boolean(run.byId("open-t4")));
+    expectRail(run, S2, "after stub jump");
+    expectCards(run, ["card-t3"], "after stub jump (docs with t4 open)");
+    run.expect("t4 card is replaced by its open dossier and web cards are absent", !run.byId("card-t4") && !run.byId("card-t1") && !run.byId("card-t2"));
+    run.expect("footer shows space auto and not pinned after stub jump", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "after stub jump", { space: S2, mode: null });
+    expectSpacePans(run, undefined, "after stub jump (scoped dossier reveal is transient)");
+    const stubDelta = run.current.actions.filter((a) => a.action === "click" && a.id === "stub-t1-t4").at(-1)?.delta;
+    run.expect(
+      "stub click persists space and does not write spacePans",
+      Boolean(stubDelta?.storageChanges.space) && !stubDelta?.storageChanges.spacePans && !stubDelta?.storageChanges.mode,
+      stubDelta?.storageChanges,
+    );
+
+    await run.key("escape");
+    run.expect("t4 dossier closed and both docs cards rendered", !run.byId("open-t4") && Boolean(run.byId("card-t3")) && Boolean(run.byId("card-t4")), run.view().ids);
+    const viewport = scopedViewport(620, 320);
+    const home = expectedHomePlane(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
+    expectPlane(run, home, "after Esc closes t4 dossier");
+    expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
+    expectSpacePans(run, undefined, "after Esc closes t4 dossier");
+
+    const beforeCold = planePos(run);
+    await run.coldReopen();
+    await run.resize(620, 320);
+    expectStorage(run, "after cold reopen (chosen docs persisted)", { space: S2, mode: null });
+    expectRail(run, S2, "after cold reopen (chosen docs persisted)");
+    expectCards(run, ["card-t3", "card-t4"], "after cold reopen (chosen docs persisted)");
+    expectPlane(run, beforeCold, "after cold reopen and resize (clean home, no stale reveal pan)");
+    expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after cold reopen and resize");
+    expectSpacePans(run, undefined, "after cold reopen and resize");
+  });
+
+  // Clear carried log/space/mode storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
+  await run.step("cross-space msgto recipient link from a pinned dossier switches spaces and keeps mode", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(1100, 700);
+    run.expect(
+      "fresh crossSpace overview is unscoped with the cross-space message edge",
+      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")) && Boolean(run.byId("edge-t1-t4")),
+      run.view().ids,
+    );
+
+    await run.key("z");
+    expectRail(run, S1, "after pinning web with z");
+    expectCards(run, ["card-t1", "card-t2"], "after pinning web with z");
+    run.expect("footer shows space pinned after z", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after pinning web with z", { space: null, mode: "space" });
+    expectSpacePans(run, undefined, "after pinning web with z");
+    run.expect("pinned web has outbound stub t1 -> t4", Boolean(run.byId("stub-t1-t4")));
+
+    await run.click("stub-t1-t4");
+    run.expect("stub jump opens t4 dossier in docs", Boolean(run.byId("open-t4")) && !run.byId("card-t4"), run.view().ids);
+    expectRail(run, S2, "after stub jump to docs");
+    run.expect("stub jump keeps footer SPACE · PINNED", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after stub jump to docs", { space: S2, mode: "space" });
+    expectSpacePans(run, undefined, "after stub jump to docs");
+    const linkId = msgToId(run, "t4");
+    run.expect("pinned t4 dossier has a msgto recipient link to t1", Boolean(linkId), run.view().ids);
+
+    await run.click(linkId);
+    const linkDelta = run.current.actions.at(-1).delta;
+    run.expect("msgto link opens t1 dossier and closes t4", Boolean(run.byId("open-t1")) && !run.byId("open-t4"), run.view().ids);
+    expectRail(run, S1, "after msgto link to t1");
+    expectCards(run, ["card-t2"], "after msgto link to t1 (t1 open, t2 closed)");
+    run.expect(
+      "msgto link keeps footer SPACE · PINNED unchanged",
+      run.hasText("S P A C E · P I N N E D") && !run.hasText("S P A C E · A U T O"),
+      run.textNorm().slice(-120),
+    );
+    expectStorage(run, "after msgto link to t1", { space: S1, mode: "space" });
+    expectSpacePans(run, undefined, "after msgto link to t1");
+    run.expect(
+      "msgto link action persists only space and changes no mode or spacePans",
+      Boolean(linkDelta?.storageChanges.space) && !linkDelta?.storageChanges.mode && !linkDelta?.storageChanges.spacePans && !linkDelta?.runs.length && !linkDelta?.closed.length,
+      { storageChanges: linkDelta?.storageChanges ?? null, runs: linkDelta?.runs ?? null, closed: linkDelta?.closed ?? null },
+    );
+  });
+
+  // Clear carried log/space/mode storage before this independent fresh-start step; startFresh clears again.
+  run.storage.api.clear();
+  await run.step("unscoped cross-space edge selection writes no pan and restores the clean overview", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(700, 700);
+    run.expect(
+      "fresh crossSpace overview at 700x700 is unscoped with edge-t1-t4",
+      !run.byId("fleet-rail") && Boolean(run.byId("edge-t1-t4")) && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")),
+      run.view().ids,
+    );
+    expectPlane(run, { x: 14, y: 0 }, "fresh crossSpace overview before edge selection");
+    run.expect("fresh crossSpace overview has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
+
+    await run.click("edge-t1-t4");
+    run.expect("first edge click selects sender t1", Boolean(run.byId("open-t1")), run.view().ids);
+    await run.click("edge-t1-t4");
+    const edgeClick = run.current.actions.at(-1);
+    run.expect("second edge click selects receiver t4", Boolean(run.byId("open-t4")), run.view().ids);
+    run.expect(
+      "edge selection action writes no pan storage",
+      !edgeClick?.delta?.storageChanges?.pan && run.storageData.pan === undefined,
+      { storageChanges: edgeClick?.delta?.storageChanges ?? null, pan: run.storageData.pan ?? null, plane: planePos(run) },
+    );
+
+    await run.key("escape");
+    run.expect("escape closes t4 dossier and returns to the overview cards", !run.byId("open-t4") && Boolean(run.byId("card-t4")), run.view().ids);
+    expectPlane(run, { x: 14, y: 0 }, "after escape closes the edge-selected dossier");
+    run.expect("no pan stored after closing the edge-selected dossier", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
+
+    await run.coldReopen();
+    await run.resize(700, 700);
+    run.expect("cold reopen restores the unscoped overview with edge t1 -> t4", !run.byId("fleet-rail") && Boolean(run.byId("card-t4")) && Boolean(run.byId("edge-t1-t4")), run.view().ids);
+    expectPlane(run, { x: 14, y: 0 }, "after cold reopen at 700x700");
+    run.expect("cold reopen still has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
+  });
+}
