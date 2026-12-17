@@ -730,9 +730,9 @@ export default class Fleet extends View {
       .when(g.nodes.length === 0, (e) => e.child(div().absolute().left(24).top(24).text_size(FS.body).text_color(t.muted)
         .child(q ? `Nothing matches "${q}".` : "No agents yet. They show up here when they report their status.")))
       // Fixed corners: empty spaces bottom left (the rail lists them when scoped), the legend bottom right.
-      .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().absolute().left(14).bottom(8).gap(8).items_center()
+      .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().id("empty-spaces").absolute().left(14).bottom(8).gap(8).items_center()
         .child(label(t, "empty"))
-        .children(over.empty.map((s) => div().px(7).h(18).flex().items_center().rounded(9).bg(alpha(t.foreground, 0.05)).border(1).border_color(alpha(t.foreground, 0.1)).text_size(FS.small).text_color(t.muted).child(s)))))
+        .children(over.empty.map((s) => div().id(`empty-space:${s.id}`).px(7).h(18).flex().items_center().rounded(9).bg(alpha(t.foreground, 0.05)).border(1).border_color(alpha(t.foreground, 0.1)).text_size(FS.small).text_color(t.muted).child(s.label)))))
       .child(this.legend(t).absolute().right(14).bottom(8));
   }
 

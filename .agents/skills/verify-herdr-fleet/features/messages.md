@@ -26,6 +26,7 @@ Preconditions:
 - `doctor` passes.
 - Fixture `messages`: `overview` plus a parsed message on `t2`'s screen (`<hc from="t1 Claude Code" …>Please check the login flow</hc>`) and a note on `t1`'s screen about `t2`; `t2` has `turn: 2`.
 - `hc` returns the fixture's screen text for `read` and an empty finished list for `ls`.
+- Start independent groups with `startFresh(...)` (empty-log legend and ten-message cap). The discovery step and the following dossier-link, cold-reopen, unchanged-turn, advanced-turn and new-message steps deliberately continue the same Fleet instance and stored message log chain.
 
 - **Empty-log legend.** Start the no-log `overview` fixture at 1100×700 and assert the legend shows `no messages seen yet` and no `edge-*` ids exist. Start `messages` and assert `no messages seen yet` is absent while both `edge-t1-t2` and `edge-t2-t1` ids exist.
 - **Discovery and edge.** Run `node .agents/skills/verify-herdr-fleet/drive.mjs run messages --run-id msgs-1`. On start at 1100×700, assert an `edge-t1-t2` (or `edge-t2-t1`) badge with text `×1`, tooltip containing `t1`, `t2` and `Please check the login flow`, the last recorded action's frame-scoped `delta.paint.paths` (the `resize` action) containing a path with a `dash` operation with its frame matching `host.paintFrame` and the matched path/frame recorded in the assertion details, and an `["read","t2","--lines","600"]` call in the start action's `hcCalls` delta.
@@ -41,6 +42,7 @@ Preconditions:
 ## Gotchas
 
 - No `<hc>` tags exist when hc's `notes = false`; content that scrolled away or was collapsed by the agent's UI before Fleet read it is missed. A fixture must put the block on a screen line that starts the line (after optional prompt/frame marks).
+- The discovery, dossier-link, cold-reopen, read-delta and new-message growth steps share one Fleet/storage log chain on purpose; the empty-log legend and ten-message cap start fresh with `startFresh(...)`. Because a fresh `messages` fixture init already reads its fixture screens, its own history/log is present after the fresh start, not inherited from another step.
 - `messages · N` counts every stored message and hc note involving the agent (for example `messages · 2` for the message and note about `t2`), while only the newest 8 rows render; when more than 8 entries are stored the heading total exceeds the rendered row count and there is no hidden-count or `more` indicator (documented truncation). Each edge badge counts its own direction (`×1`).
 - Message reads happen when a turn counter changes; re-rendering with the same turn counters issues no reads even if the screen text changes.
 - Persistence requires `coldReopen()` with blank screens: a warm `reload()` keeps fixture screens and its reads can mask an ignored stored log. Reopen reads on a cold instance are expected and are not evidence against persistence.

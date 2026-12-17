@@ -119,7 +119,7 @@ function urgentFixture(overview) {
 export async function filterAndNavigation(run) {
   const { overview, empty, crossSpace } = await import("../fixtures.mjs");
 
-  await run.startWith(overview());
+  await run.startFresh(overview());
   await run.resize(1100, 700);
 
   await run.step("slash filter dims unmatched cards, backspace edits, Enter commits, Esc clears", async () => {
@@ -142,6 +142,7 @@ export async function filterAndNavigation(run) {
     run.expect("clearing filter keeps all cards visible", cardIds(run).join(",") === "t1,t2,t3", cardIds(run));
   });
 
+  // Deliberately continues the same Fleet instance from the filter step (same-instance Esc ladder).
   await run.step("Esc ladder runs filter to selection to close on the same Fleet instance", async () => {
     const instance = run.fleet;
     await run.clickCard("card-t1");
@@ -183,7 +184,7 @@ export async function filterAndNavigation(run) {
   });
 
   await run.step("keys and Tab show the exact selection; p, Shift-K and Enter dispatch exactly", async () => {
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     expectVisibleSelection(run, null, "before navigation");
     expectVisibleCards(run, ["t1", "t2", "t3"], "before navigation");
@@ -231,14 +232,14 @@ export async function filterAndNavigation(run) {
       { closed: delta.closed, closedIds: delta.closedIds },
     );
 
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     expectVisibleSelection(run, null, "after reopening a fresh Fleet");
     expectVisibleCards(run, ["t1", "t2", "t3"], "after reopening a fresh Fleet");
   });
 
   await run.step("n visits blocked and error agents and wraps across them", async () => {
-    await run.startWith(urgentFixture(overview));
+    await run.startFresh(urgentFixture(overview));
     await run.resize(1100, 700);
     const statuses = run.host.terminals.map((t) => [t.address, t.status]);
     run.expect("fixture has blocked t2 and error t3", statuses.some(([a, s]) => a === "t2" && s === "blocked") && statuses.some(([a, s]) => a === "t3" && s === "error"), statuses);
@@ -256,7 +257,7 @@ export async function filterAndNavigation(run) {
   });
 
   await run.step("pan, line wheel, drag threshold, card drag, reload and resets move rendered coordinates exactly", async () => {
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     const home = planePos(run);
     const t1Home = cardPos(run, "t1");
@@ -321,8 +322,10 @@ export async function filterAndNavigation(run) {
     run.expect("r has no host runs or close", rDelta.runs.length === 0 && rDelta.closed.length === 0, { runs: rDelta.runs, closed: rDelta.closed });
   });
 
+  // Clear pan/moved storage left by the pan step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
   await run.step("s and f toggle shells and finished terminals and persist", async () => {
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     run.expect("shell hidden initially", !run.byId("card-t9"));
     await run.key("s");
@@ -346,8 +349,10 @@ export async function filterAndNavigation(run) {
     run.expect("finished on persisted across cold reopen", run.storageData.finished === "true", run.storageData.finished);
   });
 
+  // Clear shells/finished storage left by the toggle step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
   await run.step("Space folds the selected agent and a parent with children", async () => {
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     await run.key("n");
     expectVisibleSelection(run, "t2", "before folding selected t2");
@@ -360,6 +365,8 @@ export async function filterAndNavigation(run) {
     run.expect("folded t1 hides its child card-t2", !run.byId("card-t2"));
   });
 
+  // Clear folded storage left by the fold step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
   await run.step("double-click focuses and closes once; single-click header/link stays sane; canvas click clears selection; close button closes once", async () => {
     await run.startFresh(overview());
     await run.resize(1100, 700);
@@ -466,8 +473,10 @@ export async function filterAndNavigation(run) {
     );
   });
 
+  // Clear log/history left by the crossSpace step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
   await run.step("empty fleet filter shows Nothing matches and Esc clears it", async () => {
-    await run.startWith(empty());
+    await run.startFresh(empty());
     await run.resize(900, 600);
     await run.key("/");
     await run.type("x");

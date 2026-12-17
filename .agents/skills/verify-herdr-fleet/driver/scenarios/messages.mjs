@@ -35,21 +35,24 @@ export async function messages(run) {
   const screens = { ...fixture.screens };
 
   await run.step("empty log shows the no-messages legend, message edges hide it", async () => {
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     run.expect("empty log legend shows no messages seen yet", run.hasText("no messages seen yet"));
     const emptyEdges = run.view().ids.filter((id) => id.startsWith("edge-"));
     run.expect("empty log has no message edge ids", emptyEdges.length === 0, emptyEdges);
 
-    await run.startWith(fixture);
+    await run.startFresh(fixture);
     await run.resize(1100, 700);
     run.expect("message legend hides the no-messages note once edges exist", !run.hasText("no messages seen yet"));
     const edgeIds = run.view().ids.filter((id) => id.startsWith("edge-"));
     run.expect("messages fixture shows both message edge ids", edgeIds.includes("edge-t1-t2") && edgeIds.includes("edge-t2-t1"), edgeIds);
   });
 
+  // Clear stale storage before this independent fresh-start step so steps.json effectsBefore is empty;
+  // startFresh below also clears via storage.api.clear() before starting the messages fixture.
+  run.storage.api.clear();
   await run.step("screen reads find <hc> blocks and draw a dashed message edge", async () => {
-    await run.startWith(fixture);
+    await run.startFresh(fixture);
     await run.resize(1100, 700);
     const edge = run.byId("edge-t1-t2") ?? run.byId("edge-t2-t1");
     run.expect("message edge label present", Boolean(edge));
@@ -68,6 +71,8 @@ export async function messages(run) {
     run.expect("hc read issued for t2", Boolean(start) && start.hcCalls.some((a) => a[0] === "read" && a[1] === "t2" && a[2] === "--lines" && a[3] === "600"), start?.hcCalls);
   });
 
+  // The remaining steps deliberately share this Fleet instance and its stored log/message chain from
+  // the discovery step (no fresh start); each persistence assertion checks the carried log and cold reopens keep it.
   await run.step("clicking the count jumps between the two agents", async () => {
     const edgeId = run.byId("edge-t1-t2") ? "edge-t1-t2" : "edge-t2-t1";
     await run.click(edgeId);
@@ -236,6 +241,9 @@ export async function messages(run) {
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
 
+  // Clear leftover chain storage so this independent ten-message group starts with an empty effectsBefore;
+  // startFresh below clears again and starts the overview fixture with ten messages on t2.
+  run.storage.api.clear();
   await run.step("dossier caps ten stored messages at the newest eight rows", async () => {
     const ten = overview();
     const lines = [];

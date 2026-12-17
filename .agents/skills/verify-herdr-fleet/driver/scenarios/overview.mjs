@@ -1,7 +1,12 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
+import { textOf } from "../element.mjs";
+
+function norm(s) {
+  return String(s ?? "").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
+}
 export async function overview(run) {
   await run.step("empty fleet shows the empty state", async () => {
-    await run.startWith((await import("../fixtures.mjs")).empty());
+    await run.startFresh((await import("../fixtures.mjs")).empty());
     run.expect("empty-state message", run.hasText("No agents yet. They show up here when they report their status."));
     run.expect("no cards", !run.byId("card-t1"));
     await run.key("/");
@@ -11,7 +16,7 @@ export async function overview(run) {
   });
 
   await run.step("overview renders cards, counts, spaces and parent arrows", async () => {
-    await run.startWith((await import("../fixtures.mjs")).overview());
+    await run.startFresh((await import("../fixtures.mjs")).overview());
     await run.resize(1100, 700);
     run.expect("lead card", Boolean(run.byId("card-t1")));
     run.expect("headless child card", Boolean(run.byId("card-t2")));
@@ -26,7 +31,24 @@ export async function overview(run) {
     run.expect("headless tag on child", run.hasText("HEADLESS"));
     run.expect("model tag", run.hasText("OPUS"));
     run.expect("parent arrow path painted", run.host.paintPaths.some((p) => p.path.kind === "stroke" && p.path.ops.some((op) => op[0] === "cubic" && op[1] !== undefined)));
-    run.expect("empty space listed bottom-left", run.hasText("scratch"));
+    const emptyTray = run.byId("empty-spaces");
+    const emptyChip = run.byId("empty-space:space:s3");
+    const trayNode = emptyTray?.__node();
+    const chipNode = emptyChip?.__node();
+    const trayText = emptyTray ? norm(textOf(emptyTray)) : null;
+    run.expect(
+      "empty space chip empty-space:space:s3 is present with text scratch in the empty tray",
+      Boolean(emptyChip) && textOf(emptyChip) === "scratch" && Boolean(trayNode) && trayNode.children.includes(emptyChip) && trayText === "E M P T Y scratch",
+      { chipPresent: Boolean(emptyChip), chipText: emptyChip ? textOf(emptyChip) : null, trayText: emptyTray ? trayText : null },
+    );
+    run.expect(
+      "empty space tray sits bottom-left with chip styles",
+      Boolean(trayNode) && trayNode.styles.left === 14 && trayNode.styles.bottom === 8 && trayNode.styles.gap === 8
+        && Boolean(chipNode) && chipNode.styles.px === 7 && chipNode.styles.h === 18 && chipNode.styles.rounded === 9
+        && chipNode.styles.border === 1 && chipNode.styles.text_size === 11
+        && typeof chipNode.styles.bg === "string" && typeof chipNode.styles.border_color === "string" && typeof chipNode.styles.text_color === "string",
+      { trayStyles: trayNode?.styles ?? null, chipStyles: chipNode?.styles ?? null },
+    );
   });
 
   await run.step("a small window switches to one space with a rail and growing back restores the overview", async () => {
