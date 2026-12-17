@@ -45,7 +45,7 @@ export async function overview(run) {
       "empty space tray sits bottom-left with chip styles",
       Boolean(trayNode) && trayNode.styles.left === 14 && trayNode.styles.bottom === 8 && trayNode.styles.gap === 8
         && Boolean(chipNode) && chipNode.styles.px === 7 && chipNode.styles.h === 18 && chipNode.styles.rounded === 9
-        && chipNode.styles.border === 1 && chipNode.styles.text_size === 11
+        && chipNode.styles.border === 1 && chipNode.styles.text_size === 12
         && typeof chipNode.styles.bg === "string" && typeof chipNode.styles.border_color === "string" && typeof chipNode.styles.text_color === "string",
       { trayStyles: trayNode?.styles ?? null, chipStyles: chipNode?.styles ?? null },
     );
