@@ -16,11 +16,12 @@ function railRow(run, spaceId) {
   const row = run.byId(`rail-${spaceId}`);
   if (!row) return null;
   const n = row.__node();
-  const marker = find(row, (_e, c) => c.styles?.w === 8 && c.styles?.text_size === 11);
-  const name = find(row, (_e, c) => c.styles?.font_weight !== undefined);
+  const kids = row.__node().children.filter((c) => typeof c !== "string");
+  const header = kids.find((c) => c.__node().children.filter((x) => typeof x !== "string").length >= 3) ?? kids[0];
+  const name = header ? find(header, (_e, c) => c.styles?.font_weight !== undefined) : null;
   return {
     id: n.id,
-    marker: marker ? marker.__node().texts.join("") : null,
+    marker: null,
     weight: name ? name.__node().styles.font_weight : null,
     bg: n.styles.bg ?? null,
     text: norm(textOf(row)),
@@ -35,7 +36,7 @@ function expectRail(run, selected, label) {
     rows.every(({ row }) => row !== null),
     rows.map(({ space, row }) => ({ space, present: Boolean(row), row })),
   );
-  const on = rows.find(({ row }) => row && row.marker === "▸");
+  const on = rows.find(({ row }) => row && row.weight === 700 && row.bg !== null);
   run.expect(
     `${label}: selected rail row is ${selected}`,
     Boolean(on) && on.space === selected && on.row.weight === 700 && on.row.bg !== null,
@@ -44,8 +45,8 @@ function expectRail(run, selected, label) {
   for (const { space, row } of rows) {
     if (!row || space === selected) continue;
     run.expect(
-      `${label}: ${space} row is unselected (empty marker, weight 400, no highlight)`,
-      row.marker === "" && row.weight === 400 && row.bg === null,
+      `${label}: ${space} row is unselected (weight 400, no highlight)`,
+      row.weight === 400 && row.bg === null,
       row,
     );
   }
@@ -55,7 +56,7 @@ function cardIds(run) {
   const out = [];
   const walk = (e) => {
     const n = nodeOf(e);
-    if (typeof n.id === "string" && n.id.startsWith("card-")) out.push(n.id);
+    if (typeof n.id === "string" && n.id.startsWith("card-summary-") && n.styles.opacity === 1) out.push("card-" + n.id.slice("card-summary-".length));
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
   walk(run.root);
@@ -198,13 +199,13 @@ export async function spaceScope(run) {
     const s2Row = railRow(run, S2);
     const railText = norm(textOf(run.byId("fleet-rail")));
     run.expect(
-      "auto scope: rail-space:s1 content is ▸ ▲ web ▲1 3 ⎇ main",
-      s1Row !== null && s1Row.text === "▸ ▲ web ▲1 3 ⎇ main",
+      "auto scope: rail-space:s1 content is web 1 3 main",
+      s1Row !== null && s1Row.text === "web 1 3 main",
       s1Row,
     );
     run.expect(
-      "auto scope: rail-space:s2 content is ○ docs 3 ⎇ docs",
-      s2Row !== null && s2Row.text === "○ docs 3 ⎇ docs",
+      "auto scope: rail-space:s2 content is docs 3 docs",
+      s2Row !== null && s2Row.text === "docs 3 docs",
       s2Row,
     );
     run.expect(
@@ -365,10 +366,10 @@ export async function spaceScope(run) {
     run.expect("stub chip for t1 -> t4", Boolean(run.byId("stub-t1-t4")));
 
     await run.click("stub-t1-t4");
-    run.expect("far agent t4 is open", Boolean(run.byId("open-t4")));
+    run.expect("far agent t4 is open", run.isOpen("t4"));
     expectRail(run, S2, "after stub jump");
     expectCards(run, ["card-t3"], "after stub jump (docs with t4 open)");
-    run.expect("t4 card is replaced by its open dossier and web cards are absent", !run.byId("card-t4") && !run.byId("card-t1") && !run.byId("card-t2"));
+    run.expect("t4 card shows its open dossier and web cards are absent", run.isOpen("t4") && !run.byId("card-t1") && !run.byId("card-t2"), run.view().ids);
     run.expect("footer shows space auto and not pinned after stub jump", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
     expectStorage(run, "after stub jump", { space: S2, mode: null });
     expectSpacePans(run, undefined, "after stub jump (scoped dossier reveal is transient)");
@@ -380,7 +381,7 @@ export async function spaceScope(run) {
     );
 
     await run.key("escape");
-    run.expect("t4 dossier closed and both docs cards rendered", !run.byId("open-t4") && Boolean(run.byId("card-t3")) && Boolean(run.byId("card-t4")), run.view().ids);
+    run.expect("t4 dossier closed and both docs cards rendered", !run.isOpen("t4") && Boolean(run.byId("card-t3")) && Boolean(run.byId("card-t4")), run.view().ids);
     const viewport = scopedViewport(620, 320);
     const home = expectedHomePlane(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
     expectPlane(run, home, "after Esc closes t4 dossier");
@@ -418,7 +419,7 @@ export async function spaceScope(run) {
     run.expect("pinned web has outbound stub t1 -> t4", Boolean(run.byId("stub-t1-t4")));
 
     await run.click("stub-t1-t4");
-    run.expect("stub jump opens t4 dossier in docs", Boolean(run.byId("open-t4")) && !run.byId("card-t4"), run.view().ids);
+    run.expect("stub jump opens t4 dossier in docs", run.isOpen("t4"), run.view().ids);
     expectRail(run, S2, "after stub jump to docs");
     run.expect("stub jump keeps footer SPACE · PINNED", run.hasText("S P A C E · P I N N E D"));
     expectStorage(run, "after stub jump to docs", { space: S2, mode: "space" });
@@ -428,7 +429,7 @@ export async function spaceScope(run) {
 
     await run.click(linkId);
     const linkDelta = run.current.actions.at(-1).delta;
-    run.expect("msgto link opens t1 dossier and closes t4", Boolean(run.byId("open-t1")) && !run.byId("open-t4"), run.view().ids);
+    run.expect("msgto link opens t1 dossier and closes t4", run.isOpen("t1") && !run.isOpen("t4"), run.view().ids);
     expectRail(run, S1, "after msgto link to t1");
     expectCards(run, ["card-t2"], "after msgto link to t1 (t1 open, t2 closed)");
     run.expect(
@@ -455,14 +456,15 @@ export async function spaceScope(run) {
       !run.byId("fleet-rail") && Boolean(run.byId("edge-t1-t4")) && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")),
       run.view().ids,
     );
-    expectPlane(run, { x: 14, y: 0 }, "fresh crossSpace overview before edge selection");
+    const clean = planePos(run);
+    run.expect("fresh crossSpace overview is centered at x=14 before edge selection", clean.x === 14 && clean.y > 0, clean);
     run.expect("fresh crossSpace overview has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
 
     await run.click("edge-t1-t4");
-    run.expect("first edge click selects sender t1", Boolean(run.byId("open-t1")), run.view().ids);
+    run.expect("first edge click selects sender t1", run.isOpen("t1"), run.view().ids);
     await run.click("edge-t1-t4");
     const edgeClick = run.current.actions.at(-1);
-    run.expect("second edge click selects receiver t4", Boolean(run.byId("open-t4")), run.view().ids);
+    run.expect("second edge click selects receiver t4", run.isOpen("t4"), run.view().ids);
     run.expect(
       "edge selection action writes no pan storage",
       !edgeClick?.delta?.storageChanges?.pan && run.storageData.pan === undefined,
@@ -470,14 +472,14 @@ export async function spaceScope(run) {
     );
 
     await run.key("escape");
-    run.expect("escape closes t4 dossier and returns to the overview cards", !run.byId("open-t4") && Boolean(run.byId("card-t4")), run.view().ids);
-    expectPlane(run, { x: 14, y: 0 }, "after escape closes the edge-selected dossier");
+    run.expect("escape closes t4 dossier and returns to the overview cards", !run.isOpen("t4") && Boolean(run.byId("card-t4")), run.view().ids);
+    expectPlane(run, clean, "after escape closes the edge-selected dossier");
     run.expect("no pan stored after closing the edge-selected dossier", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
 
     await run.coldReopen();
     await run.resize(700, 700);
     run.expect("cold reopen restores the unscoped overview with edge t1 -> t4", !run.byId("fleet-rail") && Boolean(run.byId("card-t4")) && Boolean(run.byId("edge-t1-t4")), run.view().ids);
-    expectPlane(run, { x: 14, y: 0 }, "after cold reopen at 700x700");
+    expectPlane(run, clean, "after cold reopen at 700x700");
     run.expect("cold reopen still has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
   });
 }

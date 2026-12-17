@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTree } from "../fleet/tree.js";
-import { layoutCanvas, layoutSpace, skyline, elbow, parentCurve, messageCurve, arrowhead, heat, nearest, CARD_W, CARD_H, MAX_FAN } from "../fleet/graph.js";
+import { layoutCanvas, layoutSpace, skyline, elbow, parentCurve, messageCurve, arrowhead, heat, nearest, CARD_W, CARD_H, MAX_FAN, MARGIN } from "../fleet/graph.js";
 
 const claude = { key: "claude", name: "Claude Code", icon: null, tint: false, agent: true, shell: false };
 const term = (/** @type {string} */ address, o = {}) => ({ address, state: "live", argv: [], labels: {}, status: "idle", program: claude, reported: true, ...o });
@@ -152,6 +152,45 @@ test("skyline: a short space fills the gap beside a tall one before starting a n
   assert.deepEqual(spots[2], { x: 620, y: 220 }, "under the short one, beside the tall one");
 });
 
+test("skyline: places rectangles in input order, lowest gap then leftmost", () => {
+  // Smaller rectangle first keeps the first slot; area-descending packing used to swap these.
+  assert.deepEqual(skyline([{ w: 200, h: 100 }, { w: 400, h: 100 }], 1000, 20), [
+    { x: 0, y: 0 },
+    { x: 220, y: 0 },
+  ]);
+  const spots = skyline([{ w: 100, h: 100 }, { w: 300, h: 300 }], 1000, 20);
+  assert.deepEqual(spots[0], { x: 0, y: 0 });
+  assert.deepEqual(spots[1], { x: 120, y: 0 }, "the larger second rect goes beside the first, not first");
+});
+
+test("open footprint in the second space keeps area order and leaves the first area in place", () => {
+  const sp = [
+    { id: "sq", name: "qwen", machine: null, tabs: [{ id: "qa", name: "1", index: 1 }] },
+    { id: "sm", name: "markets", machine: null, tabs: [{ id: "ma", name: "1", index: 1 }] },
+  ];
+  const ts = [
+    term("q1", { labels: { "herdr.space": "sq", "herdr.tab": "qa" } }),
+    term("q2", { parent: "q1", name: "kid-a" }),
+    term("q3", { parent: "q1", name: "kid-b" }),
+    term("q4", { parent: "q2", name: "grandkid" }),
+    term("m1", { labels: { "herdr.space": "sm", "herdr.tab": "ma" } }),
+    term("m2", { labels: { "herdr.space": "sm", "herdr.tab": "ma" } }),
+    term("m3", { labels: { "herdr.space": "sm", "herdr.tab": "ma" } }),
+  ];
+  const roots = buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
+  const closed = layoutCanvas(roots, [], 2048, { height: 1000 });
+  const g = layoutCanvas(roots, [], 2048, { height: 1000, open: { id: "m1", h: 360, maxH: 900 } });
+  assert.deepEqual(closed.areas.map((a) => a.label), ["qwen", "markets"]);
+  assert.deepEqual(g.areas.map((a) => a.label), ["qwen", "markets"], "areas keep tree order");
+  const first = g.areas[0], firstClosed = closed.areas[0];
+  assert.deepEqual([first.x, first.y], [firstClosed.x, firstClosed.y], "the first area does not move");
+  assert.deepEqual([first.w, first.h], [firstClosed.w, firstClosed.h]);
+  assert.ok(g.areas[1].x > g.areas[0].x, "the second space stays after the first");
+  assert.ok(g.areas[1].h > closed.areas[1].h, "the second space grows down without swapping ahead");
+  assert.ok(g.areas[1].w * g.areas[1].h > g.areas[0].w * g.areas[0].h, "the open second area is the larger one");
+  assert.equal(g.open?.id, "m1");
+});
+
 test("fits: true for a small fleet, false once it outgrows the view", () => {
   assert.equal(layoutCanvas(tree(), [], 1600, { height: 900 }).fits, true);
   const { roots } = fleet(3, 60, 6);
@@ -179,6 +218,61 @@ test("layoutSpace fills rows to the width: two roots side by side, many wrap", (
   assert.equal(new Set(g.nodes.map((n) => n.y)).size, 1, "one row");
   const many = buildTree({ terminals: Array.from({ length: 12 }, (_, i) => term(`r${i}`, { labels: { "herdr.space": "s3" } })), agents: [], spaces }).roots;
   const m = layoutSpace(many, "space:s3", [], 1400, { height: 800 });
-  assert.ok(Math.max(...m.nodes.map((n) => n.x + n.w)) <= 1400 - 190, "within the width left of the stub column");
+  assert.equal(m.stubs.length, 0);
+  assert.ok(Math.max(...m.nodes.map((n) => n.x + n.w)) <= 1400 - MARGIN, "within the full available width when stub-free");
   assert.ok(new Set(m.nodes.map((n) => n.y)).size > 1);
+});
+
+test("layoutSpace: stub-free equal roots stay on one row at width 900", () => {
+  const roots = buildTree({
+    terminals: Array.from({ length: 3 }, (_, i) => term(`r${i}`, { labels: { "herdr.space": "s3" } })),
+    agents: [], spaces,
+  }).roots;
+  const g = layoutSpace(roots, "space:s3", [], 900, { height: 600 });
+  assert.equal(g.stubs.length, 0);
+  assert.equal(new Set(g.nodes.map((n) => n.y)).size, 1, "three equal roots fit one row without a stub column");
+  const maxRight = Math.max(...g.nodes.map((n) => n.x + n.w));
+  assert.ok(maxRight <= 900 - MARGIN, "uses the full packing width");
+  assert.ok(maxRight > 900 - MARGIN - 190, "extends past the space a stub column would reserve");
+});
+
+test("layoutSpace: a cross-space stub still reserves the chip column", () => {
+  const roots = buildTree({
+    terminals: [
+      term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+      ...Array.from({ length: 3 }, (_, i) => term(`r${i}`, { labels: { "herdr.space": "s3" } })),
+    ],
+    agents: [], spaces,
+  }).roots;
+  const msgs = [{ from: "t1", to: "r0", count: 1, last: 1, text: "x" }];
+  const g = layoutSpace(roots, "space:s3", msgs, 900, { height: 600 });
+  assert.equal(g.stubs.length, 1);
+  assert.ok(new Set(g.nodes.map((n) => n.y)).size > 1, "the reserved column pushes the third root to a new row");
+  const maxRight = Math.max(...g.nodes.map((n) => n.x + n.w));
+  assert.ok(maxRight <= 900 - MARGIN - 190, "cards stay left of the reserved stub column");
+  const stub = g.stubs[0];
+  assert.ok(stub.x1 > maxRight, "chip stands right of every card");
+  assert.ok(g.bounds.w >= stub.x1 + 190, "bounds width accommodates the chip column");
+});
+
+test("height-aware fill: a second leaf packs beside the chain instead of below it", () => {
+  const roots = buildTree({
+    terminals: [
+      term("a0", { labels: { "herdr.space": "s3" } }),
+      term("a1", { parent: "a0", name: "c" }),
+      term("a2", { parent: "a1", name: "g" }),
+      term("b0", { labels: { "herdr.space": "s3" } }),
+      term("b1", { labels: { "herdr.space": "s3" } }),
+    ],
+    agents: [], spaces,
+  }).roots;
+  const g = layoutSpace(roots, "space:s3", [], 620, { height: 800 });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  const chainBottom = Math.max(at.a0.y + at.a0.h, at.a1.y + at.a1.h, at.a2.y + at.a2.h);
+  assert.equal(at.b1.x, at.b0.x, "the second leaf stacks under the first leaf, beside the chain");
+  assert.ok(at.b1.y > at.b0.y);
+  assert.ok(at.b1.y + at.b1.h <= chainBottom, "the second leaf sits beside the chain, not below its bottom");
+  assert.equal(Math.max(...g.nodes.map((n) => n.y + n.h)), chainBottom, "the chain sets the layout height");
+  for (const a of g.nodes) for (const b of g.nodes) if (a !== b) assert.ok(!overlap(a, b), `${a.id} overlaps ${b.id}`);
+  for (const n of g.nodes) assert.ok(n.x >= MARGIN && n.x + n.w <= 620 - MARGIN && n.y >= MARGIN, `${n.id} inside bounds`);
 });

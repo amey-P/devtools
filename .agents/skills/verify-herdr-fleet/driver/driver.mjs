@@ -76,7 +76,7 @@ function isAppend(before, after) {
   return true;
 }
 
-const FIXTURE_KEYS = ["terminals", "agents", "spaces", "machines", "settings", "props", "home", "finished", "screens"];
+const FIXTURE_KEYS = ["terminals", "agents", "spaces", "panes", "machines", "settings", "props", "home", "finished", "screens"];
 
 export class Run {
   /**
@@ -136,6 +136,19 @@ export class Run {
     this.cx.stopped = false;
     this.root = this.fleet.render(this.cx);
     const afterRenderNotify = this.cx.notified;
+    // Deliver measured sizes to elements with on_size_change handlers (as the real layout would).
+    // Fleet's open dossier measures its height this way; without it dossierShown never settles.
+    const walk = (e) => {
+      const n = nodeOf(e);
+      const h = n.handlers.find((x) => x.event === "size_change");
+      if (h) {
+        const width = typeof n.styles.w === "number" ? n.styles.w : 0;
+        const height = typeof n.styles.max_h === "number" ? n.styles.max_h : typeof n.styles.h === "number" ? n.styles.h : 0;
+        if (height > 0) { this.cx.stopped = false; h.fn({ width, height }, this.cx); }
+      }
+      for (const c of n.children) if (typeof c !== "string") walk(c);
+    };
+    walk(this.root);
     await this.flush();
     if (this.cx.notified > afterRenderNotify) {
       host.beginFrame();
@@ -157,6 +170,20 @@ export class Run {
   textNorm() { return norm(this.text()); }
   hasText(s) { return this.textNorm().includes(norm(s)); }
   byId(id) { return byId(this.root, id); }
+  isOpen(id) {
+    const e = this.byId(`card-dossier-${id}`);
+    return Boolean(e && nodeOf(e).styles.opacity === 1);
+  }
+  openIds() {
+    const out = [];
+    const walk = (e) => {
+      const n = nodeOf(e);
+      if (typeof n.id === "string" && n.id.startsWith("card-dossier-") && n.styles.opacity === 1) out.push(n.id.slice("card-dossier-".length));
+      for (const c of n.children) if (typeof c !== "string") walk(c);
+    };
+    walk(this.root);
+    return out.sort();
+  }
   snapshot() { return snapshot(this.root); }
   view() { return compactView(this.root); }
 

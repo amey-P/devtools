@@ -8,21 +8,14 @@ function lastAction(run) {
 }
 
 function openIds(run) {
-  const out = [];
-  const walk = (e) => {
-    const n = nodeOf(e);
-    if (typeof n.id === "string" && n.id.startsWith("open-") && !n.id.startsWith("open-head-")) out.push(n.id.slice(5));
-    for (const c of n.children) if (typeof c !== "string") walk(c);
-  };
-  walk(run.root);
-  return out.sort();
+  return run.openIds();
 }
 
 function cardIds(run) {
   const out = [];
   const walk = (e) => {
     const n = nodeOf(e);
-    if (typeof n.id === "string" && n.id.startsWith("card-")) out.push(n.id.slice(5));
+    if (typeof n.id === "string" && n.id.startsWith("card-summary-") && n.styles.opacity === 1) out.push(n.id.slice("card-summary-".length));
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
   walk(run.root);
@@ -49,10 +42,11 @@ function expectVisibleSelection(run, expected, label) {
   );
   run.expect(`${label}: Fleet selection state matches the visible selection`, run.fleet.sel === expected, { sel: run.fleet.sel, expected });
   if (expected) {
+    const summary = run.byId(`card-summary-${expected}`);
     run.expect(
-      `${label}: selected card ${expected} is replaced by its dossier`,
-      Boolean(run.byId(`open-${expected}`)) && !run.byId(`card-${expected}`),
-      { card: Boolean(run.byId(`card-${expected}`)), open: Boolean(run.byId(`open-${expected}`)) },
+      `${label}: selected card ${expected} shows its dossier over the closed summary`,
+      Boolean(run.byId(`card-${expected}`)) && run.isOpen(expected) && Boolean(summary) && nodeOf(summary).styles.opacity === 0,
+      { card: Boolean(run.byId(`card-${expected}`)), open: run.isOpen(expected), summaryOpacity: summary ? nodeOf(summary).styles.opacity : null },
     );
   }
 }
@@ -130,7 +124,7 @@ export async function filterAndNavigation(run) {
     const t2 = run.byId("card-t2").__node();
     const t3 = run.byId("card-t3").__node();
     run.expect("unmatched cards dim to opacity 0.25", t1.styles.opacity === 0.25 && t3.styles.opacity === 0.25, { t1: t1.styles, t3: t3.styles });
-    run.expect("matched card stays undimmed", t2.styles.opacity === undefined, t2.styles);
+    run.expect("matched card stays undimmed", t2.styles.opacity === 1, t2.styles);
     run.expect("unmatched cards are not removed from a populated fleet", !run.hasText("Nothing matches"));
     await run.key("backspace");
     run.expect("backspace edited the filter", run.fleet.filter === "worke", run.fleet.filter);
@@ -205,11 +199,11 @@ export async function filterAndNavigation(run) {
     await run.key("right");
     expectVisibleSelection(run, "t3", "after right arrow");
     await run.key("left");
-    expectVisibleSelection(run, "t1", "after left arrow");
+    expectVisibleSelection(run, "t2", "after left arrow (nearest to open t3)");
     await run.key("j");
-    expectVisibleSelection(run, "t2", "after j");
+    expectVisibleSelection(run, "t2", "after j (no card below open t2)");
     await run.key("k");
-    expectVisibleSelection(run, "t1", "after k");
+    expectVisibleSelection(run, "t1", "after k (up to t1)");
 
     await run.key("n");
     expectVisibleSelection(run, "t2", "before peek and keep");
@@ -377,17 +371,20 @@ export async function filterAndNavigation(run) {
     let delta = lastAction(run).delta;
     run.expect(
       "first press/release of double-click opens the t3 dossier with no focus or close",
-      Boolean(run.byId("open-t3")) && run.fleet.sel === "t3" && delta.runs.length === 0 && delta.closed.length === 0,
+      run.isOpen("t3") && run.fleet.sel === "t3" && delta.runs.length === 0 && delta.closed.length === 0,
       { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
     );
-    await run.mouseDown("open-t3", { clickCount: 2, x: 10, y: 10 });
+    const nBefore = run.current.actions.length;
+    await run.mouseDown("card-t3", { clickCount: 2, x: 10, y: 10 });
+    const pressDelta = run.current.actions[nBefore].delta;
     await run.mouseUp();
-    delta = lastAction(run).delta;
+    const upDelta = lastAction(run).delta;
+    delta = pressDelta;
     run.expect("second press/release of double-click dispatches exactly agent.focus for t3", JSON.stringify(delta.runs) === JSON.stringify([{ cmd: "agent.focus", args: { terminal: "t3" } }]), delta.runs);
     run.expect(
       "second press/release of double-click closes Fleet exactly once with overlay fleet",
-      delta.closed.length === 1 && delta.closedIds.length === 1 && delta.closedIds[0] === "fleet" && delta.closed[0]?.id === "fleet",
-      { closed: delta.closed, closedIds: delta.closedIds },
+      delta.closed.length === 1 && delta.closedIds.length === 1 && delta.closedIds[0] === "fleet" && delta.closed[0]?.id === "fleet" && upDelta.runs.length === 0 && upDelta.closed.length === 0,
+      { closed: delta.closed, closedIds: delta.closedIds, upRuns: upDelta.runs, upClosed: upDelta.closed },
     );
 
     await run.startFresh(overview());
@@ -398,7 +395,7 @@ export async function filterAndNavigation(run) {
     delta = lastAction(run).delta;
     run.expect(
       "single click on dossier header closes it with no host runs or overlay close",
-      run.fleet.sel === null && !run.byId("open-t1") && delta.runs.length === 0 && delta.closed.length === 0,
+      run.fleet.sel === null && !run.isOpen("t1") && delta.runs.length === 0 && delta.closed.length === 0,
       { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
     );
     await run.clickCard("card-t1");
@@ -406,7 +403,7 @@ export async function filterAndNavigation(run) {
     delta = lastAction(run).delta;
     run.expect(
       "single click on a dossier link selects t2 with no host runs or overlay close",
-      run.fleet.sel === "t2" && Boolean(run.byId("open-t2")) && delta.runs.length === 0 && delta.closed.length === 0,
+      run.fleet.sel === "t2" && run.isOpen("t2") && delta.runs.length === 0 && delta.closed.length === 0,
       { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
     );
     await run.clickCanvas();
@@ -428,8 +425,8 @@ export async function filterAndNavigation(run) {
     await run.resize(700, 700);
     const clean = planePos(run);
     run.expect(
-      "precondition: fresh crossSpace at 700x700 is unscoped overview at clean x=14 with no stored pan",
-      !run.byId("fleet-rail") && clean.x === 14 && clean.y === 0 && storedValue(run, "pan") === undefined,
+      "precondition: fresh crossSpace at 700x700 is unscoped centered overview at clean x=14 with no stored pan",
+      !run.byId("fleet-rail") && clean.x === 14 && clean.y > 0 && storedValue(run, "pan") === undefined,
       { plane: clean, rail: Boolean(run.byId("fleet-rail")), pan: run.storageData.pan },
     );
 
@@ -437,7 +434,7 @@ export async function filterAndNavigation(run) {
     let entry = lastAction(run);
     run.expect(
       "first edge click opens t1 with no stored pan",
-      Boolean(run.byId("open-t1")) && run.fleet.sel === "t1" && storedValue(run, "pan") === undefined && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan"),
+      run.isOpen("t1") && run.fleet.sel === "t1" && storedValue(run, "pan") === undefined && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan"),
       { sel: run.fleet.sel, open: openIds(run), storageChanges: entry.delta.storageChanges, pan: run.storageData.pan },
     );
 
@@ -446,20 +443,20 @@ export async function filterAndNavigation(run) {
     const revealed = planePos(run);
     run.expect(
       "second edge click opens t4 without persisting pan",
-      Boolean(run.byId("open-t4")) && run.fleet.sel === "t4" && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan") && storedValue(run, "pan") === undefined,
+      run.isOpen("t4") && run.fleet.sel === "t4" && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan") && storedValue(run, "pan") === undefined,
       { sel: run.fleet.sel, open: openIds(run), storageChanges: entry.delta.storageChanges, pan: run.storageData.pan },
     );
     run.expect(
-      "edge selection reveals t4 with a transient leftward pan",
-      revealed.x < clean.x,
+      "edge selection reveals t4 with a transient pan of the plane",
+      revealed.x !== clean.x || revealed.y !== clean.y,
       { clean, revealed },
     );
 
     await run.key("escape");
     const afterEsc = planePos(run);
     run.expect(
-      "Esc clears selection and restores the clean overview pan at x=14 with no stored pan",
-      run.fleet.sel === null && openIds(run).length === 0 && afterEsc.x === 14 && afterEsc.y === 0 && storedValue(run, "pan") === undefined,
+      "Esc clears selection and restores the clean overview pan with no stored pan",
+      run.fleet.sel === null && openIds(run).length === 0 && afterEsc.x === clean.x && afterEsc.y === clean.y && storedValue(run, "pan") === undefined,
       { sel: run.fleet.sel, open: openIds(run), plane: afterEsc, pan: run.storageData.pan },
     );
 
@@ -467,8 +464,8 @@ export async function filterAndNavigation(run) {
     await run.resize(700, 700);
     const afterCold = planePos(run);
     run.expect(
-      "cold reopen renders the clean overview pan at x=14 with no stored pan",
-      !run.byId("fleet-rail") && run.fleet.sel === null && afterCold.x === 14 && afterCold.y === 0 && storedValue(run, "pan") === undefined,
+      "cold reopen renders the clean overview pan with no stored pan",
+      !run.byId("fleet-rail") && run.fleet.sel === null && afterCold.x === clean.x && afterCold.y === clean.y && storedValue(run, "pan") === undefined,
       { plane: afterCold, sel: run.fleet.sel, pan: run.storageData.pan },
     );
   });

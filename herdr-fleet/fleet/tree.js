@@ -118,6 +118,7 @@ export const nameOf = (t) => t.name || t.template || t.program?.name || t.app ||
  *   terminals: Record<string, any>[],
  *   extra?: Record<string, any>[],
  *   agents: { address: string, space: string, tab: string, pane: string, pinned?: boolean, focused?: boolean }[],
+ *   panes?: { pane: string, terminal: string | null, tab: string | null, focused?: boolean }[],
  *   spaces: { id: string, name: string, machine: string | null, branch?: string | null, active?: boolean, tabs: { id: string, name: string, index: number }[] }[],
  *   showShells?: boolean,
  *   showFinished?: boolean,
@@ -135,7 +136,27 @@ export function buildTree(input) {
   const terms = new Map();
   for (const raw of input.terminals) if (raw?.address) terms.set(raw.address, normalize(raw));
   for (const raw of input.extra ?? []) if (raw?.address && !terms.has(raw.address)) terms.set(raw.address, normalize(raw));
-  const panes = new Map(input.agents.map((a) => [a.address, a]));
+  const agentPanes = new Map(input.agents.map((a) => [a.address, a]));
+  /** @type {Map<string, { space: string | null, tab: string | null, pane: string | null, pinned?: boolean, focused?: boolean }>} */
+  const panes = new Map(agentPanes);
+  if (input.panes) {
+    const spaceByTab = new Map();
+    for (const s of input.spaces) for (const tab of s.tabs) spaceByTab.set(tab.id, s.id);
+    panes.clear();
+    for (const p of input.panes) {
+      if (!p?.terminal) continue;
+      const a = agentPanes.get(p.terminal);
+      const derived = p.tab != null ? spaceByTab.get(p.tab) ?? null : null;
+      panes.set(p.terminal, {
+        space: a?.space ?? derived,
+        tab: p.tab ?? a?.tab ?? null,
+        pane: p.pane ?? a?.pane ?? null,
+        pinned: Boolean(a?.pinned),
+        focused: a ? Boolean(a.focused) : Boolean(p.focused),
+      });
+    }
+    for (const [address, a] of agentPanes) if (!panes.has(address)) panes.set(address, a);
+  }
 
   /** @type {Map<string, Term[]>} */
   const kids = new Map();
@@ -154,7 +175,7 @@ export function buildTree(input) {
       if (!input.showFinished && !(at && now - at < keepMs)) return false;
       return t.agent || Boolean(t.parent) || Boolean(t.template) || Boolean(t.name);
     }
-    if (t.agent || panes.has(t.address)) return true;
+    if (t.agent || agentPanes.has(t.address)) return true;
     if (t.parent && terms.get(t.parent)?.agent) return true; // a helper process an agent started
     return Boolean(input.showShells);
   };
@@ -189,13 +210,21 @@ export function buildTree(input) {
     if (placeMemo.has(t.address)) return placeMemo.get(t.address);
     let p = null;
     const a = panes.get(t.address);
-    if (a) p = { space: a.space, tab: a.tab };
-    else if (t.labels["herdr.space"] && spaceById.has(t.labels["herdr.space"])) p = { space: t.labels["herdr.space"], tab: t.labels["herdr.tab"] ?? null };
+    if (a?.space) p = { space: a.space, tab: a.tab ?? null };
+    else if (t.labels["herdr.space"] && spaceById.has(t.labels["herdr.space"])) p = { space: t.labels["herdr.space"], tab: t.labels["herdr.tab"] ?? a?.tab ?? null };
     else if (t.parent && terms.has(t.parent) && depth < 32) p = place(terms.get(t.parent), depth + 1);
     if ((!p || !p.space) && t.where) p = byWhere(t.where, t.machine) ?? p;
     p = p ?? { space: null, tab: null };
     placeMemo.set(t.address, p);
     return p;
+  };
+
+  // A child nests under its parent only in the parent's space; one placed in another valid space
+  // is a root of that space (its term.parent still names its parent in the dossier).
+  /** @param {Term} child @param {Term} parent */
+  const nestsUnder = (child, parent) => {
+    const cp = place(child), pp = place(parent);
+    return !(cp.space && spaceById.has(cp.space) && cp.space !== pp.space);
   };
 
   /** @type {Map<string, Node>} */
@@ -205,7 +234,7 @@ export function buildTree(input) {
     seen.add(t.address);
     const a = panes.get(t.address);
     const children = (kids.get(t.address) ?? [])
-      .filter((k) => !seen.has(k.address) && shown(k))
+      .filter((k) => !seen.has(k.address) && shown(k) && nestsUnder(k, t))
       .sort((x, y) => Number(y.live) - Number(x.live) || (x.created ?? 0) - (y.created ?? 0) || x.address.localeCompare(y.address))
       .map((k) => agentNode(k, depth + 1, seen));
     const status = shownStatus(t, Boolean(a));
@@ -229,8 +258,13 @@ export function buildTree(input) {
     return n;
   };
 
-  // Roots: shown terminals whose parent isn't a shown terminal.
-  const roots = [...terms.values()].filter((t) => shown(t) && !(t.parent && terms.has(t.parent) && shown(terms.get(t.parent))));
+  // Roots: shown terminals whose parent isn't a shown terminal they nest under.
+  const roots = [...terms.values()].filter((t) => {
+    if (!shown(t)) return false;
+    if (!t.parent || !terms.has(t.parent)) return true;
+    const p = terms.get(t.parent);
+    return !(shown(p) && nestsUnder(t, p));
+  });
   const order = new Map(input.agents.map((a, i) => [a.address, i]));
   roots.sort((x, y) => (order.get(x.address) ?? 1e9) - (order.get(y.address) ?? 1e9) || (x.created ?? 0) - (y.created ?? 0) || x.address.localeCompare(y.address));
 
@@ -361,13 +395,14 @@ export function agentsIn(roots) {
 
 /** Counts by shown state over agent nodes. @param {Node[]} roots */
 export function census(roots) {
-  const c = { live: 0, blocked: 0, working: 0, done: 0, idle: 0, headless: 0, finished: 0 };
+  const c = { live: 0, blocked: 0, working: 0, done: 0, idle: 0, unknown: 0, headless: 0, finished: 0 };
   for (const n of agentsIn(roots)) {
     if (!n.term.live) { c.finished++; continue; }
     c.live++;
     if (n.headless) c.headless++;
     const s = n.status === "error" ? "blocked" : n.status;
-    if (s && s in c) c[/** @type {"blocked" | "working" | "done" | "idle"} */ (s)]++;
+    if (s === "blocked" || s === "working" || s === "done" || s === "idle") c[s]++;
+    else c.unknown++;
   }
   return c;
 }

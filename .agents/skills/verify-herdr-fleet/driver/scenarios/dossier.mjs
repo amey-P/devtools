@@ -72,7 +72,14 @@ function idsWithPrefix(run, prefix) {
 }
 
 function visibleCardIds(run) {
-  return idsWithPrefix(run, "card-");
+  const out = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (typeof n.id === "string" && n.id.startsWith("card-summary-") && n.styles.opacity === 1) out.push("card-" + n.id.slice("card-summary-".length));
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(run.root);
+  return out.sort();
 }
 
 function expectVisibleCards(run, expected, label) {
@@ -110,20 +117,19 @@ function railRowInfo(run, spaceId) {
   const kids = childrenOf(row);
   const header = kids.find((c) => childrenOf(c).length >= 3) ?? kids[0];
   const headerKids = childrenOf(header);
-  const marker = headerKids.find((c) => nodeOf(c).styles.w === 8);
   const name = headerKids.find((c) => nodeOf(c).styles.font_weight !== undefined);
   const count = headerKids[headerKids.length - 1];
-  const blocked = headerKids.find((c) => /^▲\d+$/.test(textOf(c)));
-  const branch = kids.find((c) => textOf(c).startsWith("⎇"));
+  const blocked = headerKids.length >= 5 ? headerKids[headerKids.length - 2] : null;
+  const branch = kids.find((c) => c !== header && norm(textOf(c)).length > 0);
   const n = nodeOf(row);
   return {
-    selected: marker ? textOf(marker) === "▸" : false,
-    marker: marker ? textOf(marker) : null,
-    name: name ? textOf(name) : null,
+    selected: name ? nodeOf(name).styles.font_weight === 700 && (n.styles.bg ?? null) !== null : false,
+    marker: null,
+    name: name ? norm(textOf(name)) : null,
     weight: name ? nodeOf(name).styles.font_weight : null,
-    count: count ? textOf(count) : null,
-    blocked: blocked ? textOf(blocked) : null,
-    branch: branch ? textOf(branch) : null,
+    count: count ? norm(textOf(count)) : null,
+    blocked: blocked ? norm(textOf(blocked)) : null,
+    branch: branch ? norm(textOf(branch)) : null,
     bg: n.styles.bg ?? null,
   };
 }
@@ -136,7 +142,6 @@ function expectRailRow(run, spaceId, expected, label) {
   run.expect(
     `${label}: rail row rail-${spaceId} selected state is ${wantSelected}`,
     row.selected === wantSelected
-      && row.marker === (wantSelected ? "▸" : "")
       && row.weight === (wantSelected ? 700 : 400)
       && (wantSelected ? row.bg !== null : row.bg === null),
     { actual: row, expected: { selected: wantSelected } },
@@ -353,9 +358,10 @@ export async function dossier(run) {
   await run.step("clicking a card opens its dossier in place", async () => {
     await run.clickCard("card-t1");
     expectNoRunsOrClose(run, "opening a card");
-    run.expect("open card for t1", Boolean(run.byId("open-t1")));
+    run.expect("open card for t1", run.isOpen("t1"));
     run.expect("working state", run.hasText("W O R K I N G"));
-    run.expect("agent line has model and effort", run.hasText("model opus") && run.hasText("effort high"));
+    const t1OpenText = normText(run.byId("card-dossier-t1"));
+    run.expect("agent line has model and effort", t1OpenText.includes("M O D E L opus") && t1OpenText.includes("E F F O R T high"), t1OpenText);
     run.expect("task from argv", run.hasText("Implement the verification skill carefully"));
     run.expect("cwd tilde-shortened", run.hasText("~/app"));
     run.expect("child link present", Boolean(run.byId("go-t1-t2")));
@@ -379,41 +385,41 @@ export async function dossier(run) {
   await run.step("dossier header closes the card without closing Fleet and reopens", async () => {
     await run.click("open-head-t1");
     expectNoRunsOrClose(run, "header close");
-    run.expect("dossier closed", !run.byId("open-t1"));
+    run.expect("dossier closed", !run.isOpen("t1"));
     await run.clickCard("card-t1");
-    run.expect("dossier reopened", Boolean(run.byId("open-t1")));
+    run.expect("dossier reopened", run.isOpen("t1"));
     expectNoRunsOrClose(run, "reopening a card");
   });
 
   await run.step("Esc ladder clears selection with no close, then closes Fleet once with overlay fleet", async () => {
     await run.key("escape");
     const firstEsc = expectNoRunsOrClose(run, "first Esc");
-    run.expect("first Esc cleared selection", !run.byId("open-t1"));
+    run.expect("first Esc cleared selection", !run.isOpen("t1"));
     run.expect("first Esc delta records zero closeOverlay", firstEsc.closed.length === 0, firstEsc.closed);
     await run.key("escape");
     const secondEsc = expectCloseOnceFleet(run, "second Esc");
     run.expect("second Esc dispatches no host runs", secondEsc.runs.length === 0, secondEsc.runs);
     await run.startFresh(overview());
     await run.resize(1200, 800);
-    run.expect("Fleet reopened after Esc close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
+    run.expect("Fleet reopened after Esc close", Boolean(run.byId("fleet")) && !run.isOpen("t1"));
   });
 
   await run.step("child link and parent backlink navigate, and keep updates post-keep pane state", async () => {
     await run.clickCard("card-t1");
-    run.expect("lead dossier open", Boolean(run.byId("open-t1")));
+    run.expect("lead dossier open", run.isOpen("t1"));
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "child link");
-    run.expect("child dossier open", Boolean(run.byId("open-t2")));
+    run.expect("child dossier open", run.isOpen("t2"));
     run.expect("parent field names t1 and its working state", run.hasText("t1 Claude Code working"));
     run.expect("parent backlink present", Boolean(run.byId("go-t2-t1")));
     run.expect("parent backlink has click handler", hasClickHandler(run, "go-t2-t1"));
     await run.click("go-t2-t1");
     expectNoRunsOrClose(run, "parent backlink");
-    run.expect("parent backlink opens parent dossier", Boolean(run.byId("open-t1")) && !run.byId("open-t2"));
+    run.expect("parent backlink opens parent dossier", run.isOpen("t1") && !run.isOpen("t2"));
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "return to child");
-    run.expect("child dossier open again", Boolean(run.byId("open-t2")));
-    run.expect("headless dossier shows HEADLESS tag", normText(run.byId("open-t2")).includes("HEADLESS"), normText(run.byId("open-t2")));
+    run.expect("child dossier open again", run.isOpen("t2"));
+    run.expect("headless dossier shows headless session", normText(run.byId("card-dossier-t2")).includes("headless"), normText(run.byId("card-dossier-t2")));
     run.expect("keep button for headless agent", Boolean(run.byId("act-keep-t2")));
     run.expect("no pin button for headless agent", !run.byId("act-pin-t2"));
     run.expect("keep control has click handler", hasClickHandler(run, "act-keep-t2"));
@@ -433,18 +439,20 @@ export async function dossier(run) {
       && applied.runs.length === 0
       && applied.closed.length === 0,
       { fixtureChanges: Object.keys(applied.fixtureChanges), runs: applied.runs, closed: applied.closed, agents: applied.fixtureChanges.agents });
-    run.expect("kept agent dossier stays open", Boolean(run.byId("open-t2")));
+    run.expect("kept agent dossier stays open", run.isOpen("t2"));
     run.expect("post-keep dossier has no keep button", !run.byId("act-keep-t2"));
     run.expect("post-keep dossier gains pin button with click handler", Boolean(run.byId("act-pin-t2")) && hasClickHandler(run, "act-pin-t2"));
-    run.expect("post-keep dossier shows pane flag and no HEADLESS tag",
-      run.hasText("pane · task sent") && !normText(run.byId("open-t2")).includes("HEADLESS"),
-      normText(run.byId("open-t2")));
-    run.expect("post-keep header headless count is 00", run.hasText("00 H E A D L E S S"), run.textNorm().slice(0, 240));
+    run.expect("post-keep dossier shows pane session and task flags without headless",
+      normText(run.byId("card-dossier-t2")).includes("S E S S I O N pane")
+      && normText(run.byId("card-dossier-t2")).includes("TASK SENT")
+      && !normText(run.byId("card-dossier-t2")).includes("headless"),
+      normText(run.byId("card-dossier-t2")));
+    run.expect("post-keep header has no headless count", !run.hasText("H E A D L E S S") && run.hasText("03 L I V E"), run.textNorm().slice(0, 240));
   });
 
   await run.step("peek and pin dispatch exact host commands without closing Fleet", async () => {
     await run.clickCard("card-t1");
-    run.expect("lead dossier open for peek and pin", Boolean(run.byId("open-t1")));
+    run.expect("lead dossier open for peek and pin", run.isOpen("t1"));
     await run.click("act-peek-t1");
     expectExactRuns(run, "peek", [{ cmd: "terminal.peek", args: { terminal: "t1" } }]);
     await run.click("act-pin-t1");
@@ -452,7 +460,7 @@ export async function dossier(run) {
   });
 
   await run.step("focus dispatches exactly one agent.focus and one new Fleet close, then reopens", async () => {
-    run.expect("lead dossier open for focus", Boolean(run.byId("open-t1")));
+    run.expect("lead dossier open for focus", run.isOpen("t1"));
     run.expect("focus control has click handler", hasClickHandler(run, "act-focus-t1"));
     await run.click("act-focus-t1");
     const focus = expectExactRuns(run, "focus", [{ cmd: "agent.focus", args: { terminal: "t1" } }], { noClose: false });
@@ -462,7 +470,7 @@ export async function dossier(run) {
       { reset: focus.reset, closed: focus.closed, closedIds: focus.closedIds });
     await run.startFresh(overview());
     await run.resize(1200, 800);
-    run.expect("Fleet reopened after focus close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
+    run.expect("Fleet reopened after focus close", Boolean(run.byId("fleet")) && !run.isOpen("t1"));
   });
 
   await run.step("a pinned agent shows unpin and dispatches terminal.pin with pinned false", async () => {
@@ -478,8 +486,8 @@ export async function dossier(run) {
       Boolean(pinned.fixtureChanges.agents) && pinned.runs.length === 0 && pinned.closed.length === 0,
       { fixtureChanges: Object.keys(pinned.fixtureChanges), runs: pinned.runs, closed: pinned.closed });
     await run.clickCard("card-t1");
-    run.expect("pinned dossier open", Boolean(run.byId("open-t1")));
-    run.expect("dossier flags include pinned", run.hasText("pinned"));
+    run.expect("pinned dossier open", run.isOpen("t1"));
+    run.expect("dossier flags include PINNED", run.hasText("PINNED"));
     const pinBtn = run.byId("act-pin-t1");
     run.expect("pinned action button says unpin", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN", pinBtn ? textOf(pinBtn) : null);
     await run.click("act-pin-t1");
@@ -534,22 +542,22 @@ export async function dossier(run) {
     await run.startFresh(dossierFields());
     await run.resize(1200, 800);
     await run.clickCard("card-t1");
-    run.expect("progress fixture dossier open", Boolean(run.byId("open-t1")));
-    const t1Text = normText(run.byId("open-t1"));
+    run.expect("progress fixture dossier open", run.isOpen("t1"));
+    const t1Text = normText(run.byId("card-dossier-t1"));
     const meter63 = `${"⣿".repeat(8)}${"⣀".repeat(4)}`;
     run.expect("progress field label shown", t1Text.includes("P R O G R E S S"), t1Text);
     run.expect("progress meter and percentage shown", t1Text.includes(meter63) && t1Text.includes("63%"), { meter63, text: t1Text });
-    run.expect("agent line shows permission mode", t1Text.includes("model opus · effort high · perm acceptEdits"), t1Text);
+    run.expect("agent line shows permission mode", t1Text.includes("M O D E L opus") && t1Text.includes("E F F O R T high") && t1Text.includes("P E R M I S S I O N acceptEdits"), t1Text);
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "child link for permission tag");
-    const t2Text = normText(run.byId("open-t2"));
-    run.expect("blocked permission child shows PERMISSION tag", t2Text.includes("PERMISSION"), t2Text);
+    const t2Text = normText(run.byId("card-dossier-t2"));
+    run.expect("blocked permission child shows permission reason", t2Text.includes("permission"), t2Text);
     await run.click("open-head-t2");
     await run.key("f");
     run.expect("f shows finished t4 card", Boolean(run.byId("card-t4")));
     await run.clickCard("card-t4");
-    const t4Text = normText(run.byId("open-t4"));
-    run.expect("ended dossier shows ended state and killed tag", t4Text.includes("E N D E D") && t4Text.includes("KILLED"), t4Text);
+    const t4Text = normText(run.byId("card-dossier-t4"));
+    run.expect("ended dossier shows ended state and killed reason", t4Text.includes("E N D E D") && t4Text.includes("killed · exit 137"), t4Text);
     run.expect("ended dossier shows reason and exit code", t4Text.includes("killed · exit 137"), t4Text);
     run.expect("ended dossier disables focus/peek and omits keep/pin",
       !hasClickHandler(run, "act-focus-t4")
@@ -584,21 +592,21 @@ export async function dossier(run) {
       && run.hasText("02 W O R K I N G")
       && run.hasText("03 H E A D L E S S"),
       run.textNorm().slice(0, 260));
-    run.expect("local web area label shows exact count and branch", normText(run.byId("area-space:s1")) === "W E B 1 ⎇ main", normText(run.byId("area-space:s1")));
-    run.expect("docs area label shows exact count and branch", normText(run.byId("area-space:s2")) === "D O C S 1 ⎇ docs", normText(run.byId("area-space:s2")));
+    run.expect("local web area label shows exact count and branch", normText(run.byId("area-space:s1")) === "W E B 1 main", normText(run.byId("area-space:s1")));
+    run.expect("docs area label shows exact count and branch", normText(run.byId("area-space:s2")) === "D O C S 1 docs", normText(run.byId("area-space:s2")));
     run.expect("local unplaced area label shows exact count", normText(run.byId("area-space:?:")) === "U N P L A C E D 1", normText(run.byId("area-space:?:")));
-    run.expect("remote box area label shows pi prefix, count, blocked and branch", normText(run.byId("area-space:pi/s9")) === "P I · B O X 2 ▲ 1 ⎇ remote-main", normText(run.byId("area-space:pi/s9")));
+    run.expect("remote box area label shows pi prefix, count, blocked and branch", normText(run.byId("area-space:pi/s9")) === "P I · B O X 2 1 remote-main", normText(run.byId("area-space:pi/s9")));
     run.expect("remote unplaced area label shows pi prefix and count", normText(run.byId("area-space:?:pi")) === "P I · U N P L A C E D 1", normText(run.byId("area-space:?:pi")));
 
     await run.resize(640, 360);
     run.expect("small window scopes and shows the rail", Boolean(run.byId("fleet-rail")) && !run.byId("area-space:s1"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "auto scope chooses blocked remote box");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "auto scope chooses blocked remote box");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "auto scope remote box membership");
 
     await run.click("rail-space:s1");
     expectNoRunsOrClose(run, "rail click web");
-    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "⎇ main" }, "web rail selection");
-    expectRailRow(run, "space:pi/s9", { selected: false, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "web rail selection (remote box unselected)");
+    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main" }, "web rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: false, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "web rail selection (remote box unselected)");
     expectVisibleCards(run, ["card-t1"], "web membership");
     const outStub = run.byId("stub-t1-t3");
     const inStub = run.byId("stub-t1-pi/t7");
@@ -614,7 +622,7 @@ export async function dossier(run) {
     expectStubGeometry(run, webPaint, { stubId: "stub-t1-pi/t7", localCardId: "card-t1", outbound: false, label: "web inbound stub" });
 
     await run.click("rail-space:s2");
-    expectRailRow(run, "space:s2", { selected: true, name: "docs", count: "1", branch: "⎇ docs" }, "docs rail selection");
+    expectRailRow(run, "space:s2", { selected: true, name: "docs", count: "1", branch: "docs" }, "docs rail selection");
     expectVisibleCards(run, ["card-t3"], "docs membership");
     const docsStub = run.byId("stub-t3-t1");
     run.expect("docs has inbound stub t3<-t1", Boolean(docsStub) && docsStub.__node().tooltip === "t1 → t3 · 1 · last: Local handoff", docsStub?.__node().tooltip ?? null);
@@ -628,7 +636,7 @@ export async function dossier(run) {
     run.expect("local unplaced space has no stubs", idsWithPrefix(run, "stub-").length === 0 && strokeSubpaths(currentPaint(run, "local unplaced")).every((sp) => sp.dash === null), idsWithPrefix(run, "stub-"));
 
     await run.click("rail-space:pi/s9");
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "remote box rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "remote box rail selection");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
     const remoteIn = run.byId("stub-pi/t7-pi/t5");
     const remoteBoxOut = run.byId("stub-pi/t7-t1");
@@ -649,12 +657,12 @@ export async function dossier(run) {
 
     await run.clickCard("card-pi/t8");
     expectNoRunsOrClose(run, "open remote child dossier");
-    run.expect("qualified child dossier open-pi/t8", Boolean(run.byId("open-pi/t8")));
+    run.expect("qualified child dossier open-pi/t8", run.isOpen("pi/t8"));
     run.expect("qualified parent backlink id is go-pi/t8-pi/t7", Boolean(run.byId("go-pi/t8-pi/t7")) && hasClickHandler(run, "go-pi/t8-pi/t7"));
     run.expect("qualified parent field names pi/t7 and its working state", run.hasText("pi/t7 Claude Code working"));
     await run.click("go-pi/t8-pi/t7");
     expectNoRunsOrClose(run, "qualified parent backlink");
-    run.expect("qualified parent link opens open-pi/t7", Boolean(run.byId("open-pi/t7")) && !run.byId("open-pi/t8"));
+    run.expect("qualified parent link opens open-pi/t7", run.isOpen("pi/t7") && !run.isOpen("pi/t8"));
     run.expect("qualified child link id is go-pi/t7-pi/t8", Boolean(run.byId("go-pi/t7-pi/t8")) && hasClickHandler(run, "go-pi/t7-pi/t8"));
 
     await run.click("rail-space:?:pi");
@@ -670,8 +678,8 @@ export async function dossier(run) {
     expectVisibleCards(run, ["card-t1"], "web before remote stub jump");
     await run.click("stub-t1-pi/t7");
     expectNoRunsOrClose(run, "remote stub chip jump");
-    run.expect("remote stub jump selects qualified far agent pi/t7", Boolean(run.byId("open-pi/t7")));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "after remote stub jump");
+    run.expect("remote stub jump selects qualified far agent pi/t7", run.isOpen("pi/t7"));
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "after remote stub jump");
     expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
   });
@@ -689,7 +697,7 @@ export async function dossier(run) {
       && run.hasText("01 W O R K I N G")
       && run.hasText("09 H E A D L E S S"),
       run.textNorm().slice(0, 260));
-    run.expect("web area label shows exact dense fan count and blocked count", normText(run.byId("area-space:s1")) === "W E B 10 ▲ 3 ⎇ main", normText(run.byId("area-space:s1")));
+    run.expect("web area label shows exact dense fan count and blocked count", normText(run.byId("area-space:s1")) === "W E B 10 3 main", normText(run.byId("area-space:s1")));
     const paint = currentPaint(run, "dense fan");
     const childIds = Array.from({ length: 9 }, (_, i) => `card-k${i}`);
     const rows = expectWrappedFanGeometry(run, paint, { parentCardId: "card-p", childCardIds: childIds, label: "dense fan" });

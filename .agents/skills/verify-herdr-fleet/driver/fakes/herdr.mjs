@@ -75,6 +75,7 @@ export let state = {
   terminals: [],
   agents: [],
   spaces: [],
+  panes: [],
   machines: [],
   settings: { font_family: "JetBrains Mono" },
   theme: THEME,
@@ -95,6 +96,7 @@ export function reset(next) {
   state.terminals = next.terminals ?? [];
   state.agents = next.agents ?? [];
   state.spaces = next.spaces ?? [];
+  state.panes = next.panes ?? [];
   state.machines = next.machines ?? [];
   state.settings = next.settings ?? { font_family: "JetBrains Mono" };
   state.theme = THEME;
@@ -126,6 +128,7 @@ export const checking = () => false;
 export const terminals = () => state.terminals;
 export const agents = () => state.agents;
 export const spaces = () => state.spaces;
+export const panes = () => state.panes;
 export const machines = () => state.machines;
 export const settings = () => state.settings;
 export const theme = () => state.theme;

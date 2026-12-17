@@ -7,26 +7,26 @@ const NEW_MESSAGE_TEXT = "Follow-up on the login flow";
 const MESSAGE_TOOLTIP = "t1 → t2 · 1 message · last: Please check the login flow";
 const NEW_MESSAGE_TOOLTIP = "t2 → t1 · 2 messages · last: Follow-up on the login flow";
 const T2_DOSSIER_ROWS = [
-  { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "← t1 Claude Code", body: MESSAGE_TEXT },
-  { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "•→ t1 Claude Code", body: NOTE_TEXT },
+  { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "arrow-left t1 Claude Code", body: MESSAGE_TEXT },
+  { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "note t1 Claude Code", body: NOTE_TEXT },
 ];
 const T1_DOSSIER_ROWS = [
-  { id: "msg-t1-734d3739", arrowId: "msgto-t1-734d3739", arrow: "→ t2 pi", body: MESSAGE_TEXT },
-  { id: "msg-t1-0e3c09cc", arrowId: "msgto-t1-0e3c09cc", arrow: "• t2 pi", body: NOTE_TEXT },
+  { id: "msg-t1-734d3739", arrowId: "msgto-t1-734d3739", arrow: "arrow-right t2 pi", body: MESSAGE_TEXT },
+  { id: "msg-t1-0e3c09cc", arrowId: "msgto-t1-0e3c09cc", arrow: "note t2 pi", body: NOTE_TEXT },
 ];
 const T1_DOSSIER_ROWS_GROWN = [
-  { id: "msg-t1-66ae0f5f", arrowId: "msgto-t1-66ae0f5f", arrow: "← t2 pi", body: NEW_MESSAGE_TEXT },
+  { id: "msg-t1-66ae0f5f", arrowId: "msgto-t1-66ae0f5f", arrow: "arrow-left t2 pi", body: NEW_MESSAGE_TEXT },
   ...T1_DOSSIER_ROWS,
 ];
 const TEN_MESSAGE_CAP_ROWS = [
-  { id: "msg-t2-707326ee", arrowId: "msgto-t2-707326ee", arrow: "← t1 Claude Code", body: "Message number 9" },
-  { id: "msg-t2-738cdb89", arrowId: "msgto-t2-738cdb89", arrow: "← t1 Claude Code", body: "Message number 8" },
-  { id: "msg-t2-25768c9c", arrowId: "msgto-t2-25768c9c", arrow: "← t1 Claude Code", body: "Message number 7" },
-  { id: "msg-t2-c88faa17", arrowId: "msgto-t2-c88faa17", arrow: "← t1 Claude Code", body: "Message number 6" },
-  { id: "msg-t2-8343c0d2", arrowId: "msgto-t2-8343c0d2", arrow: "← t1 Claude Code", body: "Message number 5" },
-  { id: "msg-t2-265cde4d", arrowId: "msgto-t2-265cde4d", arrow: "← t1 Claude Code", body: "Message number 4" },
-  { id: "msg-t2-e9db5ab0", arrowId: "msgto-t2-e9db5ab0", arrow: "← t1 Claude Code", body: "Message number 3" },
-  { id: "msg-t2-8cf4782b", arrowId: "msgto-t2-8cf4782b", arrow: "← t1 Claude Code", body: "Message number 2" },
+  { id: "msg-t2-707326ee", arrowId: "msgto-t2-707326ee", arrow: "arrow-left t1 Claude Code", body: "Message number 9" },
+  { id: "msg-t2-738cdb89", arrowId: "msgto-t2-738cdb89", arrow: "arrow-left t1 Claude Code", body: "Message number 8" },
+  { id: "msg-t2-25768c9c", arrowId: "msgto-t2-25768c9c", arrow: "arrow-left t1 Claude Code", body: "Message number 7" },
+  { id: "msg-t2-c88faa17", arrowId: "msgto-t2-c88faa17", arrow: "arrow-left t1 Claude Code", body: "Message number 6" },
+  { id: "msg-t2-8343c0d2", arrowId: "msgto-t2-8343c0d2", arrow: "arrow-left t1 Claude Code", body: "Message number 5" },
+  { id: "msg-t2-265cde4d", arrowId: "msgto-t2-265cde4d", arrow: "arrow-left t1 Claude Code", body: "Message number 4" },
+  { id: "msg-t2-e9db5ab0", arrowId: "msgto-t2-e9db5ab0", arrow: "arrow-left t1 Claude Code", body: "Message number 3" },
+  { id: "msg-t2-8cf4782b", arrowId: "msgto-t2-8cf4782b", arrow: "arrow-left t1 Claude Code", body: "Message number 2" },
 ];
 
 export async function messages(run) {
@@ -76,7 +76,7 @@ export async function messages(run) {
   await run.step("clicking the count jumps between the two agents", async () => {
     const edgeId = run.byId("edge-t1-t2") ? "edge-t1-t2" : "edge-t2-t1";
     await run.click(edgeId);
-    run.expect("selection opened one endpoint", Boolean(run.byId("open-t1")) || Boolean(run.byId("open-t2")));
+    run.expect("selection opened one endpoint", run.isOpen("t1") || run.isOpen("t2"));
     const first = run.fleet.sel;
     await run.click(edgeId);
     const sel = run.fleet.sel;
@@ -93,7 +93,7 @@ export async function messages(run) {
     const link = findMsgTo(run);
     run.expect("recipient link exists", Boolean(link));
     await run.click(link.__node().id);
-    run.expect("recipient link selected the other agent", Boolean(run.byId("open-t1")));
+    run.expect("recipient link selected the other agent", run.isOpen("t1"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS, "dossier");
   });
 
@@ -167,7 +167,7 @@ export async function messages(run) {
   });
 
   await run.step("a new message between agents grows the badge, tooltip, dossier and survives cold reopen", async () => {
-    if (!run.byId("open-t1")) await run.clickCard("card-t1");
+    if (!run.isOpen("t1")) await run.clickCard("card-t1");
     const grown = await changeFixtureAndRender(
       run,
       "hostAppendMessageFromT2ToT1AndAdvanceTurn",
@@ -263,7 +263,7 @@ export async function messages(run) {
     run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("M E S S A G E S · 1 0"));
     expectMessageRows(run, "t2", TEN_MESSAGE_CAP_ROWS, "ten-message cap");
     const rows = messageRows(run, "t2");
-    const dossierText = norm(textOf(run.byId("open-t2")));
+    const dossierText = norm(textOf(run.byId("card-dossier-t2")));
     const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
     run.expect(
       "ten-message dossier shows documented truncation: newest 8 rows and no hidden-count indicator",
@@ -310,7 +310,15 @@ function messageRows(run, addr) {
       const arrowId = `msgto-${addr}-${suffix}`;
       const arrowEl = run.byId(arrowId);
       const rowEl = run.byId(n.id);
-      rows.push({ id: n.id, arrowId, arrow: arrowEl ? textOf(arrowEl) : null, text: rowEl ? textOf(rowEl) : null });
+      let arrow = null;
+      if (arrowEl) {
+        const an = nodeOf(arrowEl);
+        const iconEl = an.children.find((c) => typeof c !== "string");
+        const srcCall = iconEl?.__node().calls?.find((c) => c[0] === "src");
+        const icon = srcCall ? String(srcCall[1]).split("/").pop().replace(/\.svg$/, "") : "";
+        arrow = `${icon} ${textOf(arrowEl)}`.trim();
+      }
+      rows.push({ id: n.id, arrowId, arrow, text: rowEl ? textOf(rowEl) : null });
     }
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
@@ -325,7 +333,7 @@ function expectMessageRows(run, addr, expected, label) {
   const orderOk = JSON.stringify(actual) === JSON.stringify(want);
   const bodiesOk = rows.length === expected.length && rows.every((row, i) => typeof row.text === "string" && row.text.includes(expected[i].body));
   run.expect(
-    `${label}: ${addr} dossier message rows in exact newest-first order with arrow text`,
+    `${label}: ${addr} dossier message rows in exact newest-first order with arrow icon and text`,
     orderOk && bodiesOk,
     { actual, expected: want, bodiesOk },
   );

@@ -132,8 +132,8 @@ export async function liveUpdates(run) {
       openAction.delta.runs.length === 0 && openAction.delta.closed.length === 0,
       { runs: openAction.delta.runs, closed: openAction.delta.closed },
     );
-    const dossier = run.byId("open-t2");
-    run.expect("ended dossier open-t2 exists", Boolean(dossier));
+    const dossier = run.byId("card-dossier-t2");
+    run.expect("ended dossier card-dossier-t2 is open", Boolean(dossier) && run.isOpen("t2"));
     const dt = norm(textOf(dossier));
     run.expect("ended dossier shows ended state", dt.includes("E N D E D"), dt);
     run.expect("ended dossier shows reason and exit code", dt.includes("exited · exit 0"), dt);
@@ -152,8 +152,8 @@ export async function liveUpdates(run) {
     const headAction = run.current.actions.at(-1);
     run.expect(
       "header click clears ended dossier without host effect",
-      !run.byId("open-t2") && headAction.delta.runs.length === 0 && headAction.delta.closed.length === 0,
-      { open: Boolean(run.byId("open-t2")), runs: headAction.delta.runs, closed: headAction.delta.closed },
+      !run.isOpen("t2") && headAction.delta.runs.length === 0 && headAction.delta.closed.length === 0,
+      { open: run.isOpen("t2"), runs: headAction.delta.runs, closed: headAction.delta.closed },
     );
 
     const keepMs = 15 * 60000;

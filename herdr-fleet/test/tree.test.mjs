@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTree, flatten, census, agentsIn, normalize, taskOf, flagsOf, qualify } from "../fleet/tree.js";
+import { layoutCanvas } from "../fleet/graph.js";
 
 const claude = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, agent: true, shell: false };
 const shell = { key: "shell", name: "zsh", icon: "icons/shell.svg", tint: true, agent: false, shell: true };
@@ -115,6 +116,110 @@ test("flatten folds, filters and draws tree lines", () => {
   assert.ok(!flatten(roots, new Set(["t1"])).some((r) => r.node.id === "t2"));
   const hits = flatten(roots, new Set(["t1", "space:s2"]), "beta").map((r) => r.node.id);
   assert.deepEqual(hits, ["space:s2", "t1", "t2", "t3"], "a filter shows matches and their ancestors, ignoring folds");
+});
+
+test("census counts done, idle, unknown and headless agents", () => {
+  const terminals = [
+    term("t1", { status: "done" }),
+    term("t2", { parent: "t1", status: "done" }),
+    term("t3", { status: "idle" }),
+    term("t4", { status: null, report: null }),
+  ];
+  const agents = [
+    { address: "t1", space: "s1", tab: "a1", pane: "p1" },
+    { address: "t3", space: "s1", tab: "a1", pane: "p2" },
+    { address: "t4", space: "s1", tab: "a1", pane: "p3" },
+  ];
+  const { roots } = buildTree({ terminals, agents, spaces });
+  const c = census(roots);
+  assert.equal(c.live, 4);
+  assert.equal(c.done, 1);
+  assert.equal(c.idle, 2, "a headless sub-agent's done reads idle");
+  assert.equal(c.unknown, 1, "a pane terminal with no reported status is unknown");
+  assert.equal(c.headless, 1);
+  assert.equal(c.blocked + c.working + c.done + c.idle + c.unknown, c.live);
+});
+
+test("a pane terminal absent from agents() is placed by its pane and is not headless", () => {
+  const terminals = [
+    term("t1", { status: "working" }),
+    term("t2", { parent: "t1", status: "done" }),
+    term("t1hc", { status: null, report: null }),
+  ];
+  const agents = [{ address: "t1", space: "s1", tab: "a1", pane: "p1" }];
+  const panes = [
+    { pane: "p1", terminal: "t1", tab: "a1", focused: false },
+    { pane: "p2", terminal: "t1hc", tab: "a2", focused: true },
+    { pane: "pm", terminal: null, tab: "a1", focused: false },
+  ];
+  const { roots, byAddress } = buildTree({ terminals, agents, panes, spaces });
+  const web = roots.find((r) => r.id === "space:s1");
+  const api = web.children.find((t) => t.label === "api");
+  assert.equal(api.children[0].id, "t1hc");
+  const hc = byAddress.get("t1hc");
+  assert.equal(hc.headless, false, "it has a pane even though agents() omits it");
+  assert.equal(hc.pane, "p2");
+  assert.equal(hc.focused, true);
+  assert.equal(hc.status, null);
+  const sub = byAddress.get("t2");
+  assert.equal(sub.headless, true, "a real headless sub-agent stays headless");
+  const c = census(roots);
+  assert.equal(c.live, 3);
+  assert.equal(c.headless, 1);
+  assert.equal(c.unknown, 1);
+  assert.equal(c.working, 1);
+  assert.equal(c.idle, 1);
+});
+
+const alphaBeta = [
+  { id: "alpha", name: "alpha", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }] },
+  { id: "beta", name: "beta", machine: null, tabs: [{ id: "b1", name: "1", index: 1 }] },
+];
+
+test("a sub-agent with its own pane in another space roots there, without a cross-space edge", () => {
+  const terminals = [
+    term("t1", { status: "working" }),
+    term("t2", { parent: "t1", name: "worker", status: "working" }),
+  ];
+  const agents = [
+    { address: "t1", space: "alpha", tab: "a1", pane: "p1" },
+    { address: "t2", space: "beta", tab: "b1", pane: "p2" },
+  ];
+  const { roots, byAddress } = buildTree({ terminals, agents, spaces: alphaBeta });
+  const alpha = roots.find((r) => r.id === "space:alpha");
+  const beta = roots.find((r) => r.id === "space:beta");
+  assert.equal(alpha.count, 1);
+  assert.equal(beta.count, 1);
+  assert.deepEqual(alpha.children.map((c) => c.id), ["t1"]);
+  assert.deepEqual(beta.children.map((c) => c.id), ["t2"]);
+  assert.equal(byAddress.get("t1").children.length, 0, "not also rendered under its parent");
+  assert.equal(byAddress.get("t2").term.parent, "t1", "dossier parent link stays");
+  assert.equal(byAddress.get("t2").headless, false);
+  const g = layoutCanvas(roots, [], 1200, { height: 800 });
+  const areas = Object.fromEntries(g.areas.map((a) => [a.id, a]));
+  assert.equal(areas["space:alpha"].count, 1);
+  assert.equal(areas["space:beta"].count, 1);
+  assert.equal(g.nodes.find((n) => n.id === "t2").area, "space:beta");
+  assert.ok(!g.edges.some((e) => e.kind === "parent" && [e.from, e.to].includes("t1") && [e.from, e.to].includes("t2")));
+});
+
+test("headless and same-space children still nest under their parent", () => {
+  const terminals = [
+    term("t1"),
+    term("t2", { parent: "t1", name: "headless" }),
+    term("t3", { parent: "t1", name: "same-space" }),
+  ];
+  const agents = [
+    { address: "t1", space: "alpha", tab: "a1", pane: "p1" },
+    { address: "t3", space: "alpha", tab: "a1", pane: "p3" },
+  ];
+  const { roots, byAddress } = buildTree({ terminals, agents, spaces: alphaBeta });
+  const alpha = roots.find((r) => r.id === "space:alpha");
+  assert.equal(alpha.count, 3);
+  assert.equal(roots.find((r) => r.id === "space:beta").count, 0);
+  assert.deepEqual(byAddress.get("t1").children.map((c) => c.id), ["t2", "t3"]);
+  assert.equal(byAddress.get("t2").headless, true);
+  assert.equal(byAddress.get("t3").headless, false);
 });
 
 test("normalize reads the report, task and flags", () => {

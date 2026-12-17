@@ -2,8 +2,9 @@
 // children. Three layers of packing:
 //  1. a block per root agent: its tidy tree, a wide fan of sub-agents wrapped into columns hung off
 //     a trunk so one busy agent doesn't become a 2000px strip;
-//  2. a space's blocks packed into rows at the width whose shape best suits the view;
-//  3. spaces packed onto the canvas by a skyline packer, largest first, into the lowest gap.
+//  2. a space's blocks packed by a height-aware skyline packer at the width whose shape best suits
+//     the view;
+//  3. spaces packed onto the canvas by a skyline packer, in tree order, into the lowest gap.
 // layoutSpace lays one space out alone (space-scoped mode), with stubs for messages that leave it.
 // Pure (tested in Node); main.js draws it.
 
@@ -12,8 +13,10 @@
 /** @typedef {import("./types").CanvasArea} CanvasArea */
 /** @typedef {import("./types").GraphEdge} GraphEdge */
 /** @typedef {import("./types").Stub} Stub */
+/** @typedef {import("./types").OpenFootprint} OpenFootprint */
+/** @typedef {import("./types").OpenRect} OpenRect */
 /** @typedef {{ from: string, to: string, count: number, last: number, text: string }} MessageEdge */
-/** @typedef {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string> }} LayoutOpts */
+/** @typedef {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string>, open?: OpenFootprint }} LayoutOpts */
 
 export const CARD_W = 252;
 export const CARD_H = 104;
@@ -28,6 +31,9 @@ export const MAX_FAN = 4;
 /** Between cards stacked in a wrapped column, and the room its trunk takes on the left. */
 export const STACK_GAP = 18;
 export const TRUNK = 18;
+export const OPEN_W = 460;
+export const OPEN_MIN_H = 360;
+export const OPEN_PAD = 8;
 
 /** @typedef {{ id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }} Group */
 
@@ -69,6 +75,36 @@ const countBlocked = (n) => (n.status === "blocked" || n.status === "error" ? 1 
  * @typedef {{ w: number, h: number, items: { node: Node, x: number, y: number }[], links: { from: string, to: string, trunk: number | null }[] }} Block
  */
 
+/** Resolve the dossier's footprint size from the open option. @param {OpenFootprint | null | undefined} open @returns {{ id: string, w: number, h: number } | null} */
+function openDims(open) {
+  if (!open) return null;
+  const w = open.w ?? OPEN_W;
+  const wantH = (open.h && open.h > 0) ? open.h : (open.minH ?? OPEN_MIN_H);
+  const cap = (open.maxH != null && open.maxH > 0) ? open.maxH : Infinity;
+  const h = Math.max(0, Math.min(wantH, cap));
+  return { id: open.id, w, h };
+}
+
+/**
+ * The expanded dossier rect for a card, clamped inside `maxX` when finite.
+ * @param {{ id: string, x: number, y: number } | null | undefined} card
+ * @param {OpenFootprint | null | undefined} open
+ * @param {number} [maxX]
+ * @returns {OpenRect | null}
+ */
+export function openRectFor(card, open, maxX = Infinity) {
+  if (!open || !card || open.id !== card.id) return null;
+  const d = openDims(open);
+  if (!d) return null;
+  const { w, h } = d;
+  const y = card.y;
+  const x0 = card.x;
+  const x = Number.isFinite(maxX)
+    ? Math.max(OPEN_PAD, Math.min(x0, Math.max(OPEN_PAD, maxX - w - OPEN_PAD)))
+    : x0;
+  return { id: open.id, x, y, w, h };
+}
+
 /** @param {Block} b @param {number} dx @param {number} dy @returns {Block} */
 const shift = (b, dx, dy) => ({
   w: b.w, h: b.h,
@@ -79,23 +115,27 @@ const shift = (b, dx, dy) => ({
 /**
  * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
  * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
- * @param {Node} n @param {(n: Node) => Node[]} kids @returns {Block}
+ * `open` reserves an expanded dossier footprint for the matching agent card.
+ * @param {Node} n @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} [open] @returns {Block}
  */
-export function block(n, kids) {
+export function block(n, kids, open = null) {
   const ks = kids(n);
+  const own = open && open.id === n.id ? open : null;
+  const cardW = own ? own.w : CARD_W;
+  const cardH = own ? own.h : CARD_H;
   /** @type {Block} */
-  const out = { w: CARD_W, h: CARD_H, items: [{ node: n, x: 0, y: 0 }], links: [] };
+  const out = { w: cardW, h: cardH, items: [{ node: n, x: 0, y: 0 }], links: [] };
   if (!ks.length) return out;
-  const bs = ks.map((k) => block(k, kids));
+  const bs = ks.map((k) => block(k, kids, open));
   if (ks.length <= MAX_FAN) {
     const total = bs.reduce((s, b) => s + b.w, 0) + HGAP * (bs.length - 1);
-    out.w = Math.max(CARD_W, total);
-    out.items[0].x = (out.w - CARD_W) / 2;
+    out.w = Math.max(cardW, total);
+    out.items[0].x = (out.w - cardW) / 2;
     let cx = (out.w - total) / 2;
     for (const b of bs) {
-      const p = shift(b, cx, CARD_H + VGAP);
+      const p = shift(b, cx, cardH + VGAP);
       out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
-      out.h = Math.max(out.h, CARD_H + VGAP + b.h);
+      out.h = Math.max(out.h, cardH + VGAP + b.h);
       cx += b.w + HGAP;
     }
     return out;
@@ -107,9 +147,9 @@ export function block(n, kids) {
   for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
   const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
   const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
-  out.w = Math.max(CARD_W, total);
-  out.items[0].x = (out.w - CARD_W) / 2;
-  const top = CARD_H + VGAP * 0.75;
+  out.w = Math.max(cardW, total);
+  out.items[0].x = (out.w - cardW) / 2;
+  const top = cardH + VGAP * 0.75;
   let cx = (out.w - total) / 2;
   columns.forEach((col, ci) => {
     let cy = top;
@@ -143,28 +183,47 @@ function rows(bs, k) {
 }
 
 /**
- * A space's root blocks, packed into rows. "shape" (the overview, where spaces pack together):
- * the count per row whose overall shape best suits the view (close to its aspect, little empty
- * room, never wider than it when that can be helped). "fill" (a space alone): as many to a row
- * as fit the width, so the space reads like a page.
+ * Packs blocks by height-aware skyline (HGAP across, VGAP down), in input order.
+ * @param {Block[]} bs @param {number} width
+ * @returns {{ w: number, h: number, at: { x: number, y: number }[] }}
+ */
+function pack(bs, width) {
+  const at = skyline(bs.map((b) => ({ w: b.w, h: b.h })), width, HGAP, VGAP);
+  let w = 0, h = 0;
+  bs.forEach((b, i) => { w = Math.max(w, at[i].x + b.w); h = Math.max(h, at[i].y + b.h); });
+  return { w, h, at };
+}
+
+/**
+ * A space's root blocks, packed by a height-aware skyline packer. "shape" (the overview, where
+ * spaces pack together): the candidate width whose overall shape best suits the view (close to its
+ * aspect, little empty room, never wider than it when that can be helped). "fill" (a space alone):
+ * the full width, so the space reads like a page.
  * @param {Block[]} bs @param {number} maxW @param {number} aspect view width / height
  * @param {"shape" | "fill"} [how]
  * @returns {Block}
  */
 export function interior(bs, maxW, aspect, how = "shape") {
-  let best = null, score = Infinity;
+  if (!bs.length) return { w: 0, h: 0, items: [], links: [] };
+  /** @type {{ w: number, h: number, at: { x: number, y: number }[] }} */
+  let best = null;
   if (how === "fill") {
-    for (let k = bs.length; k >= 1; k--) { best = rows(bs, k); if (best.w <= maxW) break; }
-    score = 0;
-  }
-  const area = bs.reduce((s, b) => s + b.w * b.h, 0);
-  for (let k = 1; how === "shape" && k <= bs.length; k++) {
-    const r = rows(bs, k);
-    const shape = Math.abs(Math.log(r.w / r.h / aspect));
-    const waste = 1 - area / (r.w * r.h);
-    const over = r.w > maxW && k > 1 ? 10 + (r.w - maxW) / maxW : 0;
-    const sc = shape + waste + over;
-    if (sc < score - 1e-9) { score = sc; best = r; }
+    best = pack(bs, maxW);
+  } else {
+    const area = bs.reduce((s, b) => s + b.w * b.h, 0);
+    const widest = Math.max(...bs.map((b) => b.w));
+    let ws = [maxW, maxW * 0.8, maxW * 0.6, maxW * 0.45, widest]
+      .filter((w) => w >= widest - 1e-9 && w <= maxW + 1e-9);
+    if (!ws.length) ws = [maxW];
+    let score = Infinity;
+    for (const w of ws) {
+      const r = pack(bs, w);
+      const shape = Math.abs(Math.log(r.w / r.h / aspect));
+      const waste = 1 - area / (r.w * r.h);
+      const over = r.w > maxW ? 10 + (r.w - maxW) / Math.max(1, maxW) : 0;
+      const sc = shape + waste + over;
+      if (sc < score - 1e-9) { score = sc; best = r; }
+    }
   }
   /** @type {Block} */
   const out = { w: best.w, h: best.h, items: [], links: [] };
@@ -173,19 +232,20 @@ export function interior(bs, maxW, aspect, how = "shape") {
 }
 
 /**
- * Skyline packing: each rectangle, largest first, goes where its top would be lowest (then
- * leftmost) within `width`. Returns positions in the input's order.
+ * Skyline packing: each rectangle, in input order, goes where its top would be lowest (then
+ * leftmost) within `width`. `gap` is the horizontal gap (and vertical unless `gapY` is given).
+ * Returns positions in the input's order.
  * @param {{ w: number, h: number }[]} rects @param {number} width @param {number} gap
+ * @param {number} [gapY]
  * @returns {{ x: number, y: number }[]}
  */
-export function skyline(rects, width, gap) {
+export function skyline(rects, width, gap, gapY = gap) {
   const W = Math.max(width, ...rects.map((r) => r.w));
   /** @type {{ x: number, w: number, y: number }[]} */
   let sky = [{ x: 0, w: W, y: 0 }];
   /** @type {{ x: number, y: number }[]} */
   const out = new Array(rects.length);
-  const order = rects.map((r, i) => i).sort((a, b) => rects[b].w * rects[b].h - rects[a].w * rects[a].h || a - b);
-  for (const i of order) {
+  for (let i = 0; i < rects.length; i++) {
     const r = rects[i];
     let bx = 0, by = Infinity;
     for (const seg of sky) {
@@ -195,7 +255,7 @@ export function skyline(rects, width, gap) {
       if (y < by || (y === by && x < bx)) { by = y; bx = x; }
     }
     out[i] = { x: bx, y: by };
-    const top = by + r.h + gap, x0 = bx, x1 = bx + r.w + gap;
+    const top = by + r.h + gapY, x0 = bx, x1 = bx + r.w + gap;
     /** @type {{ x: number, w: number, y: number }[]} */
     const next = [];
     for (const s of sky) {
@@ -213,8 +273,9 @@ export function skyline(rects, width, gap) {
  * Turns placed blocks into cards and edges, applying moved offsets, and adds message edges.
  * @param {{ block: Block, x: number, y: number, area: string, tabs: Map<string, string | null> }[]} placed
  * @param {MessageEdge[]} messages @param {LayoutOpts} opts
+ * @param {{ id: string, w: number, h: number } | null} [open]
  */
-function realize(placed, messages, opts) {
+function realize(placed, messages, opts, open = null) {
   const moved = opts.moved ?? {};
   const folded = opts.folded ?? new Set();
   /** @type {CanvasNode[]} */
@@ -224,8 +285,9 @@ function realize(placed, messages, opts) {
   for (const p of placed) {
     for (const it of p.block.items) {
       const off = moved[it.node.id] ?? { dx: 0, dy: 0 };
+      const own = open && open.id === it.node.id ? open : null;
       nodes.push({
-        id: it.node.id, x: p.x + it.x + off.dx, y: p.y + it.y + off.dy, w: CARD_W, h: CARD_H, area: p.area,
+        id: it.node.id, x: p.x + it.x + off.dx, y: p.y + it.y + off.dy, w: own ? own.w : CARD_W, h: own ? own.h : CARD_H, area: p.area,
         tab: p.tabs.get(it.node.id) ?? null, folded: folded.has(it.node.id) && it.node.children.length > 0, hidden: it.node.count - 1,
       });
     }
@@ -248,15 +310,19 @@ const kidsOf = (opts) => {
  * @param {MessageEdge[]} messages message edges (messages.js edges)
  * @param {number} width the view's width
  * @param {LayoutOpts & { height?: number }} [opts] `height`: the view's height, for `fits` and shapes
- * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: { id: string, label: string }[], bounds: { w: number, h: number }, fits: boolean }}
+ * @returns {{ nodes: CanvasNode[], areas: CanvasArea[], edges: GraphEdge[], empty: { id: string, label: string }[], bounds: { w: number, h: number }, fits: boolean, open: OpenRect | null }}
  */
 export function layoutCanvas(roots, messages, width, opts = {}) {
   const height = opts.height ?? width * 0.6;
+  const openOpt = opts.open;
+  const resolved = openDims(openOpt);
+  // Fits is always computed from the closed layout so opening a card never flips auto-scope.
+  const closedFits = resolved ? layoutCanvas(roots, messages, width, { ...opts, open: undefined }).fits : null;
   const kids = kidsOf(opts);
   const { groups, empty } = spacesOf(roots);
   const avail = width - MARGIN * 2;
   const aspect = Math.max(0.5, width / Math.max(1, height));
-  const inner = groups.map((g) => interior(g.roots.map((r) => block(r.node, kids)), avail - PAD * 2, aspect));
+  const inner = groups.map((g) => interior(g.roots.map((r) => block(r.node, kids, resolved)), avail - PAD * 2, aspect));
   const boxes = inner.map((b) => ({ w: b.w + PAD * 2, h: b.h + PAD * 2 + LABEL }));
   const spots = skyline(boxes, avail, SPACE_GAP);
   /** @type {CanvasArea[]} */
@@ -266,12 +332,31 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
   }));
   const { nodes, edges } = realize(groups.map((g, i) => ({
     block: inner[i], x: areas[i].x + PAD, y: areas[i].y + PAD + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])),
-  })), messages, opts);
+  })), messages, opts, resolved);
   const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN));
   const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN));
-  const right = Math.max(width, cw, ...nodes.map((n) => n.x + n.w + MARGIN));
-  const bottom = Math.max(MARGIN * 2, ch, ...nodes.map((n) => n.y + n.h + MARGIN));
-  return { nodes, areas, edges, empty, bounds: { w: right, h: bottom }, fits: cw <= width * 1.1 && ch <= height * 1.1 };
+  let right = Math.max(width, cw, ...nodes.map((n) => n.x + n.w + MARGIN));
+  let bottom = Math.max(MARGIN * 2, ch, ...nodes.map((n) => n.y + n.h + MARGIN));
+  /** @type {OpenRect | null} */
+  let open = null;
+  if (resolved) {
+    const selected = nodes.find((n) => n.id === resolved.id);
+    if (selected) {
+      open = openRectFor(selected, openOpt, right);
+      if (open) {
+        selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h;
+        right = Math.max(right, open.x + open.w + MARGIN);
+        bottom = Math.max(bottom, open.y + open.h + MARGIN);
+        // Re-evaluate against the final plane bounds.
+        open = openRectFor(selected, openOpt, right);
+        selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h;
+        right = Math.max(right, open.x + open.w + MARGIN);
+        bottom = Math.max(bottom, open.y + open.h + MARGIN);
+      }
+    }
+  }
+  const fits = resolved ? closedFits : cw <= width * 1.1 && ch <= height * 1.1;
+  return { nodes, areas, edges, empty, bounds: { w: right, h: bottom }, fits, open };
 }
 
 /**
@@ -279,25 +364,46 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
  * from agents elsewhere, stubs that end in a chip naming the other side, stacked at the right.
  * @param {Node[]} roots @param {string} spaceId @param {MessageEdge[]} messages @param {number} width
  * @param {LayoutOpts & { height?: number }} [opts]
- * @returns {{ nodes: CanvasNode[], edges: GraphEdge[], stubs: Stub[], bounds: { w: number, h: number }, group: Group | null }}
+ * @returns {{ nodes: CanvasNode[], edges: GraphEdge[], stubs: Stub[], bounds: { w: number, h: number }, group: Group | null, open: OpenRect | null }}
  */
 export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   const height = opts.height ?? width * 0.6;
+  const openOpt = opts.open;
+  const resolved = openDims(openOpt);
   const kids = kidsOf(opts);
   const { groups } = spacesOf(roots);
   const g = groups.find((x) => x.id === spaceId) ?? null;
-  if (!g) return { nodes: [], edges: [], stubs: [], bounds: { w: width, h: height }, group: null };
+  if (!g) return { nodes: [], edges: [], stubs: [], bounds: { w: width, h: height }, group: null, open: null };
   // Where every visible agent lives, to name the far end of a stub.
   /** @type {Map<string, Group>} */
   const home = new Map();
   /** @param {Node} n @param {Group} grp */
   const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
   groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
-  const stubW = 190;
-  const b = interior(g.roots.map((r) => block(r.node, kids)), width - MARGIN * 2 - stubW, 1, "fill");
-  const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts);
+  // Visible ids in the shown space; reserve the stub column only when a message will draw a stub.
+  /** @type {Set<string>} */
+  const inSpace = new Set();
+  /** @param {Node} n */
+  const markSpace = (n) => { inSpace.add(n.id); kids(n).forEach(markSpace); };
+  g.roots.forEach((r) => markSpace(r.node));
+  const hasStub = messages.some((m) => {
+    const inFrom = inSpace.has(m.from), inTo = inSpace.has(m.to);
+    if (inFrom === inTo) return false;
+    return home.has(inFrom ? m.to : m.from);
+  });
+  const stubW = hasStub ? 190 : 0;
+  const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
+  const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
   const at = new Map(nodes.map((n) => [n.id, n]));
   const chipX = MARGIN + b.w + 56;
+  const selected = resolved ? at.get(resolved.id) ?? null : null;
+  let right0 = Math.max(width, MARGIN + b.w + (hasStub ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
+  /** @type {OpenRect | null} */
+  let open = null;
+  if (selected && openOpt) {
+    open = openRectFor(selected, openOpt, right0);
+    if (open) { selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h; }
+  }
   /** @type {Stub[]} */
   const stubs = [];
   for (const m of messages) {
@@ -312,9 +418,21 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   // Stack chips so they don't collide.
   stubs.sort((a, b) => a.y1 - b.y1);
   for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + 24);
-  const right = Math.max(width, MARGIN + b.w + (stubs.length ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
-  const bottom = Math.max(height, MARGIN + LABEL + b.h + MARGIN, ...stubs.map((s) => s.y1 + 24));
-  return { nodes, edges, stubs, bounds: { w: right, h: bottom }, group: g };
+  let right = Math.max(width, MARGIN + b.w + (stubs.length ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
+  let bottom = Math.max(height, MARGIN + LABEL + b.h + MARGIN, ...stubs.map((s) => s.y1 + 24));
+  if (open) {
+    right = Math.max(right, open.x + open.w + MARGIN);
+    bottom = Math.max(bottom, open.y + open.h + MARGIN);
+    if (selected && openOpt) {
+      open = openRectFor(selected, openOpt, right);
+      if (open) {
+        selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h;
+        right = Math.max(right, open.x + open.w + MARGIN);
+        bottom = Math.max(bottom, open.y + open.h + MARGIN);
+      }
+    }
+  }
+  return { nodes, edges, stubs, bounds: { w: right, h: bottom }, group: g, open };
 }
 
 /** The bends of a wrapped child's link: down from the parent, along to its column's trunk, down the trunk, into the child's left side. @param {CanvasNode} a @param {CanvasNode} b @param {number} trunk @returns {[number, number][]} */
