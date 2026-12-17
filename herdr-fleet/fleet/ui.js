@@ -48,10 +48,11 @@ export const track = (s) => [...s.toUpperCase()].join("\u200a");
 /** A tiny tracked label. @param {Theme} t @param {string} s */
 export const label = (t, s) => div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
-/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string, dim?: boolean }} [o] */
+/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string, dim?: boolean, maxW?: number }} [o] */
 export const tag = (t, s, hot = false, o = {}) => div()
   .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
   .when(!o.shrink, (e) => e.flex_none())
+  .when(Number.isFinite(o.maxW), (e) => e.max_w(o.maxW))
   .px(5).h(16).flex().items_center().border(1).rounded(2)
   .border_color(o.dim ? (t.hairline ?? alpha(t.muted, 0.35)) : hot ? t.blocked : (t.border ?? alpha(t.muted, 0.45)))
   .font_family(FONT.mono).text_size(FS.micro).text_color(o.dim ? t.muted : hot ? t.blocked : t.muted).whitespace_nowrap()

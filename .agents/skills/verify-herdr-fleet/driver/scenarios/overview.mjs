@@ -70,6 +70,113 @@ export async function overview(run) {
     );
   });
 
+  await run.step("full-hour folded card footer and long remote addresses fit card content", async () => {
+    const { makeTerm } = await import("../fixtures.mjs");
+    const { childrenOf, nodeOf } = await import("../element.mjs");
+    const est = (text, size = 11, k = 0.62) => { let w = 0; for (const ch of String(text)) w += (ch === "\u200a" ? 0.17 : ch === " " ? 0.34 : k) * size; return w; };
+    const callsOf = (el) => (nodeOf(el).calls ?? []).map((c) => String(c[0]));
+    const footerAudit = (addr) => {
+      const summary = run.byId(`card-summary-${addr}`);
+      if (!summary) return null;
+      const inner = childrenOf(summary)[0];
+      const footer = childrenOf(inner)[3];
+      const fk = childrenOf(footer);
+      const gap = nodeOf(footer).styles.gap ?? 6;
+      const contentW = (nodeOf(summary).styles.w ?? 248) - 20 - 2;
+      let fixed = 0;
+      const items = [];
+      for (const k of fk) {
+        const kn = nodeOf(k); const t = textOf(k);
+        if (!t) continue;
+        const natural = est(t, kn.styles.text_size ?? 12);
+        if (kn.styles.px || kn.styles.border) { const w = (kn.styles.px ?? 0) * 2 + (kn.styles.border ?? 0) * 2 + natural; fixed += w; items.push({ text: norm(t), w, boxed: true }); }
+        else if ((kn.calls ?? []).some((c) => c[0] === "flex_1")) items.push({ text: norm(t), flex: true });
+        else { const cap = Number.isFinite(kn.styles.max_w) ? kn.styles.max_w : Infinity; const w = Math.min(natural, cap); fixed += w; items.push({ text: norm(t), w, truncate: callsOf(k).includes("truncate"), tooltip: kn.tooltip ?? null, spark: callsOf(k).includes("font_family") ? kn.texts.length : undefined }); }
+      }
+      const gaps = gap * Math.max(0, fk.length - 1);
+      return { contentW, total: +(fixed + gaps).toFixed(1), overflow: +(fixed + gaps - contentW).toFixed(1), minW0: nodeOf(footer).styles.min_w === 0 || callsOf(footer).includes("min_w"), overflowHidden: callsOf(footer).includes("overflow_hidden"), sparkCells: [...textOf(childrenOf(footer)[0])].filter((ch) => ch !== " ").length, status: items.find((x) => /working|idle|blocked|unknown/.test(x.text || "")) };
+    };
+    const now = Date.now();
+    const full = (await import("../fixtures.mjs")).overview();
+    full.terminals = full.terminals.map((t) => (t.address === "t1" || t.address === "t2") ? { ...t, status_ms: now - 3650000, created_ms: now - 4000000 } : t);
+    await run.startFresh(full);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("space");
+    await run.key("escape");
+    const folded = footerAudit("t1");
+    await run.clickCard("card-t1");
+    await run.key("space");
+    await run.key("escape");
+    const unfolded = footerAudit("t1");
+    run.expect("full-hour folded card footer fits 226px content with 12 spark cells, min_w0/overflow_hidden and truncating tooltipped status",
+      Boolean(folded) && folded.overflow <= 0.5 && folded.sparkCells === 12 && folded.minW0 && folded.overflowHidden && Boolean(folded.status?.truncate) && Boolean(folded.status?.tooltip),
+      { folded });
+    run.expect("full-hour unfolded card footer fits 226px content with 16 spark cells and min_w0/overflow_hidden",
+      Boolean(unfolded) && unfolded.overflow <= 0.5 && unfolded.sparkCells === 16 && unfolded.minW0 && unfolded.overflowHidden,
+      { unfolded });
+
+    const CLAUDE = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, agent: true, shell: false };
+    const PI = { key: "pi", name: "pi", icon: "icons/pi.svg", tint: false, agent: true, shell: false };
+    const M1 = "buildbox-remote-arm64";
+    const M2 = "infrastructure-and-platform-operations-node";
+    const longRemote = {
+      terminals: [
+        makeTerm("t1", { now, status: "working", program: CLAUDE, title: "Local lead", labels: { "herdr.space": "s1", "herdr.tab": "tab1" } }),
+        makeTerm(`${M1}/t9`, { now, status: "idle", program: PI, title: "Remote build worker", labels: { "herdr.space": `${M1}/s1`, "herdr.tab": `${M1}/tab1` } }),
+        makeTerm(`${M2}/t8`, { now, status: "blocked", kind: "permission", program: PI, title: "Remote platform worker", labels: { "herdr.space": `${M2}/s1`, "herdr.tab": `${M2}/tab1` } }),
+      ],
+      agents: [
+        { address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true },
+        { address: `${M1}/t9`, space: `${M1}/s1`, tab: `${M1}/tab1`, pane: "p2" },
+        { address: `${M2}/t8`, space: `${M2}/s1`, tab: `${M2}/tab1`, pane: "p3" },
+      ],
+      spaces: [
+        { id: "s1", name: "web", machine: null, branch: "main", active: true, tabs: [{ id: "tab1", name: "1", index: 1 }] },
+        { id: `${M1}/s1`, name: "web", machine: M1, branch: "remote-main", tabs: [{ id: `${M1}/tab1`, name: "1", index: 1 }] },
+        { id: `${M2}/s1`, name: "web", machine: M2, branch: "remote-main", tabs: [{ id: `${M2}/tab1`, name: "1", index: 1 }] },
+      ],
+      machines: [{ name: null, layout: "ready" }, { name: M1, layout: "ready" }, { name: M2, layout: "loading" }],
+      screens: {},
+    };
+    await run.startFresh(longRemote);
+    await run.resize(1100, 700);
+    const headerAudit = (addr) => {
+      const summary = run.byId(`card-summary-${addr}`);
+      const inner = childrenOf(summary)[0];
+      const row = childrenOf(inner)[0];
+      const rk = childrenOf(row);
+      const gap = nodeOf(row).styles.gap ?? 6;
+      const contentW = (nodeOf(summary).styles.w ?? 248) - 20 - 2;
+      let fixed = 0;
+      const items = [];
+      for (const k of rk) {
+        const kn = nodeOf(k); const t = textOf(k);
+        if (t) {
+          const natural = est(t, kn.styles.text_size ?? 12);
+          const cap = Number.isFinite(kn.styles.max_w) ? kn.styles.max_w : Infinity;
+          const eff = Math.min(natural, cap);
+          const flex1 = (kn.calls ?? []).some((c) => c[0] === "flex_1");
+          if (!flex1) fixed += eff;
+          items.push({ text: norm(t).slice(0, 40), eff, flex1, max_w: kn.styles.max_w ?? null, truncate: callsOf(k).includes("truncate"), tooltip: kn.tooltip ?? null });
+        } else if (kn.styles.w) fixed += kn.styles.w;
+        else fixed += kn.tag === "image" ? (kn.styles.w ?? 13) : (kn.styles.w ?? 12);
+      }
+      const gaps = gap * Math.max(0, rk.length - 1);
+      return { contentW, overflow: +(fixed + gaps - contentW).toFixed(1), nameResidual: +(contentW - fixed - gaps).toFixed(1), minW0: nodeOf(row).styles.min_w === 0 || callsOf(row).includes("min_w"), overflowHidden: callsOf(row).includes("overflow_hidden"), items };
+    };
+    for (const [addr, label] of [[M1 + "/t9", "24-char machine address"], [M2 + "/t8", "42-char machine address"]]) {
+      const hd = headerAudit(addr);
+      const addrItem = hd.items.find((x) => !x.flex1 && Number.isFinite(x.max_w));
+      run.expect(`${label} keeps >=48px name, fits card content and truncates qualified address with full tooltip`,
+        hd.overflow <= 0 && hd.nameResidual >= 48 && hd.minW0 && hd.overflowHidden && Boolean(addrItem) && Number.isFinite(addrItem.max_w) && addrItem.max_w <= 128 && addrItem.truncate && Boolean(addrItem.tooltip),
+        { addr, hd });
+    }
+    // Restore the overview fixture precondition for the following resize step.
+    await run.startFresh((await import("../fixtures.mjs")).overview());
+    await run.resize(1100, 700);
+  });
+
   await run.step("a small window switches to one space with a rail and growing back restores the overview", async () => {
     await run.resize(520, 300);
     run.expect("space rail visible", Boolean(run.byId("fleet-rail")));

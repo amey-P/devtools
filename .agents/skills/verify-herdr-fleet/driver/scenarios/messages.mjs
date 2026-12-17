@@ -344,6 +344,39 @@ export async function messages(run) {
       { rowCount: rows.length, rowIds: rows.map((row) => row.id), hiddenIndicator: hiddenIndicator?.[0] ?? null },
     );
   });
+
+  run.storage.api.clear();
+  await run.step("stacked narrow message time column fits 1d HH:MM without misaligning recipients", async () => {
+    const { overview } = await import("../fixtures.mjs");
+    const now = Date.now();
+    await run.startFresh(overview());
+    run.storage.api.setItem("log", JSON.stringify([
+      { id: "m_today", from: "t1", fromName: "Claude Code", to: "t2", text: "Today message", kind: "message", reach: null, about: null, at: now - 600000 },
+      { id: "m_yesterday", from: "t1", fromName: "Claude Code", to: "t2", text: "Yesterday message", kind: "message", reach: null, about: null, at: now - 24 * 3600000 },
+    ]));
+    await run.startWith(overview());
+    await run.resize(400, 300);
+    await run.clickCard("card-t2");
+    const rows = ["m_yesterday", "m_today"].map((mid) => {
+      const row = run.byId(`msg-t2-${mid}`);
+      const top = row ? nodeOf(row).children.find((c) => typeof c !== "string") : null;
+      const topKids = top ? top.__node().children.filter((c) => typeof c !== "string") : [];
+      const timeEl = topKids[0], toEl = topKids[1];
+      const time = timeEl ? nodeOf(timeEl) : null, to = toEl ? nodeOf(toEl) : null;
+      return {
+        mid, timeText: timeEl ? norm(textOf(timeEl)) : "", timeW: time?.styles.w ?? null,
+        timeTruncate: Boolean(time && (time.calls ?? []).some((c) => c[0] === "truncate")),
+        timeTooltip: time?.tooltip ?? null, topKids: topKids.length, toMinH: to?.styles.min_h ?? null,
+      };
+    });
+    const yest = rows.find((r) => r.mid === "m_yesterday");
+    run.expect("yesterday message stamp renders `1d HH:MM` in the stacked narrow time column and fits (or truncates with tooltip)",
+      Boolean(yest) && /^\d+d \d\d:\d\d$/.test(yest.timeText) && ((typeof yest.timeW === "number" && yest.timeW >= 8 * 0.62 * 12) || (yest.timeTruncate && Boolean(yest.timeTooltip))),
+      rows);
+    run.expect("stacked narrow message rows share the time column width so recipients stay aligned with 24px targets",
+      rows.every((r) => r.topKids === 2 && r.timeW === yest?.timeW && typeof r.toMinH === "number" && r.toMinH >= 24),
+      rows);
+  });
 }
 
 function norm(s) {
