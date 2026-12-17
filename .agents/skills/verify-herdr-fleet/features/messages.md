@@ -6,7 +6,7 @@ Fleet discovers messages and notes by reading an agent's screen (`hc read --line
 
 - `msg-discover` calls `hc read <addr> --lines 600` for agents whose turn changed and parses `<hc from="…">` messages and `<hc>…</hc>` notes from their screens.
 - `msg-edge` draws a dashed message path and an `edge-<from>-<to>` count badge (`×n`) with a tooltip naming the agents, count and last text.
-- `msg-jump` clicks the count badge to select one endpoint, and again to select the other.
+- `msg-jump` clicks the count badge to select one endpoint, and again to select the other; selecting in an unscoped overview may pan transiently to reveal the dossier without writing storage `pan`, and clearing selection restores the clean overview.
 - `msg-log` shows a `messages · N` section in the dossier with sent (`→`), received (`←`) and hc note (`•`) lines, newest first.
 - `msg-link` clicks a recipient link (`msgto-<addr>-<msg>`) to select the other agent.
 - `msg-persist` keeps the message log in storage across a cold reopen on the same storage with blank screens; normal reopen screen reads still run but do not replace the stored log.
@@ -45,4 +45,5 @@ Preconditions:
 - Persistence requires `coldReopen()` with blank screens: a warm `reload()` keeps fixture screens and its reads can mask an ignored stored log. Reopen reads on a cold instance are expected and are not evidence against persistence.
 - The time shown is when Fleet first saw the block, not when it was sent.
 - The sparkline only fills while Fleet is open; history is dated back by `status_ms` at most. Do not assert old sparkline buckets that were never observed.
+- Selecting an endpoint through `edge-*`, keyboard or a `msgto-*` link in an unscoped overview uses a transient reveal pan (not stored in `pan`); clearing selection (`Esc` or empty-canvas click) restores the clean auto-centred overview, while explicit wheel/canvas drag still persists `pan`.
 - Harness effects prove `hc` calls and log storage, not real herdr-core screen contents or live agent messaging.

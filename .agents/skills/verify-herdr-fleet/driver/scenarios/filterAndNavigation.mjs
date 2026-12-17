@@ -117,7 +117,7 @@ function urgentFixture(overview) {
 }
 
 export async function filterAndNavigation(run) {
-  const { overview, empty } = await import("../fixtures.mjs");
+  const { overview, empty, crossSpace } = await import("../fixtures.mjs");
 
   await run.startWith(overview());
   await run.resize(1100, 700);
@@ -360,22 +360,48 @@ export async function filterAndNavigation(run) {
     run.expect("folded t1 hides its child card-t2", !run.byId("card-t2"));
   });
 
-  await run.step("double-click focuses and closes once; canvas click clears selection; close button closes once", async () => {
-    await run.startWith(overview());
+  await run.step("double-click focuses and closes once; single-click header/link stays sane; canvas click clears selection; close button closes once", async () => {
+    await run.startFresh(overview());
     await run.resize(1100, 700);
-    await run.clickCard("card-t3", { clickCount: 2 });
+    // A realistic double-click is two press/release cycles at the same position: the first opens
+    // the dossier (replacing card-t3 with open-t3), and the second lands on that dossier.
+    await run.mouseDown("card-t3", { clickCount: 1, x: 10, y: 10 });
+    await run.mouseUp();
     let delta = lastAction(run).delta;
-    run.expect("double-click dispatches exactly agent.focus for t3", JSON.stringify(delta.runs) === JSON.stringify([{ cmd: "agent.focus", args: { terminal: "t3" } }]), delta.runs);
     run.expect(
-      "double-click closes Fleet exactly once with overlay fleet",
-      delta.closed.length === 1 && delta.closedIds.length === 1 && delta.closedIds[0] === "fleet",
+      "first press/release of double-click opens the t3 dossier with no focus or close",
+      Boolean(run.byId("open-t3")) && run.fleet.sel === "t3" && delta.runs.length === 0 && delta.closed.length === 0,
+      { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
+    );
+    await run.mouseDown("open-t3", { clickCount: 2, x: 10, y: 10 });
+    await run.mouseUp();
+    delta = lastAction(run).delta;
+    run.expect("second press/release of double-click dispatches exactly agent.focus for t3", JSON.stringify(delta.runs) === JSON.stringify([{ cmd: "agent.focus", args: { terminal: "t3" } }]), delta.runs);
+    run.expect(
+      "second press/release of double-click closes Fleet exactly once with overlay fleet",
+      delta.closed.length === 1 && delta.closedIds.length === 1 && delta.closedIds[0] === "fleet" && delta.closed[0]?.id === "fleet",
       { closed: delta.closed, closedIds: delta.closedIds },
     );
 
-    await run.startWith(overview());
+    await run.startFresh(overview());
     await run.resize(1100, 700);
     await run.clickCard("card-t1");
-    expectVisibleSelection(run, "t1", "before canvas click");
+    expectVisibleSelection(run, "t1", "before single-click header close");
+    await run.click("open-head-t1");
+    delta = lastAction(run).delta;
+    run.expect(
+      "single click on dossier header closes it with no host runs or overlay close",
+      run.fleet.sel === null && !run.byId("open-t1") && delta.runs.length === 0 && delta.closed.length === 0,
+      { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
+    );
+    await run.clickCard("card-t1");
+    await run.click("go-t1-t2");
+    delta = lastAction(run).delta;
+    run.expect(
+      "single click on a dossier link selects t2 with no host runs or overlay close",
+      run.fleet.sel === "t2" && Boolean(run.byId("open-t2")) && delta.runs.length === 0 && delta.closed.length === 0,
+      { sel: run.fleet.sel, open: openIds(run), runs: delta.runs, closed: delta.closed },
+    );
     await run.clickCanvas();
     delta = lastAction(run).delta;
     run.expect("canvas click cleared selection", run.fleet.sel === null && openIds(run).length === 0, { sel: run.fleet.sel, open: openIds(run) });
@@ -387,6 +413,56 @@ export async function filterAndNavigation(run) {
       "close button closes Fleet exactly once with overlay fleet and no host runs",
       delta.closed.length === 1 && delta.closedIds.length === 1 && delta.closedIds[0] === "fleet" && delta.runs.length === 0,
       { closed: delta.closed, closedIds: delta.closedIds, runs: delta.runs },
+    );
+  });
+
+  await run.step("unscoped message-edge reveal pan is transient and Esc or cold reopen restores the clean overview", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(700, 700);
+    const clean = planePos(run);
+    run.expect(
+      "precondition: fresh crossSpace at 700x700 is unscoped overview at clean x=14 with no stored pan",
+      !run.byId("fleet-rail") && clean.x === 14 && clean.y === 0 && storedValue(run, "pan") === undefined,
+      { plane: clean, rail: Boolean(run.byId("fleet-rail")), pan: run.storageData.pan },
+    );
+
+    await run.click("edge-t1-t4");
+    let entry = lastAction(run);
+    run.expect(
+      "first edge click opens t1 with no stored pan",
+      Boolean(run.byId("open-t1")) && run.fleet.sel === "t1" && storedValue(run, "pan") === undefined && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan"),
+      { sel: run.fleet.sel, open: openIds(run), storageChanges: entry.delta.storageChanges, pan: run.storageData.pan },
+    );
+
+    await run.click("edge-t1-t4");
+    entry = lastAction(run);
+    const revealed = planePos(run);
+    run.expect(
+      "second edge click opens t4 without persisting pan",
+      Boolean(run.byId("open-t4")) && run.fleet.sel === "t4" && !Object.prototype.hasOwnProperty.call(entry.delta.storageChanges, "pan") && storedValue(run, "pan") === undefined,
+      { sel: run.fleet.sel, open: openIds(run), storageChanges: entry.delta.storageChanges, pan: run.storageData.pan },
+    );
+    run.expect(
+      "edge selection reveals t4 with a transient leftward pan",
+      revealed.x < clean.x,
+      { clean, revealed },
+    );
+
+    await run.key("escape");
+    const afterEsc = planePos(run);
+    run.expect(
+      "Esc clears selection and restores the clean overview pan at x=14 with no stored pan",
+      run.fleet.sel === null && openIds(run).length === 0 && afterEsc.x === 14 && afterEsc.y === 0 && storedValue(run, "pan") === undefined,
+      { sel: run.fleet.sel, open: openIds(run), plane: afterEsc, pan: run.storageData.pan },
+    );
+
+    await run.coldReopen();
+    await run.resize(700, 700);
+    const afterCold = planePos(run);
+    run.expect(
+      "cold reopen renders the clean overview pan at x=14 with no stored pan",
+      !run.byId("fleet-rail") && run.fleet.sel === null && afterCold.x === 14 && afterCold.y === 0 && storedValue(run, "pan") === undefined,
+      { plane: afterCold, sel: run.fleet.sel, pan: run.storageData.pan },
     );
   });
 
