@@ -143,6 +143,19 @@ Time and host-reply controls are exported from `.agents/skills/verify-herdr-flee
 4. The mod directory must exist and contain a regular `main.js`; otherwise the run exits non-zero before creating a run dir or artifacts. `doctor` also honors `--mod`/`FLEET_MOD_DIR` and reports the selected mod.
 5. A mutant expected to break a claim must make the matching assertion fail (exit `1`), with the failure recorded in `assertions.txt`, `steps.json` and `error.txt`. Do not copy the skill tree; the checkout harness drives the selected mod directory directly.
 
+## Visual capture (isolated, macOS)
+
+For visual diagnosis, use a real Herdr window that the run starts and owns. The helper creates a disposable app home and core session, installs the checkout's Fleet mod, seeds spaces with working, idle and blocked fake agents, opens Fleet, and captures the real window with `herdr-app shot`.
+
+```sh
+node .agents/skills/verify-herdr-fleet/visual.mjs capture --state overview --out artifacts/verify-herdr-fleet-reviews/visual/overview.png
+node .agents/skills/verify-herdr-fleet/visual.mjs capture --state empty --out artifacts/verify-herdr-fleet-reviews/visual/empty.png
+```
+
+Each capture writes the PNG and a sidecar JSON with commit, state, seeded spaces, owned app PID, core session and isolation note. The helper uses `/Applications/Herdr.app/Contents/MacOS/Herdr` unless `HERDR_APP_BIN` is set, never reads the person's app home, and removes its temp home after stopping only the app and core it started. The PNG and sidecar survive.
+
+This lane captures only the initial `overview` (three seeded spaces) and `empty` Fleet states. It does not click, type or navigate, so dossier, messages, filter, scoped-space and live-update states are not captured. Objective visual defects (clipping, overlap, contrast, wrong/missing labels) can be reported from these screenshots; taste (hierarchy, spacing, polish) is advisory and not a functional verification gate. Never substitute a headless snapshot for a screenshot claim.
+
 ## Evidence
 
 Proof standards:
@@ -176,4 +189,5 @@ node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --all
 - `driver/fixtures.mjs` — fixture fleets (`empty`, `overview`, `messages`, `crossSpace`, `wide`); add a fixture when a journey needs a precondition the others lack.
 - `driver/driver.mjs` — `Run` class: isolated storage, `FLEET_MAIN` (honors `FLEET_MOD_DIR`), render/flush follow-up rules, strict click/mouse/key/wheel/resize/drag primitives, `reload()` warm reopen, `coldReopen()` cold reopen, per-action effect deltas/notify/compact views, assertion observed views, frame-scoped paint evidence, step/assert recording and artifact writing.
 - `driver/scenarios/index.mjs` and per-scenario modules — the scenario recipes listed under **Drive**.
+- `visual.mjs` — isolated real-window screenshot capture (`capture --state overview|empty --out FILE`) plus PNG/sidecar evidence; never uses the person's window.
 - `features/` — maintained feature map; start at `features/README.md`.
