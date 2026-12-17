@@ -75,6 +75,22 @@ export async function liveUpdates(run) {
     run.expect("recovered poll clears the poll failed status", !run.hasText("poll failed · retrying"), run.textNorm().slice(-240));
     run.expect("older card still hidden until f", !run.byId("card-t8"));
 
+    host.setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
+    await run.act("fireTimer", { ms: 10000 }, async () => {
+      fired = await host.fireTimers(10000);
+      await run.render();
+    });
+    run.expect("failed poll after success fires one 10s timer", fired === 1, fired);
+    run.expect("failed poll after a success retains last-known finished extras", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
+    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("older card still hidden while poll is degraded", !run.byId("card-t8"));
+    host.clearHcHook("ls");
+    await run.act("fireTimer", { ms: 10000 }, async () => {
+      fired = await host.fireTimers(10000);
+      await run.render();
+    });
+    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("poll failed · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
+
     await run.key("f");
     const toggle = run.current.actions.at(-1);
     run.expect(
