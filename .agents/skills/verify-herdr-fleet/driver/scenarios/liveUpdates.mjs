@@ -144,6 +144,9 @@ export async function liveUpdates(run) {
       const b = run.byId(id);
       run.expect(`${id} exists on the ended dossier`, Boolean(b));
       run.expect(`${id} has no click handler`, b ? clickHandlers(b).length === 0 : false, b ? clickHandlers(b).map((h) => h.event) : null);
+      run.expect(`${id} explains the disabled ended state with a tooltip and drops active shortcut glyphs`,
+        Boolean(b) && nodeOf(b).tooltip === "agent ended (not live)" && !/[↵␣⇧]/.test(norm(textOf(b))),
+        b ? { tip: nodeOf(b).tooltip, text: norm(textOf(b)) } : null);
       let error = null;
       try { await run.click(id); } catch (e) { error = String(e?.message ?? e); }
       run.expect(`${id} click is refused as disabled`, Boolean(error && /no click handler/.test(error)), error);

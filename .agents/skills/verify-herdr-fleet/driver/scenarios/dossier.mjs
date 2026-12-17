@@ -48,6 +48,33 @@ function plainText(s) {
   return String(s ?? "").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, "");
 }
 
+function callArgs(n, name) {
+  return (n?.calls ?? []).filter((c) => String(c[0]) === name).map((c) => c.slice(1));
+}
+
+function hasFocusCall(n) {
+  const calls = callArgs(n, "focus");
+  return calls.length > 0 && typeof calls[calls.length - 1][0] === "function";
+}
+
+function nodesWithAncestors(root) {
+  const out = [];
+  const walk = (e, ancestors) => {
+    const n = nodeOf(e);
+    out.push({ n, e, ancestors });
+    for (const c of n.children) if (typeof c !== "string") walk(c, [...ancestors, n]);
+  };
+  walk(root, []);
+  return out;
+}
+
+function findActionRow(run, cardId) {
+  const acts = idsWithPrefix(run, "act-").filter((id) => id.endsWith(`-${cardId}`));
+  if (!acts.length) return null;
+  const found = nodesWithAncestors(run.root).find(({ n }) => n.children.some((c) => typeof c !== "string" && nodeOf(c).id === acts[0]));
+  return found ? found.n : null;
+}
+
 function storedArray(run, key) {
   const raw = run.storageData[key];
   if (Array.isArray(raw)) return raw;
@@ -353,7 +380,7 @@ function expectWrappedFanGeometry(run, paint, { parentCardId, childCardIds, labe
 }
 
 export async function dossier(run) {
-  const { overview, dossierFields, remoteUnplaced, denseFan } = await import("../fixtures.mjs");
+  const { overview, dossierFields, remoteUnplaced, denseFan, crossSpace, messages } = await import("../fixtures.mjs");
   await run.startFresh(overview());
   await run.resize(1200, 800);
 
@@ -560,6 +587,9 @@ export async function dossier(run) {
     expectNoRunsOrClose(run, "child link for permission tag");
     const t2Text = normText(run.byId("card-dossier-t2"));
     run.expect("blocked permission child shows permission reason", t2Text.includes("permission"), t2Text);
+    const alertT2 = normText(run.byId("open-alert-t2"));
+    const headT2 = normText(run.byId("open-head-t2"));
+    run.expect("blocked alert row does not repeat the header state word when a reason is present", alertT2.includes("permission") && !alertT2.includes("B L O C K E D") && headT2.includes("B L O C K E D"), { alertT2, headT2 });
     await run.click("open-head-t2");
     await run.key("f");
     run.expect("f shows finished t4 card", Boolean(run.byId("card-t4")));
@@ -582,6 +612,16 @@ export async function dossier(run) {
           && calls.some((c) => c[0] === "accessibility_label") && !calls.some((c) => c[0] === "tab_stop");
       }),
       ["act-focus-t4", "act-peek-t4"].map((id) => ({ id, calls: run.byId(id)?.__node().calls ?? null })));
+    run.expect("disabled ended actions explain why with a tooltip and drop active shortcut glyphs",
+      ["act-focus-t4", "act-peek-t4"].every((id) => {
+        const b = run.byId(id);
+        if (!b) return false;
+        const text = plainText(textOf(b));
+        const label = (callArgs(b.__node(), "accessibility_label")[0]?.[0] ?? "");
+        return b.__node().tooltip === "agent ended (not live)" && !/[↵␣⇧]/.test(text) && !/[↵␣⇧]/.test(label)
+          && (id === "act-focus-t4" ? text === "FOCUS" : text === "PEEK");
+      }),
+      ["act-focus-t4", "act-peek-t4"].map((id) => ({ id, text: run.byId(id) ? plainText(textOf(run.byId(id))) : null, tip: run.byId(id)?.__node().tooltip ?? null, calls: run.byId(id)?.__node().calls ?? null })));
   });
 
   // Clear carried finished storage so this independent fresh-start step begins empty; startFresh clears again.
@@ -713,7 +753,7 @@ export async function dossier(run) {
     run.expect("close control shows the close icon and 24px target", Boolean(close) && close.__node().styles.w >= 24 && close.__node().styles.h >= 24 && Boolean(find(close, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("close.svg")))), close ? close.__node().styles : null);
     run.expect("close control exposes button role, label and tab stop", Boolean(close) && hasCall(close, "role", "button") && hasCall(close, "accessibility_label") && hasCall(close, "tab_stop", true), close ? close.__node().calls : null);
     const head = run.byId("open-head-t1");
-    run.expect("open-head has left mouse_down stop, tooltip and button semantics", Boolean(head) && Boolean(findHandler(head, "mouse_down", "left")) && head.__node().tooltip === "close dossier (esc)" && hasCall(head, "role", "button") && hasCall(head, "accessibility_label") && hasCall(head, "tab_stop", true), head ? { tip: head.__node().tooltip, handlers: head.__node().handlers.map((h) => h.event) } : null);
+    run.expect("open-head has left mouse_down stop, tooltip, button semantics, focus ring and tab stop", Boolean(head) && Boolean(findHandler(head, "mouse_down", "left")) && head.__node().tooltip === "close dossier (esc)" && hasCall(head, "role", "button") && hasCall(head, "accessibility_label") && hasCall(head, "tab_stop", true) && hasFocusCall(nodeOf(head)), head ? { tip: head.__node().tooltip, handlers: head.__node().handlers.map((h) => h.event), calls: head.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
     await run.mouseDown("open-head-t1", { clickCount: 2 });
     await run.mouseUp();
     expectNoRunsOrClose(run, "header double-click press/release");
@@ -723,9 +763,14 @@ export async function dossier(run) {
     run.expect("close control closes only the dossier", !run.isOpen("t1") && run.fleet.sel === null, { sel: run.fleet.sel, open: run.isOpen("t1") });
     await run.clickCard("card-t1");
     const card = run.byId("card-t1");
-    run.expect("selected card exposes aria_selected true with role/label/tab", hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true), card ? card.__node().calls : null);
+    run.expect("selected open card is a non-button group with label, aria_selected, focus ring and tab stop (no button-in-button)", Boolean(card) && hasCall(card, "role", "group") && !hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true) && hasFocusCall(nodeOf(card)), card ? card.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) : null);
+    const nested = nodesWithAncestors(run.root).filter(({ n }) => (callArgs(n, "role")[0]?.[0] === "button" || (n.handlers ?? []).some((h) => h.event === "click") || callArgs(n, "tab_stop")[0]?.[0] === true) && callArgs(n, "role")[0]?.[0] !== undefined)
+      .filter(({ n, ancestors }) => ancestors.some((a) => callArgs(a, "role")[0]?.[0] === "button"));
+    run.expect("no interactive control has a role=button ancestor", nested.length === 0, nested.map(({ n }) => n.id ?? (n.texts ?? []).join("")));
+    const closeInsideHead = Boolean(find(run.byId("open-head-t1"), (_e, n) => n.id === "open-close-t1"));
+    run.expect("open-close-t1 is a sibling outside open-head-t1 so the header button owns no nested close button", Boolean(run.byId("open-close-t1")) && !closeInsideHead, { closeInsideHead });
     const siblingCard = run.byId("card-t2");
-    run.expect("unselected card exposes aria_selected false with role/label/tab", Boolean(siblingCard) && hasCall(siblingCard, "role", "button") && hasCall(siblingCard, "accessibility_label") && hasCall(siblingCard, "aria_selected", false) && hasCall(siblingCard, "tab_stop", true), siblingCard ? siblingCard.__node().calls : null);
+    run.expect("unselected card exposes button role, aria_selected false, focus ring and tab stop", Boolean(siblingCard) && hasCall(siblingCard, "role", "button") && hasCall(siblingCard, "accessibility_label") && hasCall(siblingCard, "aria_selected", false) && hasCall(siblingCard, "tab_stop", true) && hasFocusCall(nodeOf(siblingCard)), siblingCard ? siblingCard.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) : null);
     const go = run.byId("go-t1-t2");
     run.expect("dossier link has role/label/tab and min height 24", hasCall(go, "role", "button") && hasCall(go, "accessibility_label") && hasCall(go, "tab_stop", true) && nodeOf(go).styles.min_h >= 24, go ? { styles: nodeOf(go).styles, calls: go.__node().calls } : null);
     for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
@@ -811,11 +856,83 @@ export async function dossier(run) {
           && nodeOf(body).handlers.some((h) => h.event === "scroll_wheel")
           && Boolean(run.byId("open-close-t1")),
         body ? { calls: nodeOf(body).calls, handlers: nodeOf(body).handlers.map((h) => h.event) } : null);
+      const row = findActionRow(run, "t1");
+      run.expect(`at ${w}x${h} the action row wraps inside the dossier with min_w(0)`,
+        Boolean(row) && row.calls.some((c) => c[0] === "flex_wrap") && row.styles.min_w === 0 && nodeOf(run.byId("card-dossier-t1")).styles.w <= Math.min(460, canvasW - 24) + 1e-6,
+        row ? { calls: row.calls.map((c) => String(c[0])), styles: row.styles } : null);
+      const closeEl = run.byId("open-close-t1");
+      run.expect(`at ${w}x${h} close control stays a 24x24 target`, Boolean(closeEl) && nodeOf(closeEl).styles.w >= 24 && nodeOf(closeEl).styles.h >= 24, closeEl ? nodeOf(closeEl).styles : null);
+      if (w <= 420) {
+        const head = run.byId("open-head-t1");
+        const headNode = head?.__node();
+        const innerW = (dossier?.styles.w ?? 0) - 28;
+        const headKids = headNode ? headNode.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c)) : [];
+        const nameNode = headKids.find((k) => k.styles.text_size === 16);
+        const gap = headNode?.styles.gap ?? 8;
+        const fixed = headKids.filter((k) => k !== nameNode).reduce((sum, k) => {
+          if (k.styles.w) return sum + k.styles.w;
+          const text = (k.texts ?? []).join("");
+          if (text) return sum + [...text].reduce((wsum, ch) => wsum + (ch === "\u200a" ? 0.16 : ch === " " ? 0.32 : 0.6) * (k.styles.text_size ?? 12), 0);
+          return sum;
+        }, 0) + gap * Math.max(0, headKids.length - 1);
+        run.expect(`at ${w}x${h} compact dossier header hides program icon and short id so the name keeps usable width`,
+          Boolean(headNode) && Boolean(nameNode) && nameNode.calls.some((c) => c[0] === "flex_1") && nameNode.calls.some((c) => c[0] === "min_w" && c[1] === 0)
+            && headKids.some((k) => (k.texts ?? []).join("") === "Claude Code")
+            && !headKids.some((k) => (k.texts ?? []).join("") === "t1")
+            && !headKids.some((k) => k.tag === "image")
+            && innerW - fixed >= 48,
+          { innerW, fixed, remaining: innerW - fixed, kids: headKids.map((k) => ({ tag: k.tag, text: (k.texts ?? []).join(""), styles: k.styles })) });
+      }
     }
     await run.resize(520, 300);
     await run.click("open-close-t1");
     expectNoRunsOrClose(run, "scoped 520 close control");
     run.expect("visible close control closes the dossier at 520x300 without closing Fleet", !run.isOpen("t1") && run.fleet.sel === null, { sel: run.fleet.sel, open: run.isOpen("t1") });
+  });
+
+  // Narrow dossier checks: 4-button action row at 520, headless t2 at 420, message rows at 420/520.
+  run.storage.api.clear();
+  await run.step("narrow dossier actions wrap and message rows adapt fixed widths at 520/420", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(520, 300);
+    await run.clickCard("card-t1");
+    const row520 = findActionRow(run, "t1");
+    const buttons = ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"].map((id) => run.byId(id));
+    run.expect("at 520 the 4-button crossSpace action row wraps with min_w(0) and all four buttons render",
+      Boolean(row520) && row520.calls.some((c) => c[0] === "flex_wrap") && row520.styles.min_w === 0 && buttons.every(Boolean) && buttons.length === 4,
+      row520 ? { calls: row520.calls.map((c) => String(c[0])), styles: row520.styles, buttons: buttons.map((b) => b?.__node().id ?? null) } : null);
+
+    await run.startFresh(overview());
+    await run.resize(420, 300);
+    await run.clickCard("card-t1");
+    await run.click("go-t1-t2");
+    const row420 = findActionRow(run, "t2");
+    run.expect("at 420 headless t2 has focus/peek/give-pane in a wrapping min_w(0) action row",
+      Boolean(row420) && row420.calls.some((c) => c[0] === "flex_wrap") && row420.styles.min_w === 0
+        && Boolean(run.byId("act-focus-t2")) && Boolean(run.byId("act-peek-t2")) && Boolean(run.byId("act-keep-t2")),
+      row420 ? { calls: row420.calls.map((c) => String(c[0])), styles: row420.styles } : null);
+
+    await run.startFresh(messages());
+    for (const [w, h] of [[520, 300], [420, 300]]) {
+      await run.resize(w, h);
+      await run.clickCard("card-t2");
+      const dossier = nodeOf(run.byId("card-dossier-t2"));
+      const innerW = (dossier.styles?.w ?? 0) - 28;
+      const rows = idsWithPrefix(run, "msg-t2-").map((id) => run.byId(id).__node());
+      const narrow = (dossier.styles?.w ?? 0) - 28 <= 292;
+      run.expect(`at ${w}x${h} dossier message rows use compact fixed widths leaving positive width for the body`,
+        rows.length > 0 && rows.every((r) => {
+          const kids = r.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+          const time = kids[0], to = kids[1], body = kids[2];
+          const fixed = (time?.styles.w ?? 0) + (to?.styles.w ?? 0) + (r.styles.gap ?? 8) * 2;
+          return time?.styles.w === (narrow ? 56 : 68) && to?.styles.w === (narrow ? 84 : 110)
+            && body && body.styles.min_w === 0 && body.calls.some((c) => c[0] === "flex_1" || c[1] === 1 || c[0] === "flex_1")
+            && innerW - fixed > 0;
+        }),
+        { dossierW: dossier.styles?.w, innerW, rows: rows.map((r) => ({ id: r.id, gap: r.styles.gap, kids: r.children.filter((c) => typeof c !== "string").map((c) => ({ text: (nodeOf(c).texts ?? []).join(""), w: nodeOf(c).styles.w, min_w: nodeOf(c).styles.min_w, calls: nodeOf(c).calls.map((x) => String(x[0])) })) })) });
+      await run.key("escape");
+      if (run.isOpen("t2")) await run.key("escape");
+    }
   });
 
   // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.

@@ -1,10 +1,102 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { nodeOf } from "../element.mjs";
+import { el, find, findHandler, nodeOf, textOf } from "../element.mjs";
+
+
+function parseHex(c) {
+  if (typeof c !== "string" || !c.startsWith("#")) return null;
+  const h = c.slice(1);
+  if (h.length === 6) return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: 1 };
+  if (h.length === 8) return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: parseInt(h.slice(6, 8), 16) / 255 };
+  if (h.length === 3) return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16), a: 1 };
+  return null;
+}
+function overColor(fg, bg) {
+  return { r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 };
+}
+function mixColor(a, b, t) {
+  return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1 };
+}
+function luminance(c) {
+  const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+}
+function contrastRatio(a, b) {
+  const l1 = luminance(a), l2 = luminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+function textAudit(root, baseHex) {
+  const base = parseHex(baseHex) ?? { r: 0, g: 0, b: 0, a: 1 };
+  const rootNode = nodeOf(root);
+  const out = [];
+  const walk = (e, parentBg, inheritedFg, inheritedOpacity) => {
+    const n = nodeOf(e);
+    let localBg = parentBg;
+    if (n.styles.bg) {
+      const c = parseHex(n.styles.bg);
+      if (c) localBg = c.a >= 1 ? c : overColor(c, parentBg);
+    }
+    const fg = n.styles.text_color ? parseHex(n.styles.text_color) : inheritedFg;
+    const parentOp = typeof inheritedOpacity === "number" ? inheritedOpacity : 1;
+    const op = parentOp * (typeof n.styles.opacity === "number" ? Math.max(0, Math.min(1, n.styles.opacity)) : 1);
+    const tx = [...(n.texts ?? [])].join("").trim();
+    if (tx && fg) {
+      const fgLine = overColor(fg, localBg);
+      const effFg = op >= 1 ? fgLine : mixColor(base, fgLine, op);
+      const effBg = op >= 1 ? localBg : mixColor(base, localBg, op);
+      out.push({ text: tx.slice(0, 40), ratio: contrastRatio(effFg, effBg), opacity: op });
+    }
+    for (const c of n.children) if (typeof c !== "string") walk(c, localBg, fg ?? null, op);
+  };
+  walk(root, base, rootNode.styles.text_color ? parseHex(rootNode.styles.text_color) : null, 1);
+  return {
+    count: out.length,
+    min: out.length ? Math.min(...out.map((o) => o.ratio)) : 0,
+    lowOpacity: out.filter((o) => o.opacity < 1).length,
+    fails: out.filter((o) => o.ratio < 4.5),
+  };
+}
+function summaryInner(cardSummaryEl) {
+  const card = cardSummaryEl ? nodeOf(cardSummaryEl) : null;
+  const child = card ? card.children.find((c) => typeof c !== "string") : null;
+  return child ? nodeOf(child) : null;
+}
+
+function tabStops(root) {
+  const out = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    const tis = (n.calls ?? []).filter((c) => c[0] === "tab_index").map((c) => c[1]);
+    const tss = (n.calls ?? []).filter((c) => c[0] === "tab_stop").map((c) => c[1]);
+    const focusCalls = (n.calls ?? []).filter((c) => c[0] === "focus" && typeof c[1] === "function");
+    if (tis.length || tss.some((v) => v === true)) {
+      let focusStyle = null;
+      if (focusCalls.length) {
+        const probe = el("focusProbe");
+        try { focusCalls[focusCalls.length - 1][1](probe); focusStyle = { ...probe.__node().styles }; } catch (err) { focusStyle = { error: String(err) }; }
+      }
+      out.push({ id: n.id, index: tis.length ? tis[tis.length - 1] : null, tabIndexCalls: tis.length, tabStop: tss.some((v) => v === true), focusCalls: focusCalls.length, focusStyle });
+    }
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+function expectFocusableStops(run, stops, label) {
+  run.expect(`${label}: every tab stop has exactly one tab_index and a focus style call`, stops.length > 0 && stops.every((s) => s.tabIndexCalls === 1 && s.tabStop === true && s.focusCalls >= 1 && !s.focusStyle?.error), stops);
+  run.expect(`${label}: every tab stop focus callback declares a visible border or background style`, stops.every((s) => s.focusStyle && (s.focusStyle.border_color !== undefined || s.focusStyle.bg !== undefined)), stops.map((s) => ({ id: s.id, focusStyle: s.focusStyle })));
+  const indices = stops.map((s) => s.index);
+  run.expect(`${label}: tab indices are unique and sequential from 0`, new Set(indices).size === stops.length && [...indices].sort((a, b) => a - b).every((v, i) => v === i), indices);
+}
 
 function lastAction(run) {
   const entry = run.actions[run.actions.length - 1];
   if (!entry || !entry.delta) throw new Error("no action delta recorded for assertion");
   return entry;
+}
+
+function normTextOf(el) {
+  return textOf(el).replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
 }
 
 function openIds(run) {
@@ -123,8 +215,19 @@ export async function filterAndNavigation(run) {
     const t1 = run.byId("card-t1").__node();
     const t2 = run.byId("card-t2").__node();
     const t3 = run.byId("card-t3").__node();
-    run.expect("unmatched cards dim to opacity 0.25", t1.styles.opacity === 0.25 && t3.styles.opacity === 0.25, { t1: t1.styles, t3: t3.styles });
-    run.expect("matched card stays undimmed", t2.styles.opacity === 1, t2.styles);
+    run.expect("all filter tiles keep opacity 1 (no tile opacity dimming)", t1.styles.opacity === 1 && t2.styles.opacity === 1 && t3.styles.opacity === 1, { t1: t1.styles, t2: t2.styles, t3: t3.styles });
+    const s1 = summaryInner(run.byId("card-summary-t1"));
+    const s2 = summaryInner(run.byId("card-summary-t2"));
+    const s3 = summaryInner(run.byId("card-summary-t3"));
+    run.expect("unmatched cards dim non-text surface/border cues relative to the matched card",
+      Boolean(s1 && s2 && s3) && s1.styles.bg !== s2.styles.bg && s3.styles.bg !== s2.styles.bg && s1.styles.border_color !== s2.styles.border_color && s3.styles.border_color !== s2.styles.border_color,
+      { t1: s1?.styles, t2: s2?.styles, t3: s3?.styles });
+    const baseHex = nodeOf(run.root).styles.bg;
+    const dimAudit = { t1: textAudit(run.byId("card-t1"), baseHex), t3: textAudit(run.byId("card-t3"), baseHex), t2: textAudit(run.byId("card-t2"), baseHex) };
+    run.expect("filter-dimmed card text keeps >=4.5:1 contrast with no ancestor text opacity",
+      dimAudit.t1.count > 5 && dimAudit.t3.count > 5 && dimAudit.t1.min >= 4.5 && dimAudit.t3.min >= 4.5 && dimAudit.t1.lowOpacity === 0 && dimAudit.t3.lowOpacity === 0 && dimAudit.t2.min >= 4.5,
+      dimAudit);
+    run.expect("unmatched cards stay interactive (click handler remains)", Boolean(findHandler(run.byId("card-t1"), "mouse_down", "left")) && Boolean(findHandler(run.byId("card-t3"), "mouse_down", "left")));
     run.expect("unmatched cards are not removed from a populated fleet", !run.hasText("Nothing matches"));
     await run.key("backspace");
     run.expect("backspace edited the filter", run.fleet.filter === "worke", run.fleet.filter);
@@ -282,7 +385,7 @@ export async function filterAndNavigation(run) {
     await run.key("0");
     const zeroDelta = lastAction(run).delta;
     expectPlane(run, home, "after 0 resets the unscoped view home");
-    expectStoredJson(run, "pan", dragged, "after 0 (stored pan unchanged)");
+    run.expect("0 clears stored pan and marks the overview un-panned", storedValue(run, "pan") === undefined && run.fleet.panned === false && Boolean(zeroDelta.storageChanges.pan), { pan: run.storageData.pan, panned: run.fleet.panned, storageChanges: zeroDelta.storageChanges });
     run.expect("0 has no host runs or close", zeroDelta.runs.length === 0 && zeroDelta.closed.length === 0, { runs: zeroDelta.runs, closed: zeroDelta.closed });
 
     await run.drag("card-t3", 2, 2);
@@ -299,20 +402,25 @@ export async function filterAndNavigation(run) {
     expectStoredJson(run, "moved", { t1: { dx: 50, dy: 20 } }, "after card drag(50, 20)");
     expectPlane(run, home, "after card drag (plane unchanged)");
 
+    await run.dragCanvas(18, 9);
+    const repanned = { x: home.x + 18, y: home.y + 9 };
+    expectPlane(run, repanned, "after canvas drag(18, 9) persists a fresh overview pan");
+    expectStoredJson(run, "pan", repanned, "after canvas drag(18, 9) persists a fresh overview pan");
+
     await run.reload();
     const reloadDelta = lastAction(run).delta;
     await run.resize(1100, 700);
     run.expect("reload replaces host call history", reloadDelta.reset === true, reloadDelta.reset);
     expectCardPos(run, "t1", moved, "after warm reload");
     expectStoredJson(run, "moved", { t1: { dx: 50, dy: 20 } }, "after warm reload");
-    expectStoredJson(run, "pan", dragged, "after warm reload");
-    expectPlane(run, dragged, "after warm reload restores the persisted overview pan");
+    expectStoredJson(run, "pan", repanned, "after warm reload");
+    expectPlane(run, repanned, "after warm reload restores the persisted overview pan");
 
     await run.key("r");
     const rDelta = lastAction(run).delta;
     expectCardPos(run, "t1", t1Home, "after r resets moved offsets");
     expectStoredJson(run, "moved", {}, "after r resets moved offsets");
-    expectPlane(run, dragged, "after r (plane unchanged)");
+    expectPlane(run, repanned, "after r (plane unchanged)");
     run.expect("r has no host runs or close", rDelta.runs.length === 0 && rDelta.closed.length === 0, { runs: rDelta.runs, closed: rDelta.closed });
   });
 
@@ -574,7 +682,16 @@ export async function filterAndNavigation(run) {
     const s2Row = run.byId("rail-space:s2")?.__node();
     const s1Row = run.byId("rail-space:s1")?.__node();
     run.expect("scoped cross-space filter auto-switches the rail selection to docs", Boolean(s2Row && s1Row) && (s2Row.styles.bg ?? null) !== null && (s1Row.styles.bg ?? null) === null, { s1: s1Row?.styles ?? null, s2: s2Row?.styles ?? null });
-    run.expect("scoped cross-space filter renders the matched card undimmed and unmatched space cards dimmed", Boolean(run.byId("card-t15")) && run.byId("card-t15").__node().styles.opacity === 1 && run.byId("card-t13").__node().styles.opacity === 0.25, { t15: run.byId("card-t15")?.__node().styles, t13: run.byId("card-t13")?.__node().styles });
+    const s15 = summaryInner(run.byId("card-summary-t15"));
+    const s13 = summaryInner(run.byId("card-summary-t13"));
+    const scopedBase = nodeOf(run.root).styles.bg;
+    const a15 = textAudit(run.byId("card-t15"), scopedBase);
+    const a13 = textAudit(run.byId("card-t13"), scopedBase);
+    run.expect("scoped cross-space filter keeps tile opacity 1, dims only non-text cues and keeps dimmed text >=4.5:1",
+      Boolean(run.byId("card-t15")) && run.byId("card-t15").__node().styles.opacity === 1 && run.byId("card-t13").__node().styles.opacity === 1
+        && Boolean(s15 && s13) && s13.styles.bg !== s15.styles.bg && s13.styles.border_color !== s15.styles.border_color
+        && a15.min >= 4.5 && a13.min >= 4.5 && a13.lowOpacity === 0,
+      { t15: run.byId("card-t15")?.__node().styles, t13: run.byId("card-t13")?.__node().styles, s15: s15?.styles, s13: s13?.styles, a15, a13 });
     await run.key("escape");
     await run.key("/");
     await run.type("zzzz");
@@ -590,16 +707,26 @@ export async function filterAndNavigation(run) {
     };
     await run.startFresh(overview());
     await run.resize(1100, 700);
-    for (const id of ["fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
+    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
       const el = run.byId(id);
-      run.expect(`${id} is a visible pointer control with tooltip and button role`, Boolean(el) && Boolean(el.__node().tooltip) && hasCall(id, "role", "button") && hasCall(id, "accessibility_label") && hasCall(id, "tab_stop", true), el ? { tip: el.__node().tooltip, calls: el.__node().calls } : null);
+      run.expect(`${id} is a visible pointer control with tooltip, button role, label, focus ring and tab stop`, Boolean(el) && Boolean(el.__node().tooltip) && hasCall(id, "role", "button") && hasCall(id, "accessibility_label") && hasCall(id, "tab_stop", true) && el.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), el ? { tip: el.__node().tooltip, calls: el.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
     }
-    for (const id of ["fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
+    for (const id of ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
       const el = run.byId(id);
       run.expect(`${id} is at least a 24x24 pointer target`, Boolean(el) && nodeOf(el).styles.h >= 24 && nodeOf(el).styles.min_h >= 24 && nodeOf(el).styles.min_w >= 24, el ? nodeOf(el).styles : null);
     }
     const closeBtn = run.byId("fleet-close");
-    run.expect("header close is a 24x24 button with tooltip, role, label and tab stop", Boolean(closeBtn) && nodeOf(closeBtn).styles.w >= 24 && nodeOf(closeBtn).styles.h >= 24 && Boolean(closeBtn.__node().tooltip) && hasCall("fleet-close", "role", "button") && hasCall("fleet-close", "accessibility_label") && hasCall("fleet-close", "tab_stop", true), closeBtn ? { styles: nodeOf(closeBtn).styles, calls: closeBtn.__node().calls } : null);
+    run.expect("header close is a 24x24 button with tooltip, role, label, focus ring and tab stop", Boolean(closeBtn) && nodeOf(closeBtn).styles.w >= 24 && nodeOf(closeBtn).styles.h >= 24 && Boolean(closeBtn.__node().tooltip) && hasCall("fleet-close", "role", "button") && hasCall("fleet-close", "accessibility_label") && hasCall("fleet-close", "tab_stop", true) && closeBtn.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), closeBtn ? { styles: nodeOf(closeBtn).styles, calls: closeBtn.__node().calls } : null);
+    await run.click("fleet-filter");
+    const filterEdit = run.byId("fleet-filter-edit");
+    run.expect("fleet-filter opens filter mode with search_input role and label plus footer filter text",
+      run.fleet.filtering && run.hasText("filter:") && Boolean(filterEdit) && filterEdit.__node().calls.some((c) => c[0] === "role" && c[1] === "search_input") && filterEdit.__node().calls.some((c) => c[0] === "accessibility_label"),
+      filterEdit ? { filtering: run.fleet.filtering, calls: filterEdit.__node().calls, footer: run.textNorm().slice(-160) } : null);
+    await run.key("escape");
+    run.expect("Esc leaves pointer-opened filter mode", !run.fleet.filtering);
+    await run.click("fleet-next");
+    run.expect("fleet-next selects the next blocked agent t2 with no host effect", run.fleet.sel === "t2" && run.isOpen("t2") && lastAction(run).delta.runs.length === 0 && lastAction(run).delta.closed.length === 0, { sel: run.fleet.sel, runs: lastAction(run).delta.runs });
+    await run.key("escape");
     await run.click("fleet-shells");
     run.expect("fleet-shells shows shells and persists", Boolean(run.byId("card-t9")) && run.storageData.shells === "true" && run.hasText("shells on"), { shells: run.storageData.shells });
     await run.click("fleet-shells");
@@ -611,7 +738,24 @@ export async function filterAndNavigation(run) {
     await run.click("fleet-mode");
     run.expect("fleet-mode returns to auto like z", run.storageData.mode === '"auto"' && !run.byId("fleet-rail"), { mode: run.storageData.mode });
     await run.click("fleet-help");
-    run.expect("fleet-help opens the shortcut overlay with new keys", Boolean(run.byId("fleet-help-overlay")) && run.hasText("Shift-P") && run.hasText("message peer") && run.hasText("toggle this shortcut help"), run.textNorm().slice(-500));
+    const helpEl = run.byId("fleet-help-overlay");
+    const helpClose = run.byId("fleet-help-close");
+    run.expect("fleet-help opens the shortcut overlay with canonical copy and a visible close control",
+      Boolean(helpEl) && run.hasText("Shift+P (⇧p)") && run.hasText("Shift+K (⇧k)") && run.hasText("message peer") && run.hasText("toggle this shortcut help")
+        && !run.hasText("Shift+K / Shift-K") && !run.hasText("Shift+P / Shift-P") && run.hasText("? or esc closes")
+        && helpEl.__node().calls.some((c) => c[0] === "overflow_y_scrollbar")
+        && helpEl.__node().handlers.some((h) => h.event === "scroll_wheel")
+        && Boolean(helpClose) && nodeOf(helpClose).styles.w >= 24 && nodeOf(helpClose).styles.h >= 24
+        && Boolean(helpClose.__node().tooltip) && hasCall("fleet-help-close", "role", "button") && hasCall("fleet-help-close", "accessibility_label") && hasCall("fleet-help-close", "tab_stop", true),
+      { text: run.textNorm().slice(-700), close: helpClose ? { tip: helpClose.__node().tooltip, styles: nodeOf(helpClose).styles } : null });
+    const helpText = normTextOf(run.byId("fleet-help-overlay"));
+    run.expect("help overlay copy keeps ? or esc closes and Mouse row names card focus and space label double-click",
+      helpText.includes("? or esc closes") && helpText.includes("double-click a card focuses") && helpText.includes("double-click a space label"),
+      helpText.slice(0, 500));
+    await run.click("fleet-help-close");
+    run.expect("fleet-help-close closes only the overlay with no closeOverlay or host run", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")) && lastAction(run).delta.closed.length === 0 && lastAction(run).delta.runs.length === 0,
+      { closed: lastAction(run).delta.closed, runs: lastAction(run).delta.runs });
+    await run.click("fleet-help");
     await run.key("escape");
     run.expect("Esc closes the help overlay without closing Fleet", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")));
     await run.key("?");
@@ -629,8 +773,8 @@ export async function filterAndNavigation(run) {
     const headerText = run.textNorm().slice(0, 220);
     const overflow = run.byId("header-overflow");
     run.expect("header at 620 keeps FLEET, LIVE, BLOCKED, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("B L O C K E D") && headerText.includes("W O R K I N G") && headerText.includes("local") && Boolean(run.byId("fleet-close")), headerText);
-    run.expect("header at 620 collapses secondary counters into +N with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S"), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip } : null);
-    run.expect("header overflow tooltip lists every secondary counter", Boolean(overflow) && ["DONE", "IDLE", "UNKNOWN", "HEADLESS", "MSGS", "ENDED"].every((k) => overflow.__node().tooltip.includes(k)), overflow ? overflow.__node().tooltip : null);
+    run.expect("header at 620 collapses secondary counters into a labelled +N status with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S") && overflow.__node().calls.some((c) => c[0] === "role" && c[1] === "status") && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("HEADLESS")), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip, calls: overflow.__node().calls } : null);
+    run.expect("header overflow tooltip and accessibility label list every secondary counter", Boolean(overflow) && ["DONE", "IDLE", "UNKNOWN", "HEADLESS", "MSGS", "ENDED"].every((k) => overflow.__node().tooltip.includes(k) && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(k))), overflow ? overflow.__node().tooltip : null);
     const footer620 = run.textNorm().slice(-260);
     run.expect("footer at 620 names r relayout, 0 home, ? help, z and esc", footer620.includes("r relayout") && footer620.includes("0 home") && footer620.includes("? help") && footer620.includes("z") && footer620.includes("esc"), footer620);
     const hint = run.byId("fleet-hint");
@@ -638,8 +782,14 @@ export async function filterAndNavigation(run) {
     await run.key("?");
     const help620 = run.byId("fleet-help-overlay");
     const canvasW620 = run.byId("fleet-rail") ? 620 - 184 : 620;
-    run.expect("help overlay opens at 620 and fits the canvas width", Boolean(help620) && help620.__node().styles.w >= 220 && help620.__node().styles.w <= canvasW620 - 32 + 1e-6, help620 ? { styles: help620.__node().styles, canvasW620 } : null);
-    run.expect("help overlay height is bounded at 620 and lists the full shortcut surface", Boolean(help620) && help620.__node().styles.max_h <= 320 - 38 - 26 - 20 + 1e-6 && hasCall("fleet-help-overlay", "role", "dialog") && hasCall("fleet-help-overlay", "accessibility_label") && run.hasText("Shift-P") && run.hasText("message peer") && run.hasText("toggle this shortcut help"), help620 ? { styles: help620.__node().styles, calls: help620.__node().calls } : null);
+    run.expect("help overlay opens at 620 and fits inside the canvas horizontally", Boolean(help620) && help620.__node().styles.left >= 0 && help620.__node().styles.left + help620.__node().styles.w <= canvasW620 + 1e-6 && help620.__node().styles.w <= canvasW620 - 32 + 1e-6, help620 ? { styles: help620.__node().styles, canvasW620 } : null);
+    run.expect("help overlay height is bounded and scrollable at 620, lists the full shortcut surface and has a close control",
+      Boolean(help620) && help620.__node().styles.max_h <= 320 - 38 - 26 - 20 + 1e-6
+        && hasCall("fleet-help-overlay", "role", "dialog") && hasCall("fleet-help-overlay", "accessibility_label")
+        && hasCall("fleet-help-overlay", "overflow_y_scrollbar") && help620.__node().handlers.some((h) => h.event === "scroll_wheel")
+        && run.hasText("Shift+P (⇧p)") && run.hasText("Shift+K (⇧k)") && run.hasText("message peer") && run.hasText("toggle this shortcut help")
+        && Boolean(run.byId("fleet-help-close")),
+      help620 ? { styles: help620.__node().styles, calls: help620.__node().calls, handlers: help620.__node().handlers.map((h) => h.event) } : null);
     await run.key("?");
     run.expect("? closes the help overlay at 620 without closing Fleet", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")));
     await run.resize(520, 300);
@@ -661,6 +811,116 @@ export async function filterAndNavigation(run) {
     walkSizes(run.root);
     run.expect("rendered type scale uses readable sizes 11/12/13/14 with nothing below 11",
       [...sizes].every((s) => s >= 11) && [11, 12, 13, 14].every((s) => sizes.has(s)), [...sizes].sort((a, b) => a - b));
+  });
+
+  // Clear filter/space storage for help/header/focus steps.
+  run.storage.api.clear();
+  await run.step("help overlay owns key precedence over filtering, fits small scoped canvases and scrolls", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.key("/");
+    await run.type("work");
+    await run.click("fleet-help");
+    run.expect("overlay opens while filter edit remains active underneath", Boolean(run.byId("fleet-help-overlay")) && run.fleet.helpOpen && run.fleet.filtering && run.fleet.filter === "work");
+    await run.key("x");
+    run.expect("keys typed while help is open do not edit the hidden filter", run.fleet.filter === "work" && run.fleet.helpOpen && Boolean(run.byId("fleet-help-overlay")), { filter: run.fleet.filter, helpOpen: run.fleet.helpOpen });
+    await run.key("?");
+    run.expect("? closes help without changing filter/filtering", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering, helpOpen: run.fleet.helpOpen });
+    await run.click("fleet-help");
+    await run.key("escape");
+    run.expect("Esc closes help without clearing the active filter edit", !run.fleet.helpOpen && !run.byId("fleet-help-overlay") && run.fleet.filtering && run.fleet.filter === "work" && lastAction(run).delta.closed.length === 0, { filter: run.fleet.filter, filtering: run.fleet.filtering });
+    await run.key("escape");
+    run.expect("after help closes, Esc resumes the filter edit and restores the committed query", !run.fleet.filtering && run.fleet.filter === "");
+
+    for (const [w, h] of [[620, 320], [520, 300], [420, 300], [400, 300]]) {
+      await run.startFresh(crossSpace());
+      await run.resize(w, h);
+      await run.click("fleet-help");
+      const ov = run.byId("fleet-help-overlay");
+      const canvasW = w - 184;
+      run.expect(`help at ${w}x${h} stays inside the scoped canvas width`, Boolean(ov) && ov.__node().styles.left >= 0 && ov.__node().styles.left + ov.__node().styles.w <= canvasW + 1e-6 && ov.__node().styles.w === Math.min(420, canvasW - 32), ov ? { styles: ov.__node().styles, canvasW } : null);
+      run.expect(`help at ${w}x${h} declares vertical scroll with wheel stop, bounded max_h and all 18 rows reachable`,
+        Boolean(ov) && ov.__node().styles.max_h <= h - 38 - 26 - 20 + 1e-6
+          && ov.__node().calls.some((c) => c[0] === "overflow_y_scrollbar") && ov.__node().handlers.some((h) => h.event === "scroll_wheel")
+          && ov.__node().children.filter((c) => typeof c !== "string").length === 19
+          && run.hasText("Mouse") && run.hasText("Esc") && run.hasText("Shift+P (⇧p)") && run.hasText("Shift+K (⇧k)"),
+        ov ? { styles: ov.__node().styles, calls: ov.__node().calls.map((c) => String(c[0])), handlers: ov.__node().handlers.map((x) => x.event), kids: ov.__node().children.filter((c) => typeof c !== "string").length } : null);
+      const close = run.byId("fleet-help-close");
+      run.expect(`help at ${w}x${h} has a 24px labelled close button inside the dialog`, Boolean(close) && nodeOf(close).styles.w >= 24 && nodeOf(close).styles.h >= 24 && Boolean(close.__node().tooltip) && close.__node().calls.some((c) => c[0] === "role" && c[1] === "button") && close.__node().calls.some((c) => c[0] === "accessibility_label") && close.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true) && close.__node().calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), close ? { styles: nodeOf(close).styles, calls: close.__node().calls } : null);
+      await run.click("fleet-help-close");
+      run.expect(`help close at ${w}x${h} closes only help with no host run or Fleet close`, !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")) && lastAction(run).delta.runs.length === 0 && lastAction(run).delta.closed.length === 0, { runs: lastAction(run).delta.runs, closed: lastAction(run).delta.closed });
+    }
+  });
+
+  run.storage.api.clear();
+  await run.step("multiple machines are capped with state labels/tooltips while primary header counts stay visible", async () => {
+    for (const [w, h] of [[620, 320], [520, 300]]) {
+      const f = overview();
+      f.machines = [
+        { name: null, layout: "ready" },
+        { name: "pi", layout: "ready" },
+        { name: "buildbox", layout: "loading" },
+        { name: "studio-mac", layout: "ready" },
+        { name: "gpu-rig", layout: "offline" },
+      ];
+      await run.startFresh(f);
+      await run.resize(w, h);
+      const left = run.byId("fleet-header-left");
+      const leftText = normTextOf(left);
+      const more = run.byId("header-machines-more");
+      const local = run.byId("machine-local");
+      const headerText = normTextOf(run.byId("fleet-header"));
+      run.expect(`at ${w}x${h} header left keeps FLEET, LIVE, BLOCKED, WORKING and overflow cue`,
+        leftText.includes("F L E E T") && leftText.includes("L I V E") && leftText.includes("B L O C K E D") && leftText.includes("W O R K I N G") && Boolean(run.byId("header-overflow")),
+        leftText);
+      run.expect(`at ${w}x${h} machines cap to local + +M summary with full state tooltip/accessibility label`,
+        Boolean(more) && more.__node().texts.join("") === "+4" && Boolean(local) && !run.byId("machine-pi") && !run.byId("machine-gpu-rig")
+          && ["local ready", "pi ready", "buildbox loading", "studio-mac ready", "gpu-rig offline"].every((s) => String(more.__node().tooltip).includes(s) && more.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(s))),
+        more ? { text: more.__node().texts.join(""), tip: more.__node().tooltip, calls: more.__node().calls } : null);
+      run.expect(`at ${w}x${h} visible machine bit names its state by tooltip/accessibility label`,
+        Boolean(local) && local.__node().tooltip === "machine local · ready" && local.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "machine local · ready"),
+        local ? { tip: local.__node().tooltip, calls: local.__node().calls } : null);
+      run.expect(`at ${w}x${h} header keeps clock and close visible`, /\d\d:\d\d:\d\d/.test(headerText) && Boolean(run.byId("fleet-close")), headerText);
+    }
+  });
+
+  run.storage.api.clear();
+  await run.step("focus styles exist on every tab stop, tab order follows header/rail/canvas/footer and no duplicate tab_index", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    const overviewStops = tabStops(run.root);
+    expectFocusableStops(run, overviewStops, "overview");
+    const closeIndex = overviewStops.find((s) => s.id === "fleet-close")?.index;
+    const footerIds = new Set(["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]);
+    const canvasStops = overviewStops.filter((s) => !footerIds.has(s.id) && s.id !== "fleet-close");
+    const footerStops = overviewStops.filter((s) => footerIds.has(s.id));
+    run.expect("overview tab order goes header -> canvas -> footer", closeIndex === 0 && canvasStops.length > 0 && footerStops.length === 7 && Math.min(...footerStops.map((s) => s.index)) > Math.max(...canvasStops.map((s) => s.index)), { closeIndex, canvas: canvasStops.map((s) => [s.id, s.index]), footer: footerStops.map((s) => [s.id, s.index]) });
+
+    await run.clickCard("card-t1");
+    const openStops = tabStops(run.root);
+    expectFocusableStops(run, openStops, "open dossier");
+    for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
+      const s = openStops.find((x) => x.id === id);
+      run.expect(`${id} has a single tab_index call (no duplicate tab_index 0)`, Boolean(s) && s.tabIndexCalls === 1 && s.focusCalls >= 1, s ?? null);
+    }
+    const selectedTile = run.byId("card-t1").__node();
+    run.expect("open tile uses group role and the dossier controls have no button role ancestor",
+      selectedTile.calls.some((c) => c[0] === "role" && c[1] === "group") && !selectedTile.calls.some((c) => c[0] === "role" && c[1] === "button"),
+      selectedTile.calls);
+
+    await run.key("escape");
+    await run.resize(620, 320);
+    const scopedStops = tabStops(run.root);
+    expectFocusableStops(run, scopedStops, "scoped");
+    const rail = scopedStops.filter((s) => (s.id ?? "").startsWith("rail-"));
+    const canvas = scopedStops.filter((s) => (s.id ?? "").startsWith("card-") || (s.id ?? "").startsWith("stub-") || (s.id ?? "").startsWith("edge-"));
+    const footer = scopedStops.filter((s) => footerIds.has(s.id));
+    run.expect("scoped tab order places header before rail before canvas before footer",
+      Boolean(scopedStops.find((s) => s.id === "fleet-close")) && rail.length >= 3 && canvas.length > 0 && footer.length === 7
+        && scopedStops.find((s) => s.id === "fleet-close").index === 0
+        && Math.max(...rail.map((s) => s.index)) < Math.min(...canvas.map((s) => s.index))
+        && Math.max(...canvas.map((s) => s.index)) < Math.min(...footer.map((s) => s.index)),
+      { header: scopedStops.find((s) => s.id === "fleet-close")?.index, rail: rail.map((s) => [s.id, s.index]), canvas: canvas.map((s) => [s.id, s.index]), footer: footer.map((s) => [s.id, s.index]) });
   });
 
   // Clear storage for empty-hidden-state and malformed-storage steps.
@@ -742,10 +1002,14 @@ export async function filterAndNavigation(run) {
     run.expect("cold reopen marks the overview as panned", run.fleet.panned === true, { panned: run.fleet.panned });
     await run.click("fleet-home");
     expectPlane(run, clean, "fleet-home resets the overview home after cold reopen");
-    run.expect("fleet-home clears the overview panned state", run.fleet.panned === false, { panned: run.fleet.panned });
-    expectStoredJson(run, "pan", moved, "fleet-home leaves the stored pan unchanged");
+    run.expect("fleet-home clears the overview panned state and removes stored pan", run.fleet.panned === false && storedValue(run, "pan") === undefined, { panned: run.fleet.panned, pan: run.storageData.pan });
+    await run.coldReopen();
+    await run.resize(700, 700);
+    expectPlane(run, clean, "cold reopen after fleet-home shows the clean home");
+    run.expect("cold reopen after fleet-home is un-panned with no stored pan", run.fleet.panned === false && storedValue(run, "pan") === undefined, { panned: run.fleet.panned, pan: run.storageData.pan });
     await run.key("0");
-    expectPlane(run, clean, "0 keeps the overview at home");
+    expectPlane(run, clean, "0 keeps the overview at home with no stored pan");
+    run.expect("0 leaves stored pan absent", storedValue(run, "pan") === undefined && run.fleet.panned === false, { panned: run.fleet.panned, pan: run.storageData.pan });
   });
 
   // Clear log/history left by the crossSpace step so this independent fresh-start step begins empty.
