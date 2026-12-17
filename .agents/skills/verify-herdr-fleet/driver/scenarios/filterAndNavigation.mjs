@@ -111,7 +111,7 @@ function urgentFixture(overview) {
 }
 
 export async function filterAndNavigation(run) {
-  const { overview, empty, crossSpace } = await import("../fixtures.mjs");
+  const { overview, empty, crossSpace, wide, finishedSummary } = await import("../fixtures.mjs");
 
   await run.startFresh(overview());
   await run.resize(1100, 700);
@@ -306,13 +306,13 @@ export async function filterAndNavigation(run) {
     expectCardPos(run, "t1", moved, "after warm reload");
     expectStoredJson(run, "moved", { t1: { dx: 50, dy: 20 } }, "after warm reload");
     expectStoredJson(run, "pan", dragged, "after warm reload");
-    expectPlane(run, home, "after warm reload (unscoped overview re-centres)");
+    expectPlane(run, dragged, "after warm reload restores the persisted overview pan");
 
     await run.key("r");
     const rDelta = lastAction(run).delta;
     expectCardPos(run, "t1", t1Home, "after r resets moved offsets");
     expectStoredJson(run, "moved", {}, "after r resets moved offsets");
-    expectPlane(run, home, "after r (plane unchanged)");
+    expectPlane(run, dragged, "after r (plane unchanged)");
     run.expect("r has no host runs or close", rDelta.runs.length === 0 && rDelta.closed.length === 0, { runs: rDelta.runs, closed: rDelta.closed });
   });
 
@@ -345,13 +345,14 @@ export async function filterAndNavigation(run) {
 
   // Clear shells/finished storage left by the toggle step so this independent fresh-start step begins empty.
   run.storage.api.clear();
-  await run.step("Space folds the selected agent and a parent with children", async () => {
+  await run.step("Space on a leaf is a no-op and folds a parent with children", async () => {
     await run.startFresh(overview());
     await run.resize(1100, 700);
     await run.key("n");
-    expectVisibleSelection(run, "t2", "before folding selected t2");
+    expectVisibleSelection(run, "t2", "before leaf Space");
     await run.key("space");
-    run.expect("Space folded selected t2", String(run.storageData.folded ?? "").includes("t2"), run.storageData.folded);
+    run.expect("Space on leaf t2 stores no folded entry", run.storageData.folded === undefined, run.storageData.folded);
+    run.expect("Space on leaf t2 keeps the card and selection visible", Boolean(run.byId("card-t2")) && run.isOpen("t2"), run.view().ids);
     await run.clickCard("card-t1");
     expectVisibleSelection(run, "t1", "after selecting t1");
     await run.key("space");
@@ -468,6 +469,211 @@ export async function filterAndNavigation(run) {
       !run.byId("fleet-rail") && run.fleet.sel === null && afterCold.x === clean.x && afterCold.y === clean.y && storedValue(run, "pan") === undefined,
       { plane: afterCold, sel: run.fleet.sel, pan: run.storageData.pan },
     );
+  });
+
+  // Clear folded storage left by the fold step so this independent fresh-start step begins empty.
+  run.storage.api.clear();
+  await run.step("folded selection stays visible and a filter auto-unfolds folded matches", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("space");
+    run.expect("precondition: t1 is folded and hides t2", String(run.storageData.folded ?? "").includes("t1") && !run.byId("card-t2"), run.storageData.folded);
+    await run.key("escape");
+    expectVisibleSelection(run, null, "after Esc clears folded t1 selection");
+    await run.key("n");
+    run.expect("n never leaves an invisible selection; it reveals or skips folded t2", run.fleet.sel === null || (run.isOpen(run.fleet.sel) && Boolean(run.byId(`card-${run.fleet.sel}`))), { sel: run.fleet.sel, open: openIds(run), ids: run.view().ids });
+    await run.key("escape");
+    await run.key("tab");
+    run.expect("Tab never leaves an invisible selection on folded fan-out", run.fleet.sel === null || (run.isOpen(run.fleet.sel) && Boolean(run.byId(`card-${run.fleet.sel}`))), { sel: run.fleet.sel, open: openIds(run), ids: run.view().ids });
+
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("space");
+    run.expect("precondition: folded t1 with hidden t2", !run.byId("card-t2"), run.view().ids);
+    await run.key("escape");
+    await run.key("/");
+    await run.type("worker");
+    run.expect("matching a folded descendant renders it and never says Nothing matches", Boolean(run.byId("card-t2")) && !run.hasText("Nothing matches"), run.view().ids);
+    run.expect("filter auto-unfold is render-level and preserves stored folded t1", String(run.storageData.folded ?? "").includes("t1"), run.storageData.folded);
+    await run.key("escape");
+    run.expect("clearing the filter folds t2 again", !run.byId("card-t2") && String(run.storageData.folded ?? "").includes("t1"), { ids: run.view().ids, folded: run.storageData.folded });
+
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.key("/");
+    await run.type("zzzz");
+    run.expect("zero matches across every agent hides tiles and shows exact Nothing matches", run.hasText('Nothing matches "zzzz".') && cardIds(run).length === 0, { ids: run.view().ids, cards: cardIds(run) });
+  });
+
+  // Clear folded/filter storage for the filter-reopen and scoped-filter steps below.
+  run.storage.api.clear();
+  await run.step("filter reopen prefills, Esc restores the committed query, Enter commits an empty edit", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.key("/");
+    await run.type("worke");
+    await run.key("enter");
+    run.expect("committed filter is worke", run.fleet.filter === "worke" && !run.fleet.filtering, run.fleet.filter);
+    await run.key("/");
+    run.expect("/ prefills the committed query", run.fleet.filtering && run.fleet.filter === "worke", { filtering: run.fleet.filtering, filter: run.fleet.filter });
+    await run.type("r");
+    run.expect("typing appends to the prefilled query", run.fleet.filter === "worker", run.fleet.filter);
+    await run.key("escape");
+    run.expect("Esc while editing restores the previously committed filter", !run.fleet.filtering && run.fleet.filter === "worke", run.fleet.filter);
+    await run.key("/");
+    for (let i = 0; i < 5; i++) await run.key("backspace");
+    run.expect("clearing the edit to empty leaves the draft empty while editing", run.fleet.filtering && run.fleet.filter === "", run.fleet.filter);
+    await run.key("escape");
+    run.expect("Esc from empty edit restores the committed filter", !run.fleet.filtering && run.fleet.filter === "worke", run.fleet.filter);
+    await run.key("/");
+    for (let i = 0; i < 5; i++) await run.key("backspace");
+    await run.key("enter");
+    run.expect("Enter from empty edit commits an empty filter", !run.fleet.filtering && run.fleet.filter === "", run.fleet.filter);
+    run.expect("all cards visible again after empty commit", cardIds(run).join(",") === "t1,t2,t3", cardIds(run));
+
+    await run.startFresh(wide());
+    await run.resize(620, 320);
+    run.expect("precondition: scoped on web with wide fleet", Boolean(run.byId("rail-space:s1")) && Boolean(run.byId("card-t10")) && !run.byId("card-t15"), run.view().ids);
+    await run.key("/");
+    await run.type("t15");
+    run.expect("scoped filter searches the fleet and reveals the matching space", Boolean(run.byId("card-t15")) && Boolean(run.byId("rail-space:s2")) && !run.hasText("Nothing matches"), run.view().ids);
+    await run.key("escape");
+    await run.key("/");
+    await run.type("zzzz");
+    run.expect("scoped zero match across the fleet shows exact Nothing matches and hides tiles", run.hasText('Nothing matches "zzzz".') && cardIds(run).length === 0, { ids: run.view().ids, cards: cardIds(run) });
+  });
+
+  // Clear log/history/space storage before pointer/help/header steps.
+  run.storage.api.clear();
+  await run.step("pointer controls, home reset, help overlay, roles and footer/header budgets", async () => {
+    const hasCall = (id, name, val) => {
+      const n = run.byId(id)?.__node();
+      return Boolean(n && n.calls.some((c) => c[0] === name && (val === undefined || c[1] === val)));
+    };
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    for (const id of ["fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"]) {
+      const el = run.byId(id);
+      run.expect(`${id} is a visible pointer control with tooltip and button role`, Boolean(el) && Boolean(el.__node().tooltip) && hasCall(id, "role", "button") && hasCall(id, "accessibility_label") && hasCall(id, "tab_stop", true), el ? { tip: el.__node().tooltip, calls: el.__node().calls } : null);
+    }
+    await run.click("fleet-shells");
+    run.expect("fleet-shells shows shells and persists", Boolean(run.byId("card-t9")) && run.storageData.shells === "true" && run.hasText("shells on"), { shells: run.storageData.shells });
+    await run.click("fleet-shells");
+    run.expect("fleet-shells hides shells again", !run.byId("card-t9") && run.storageData.shells === "false");
+    await run.click("fleet-finished");
+    run.expect("fleet-finished toggles finished", run.storageData.finished === "true" && run.hasText("finished on"));
+    await run.click("fleet-mode");
+    run.expect("fleet-mode pins one space like z", run.storageData.mode === '"space"' && Boolean(run.byId("fleet-rail")) && run.hasText("S P A C E · P I N N E D"), { mode: run.storageData.mode, footer: run.textNorm().slice(-120) });
+    await run.click("fleet-mode");
+    run.expect("fleet-mode returns to auto like z", run.storageData.mode === '"auto"' && !run.byId("fleet-rail"), { mode: run.storageData.mode });
+    await run.click("fleet-help");
+    run.expect("fleet-help opens the shortcut overlay with new keys", Boolean(run.byId("fleet-help-overlay")) && run.hasText("Shift-P") && run.hasText("message peer") && run.hasText("toggle this shortcut help"), run.textNorm().slice(-500));
+    await run.key("escape");
+    run.expect("Esc closes the help overlay without closing Fleet", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")));
+    await run.key("?");
+    run.expect("? opens the help overlay", Boolean(run.byId("fleet-help-overlay")));
+    await run.key("?");
+    run.expect("? closes the help overlay", !run.byId("fleet-help-overlay"));
+    const home = planePos(run);
+    await run.wheel(40, 30);
+    const panned = planePos(run);
+    run.expect("wheel pans the overview", panned.x === home.x + 40 && panned.y === home.y + 30, { home, panned });
+    await run.click("fleet-home");
+    expectPlane(run, home, "after fleet-home resets the overview home");
+
+    await run.resize(620, 320);
+    const headerText = run.textNorm().slice(0, 220);
+    const overflow = run.byId("header-overflow");
+    run.expect("header at 620 keeps FLEET, LIVE, BLOCKED, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("B L O C K E D") && headerText.includes("W O R K I N G") && headerText.includes("local") && Boolean(run.byId("fleet-close")), headerText);
+    run.expect("header at 620 collapses secondary counters into +N with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S"), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip } : null);
+    const footer620 = run.textNorm().slice(-260);
+    run.expect("footer at 620 names r relayout, 0 home, ? help, z and esc", footer620.includes("r relayout") && footer620.includes("0 home") && footer620.includes("? help") && footer620.includes("z") && footer620.includes("esc"), footer620);
+    const hint = run.byId("fleet-hint");
+    run.expect("footer hint is not truncated", Boolean(hint) && !hint.__node().calls.some((c) => c[0] === "truncate"), hint ? hint.__node().calls : null);
+    await run.resize(520, 300);
+    const header520 = run.textNorm().slice(0, 220);
+    run.expect("header at 520 still keeps FLEET, primary counts, machine and close", header520.includes("F L E E T") && header520.includes("L I V E") && header520.includes("B L O C K E D") && header520.includes("W O R K I N G") && header520.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
+    await run.resize(1100, 700);
+    const header1100 = run.textNorm().slice(0, 260);
+    run.expect("header at 1100 shows secondary counts", header1100.includes("H E A D L E S S") && header1100.includes("M S G S"), header1100);
+    const footer1100 = run.textNorm().slice(-300);
+    run.expect("footer at 1100 names r relayout, 0 home, ? help, z and esc", footer1100.includes("r relayout") && footer1100.includes("0 home") && footer1100.includes("? help") && footer1100.includes("z") && footer1100.includes("esc"), footer1100);
+    const card = run.byId("card-t1");
+    run.expect("card exposes button role, accessible name and tab stop", Boolean(card) && card.__node().calls.some((c) => c[0] === "role" && c[1] === "button") && card.__node().calls.some((c) => c[0] === "accessibility_label") && card.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true), card ? card.__node().calls : null);
+  });
+
+  // Clear storage for empty-hidden-state and malformed-storage steps.
+  run.storage.api.clear();
+  await run.step("empty state names hidden shells and finished terminals with clickable show controls", async () => {
+    const shellOnly = overview();
+    shellOnly.terminals = shellOnly.terminals.filter((t) => t.address === "t9");
+    shellOnly.agents = [];
+    await run.startFresh(shellOnly);
+    await run.resize(900, 600);
+    run.expect("hidden shell copy names count and category", run.hasText("No agents shown") && run.hasText("1 shell hidden"), run.textNorm().slice(0, 260));
+    const showShells = run.byId("empty-show-shells");
+    run.expect("hidden shell show control exists with key hint and click handler", Boolean(showShells) && run.hasText("show shells (s)") && showShells.__node().handlers.some((h) => h.event === "click"));
+    await run.click("empty-show-shells");
+    run.expect("clicking show shells reveals card-t9", Boolean(run.byId("card-t9")) && run.storageData.shells === "true", run.view().ids);
+
+    const finishedOnly = overview();
+    finishedOnly.terminals = [];
+    finishedOnly.agents = [];
+    finishedOnly.finished = [finishedSummary("t8", { agent: "claude-code", name: "Old runner", title: "Old runner", labels: { "herdr.space": "s1", "herdr.tab": "tab1" }, reason: "exited", exit_code: 0 })];
+    await run.startFresh(finishedOnly);
+    await run.resize(900, 600);
+    run.expect("hidden finished copy names count and category", run.hasText("No agents shown") && run.hasText("1 finished hidden"), run.textNorm().slice(0, 260));
+    const showFinished = run.byId("empty-show-finished");
+    run.expect("hidden finished show control exists with key hint and click handler", Boolean(showFinished) && run.hasText("show finished (f)") && showFinished.__node().handlers.some((h) => h.event === "click"));
+    await run.click("empty-show-finished");
+    run.expect("clicking show finished reveals card-t8", Boolean(run.byId("card-t8")) && run.storageData.finished === "true", run.view().ids);
+  });
+
+  run.storage.api.clear();
+  await run.step("malformed persisted view storage falls back to safe defaults", async () => {
+    const bad = {
+      folded: JSON.stringify({ t1: true }),
+      shells: JSON.stringify("yes"),
+      finished: JSON.stringify(3),
+      ended: JSON.stringify(["t2"]),
+      log: JSON.stringify({ not: "an array" }),
+      history: JSON.stringify([1, 2, 3]),
+      pan: JSON.stringify("nope"),
+      mode: JSON.stringify("weird"),
+      space: JSON.stringify(99),
+      spacePans: JSON.stringify([1, 2]),
+      moved: JSON.stringify("x"),
+    };
+    for (const [k, v] of Object.entries(bad)) run.storage.api.setItem(k, v);
+    await run.startWith(overview());
+    await run.resize(1100, 700);
+    run.expect("malformed storage renders safely with defaults", Boolean(run.byId("card-t1")) && Boolean(run.byId("card-t2")) && !run.byId("card-t9") && run.fleet.mode === "auto" && run.fleet.space === null && run.fleet.panned === false, { mode: run.fleet.mode, space: run.fleet.space, panned: run.fleet.panned });
+    run.expect("malformed pan falls back to origin and auto-centres", run.fleet.pan.x === 0 && run.fleet.pan.y === 0 && planePos(run).x > 0, { pan: run.fleet.pan, plane: planePos(run) });
+    run.expect("malformed folded does not hide t2", Boolean(run.byId("card-t2")) && run.fleet.folded instanceof Set && run.fleet.folded.size === 0, { folded: Array.from(run.fleet.folded) });
+    await run.key("/");
+    await run.type("t2");
+    run.expect("malformed log/history do not break filter/render", Boolean(run.byId("card-t2")), run.view().ids);
+  });
+
+  run.storage.api.clear();
+  await run.step("cold reopen restores the persisted overview pan and home resets it", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(700, 700);
+    const clean = planePos(run);
+    await run.wheel(25, 15);
+    const moved = planePos(run);
+    run.expect("wheel pans the overview by the wheel delta", moved.x === clean.x + 25 && moved.y === clean.y + 15, { clean, moved });
+    expectStoredJson(run, "pan", moved, "after wheel on overview");
+    await run.coldReopen();
+    await run.resize(700, 700);
+    expectPlane(run, moved, "cold reopen restores the persisted overview pan");
+    run.expect("cold reopen keeps the stored pan valid", storedValue(run, "pan") !== undefined, { pan: run.storageData.pan });
+    await run.click("fleet-home");
+    expectPlane(run, clean, "fleet-home resets the overview home after cold reopen");
+    await run.key("0");
+    expectPlane(run, clean, "0 keeps the overview at home");
   });
 
   // Clear log/history left by the crossSpace step so this independent fresh-start step begins empty.

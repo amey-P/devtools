@@ -482,4 +482,33 @@ export async function spaceScope(run) {
     expectPlane(run, clean, "after cold reopen at 700x700");
     run.expect("cold reopen still has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
   });
+
+  await run.step("scoped fleet-home resets home and long stub chips truncate within the reserved column", async () => {
+    await run.startFresh(wide());
+    await run.resize(620, 320);
+    const home = planePos(run);
+    await run.wheel(40, 30);
+    expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "after scoped wheel before fleet-home");
+    await run.click("fleet-home");
+    expectPlane(run, home, "after scoped fleet-home resets the space home");
+    expectSpacePans(run, { [S1]: { x: 0, y: 0 } }, "after scoped fleet-home");
+    run.expect("scoped rail row exposes aria_selected true and button semantics", Boolean(run.byId(`rail-${S1}`)) && run.byId(`rail-${S1}`).__node().calls.some((c) => c[0] === "aria_selected" && c[1] === true) && run.byId(`rail-${S1}`).__node().calls.some((c) => c[0] === "role" && c[1] === "button"), run.byId(`rail-${S1}`)?.__node().calls);
+
+    const long = crossSpace();
+    const longSpace = "documentation-and-release-engineering-space-with-a-very-long-name";
+    const longFar = "Remote-Review-Checker-With-A-Very-Long-Agent-Name";
+    long.spaces = long.spaces.map((sp) => (sp.id === "s2" ? { ...sp, name: longSpace } : sp));
+    long.terminals = long.terminals.map((t) => (t.address === "t4" ? { ...t, name: longFar } : t));
+    await run.startFresh(long);
+    await run.resize(620, 320);
+    const chip = run.byId("stub-t1-t4");
+    run.expect("long-name stub chip renders", Boolean(chip), run.view().ids);
+    const chipNode = nodeOf(chip);
+    const planeNode = nodeOf(run.byId("fleet-plane"));
+    run.expect("stub chip height is at least 24 and width is bounded", chipNode.styles.h >= 24 && chipNode.styles.min_h >= 24 && chipNode.styles.max_w <= 190, chipNode.styles);
+    const labels = chipNode.children.filter((c) => typeof c !== "string").filter((c) => !nodeOf(c).texts.join("").startsWith("×"));
+    run.expect("every dynamic stub label truncates with min_w 0 and carries a full tooltip", labels.length >= 2 && labels.every((l) => nodeOf(l).calls.some((c) => c[0] === "min_w" && c[1] === 0) && nodeOf(l).calls.some((c) => c[0] === "truncate") && Boolean(nodeOf(l).tooltip)), labels.map((l) => ({ text: nodeOf(l).texts.join(""), tip: nodeOf(l).tooltip })));
+    run.expect("stub chip never exceeds the layout's reserved width", chipNode.styles.left + 190 <= planeNode.styles.w + 1e-6, { chipLeft: chipNode.styles.left, planeW: planeNode.styles.w });
+    run.expect("stub chip exposes button role, label and tab stop", chipNode.calls.some((c) => c[0] === "role" && c[1] === "button") && chipNode.calls.some((c) => c[0] === "accessibility_label") && chipNode.calls.some((c) => c[0] === "tab_stop" && c[1] === true), chipNode.calls);
+  });
 }
