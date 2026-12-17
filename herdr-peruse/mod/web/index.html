@@ -80,7 +80,7 @@
   .row.st-needs { --rail: var(--primary); } .row.st-ok { --rail: var(--ok); } .row.st-changes { --rail: var(--comment); } .row.st-closed { --rail: var(--line-strong); }
   .row .what { flex: 1; min-width: 0; }
   .row .title { font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .meta { font-size: var(--fs-xs); color: var(--ink3); }
+  .row .meta { display: flex; flex-wrap: wrap; align-items: baseline; font-size: var(--fs-xs); color: var(--ink3); }
   .tag { flex-shrink: 0; font-size: var(--fs-xs); color: var(--ink3); white-space: nowrap; }
   .st-needs .tag { color: var(--primary); font-weight: 550; }
   .empty { color: var(--ink2); padding: 10px 0 24px; text-align: left; font-size: var(--fs-md); }
@@ -89,9 +89,12 @@
   /* One review */
   .kind { font-size: var(--fs-xs); font-weight: 500; color: var(--ink3); }
   h1.doc-title { margin: 4px 0 4px; font-size: var(--fs-title); line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
-  .sub { color: var(--ink3); font-size: var(--fs-sm); margin-bottom: 24px; overflow-wrap: anywhere; }
+  .sub { display: flex; flex-wrap: wrap; align-items: baseline; color: var(--ink3); font-size: var(--fs-sm); margin-bottom: 24px; overflow-wrap: anywhere; }
   .meta-item { white-space: nowrap; }
-  .sub .meta-item.meta-path { white-space: normal; overflow-wrap: anywhere; }
+  .sub > .meta-item, .row .meta-item { white-space: pre; }
+  .sub .meta-item.meta-path { display: inline-flex; max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .meta-sep { flex: 0 0 auto; white-space: pre; }
+  .meta-path-text { min-width: 0; overflow-wrap: anywhere; }
   .banner { position: relative; overflow: hidden; padding: 12px 14px 12px 16px; border-radius: var(--r-card); margin: 12px 0;
     background: var(--sunken); font-size: var(--fs-md); }
   .banner::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--rail, var(--line-strong)); }
@@ -106,7 +109,7 @@
   .block:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   .block::before { content: ""; position: absolute; left: -14px; top: 4px; bottom: 4px; width: 2px; border-radius: 1px;
     background: var(--rail, var(--line-strong)); opacity: 0; transition: opacity var(--instant) var(--ease); }
-  .block:hover::before, .block.open::before, .block.noted::before, .block:focus-within::before { opacity: 1; }
+  html:not(.pointer-action) .block:hover::before, .block.open::before, .block.noted::before, .block:focus-visible::before, .block:has(:focus-visible)::before { opacity: 1; }
   @media (max-width: 640px) { .block::before { left: -4px; } }
   /* The tint sits on the block's text only; its notes stay on plain paper below it. */
   .block.noted > .content { margin: 0 -8px; padding: 0 8px; border-radius: var(--r-control); background: var(--tint); }
@@ -119,7 +122,7 @@
     background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / .08);
     visibility: hidden; opacity: 0; pointer-events: none;
     transition: opacity var(--instant) var(--ease) 150ms, visibility 0s linear 150ms; }
-  .block:hover .tools, .block:focus-within .tools, .block.open .tools {
+  html:not(.pointer-action) .block:hover .tools, .block:focus-visible .tools, .block:has(:focus-visible) .tools, .block.open .tools {
     visibility: visible; opacity: 1; pointer-events: auto; transition-delay: 0ms; }
   .tools button { padding: 2px 8px; font-size: var(--fs-xs); }
   .tools .t-comment:hover:not(:disabled) { color: var(--comment); background: color-mix(in srgb, var(--comment) 14%, transparent); }
@@ -216,14 +219,14 @@
 
   /* Touch and tablet widths: every control is at least 44px tall, and a revealed toolbar stays in flow so the
      larger targets never overlap block text or get covered by the fixed action bar. */
-  @media (max-width: 768px) {
+  @media (max-width: 1024px) {
     .actions button, .actions a, .tools button, .note .head .small, .choice .small,
     .editor .bar button, .general .outline, .chip, header.top .brand {
       min-height: 44px; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-sm); }
     .tools button { padding: 10px 12px; }
     .general .outline, header.top .brand { padding-left: 16px; padding-right: 16px; }
     .chip { padding: 8px 12px; }
-    .block:hover .tools, .block:focus-within .tools, .block.open .tools {
+    html:not(.pointer-action) .block:hover .tools, .block:focus-visible .tools, .block:has(:focus-visible) .tools, .block.open .tools {
       position: sticky; top: auto; left: auto; bottom: calc(var(--actions-h, 120px) + 12px + env(safe-area-inset-bottom, 0px));
       width: fit-content; max-width: 100%; margin-top: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 8px;
       background: var(--surface); box-shadow: 0 2px 8px rgb(0 0 0 / .08); z-index: 4; }

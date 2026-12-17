@@ -56,7 +56,10 @@ const who = (p) => whoParts(p).join(" · ");
 const metaUnits = (parts) => parts.filter(Boolean).map((part, i) => {
   const wrap = typeof part === "object";
   const text = wrap ? part.text : String(part);
-  return h("span", { class: wrap ? "meta-item meta-path" : "meta-item" }, i ? ` · ${text}` : text);
+  if (wrap) return h("span", { class: "meta-item meta-path" },
+    i ? h("span", { class: "meta-sep" }, " · ") : null,
+    h("span", { class: "meta-path-text" }, text));
+  return h("span", { class: "meta-item" }, i ? ` · ${text}` : text);
 });
 
 // --- choice hydration helpers (pure; exercised by web-ui.test.mjs) ---
@@ -470,11 +473,29 @@ function editorDirty(e) {
   return true;
 }
 
+/** Opens the editor focused without scrolling it behind the fixed action bar. */
+function focusEditor() {
+  const ta = document.querySelector(".editor textarea");
+  ta?.focus({ preventScroll: true });
+  revealEditor(document.querySelector(".editor"));
+}
+
+function revealEditor(el) {
+  if (!el) return;
+  const actions = $actions.hidden ? null : $actions.getBoundingClientRect();
+  const limit = actions && actions.height > 0 ? actions.top - 8 : window.innerHeight - 8;
+  const rect = el.getBoundingClientRect();
+  const overlap = rect.bottom - limit;
+  if (overlap <= 0.5) return;
+  const step = Math.min(overlap, Math.max(0, rect.top));
+  if (step > 0) window.scrollBy(0, step);
+}
+
 function edit(block, type, ann = null) {
   if (S.editing && editorDirty(S.editing)) {
     S.editing.warn = "Save or cancel this note first.";
     render();
-    document.querySelector(".editor textarea")?.focus();
+    focusEditor();
     return;
   }
   const b = block === null ? null : S.data.blocks[block];
@@ -482,7 +503,7 @@ function edit(block, type, ann = null) {
   S.editing = { block, type, ann: ann?.id ?? null, quote: ann?.quote ?? b?.src ?? "", text, original: text, fresh: true, warn: null };
   S.open = block;
   render();
-  document.querySelector(".editor textarea")?.focus();
+  focusEditor();
 }
 
 function editor() {
@@ -511,7 +532,18 @@ function editor() {
     h("div", { class: "bar" }, h("button", { onclick: cancelEdit }, "Cancel"), addBtn));
 }
 
+// Track whether the last action came from a pointer so a mouse save/cancel does not leave a hover toolbar
+// behind on the reflowed block until the pointer moves again.
+let pointerModality = false;
+const clearPointerAction = () => document.documentElement.classList.remove("pointer-action");
+addEventListener("pointerdown", () => { pointerModality = true; clearPointerAction(); }, true);
+addEventListener("mousedown", () => { pointerModality = true; clearPointerAction(); }, true);
+addEventListener("pointermove", clearPointerAction, true);
+addEventListener("mousemove", clearPointerAction, true);
+addEventListener("keydown", () => { pointerModality = false; clearPointerAction(); }, true);
+
 function focusAfterRender(block) {
+  if (pointerModality) document.documentElement.classList.add("pointer-action");
   const target = block === null || block === undefined
     ? document.querySelector(".general .outline, .general .note .head button")
     : $app.querySelectorAll(".block")[block];
