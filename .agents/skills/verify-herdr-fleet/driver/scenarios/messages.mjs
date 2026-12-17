@@ -6,6 +6,12 @@ const NOTE_TEXT = "t2 pi is blocked (permission). See: hc read t2";
 const NEW_MESSAGE_TEXT = "Follow-up on the login flow";
 const MESSAGE_TOOLTIP = "t1 → t2 · 1 message · last: Please check the login flow";
 const NEW_MESSAGE_TOOLTIP = "t2 → t1 · 2 messages · last: Follow-up on the login flow";
+function lastAction(run) {
+  const entry = run.actions[run.actions.length - 1];
+  if (!entry || !entry.delta) throw new Error("no action delta recorded for assertion");
+  return entry;
+}
+
 const T2_DOSSIER_ROWS = [
   { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "arrow-left t1 Claude Code", body: MESSAGE_TEXT },
   { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "note t1 Claude Code", body: NOTE_TEXT },
@@ -30,7 +36,7 @@ const TEN_MESSAGE_CAP_ROWS = [
 ];
 
 export async function messages(run) {
-  const { messages, overview } = await import("../fixtures.mjs");
+  const { messages, overview, crossSpace } = await import("../fixtures.mjs");
   const fixture = messages();
   const screens = { ...fixture.screens };
 
@@ -58,6 +64,7 @@ export async function messages(run) {
     run.expect("message edge label present", Boolean(edge));
     run.expect("edge count x1", run.hasText("×1"));
     const en = edge.__node();
+    run.expect("edge badge has a 24x24 target and button semantics", en.styles.w >= 24 && en.styles.h >= 24 && en.calls.some((c) => c[0] === "role" && c[1] === "button") && en.calls.some((c) => c[0] === "accessibility_label") && en.calls.some((c) => c[0] === "tab_stop" && c[1] === true), { styles: en.styles, calls: en.calls });
     run.expect("edge tooltip names both agents and last text", en.tooltip.includes(MESSAGE_TEXT) && en.tooltip.includes("t1") && en.tooltip.includes("t2"), en.tooltip);
     const resize = run.current.actions.at(-1);
     const paint = resize?.delta?.paint;
@@ -92,6 +99,7 @@ export async function messages(run) {
     expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "dossier");
     const link = findMsgTo(run);
     run.expect("recipient link exists", Boolean(link));
+    run.expect("recipient link has a 24px hit height, role, label, tab stop and full tooltip", link.__node().styles.min_h >= 24 && link.__node().calls.some((c) => c[0] === "role" && c[1] === "button") && link.__node().calls.some((c) => c[0] === "accessibility_label") && link.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true) && String(link.__node().tooltip).includes("t1"), { styles: link.__node().styles, calls: link.__node().calls, tip: link.__node().tooltip });
     await run.click(link.__node().id);
     run.expect("recipient link selected the other agent", run.isOpen("t1"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS, "dossier");
@@ -239,6 +247,51 @@ export async function messages(run) {
     await run.clickCard("card-t1");
     run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
+  });
+
+  run.storage.api.clear();
+  await run.step("m jumps to message peers, switches space and unfolds, and is a no-op without messages", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    let delta = lastAction(run).delta;
+    run.expect("m on an agent with no messages is a safe no-op", run.fleet.sel === "t1" && run.isOpen("t1") && delta.runs.length === 0 && delta.closed.length === 0, { sel: run.fleet.sel, runs: delta.runs, closed: delta.closed });
+
+    await run.startFresh(crossSpace());
+    await run.resize(620, 320);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    delta = lastAction(run).delta;
+    run.expect("m from t1 jumps to t4 across spaces and persists the shown space", run.isOpen("t4") && run.fleet.sel === "t4" && run.storageData.space === JSON.stringify("space:s2"), { sel: run.fleet.sel, open: run.openIds(), space: run.storageData.space });
+    run.expect("m jump dispatches no host run or close", delta.runs.length === 0 && delta.closed.length === 0, { runs: delta.runs, closed: delta.closed });
+    await run.key("m");
+    run.expect("m from t4 returns to t1 in web", run.isOpen("t1") && run.fleet.sel === "t1" && run.storageData.space === JSON.stringify("space:s1"), { sel: run.fleet.sel, space: run.storageData.space });
+
+    const foldedPeer = overview();
+    foldedPeer.screens = { t2: '\n<hc from="t1 Claude Code">Ping child</hc>\n' };
+    await run.startFresh(foldedPeer);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("space");
+    run.expect("precondition: folding t1 hides child t2", !run.byId("card-t2") && String(run.storageData.folded ?? "").includes("t1"), run.storageData.folded);
+    await run.key("m");
+    run.expect("m to a folded peer unfolds its ancestor and renders the dossier", run.isOpen("t2") && run.fleet.sel === "t2" && Boolean(run.byId("card-t2")) && !String(run.storageData.folded ?? "").includes("t1"), { sel: run.fleet.sel, folded: run.storageData.folded, ids: run.view().ids });
+
+    const multi = overview();
+    multi.screens = {
+      t2: '\n<hc from="t1 Claude Code">Older peer</hc>\n',
+      t3: '\n<hc from="t1 Claude Code">Newer peer</hc>\n',
+    };
+    await run.startFresh(multi);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    const firstPeer = run.fleet.sel;
+    run.expect("first m jumps to one of t1's peers", firstPeer === "t2" || firstPeer === "t3", firstPeer);
+    await run.key("m");
+    const secondPeer = run.fleet.sel;
+    run.expect("repeated m cycles through t1's peers", (firstPeer === "t2" && secondPeer === "t3") || (firstPeer === "t3" && secondPeer === "t2"), { firstPeer, secondPeer });
   });
 
   // Clear leftover chain storage so this independent ten-message group starts with an empty effectsBefore;

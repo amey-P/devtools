@@ -1,5 +1,5 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { childrenOf, findHandler, nodeOf, textOf } from "../element.mjs";
+import { childrenOf, find, findHandler, nodeOf, textOf } from "../element.mjs";
 
 const EPS = 1e-4;
 
@@ -106,9 +106,9 @@ function cardRect(run, id) {
 function stubChip(run, id) {
   const el = run.byId(id);
   if (!el) throw new Error(`no rendered #${id}`);
-  const { left, top } = nodeOf(el).styles;
-  if (typeof left !== "number" || typeof top !== "number") throw new Error(`#${id} has no chip position`);
-  return { x: left - 4, y: top + 9 };
+  const { left, top, h } = nodeOf(el).styles;
+  if (typeof left !== "number" || typeof top !== "number" || typeof h !== "number") throw new Error(`#${id} has no chip position or height`);
+  return { x: left - 4, y: top + h / 2 };
 }
 
 function railRowInfo(run, spaceId) {
@@ -237,6 +237,8 @@ function expectPolygonTriangle(run, polygons, tip, expected, label) {
 }
 
 function expectStubGeometry(run, paint, { stubId, localCardId, outbound, label }) {
+  const chipEl = run.byId(stubId);
+  run.expect(`${label}: stub chip height >= 24`, Boolean(chipEl) && nodeOf(chipEl).styles.h >= 24, chipEl ? nodeOf(chipEl).styles : null);
   const chip = stubChip(run, stubId);
   const local = cardRect(run, localCardId);
   const localRight = [local.x + local.w, local.y + local.h / 2];
@@ -368,7 +370,7 @@ export async function dossier(run) {
     run.expect("focus button", Boolean(run.byId("act-focus-t1")));
     run.expect("peek button", Boolean(run.byId("act-peek-t1")));
     run.expect("pin button for a pane agent", Boolean(run.byId("act-pin-t1")));
-    run.expect("unpinned pin button says pin", plainText(textOf(run.byId("act-pin-t1"))) === "PIN", textOf(run.byId("act-pin-t1")));
+    run.expect("unpinned pin button says pin ⇧p", plainText(textOf(run.byId("act-pin-t1"))) === "PIN⇧P", textOf(run.byId("act-pin-t1")));
     run.expect("fold button for an agent with children", Boolean(run.byId("act-fold-t1")));
     run.expect("no keep button for a pane agent", !run.byId("act-keep-t1"));
     run.expect("dossier header closes it back", Boolean(run.byId("open-head-t1")));
@@ -457,6 +459,9 @@ export async function dossier(run) {
     expectExactRuns(run, "peek", [{ cmd: "terminal.peek", args: { terminal: "t1" } }]);
     await run.click("act-pin-t1");
     expectExactRuns(run, "pin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: true } }]);
+    await run.key("p", { shift: true });
+    expectExactRuns(run, "Shift-P pin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: true } }]);
+    run.expect("Shift-P keeps the dossier open", run.isOpen("t1"));
   });
 
   await run.step("focus dispatches exactly one agent.focus and one new Fleet close, then reopens", async () => {
@@ -489,7 +494,7 @@ export async function dossier(run) {
     run.expect("pinned dossier open", run.isOpen("t1"));
     run.expect("dossier flags include PINNED", run.hasText("PINNED"));
     const pinBtn = run.byId("act-pin-t1");
-    run.expect("pinned action button says unpin", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN", pinBtn ? textOf(pinBtn) : null);
+    run.expect("pinned action button says unpin ⇧p", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN⇧P", pinBtn ? textOf(pinBtn) : null);
     await run.click("act-pin-t1");
     expectExactRuns(run, "unpin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: false } }]);
   });
@@ -682,6 +687,102 @@ export async function dossier(run) {
     expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "1", branch: "remote-main" }, "after remote stub jump");
     expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
+  });
+
+  // Clear carried log/space storage for the dossier close, keyboard pin, responsive and link steps.
+  run.storage.api.clear();
+  await run.step("visible close control, header double-click stop, roles, targets and truncation tooltips", async () => {
+    const hasCall = (el, name, val) => Boolean(el) && nodeOf(el).calls.some((c) => c[0] === name && (val === undefined || c[1] === val));
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    const close = run.byId("open-close-t1");
+    run.expect("visible dossier close control open-close-t1 exists", Boolean(close) && close.__node().tooltip === "close dossier (esc)", close ? close.__node().tooltip : null);
+    run.expect("close control shows the close icon and 24px target", Boolean(close) && close.__node().styles.w >= 24 && close.__node().styles.h >= 24 && Boolean(find(close, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("close.svg")))), close ? close.__node().styles : null);
+    run.expect("close control exposes button role, label and tab stop", Boolean(close) && hasCall(close, "role", "button") && hasCall(close, "accessibility_label") && hasCall(close, "tab_stop", true), close ? close.__node().calls : null);
+    const head = run.byId("open-head-t1");
+    run.expect("open-head has left mouse_down stop, tooltip and button semantics", Boolean(head) && Boolean(findHandler(head, "mouse_down", "left")) && head.__node().tooltip === "close dossier (esc)" && hasCall(head, "role", "button") && hasCall(head, "accessibility_label") && hasCall(head, "tab_stop", true), head ? { tip: head.__node().tooltip, handlers: head.__node().handlers.map((h) => h.event) } : null);
+    await run.mouseDown("open-head-t1", { clickCount: 2 });
+    await run.mouseUp();
+    expectNoRunsOrClose(run, "header double-click press/release");
+    run.expect("header double-click does not focus or close Fleet", run.isOpen("t1") && run.fleet.sel === "t1", { sel: run.fleet.sel, open: run.isOpen("t1"), runs: lastAction(run).delta.runs, closed: lastAction(run).delta.closed });
+    await run.click("open-close-t1");
+    expectNoRunsOrClose(run, "close control");
+    run.expect("close control closes only the dossier", !run.isOpen("t1") && run.fleet.sel === null, { sel: run.fleet.sel, open: run.isOpen("t1") });
+    await run.clickCard("card-t1");
+    const card = run.byId("card-t1");
+    run.expect("selected card exposes aria_selected true with role/label/tab", hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true), card ? card.__node().calls : null);
+    const go = run.byId("go-t1-t2");
+    run.expect("dossier link has role/label/tab and min height 24", hasCall(go, "role", "button") && hasCall(go, "accessibility_label") && hasCall(go, "tab_stop", true) && nodeOf(go).styles.min_h >= 24, go ? { styles: nodeOf(go).styles, calls: go.__node().calls } : null);
+    for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
+      const el = run.byId(id);
+      run.expect(`${id} height is at least 24`, Boolean(el) && nodeOf(el).styles.h >= 24 && nodeOf(el).styles.min_h >= 24, el ? nodeOf(el).styles : null);
+    }
+
+    const longName = "Very Long Agent Name That Truncates Everywhere";
+    const longLine = "A very long current status line that will certainly truncate inside a card";
+    const longTemplate = "extremely-long-template-identifier-that-truncates";
+    const longBranch = "feature/an-extremely-long-branch-name-for-tooltips";
+    const f = overview();
+    f.spaces = f.spaces.map((s) => (s.id === "s1" ? { ...s, branch: longBranch } : s));
+    f.terminals = f.terminals.map((t) => (t.address === "t1"
+      ? { ...t, name: longName, template: longTemplate, report: { ...t.report, msg: longLine }, title: longLine }
+      : t));
+    await run.startFresh(f);
+    await run.resize(1100, 700);
+    const titleEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 13);
+    const lineEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 12);
+    const templateTag = find(run.byId("card-summary-t1"), (_e, n) => n.tooltip === longTemplate);
+    run.expect("card title tooltip carries the full name", Boolean(titleEl) && titleEl.__node().tooltip === longName, titleEl ? titleEl.__node().tooltip : null);
+    run.expect("card now line tooltip carries the full text", Boolean(lineEl) && lineEl.__node().tooltip === longLine, lineEl ? lineEl.__node().tooltip : null);
+    run.expect("card template tag tooltip carries the full template", Boolean(templateTag), run.byId("card-summary-t1") ? run.byId("card-summary-t1").__node().calls : null);
+    run.expect("area branch tooltip carries the full branch", Boolean(find(run.byId("area-space:s1"), (_e, n) => n.tooltip === longBranch)), run.byId("area-space:s1") ? run.byId("area-space:s1").__node().calls : null);
+    await run.clickCard("card-t1");
+    const headName = find(run.byId("open-head-t1"), (_e, n) => n.styles.text_size === 15);
+    run.expect("dossier header name tooltip carries the full name", Boolean(headName) && headName.__node().tooltip === longName, headName ? headName.__node().tooltip : null);
+  });
+
+  run.storage.api.clear();
+  await run.step("absent message recipient links are disabled while present links keep working", async () => {
+    const f = overview();
+    f.screens = { t1: '\n<hc from="t99 ghost">Hello from an absent agent</hc>\n' };
+    await run.startFresh(f);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    const to = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("msgto-t1-"));
+    run.expect("absent message recipient link is rendered", Boolean(to), run.view().ids);
+    run.expect("absent link has no click handler or pointer cursor", Boolean(to) && !findHandler(to, "click") && !to.__node().calls.some((c) => c[0] === "cursor_pointer"), to ? { handlers: to.__node().handlers, calls: to.__node().calls } : null);
+    run.expect("absent link tooltip explains it is not in the fleet", Boolean(to) && String(to.__node().tooltip).includes("not in this fleet"), to ? to.__node().tooltip : null);
+    let error = null;
+    try { await run.click(to.__node().id); } catch (e) { error = String(e?.message ?? e); }
+    run.expect("clicking the absent link is refused as disabled", Boolean(error && /no click handler/.test(error)), error);
+    const present = overview();
+    present.screens = { t2: '\n<hc from="t1 Claude Code">Present link</hc>\n' };
+    await run.startFresh(present);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t2");
+    const presentLink = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("msgto-t2-"));
+    run.expect("present recipient link keeps its click handler", Boolean(presentLink) && Boolean(findHandler(presentLink, "click")), presentLink ? presentLink.__node().handlers.map((h) => h.event) : run.view().ids);
+  });
+
+  run.storage.api.clear();
+  await run.step("dossier width fits small scoped canvases and stays 460 at normal size", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    const dossierNode = () => run.byId("card-dossier-t1")?.__node();
+    run.expect("normal viewport keeps a 460px dossier", dossierNode()?.styles.w === 460, dossierNode()?.styles);
+    for (const [w, h] of [[620, 320], [520, 300], [420, 300]]) {
+      await run.resize(w, h);
+      const canvasW = w - 184;
+      const plane = run.byId("fleet-canvas").__node().children.find((c) => typeof c !== "string").__node();
+      const card = run.byId("card-t1")?.__node();
+      const dossier = dossierNode();
+      run.expect(`at ${w}x${h} the dossier renders`, Boolean(card) && Boolean(dossier), run.view().ids);
+      run.expect(`at ${w}x${h} the dossier width fits the scoped canvas with padding`, Boolean(dossier) && dossier.styles.w <= canvasW - 24 + 1e-6, { canvasW, dossier: dossier?.styles });
+      run.expect(`at ${w}x${h} the dossier screen bounds sit inside the canvas`, Boolean(card) && plane.styles.left + card.styles.left >= 0 && plane.styles.left + card.styles.left + card.styles.w <= canvasW + 1e-6, { plane: { x: plane.styles.left, y: plane.styles.top }, card: card?.styles, canvasW });
+      run.expect(`at ${w}x${h} the dossier height is capped and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 38 - 26 - 16 + 1e-6, { max_h: dossier?.styles.max_h, h });
+    }
   });
 
   // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
