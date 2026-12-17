@@ -1,0 +1,185 @@
+// Fixture fleets for the Fleet headless harness.
+// Each fixture returns the inputs Fleet reads from its host: terminals(), agents(), spaces(), etc.
+
+const CLAUDE = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, agent: true, shell: false };
+const PI = { key: "pi", name: "pi", icon: "icons/pi.svg", tint: false, agent: true, shell: false };
+const SHELL = { key: "shell", name: "zsh", icon: "icons/shell.svg", tint: true, agent: false, shell: true };
+
+/**
+ * @param {string} address
+ * @param {Record<string, any>} [o]
+ */
+export function makeTerm(address, o = {}) {
+  const now = o.now ?? Date.now();
+  const status = o.status ?? "idle";
+  const program = o.program ?? CLAUDE;
+  return {
+    address,
+    state: o.state ?? "live",
+    argv: o.argv ?? [program.key, "--model", "opus", "--effort", "high"],
+    labels: o.labels ?? {},
+    parent: o.parent ?? null,
+    name: o.name ?? null,
+    template: o.template ?? null,
+    status,
+    report: o.report === null ? null : {
+      app: program.key === "claude" ? "claude-code" : program.key,
+      state: status,
+      msg: o.msg ?? null,
+      kind: o.kind ?? null,
+      progress: o.progress ?? null,
+      title: o.title ?? null,
+    },
+    program,
+    reported: o.reported ?? true,
+    turn: o.turn ?? 1,
+    created_ms: o.created_ms ?? now - 600000,
+    status_ms: o.status_ms ?? now - 300000,
+    finished_ms: o.finished_ms ?? null,
+    reason: o.reason ?? null,
+    exit_code: o.exit_code ?? null,
+    keep: Boolean(o.keep),
+    notify: Boolean(o.notify),
+    cwd: o.cwd ?? "/home/verify/app",
+    title: o.title ?? "Work",
+    foreground: o.foreground ?? { argv: [program.key], cwd: o.cwd ?? "/home/verify/app" },
+    first_message: o.first_message ?? { sent: true },
+    ...o,
+  };
+}
+
+const space = (id, name, tabs, o = {}) => ({ id, name, machine: o.machine ?? null, branch: o.branch ?? null, active: Boolean(o.active), tabs });
+
+function baseSpaces() {
+  return [
+    space("s1", "web", [{ id: "tab1", name: "1", index: 1 }], { branch: "main", active: true }),
+    space("s2", "docs", [{ id: "tab2", name: "main", index: 1 }], { branch: "docs" }),
+    space("s3", "scratch", [{ id: "tab3", name: "1", index: 1 }]),
+  ];
+}
+
+function baseMachines() {
+  return [{ name: null, layout: "ready" }];
+}
+
+/** No agents and no spaces: the empty state. */
+export function empty() {
+  return { terminals: [], agents: [], spaces: [], machines: baseMachines(), screens: {} };
+}
+
+/** A lead agent with a headless blocked worker, plus a second space with one idle agent and an empty space. */
+export function overview() {
+  const now = Date.now();
+  const spaces = baseSpaces();
+  const terminals = [
+    makeTerm("t1", {
+      now,
+      status: "working",
+      program: CLAUDE,
+      argv: ["claude", "--model", "opus", "--effort", "high", "Implement the verification skill carefully"],
+      msg: "Mapping the mod",
+      title: "Fleet work",
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+      created_ms: now - 900000,
+      status_ms: now - 120000,
+    }),
+    makeTerm("t2", {
+      now,
+      parent: "t1",
+      status: "blocked",
+      program: PI,
+      argv: ["pi", "--model", "sonnet", "--effort", "low"],
+      msg: "Waiting for approval",
+      kind: "permission",
+      title: "Sub-agent worker",
+      created_ms: now - 600000,
+      status_ms: now - 60000,
+    }),
+    makeTerm("t3", {
+      now,
+      status: "idle",
+      program: CLAUDE,
+      argv: ["claude", "--model", "haiku"],
+      title: "Docs pass",
+      labels: { "herdr.space": "s2", "herdr.tab": "tab2" },
+      created_ms: now - 300000,
+    }),
+    makeTerm("t9", {
+      now,
+      status: null,
+      program: SHELL,
+      agent: false,
+      reported: false,
+      argv: ["zsh", "-l"],
+      report: null,
+      labels: { "herdr.space": "s1", "herdr.tab": "tab1" },
+    }),
+  ];
+  return {
+    terminals,
+    agents: [
+      { address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true },
+      { address: "t3", space: "s2", tab: "tab2", pane: "p2" },
+    ],
+    spaces,
+    machines: baseMachines(),
+    screens: {},
+  };
+}
+
+/** Two agents that have exchanged a message and a note from hc. */
+export function messages() {
+  const now = Date.now();
+  const f = overview();
+  f.screens = {
+    t1: "\n<hc>t2 pi is blocked (permission). See: hc read t2</hc>\n",
+    t2: "\n<hc from=\"t1 Claude Code\" reach=\"hc send t1 when done\">Please check the login flow</hc>\n",
+  };
+  f.terminals = f.terminals.map((t) => (t.address === "t2" ? { ...t, turn: 2, now, status_ms: now - 30000 } : t));
+  return f;
+}
+
+/** Messages that cross spaces: t1 (web) and t4 (docs). */
+export function crossSpace() {
+  const now = Date.now();
+  const f = overview();
+  f.terminals.push(makeTerm("t4", {
+    now,
+    status: "working",
+    program: PI,
+    argv: ["pi", "--model", "sonnet"],
+    title: "Docs checker",
+    labels: { "herdr.space": "s2", "herdr.tab": "tab2" },
+  }));
+  f.agents.push({ address: "t4", space: "s2", tab: "tab2", pane: "p3" });
+  f.screens = {
+    t4: "\n<hc from=\"t1 Claude Code\" reach=\"hc send t1 when done\">Cross-space status?</hc>\n",
+  };
+  return f;
+}
+
+/** A larger fleet that cannot fit a small window: forces automatic scoping. */
+export function wide() {
+  const now = Date.now();
+  const spaces = baseSpaces();
+  const terminals = [];
+  const agents = [];
+  for (let i = 0; i < 6; i++) {
+    const addr = `t1${i}`;
+    const sid = i < 3 ? "s1" : "s2";
+    const tab = i < 3 ? "tab1" : "tab2";
+    terminals.push(makeTerm(addr, {
+      now,
+      status: i === 0 ? "blocked" : i === 1 ? "working" : "idle",
+      program: i % 2 ? PI : CLAUDE,
+      argv: [i % 2 ? "pi" : "claude", "--model", "opus", `Task number ${i} should be long enough`],
+      title: `Agent ${i}`,
+      labels: { "herdr.space": sid, "herdr.tab": tab },
+      created_ms: now - 900000 + i * 10000,
+    }));
+    agents.push({ address: addr, space: sid, tab, pane: `p${i}` });
+  }
+  return { terminals, agents, spaces, machines: baseMachines(), screens: {} };
+}
+
+export const FIXTURES = { empty, overview, messages, crossSpace, wide };
