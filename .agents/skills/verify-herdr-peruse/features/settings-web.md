@@ -4,7 +4,7 @@ Settings live in `<HERDR_APP_HOME>/data/peruse/config.json` (only values that di
 
 ## Sub-features
 
-- `settings-show`: `config` prints every setting, its effective value and source (`default` / `config`); `config <key>` prints one value or node.
+- `settings-show`: `config` prints every setting, its effective value and source (`default` / `config`), truncating long text values (over ~52 chars) with `…`; use `config <key>` or `config.json` for the full text. `config <key>` prints one value or node.
 - `settings-set`: `config <key> <value>` validates and writes only differences from defaults; booleans/numbers/enums parse as their setting type; `\n` in text becomes a newline.
 - `settings-reject`: an invalid value exits nonzero with a clear message and leaves `config.json` unchanged.
 - `settings-reset`: `config <key> --reset` removes the override and returns the default.

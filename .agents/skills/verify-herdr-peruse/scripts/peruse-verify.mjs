@@ -1008,8 +1008,9 @@ function cleanup(runId) {
     const runtimeExists = existsSync(p.runtimeDir);
     if (runtimeExists) rmSync(p.runtimeDir, { recursive: true, force: true });
     const preserved = verifyEvidence(p.evidenceDir);
-    console.log(JSON.stringify({ ...summary, note: runtimeExists ? "no state file; removed runtime by run id" : "no state file; runtime already absent", runtimeExists, runtimeRemoved: !existsSync(p.runtimeDir), evidencePreserved: preserved }, null, 2));
-    if (runtimeExists || !preserved) process.exit(0);
+    const removed = !existsSync(p.runtimeDir);
+    console.log(JSON.stringify({ ...summary, note: runtimeExists ? "no state file; removed runtime by run id" : "no state file; runtime already absent", runtimeExists, runtimeRemoved: removed, evidencePreserved: preserved }, null, 2));
+    if (!preserved || !removed) process.exit(1);
     return;
   }
   // Safety: only ever remove the exact temp runtime directory for this sanitized run id.
