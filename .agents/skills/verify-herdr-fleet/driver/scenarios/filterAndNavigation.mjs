@@ -1,5 +1,5 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { el, find, findHandler, nodeOf, textOf } from "../element.mjs";
+import { childrenOf, el, find, findHandler, nodeOf, textOf } from "../element.mjs";
 
 
 function parseHex(c) {
@@ -59,6 +59,123 @@ function summaryInner(cardSummaryEl) {
   const card = cardSummaryEl ? nodeOf(cardSummaryEl) : null;
   const child = card ? card.children.find((c) => typeof c !== "string") : null;
   return child ? nodeOf(child) : null;
+}
+
+function imageNodes(el) {
+  const out = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (n.tag === "image") out.push({ opacity: n.styles.opacity ?? null, src: (n.calls ?? []).find((c) => c[0] === "src")?.[1] ?? null });
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  if (el) walk(el);
+  return out;
+}
+
+function estMonoW(s, size = 11, k = 0.62) {
+  let w = 0;
+  for (const ch of String(s)) w += (ch === "\u200a" ? 0.17 : ch === " " ? 0.34 : k) * size;
+  return w;
+}
+
+function lastNodeCall(n, name) {
+  const list = (n.calls ?? []).filter((c) => c[0] === name);
+  return list.length ? list[list.length - 1][1] : undefined;
+}
+
+function headerFitCheck(run) {
+  const hdr = run.byId("fleet-header");
+  const leftEl = run.byId("fleet-header-left");
+  const rightEl = childrenOf(hdr).find((k) => k !== leftEl) ?? childrenOf(hdr)[1];
+  const hn = nodeOf(hdr);
+  const gap = hn.styles.gap ?? 0;
+  const px = hn.styles.px ?? 0;
+  const leftItems = childrenOf(leftEl).map((k) => {
+    const n = nodeOf(k);
+    const t = textOf(k).trim();
+    if (n.styles.w === 1 && !t) return { id: n.id ?? "divider", w: 1 };
+    return { id: n.id ?? null, w: estMonoW(t, n.styles.text_size ?? 12) };
+  });
+  const rightItems = childrenOf(rightEl).map((k) => {
+    const n = nodeOf(k);
+    const t = textOf(k).trim();
+    if (n.id === "fleet-close") return 24;
+    if (n.id && n.id.startsWith("machine-")) {
+      const ck = childrenOf(k);
+      const svg = ck.find((c) => nodeOf(c).tag === "svg");
+      const nameEl = ck.find((c) => nodeOf(c).tag !== "svg");
+      const txt = nameEl ? textOf(nameEl) : "";
+      const full = estMonoW(txt, nameEl ? (nodeOf(nameEl).styles.text_size ?? 12) : 12);
+      const cap = nameEl ? nodeOf(nameEl).styles.max_w : undefined;
+      const nameW = Number.isFinite(cap) ? Math.min(full, cap) : full;
+      const iconW = svg ? (nodeOf(svg).styles.size ?? 11) : 0;
+      return iconW + (iconW && nameEl ? (n.styles.gap ?? 0) : 0) + nameW;
+    }
+    if (n.styles.w === 1 && !t) return 1;
+    return estMonoW(t, n.styles.text_size ?? 12);
+  });
+  const leftW = leftItems.reduce((s, x) => s + x.w, 0) + Math.max(0, leftItems.length - 1) * gap;
+  const rightW = rightItems.reduce((s, x) => s + x, 0) + Math.max(0, rightItems.length - 1) * gap;
+  const leftAvail = run.fleet.width - px * 2 - gap - rightW;
+  return { leftW: +leftW.toFixed(1), rightW: +rightW.toFixed(1), leftAvail: +leftAvail.toFixed(1), totalW: +(leftW + rightW + px * 2 + gap).toFixed(1), leftText: normTextOf(leftEl) };
+}
+
+function controlW(el) {
+  const n = nodeOf(el);
+  const t = textOf(el).trim();
+  const icon = childrenOf(el).some((c) => nodeOf(c).tag === "svg") ? 11 : 0;
+  const txt = t ? estMonoW(t, n.styles.text_size ?? 11) : 0;
+  const raw = (n.styles.px ?? 0) * 2 + (n.styles.border ?? 0) * 2 + icon + (icon && txt ? (n.styles.gap ?? 0) : 0) + txt;
+  return Math.max(n.styles.min_w ?? 24, raw);
+}
+
+function footerFitCheck(run) {
+  const foot = run.byId("fleet-footer");
+  const fn = nodeOf(foot);
+  const items = childrenOf(foot);
+  const gap = fn.styles.gap ?? 0;
+  const px = fn.styles.px ?? 0;
+  const controlIds = ["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-mode", "fleet-help"];
+  let fixed = 0;
+  let hint = null;
+  let pill = null;
+  let editMin = null;
+  let controlsW = 0;
+  let viewW = 0;
+  for (const it of items) {
+    const n = nodeOf(it);
+    if (n.id === "fleet-hint") { const t = textOf(it); hint = { w: estMonoW(t, n.styles.text_size ?? 11), truncate: (n.calls ?? []).some((c) => c[0] === "truncate"), tooltip: n.tooltip ?? null, text: normTextOf(it) }; continue; }
+    if (n.id === "fleet-filter-pill") {
+      const t = textOf(it); const natural = 11 + 5 + estMonoW(t, n.styles.text_size ?? 11); const cap = n.styles.max_w;
+      const inner = childrenOf(it).find((c) => nodeOf(c).tag !== "svg");
+      pill = { cap, natural, effW: Math.min(natural, Number.isFinite(cap) ? cap : natural), truncate: inner ? (nodeOf(inner).calls ?? []).some((c) => c[0] === "truncate") : false, tooltip: n.tooltip ?? null, innerTooltip: inner?.__node().tooltip ?? null };
+      fixed += pill.effW; continue;
+    }
+    if (n.id === "fleet-filter-edit") {
+      let min = 0;
+      const ck = childrenOf(it);
+      for (const c of ck) {
+        const cn = nodeOf(c); const t = textOf(c);
+        let w;
+        if (["fleet-filter-keep", "fleet-filter-clear"].includes(cn.id)) w = controlW(c);
+        else if (cn.tag === "svg") w = cn.styles.size ?? 11;
+        else if ((cn.calls ?? []).some((x) => x[0] === "flex_1" || x[0] === "truncate")) w = 0;
+        else w = t ? estMonoW(t, cn.styles.text_size ?? 11) : 0;
+        min += w;
+      }
+      editMin = min + Math.max(0, ck.length - 1) * (n.styles.gap ?? 0) + (n.styles.px ?? 0) * 2 + (n.styles.border ?? 0) * 2;
+      continue;
+    }
+    if (controlIds.includes(n.id)) { fixed += controlW(it); continue; }
+    if (childrenOf(it).some((c) => controlIds.includes(nodeOf(c).id))) {
+      const ck = childrenOf(it);
+      controlsW = ck.reduce((s, c) => s + controlW(c), 0) + Math.max(0, ck.length - 1) * (n.styles.gap ?? 0);
+      fixed += controlsW; continue;
+    }
+    if (childrenOf(it).length === 0 && n.styles.text_size && normTextOf(it)) { viewW = estMonoW(textOf(it), n.styles.text_size ?? 11); fixed += viewW; }
+  }
+  const gaps = Math.max(0, items.length - 1) * gap;
+  return { fixed: +fixed.toFixed(1), fixedTotal: +(fixed + px * 2 + gaps).toFixed(1), editTotal: editMin === null ? null : +(editMin + px * 2 + gaps + controlsW + viewW).toFixed(1), editMin: editMin === null ? null : +editMin.toFixed(1), hint, pill, padW: px * 2 + gaps };
 }
 
 function tabStops(root) {
@@ -257,6 +374,13 @@ export async function filterAndNavigation(run) {
     const docsBase = nodeOf(run.root).styles.bg;
     const docsAudit = textAudit(run.byId("card-t2"), docsBase);
     run.expect("filter-dimmed blocked card text keeps >=4.5:1 contrast", docsAudit.count > 5 && docsAudit.min >= 4.5 && docsAudit.lowOpacity === 0, docsAudit);
+    const imgMatched = imageNodes(run.byId("card-summary-t3"));
+    const imgUnmatched = imageNodes(run.byId("card-summary-t1"));
+    run.expect("unmatched program image icons dim by opacity while matched icons stay full",
+      imgMatched.length > 0 && imgUnmatched.length > 0
+        && imgUnmatched.every((x) => typeof x.opacity === "number" && x.opacity > 0.3 && x.opacity < 0.6)
+        && imgMatched.every((x) => x.opacity === null || x.opacity === 1),
+      { matched: imgMatched, unmatched: imgUnmatched });
     await run.key("escape");
     run.expect("Esc clears the docs query", run.fleet.filter === "");
   });
@@ -307,6 +431,10 @@ export async function filterAndNavigation(run) {
     await run.resize(1100, 700);
     expectVisibleSelection(run, null, "before navigation");
     expectVisibleCards(run, ["t1", "t2", "t3"], "before navigation");
+    await run.key("tab", { shift: true });
+    expectVisibleSelection(run, "t3", "Shift-Tab from no selection wraps to last agent");
+    await run.key("escape");
+    expectVisibleSelection(run, null, "after Esc clears wrap selection");
 
     await run.key("n");
     let delta = lastAction(run).delta;
@@ -716,6 +844,10 @@ export async function filterAndNavigation(run) {
         && a15.min >= 4.5 && a13.min >= 4.5 && a13.lowOpacity === 0,
       { t15: run.byId("card-t15")?.__node().styles, t13: run.byId("card-t13")?.__node().styles, s15: s15?.styles, s13: s13?.styles, a15, a13 });
     await run.key("escape");
+    run.expect("clearing the transient cross-space filter restores the prior scoped space without persistence",
+      run.fleet.space === "space:s1" && Boolean(run.byId("card-t10")) && Boolean(run.byId("card-t11")) && Boolean(run.byId("card-t12")) && !run.byId("card-t15")
+        && storedValue(run, "space") === undefined && storedValue(run, "mode") === undefined,
+      { space: run.fleet.space, cards: cardIds(run), storage: run.storageData });
     await run.key("/");
     await run.type("zzzz");
     run.expect("scoped zero match across the fleet shows exact Nothing matches and hides tiles", run.hasText('Nothing matches "zzzz".') && cardIds(run).length === 0, { ids: run.view().ids, cards: cardIds(run) });
@@ -921,6 +1053,124 @@ export async function filterAndNavigation(run) {
       await run.click("fleet-help-close");
       run.expect(`help close at ${w}x${h} closes only help with no host run or Fleet close`, !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")) && lastAction(run).delta.runs.length === 0 && lastAction(run).delta.closed.length === 0, { runs: lastAction(run).delta.runs, closed: lastAction(run).delta.closed });
     }
+  });
+
+  run.storage.api.clear();
+  await run.step("dynamic header/footer budgets, compact help and five/six-tag overflow hold across widths", async () => {
+    const { makeTerm } = await import("../fixtures.mjs");
+    const allCounts = () => {
+      const now = Date.now();
+      const f = overview();
+      f.terminals.push(makeTerm("t4", { now, status: "done", title: "Done", labels: { "herdr.space": "s2", "herdr.tab": "tab2" } }));
+      f.terminals.push(makeTerm("t5", { now, status: "weird", title: "Unknown", labels: { "herdr.space": "s2", "herdr.tab": "tab2" } }));
+      f.agents.push({ address: "t4", space: "s2", tab: "tab2", pane: "p4" }, { address: "t5", space: "s2", tab: "tab2", pane: "p5" });
+      return f;
+    };
+    const multiShort = () => { const f = overview(); f.machines = [{ name: null, layout: "ready" }, { name: "pi", layout: "ready" }, { name: "buildbox", layout: "loading" }]; return f; };
+    const longMachines = () => { const f = overview(); f.machines = [{ name: null, layout: "ready" }, { name: "buildbox-remote-arm64", layout: "ready" }, { name: "studio-mac-mini-pro", layout: "loading" }]; return f; };
+    const widths = [400, 420, 440, 460, 480, 520, 620, 700, 760, 780, 800, 840, 900, 1000, 1100];
+    for (const [fxName, fx] of [["overview", overview], ["allCounts", allCounts], ["multiShort", multiShort], ["longMachines", longMachines]]) {
+      for (const w of widths) {
+        await run.startFresh(fx());
+        await run.resize(w, w < 500 ? 300 : 420);
+        const hb = headerFitCheck(run);
+        const primaries = ["F L E E T", "L I V E", "B L O C K E D", "W O R K I N G"].every((s) => hb.leftText.includes(s));
+        run.expect(`${fxName} at ${w}: primary header counts stay visible and estimated header fits without clipping`, primaries && hb.totalW <= w + 0.01 && hb.leftW <= hb.leftAvail + 0.01, { width: w, ...hb });
+        const hasOverflow = Boolean(run.byId("header-overflow"));
+        if (w < 760) run.expect(`${fxName} at ${w}: narrow header shows the labelled header-overflow cue`, hasOverflow && /^\+\d+$/.test(run.byId("header-overflow").__node().texts.join("")) && Boolean(run.byId("header-overflow").__node().tooltip), { text: hasOverflow ? run.byId("header-overflow").__node().texts.join("") : null });
+        const machines = ["machine-local", "machine-pi", "machine-buildbox", "machine-buildbox-remote-arm64", "machine-studio-mac-mini-pro"].map((id) => run.byId(id)).filter(Boolean);
+        for (const me of machines) {
+          const ck = childrenOf(me);
+          const nameEl = ck.find((c) => nodeOf(c).tag !== "svg");
+          run.expect(`${fxName} at ${w}: visible machine bit truncates with max_w/truncate and full label`, Boolean(nameEl) && Number.isFinite(nodeOf(nameEl).styles.max_w) && (nodeOf(nameEl).calls ?? []).some((c) => c[0] === "truncate") && /^machine .+ · (ready|loading|offline)$/.test(String(me.__node().tooltip ?? "")), { id: me.__node().id, nameStyles: nameEl ? nodeOf(nameEl).styles : null });
+        }
+        if (w < 440) run.expect(`${fxName} at ${w}: tiny header hides the clock and keeps close`, !/\d\d:\d\d:\d\d/.test(textOf(run.byId("fleet-header"))) && Boolean(run.byId("fleet-close")), textOf(run.byId("fleet-header")));
+      }
+    }
+
+    const footerWidths = [400, 420, 440, 520, 620, 700, 760, 1100];
+    for (const w of footerWidths) {
+      const h = w < 600 ? 300 : 420;
+      await run.startFresh(overview());
+      await run.resize(w, h);
+      const normal = footerFitCheck(run);
+      run.expect(`footer normal ${w}: fixed controls/view fit window and hint fits or declares truncate+tooltip`, normal.fixedTotal <= w + 0.01 && normal.hint && (normal.hint.truncate ? normal.hint.tooltip === normal.hint.text : normal.hint.w <= w - normal.fixed - normal.padW + 0.01), { width: w, ...normal });
+      if (w === 400 || w === 620) {
+        await run.key("s");
+        await run.key("f");
+        const on = footerFitCheck(run);
+        run.expect(`footer shells/finished on ${w}: fixed controls/view still fit`, on.fixedTotal <= w + 0.01 && Boolean(run.byId("fleet-shells")) && Boolean(run.byId("fleet-finished")), { width: w, ...on });
+      }
+      for (const [label, q] of [["short26", "q".repeat(26)], ["long100", "q".repeat(100)]]) {
+        await run.startFresh(overview());
+        await run.resize(w, h);
+        await run.click("fleet-filter");
+        await run.type(q);
+        const edit = footerFitCheck(run);
+        run.expect(`footer edit ${label} at ${w}: keep/clear visible/clickable and edit box fits without overlap`, Boolean(run.byId("fleet-filter-keep") && run.byId("fleet-filter-clear")) && run.byId("fleet-filter-keep").__node().handlers.some((x) => x.event === "click") && run.byId("fleet-filter-clear").__node().handlers.some((x) => x.event === "click") && edit.editTotal <= w + 0.01, { width: w, ...edit });
+        await run.key("enter");
+        const committed = footerFitCheck(run);
+        run.expect(`footer committed ${label} at ${w}: pill is bounded/truncated with tooltip and fixed controls/view fit`, committed.fixedTotal <= w + 0.01 && Boolean(committed.pill) && Number.isFinite(committed.pill.cap) && committed.pill.cap > 0 && committed.pill.truncate && Boolean(committed.pill.tooltip && committed.pill.innerTooltip), { width: w, pill: committed.pill, fixedTotal: committed.fixedTotal });
+      }
+    }
+
+    for (const [w, h] of [[400, 300], [420, 300]]) {
+      await run.startFresh(crossSpace());
+      await run.resize(w, h);
+      await run.click("fleet-help");
+      const ov = run.byId("fleet-help-overlay");
+      const ovNode = nodeOf(ov);
+      const s = ovNode.styles;
+      const pad = lastNodeCall(ovNode, "p") ?? 12;
+      const gap = s.gap ?? 5;
+      const rk = childrenOf(ov);
+      const rows = rk.slice(1);
+      const innerW = Math.max(0, s.w - pad * 2);
+      let contentH = 24 + gap;
+      for (const r of rows) {
+        const lines = Math.max(1, Math.ceil(estMonoW(textOf(r), nodeOf(r).styles.text_size ?? 11, 0.58) / Math.max(1, innerW)));
+        contentH += lines * 15 + gap;
+      }
+      const allSingleText = rows.length === 18 && rows.every((r) => childrenOf(r).length === 0);
+      run.expect(`help ${w}x${h}: compact single-text rows cut content height to <=3x max_h with scroll and close preserved`,
+        allSingleText && contentH <= s.max_h * 3 && s.max_h <= h - 38 - 26 - (run.byId("fleet-legend").__node().styles.h ?? 24) - 20 + 1e-6
+          && (ovNode.calls ?? []).some((c) => c[0] === "overflow_y_scrollbar") && ovNode.handlers.some((x) => x.event === "scroll_wheel")
+          && Boolean(run.byId("fleet-help-close")),
+        { w, h, contentH: +contentH.toFixed(1), ratio: +(contentH / s.max_h).toFixed(2), maxH: s.max_h, rows: rows.length, allSingleText });
+      await run.click("fleet-help-close");
+    }
+
+    // Six-tag card collapses excess while keeping hot/identity tags readable.
+    const now = Date.now();
+    const pi = { key: "pi", name: "pi", icon: "icons/pi.svg", tint: false, agent: true, shell: false };
+    const tagFx = {
+      terminals: [
+        makeTerm("t1", { now, status: "working", title: "Lead", labels: { "herdr.space": "s1", "herdr.tab": "tab1" } }),
+        makeTerm("pi/t2", { now, parent: "t1", status: "blocked", kind: "permission", program: pi, argv: ["pi", "--model", "opus", "--effort", "low"], template: "reviewer", msg: "Waiting", title: "Worker", labels: { "herdr.space": "pi/s1", "herdr.tab": "pi/tab1" } }),
+      ],
+      agents: [{ address: "t1", space: "s1", tab: "tab1", pane: "p1", focused: true }],
+      spaces: [
+        { id: "s1", name: "web", machine: null, branch: "main", active: true, tabs: [{ id: "tab1", name: "1", index: 1 }] },
+        { id: "pi/s1", name: "box", machine: "pi", branch: "remote-main", tabs: [{ id: "pi/tab1", name: "1", index: 1 }] },
+      ],
+      machines: [{ name: null, layout: "ready" }, { name: "pi", layout: "ready" }],
+      screens: {},
+    };
+    await run.startFresh(tagFx);
+    await run.resize(1100, 700);
+    const tagCardId = run.view().ids.find((id) => /^card-(?!summary|dossier)/.test(id) && id.includes("pi/t2"));
+    const tagSummary = run.byId(`card-summary-${tagCardId.slice(5)}`);
+    const tagInner = childrenOf(tagSummary)[0];
+    const rowEl = childrenOf(tagInner)[2];
+    const tagEls = childrenOf(rowEl);
+    const tagInfo = tagEls.map((x) => ({ text: normTextOf(x).toUpperCase(), tip: nodeOf(x).tooltip ?? null, shrink: (nodeOf(x).calls ?? []).some((c) => c[0] === "flex_shrink"), truncate: (nodeOf(x).calls ?? []).some((c) => c[0] === "truncate") }));
+    const overflowTag = tagInfo.find((x) => /^\+\d+$/.test(x.text));
+    run.expect("six-tag card collapses excess into a +N badge listing hidden tags while hot/identity tags stay readable",
+      tagInfo.length >= 4 && tagInfo.length < 6 && Boolean(overflowTag) && /hidden tags:/.test(String(overflowTag.tip)) && !overflowTag.shrink
+        && tagInfo.some((x) => x.text === "PERMISSION" && !x.shrink && !x.truncate)
+        && tagInfo.some((x) => x.text === "OPUS" && !x.shrink && !x.truncate)
+        && tagInfo.some((x) => x.text === "REVIEWER" && !x.shrink && !x.truncate),
+      { tagInfo, tagCount: tagInfo.length });
   });
 
   run.storage.api.clear();

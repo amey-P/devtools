@@ -75,6 +75,81 @@ function findActionRow(run, cardId) {
   return found ? found.n : null;
 }
 
+function lastCall(n, name) {
+  const list = (n.calls ?? []).filter((c) => c[0] === name);
+  return list.length ? list[list.length - 1][1] : undefined;
+}
+
+function estMonoW(text, size = 11) {
+  let w = 0;
+  for (const ch of String(text)) w += (ch === "\u200a" ? 0.17 : ch === " " ? 0.34 : 0.62) * size;
+  return w;
+}
+
+/** Structural height budget for an open dossier at narrow scoped widths. */
+function narrowDossierMetrics(run, id) {
+  const dor = run.byId(`card-dossier-${id}`)?.__node();
+  if (!dor) return null;
+  const kids = childrenOf(run.byId(`card-dossier-${id}`)).map((c) => nodeOf(c));
+  const header = kids[0];
+  const actionRow = kids[kids.length - 1];
+  const pad = lastCall(dor, "p") ?? 14;
+  const gap = dor.styles.gap ?? 5;
+  const headerH = 24 + (header?.styles.pb ?? 9) + (lastCall(header ?? {}, "mb") ?? 4) + 1;
+  const rowGap = actionRow?.styles.gap ?? 6;
+  const pt = actionRow?.styles.pt ?? 10;
+  const contentW = (dor.styles.w ?? 0) - pad * 2 - 2;
+  const acts = actionRow ? actionRow.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c)) : [];
+  const actW = (a) => {
+    const text = (a.texts ?? []).join("");
+    const size = a.styles.text_size ?? 11;
+    const icon = a.children.some((c) => typeof c !== "string" && nodeOf(c).tag === "svg") ? 11 : 0;
+    const txt = text ? estMonoW(text, size) : 0;
+    const g = a.styles.gap ?? 0;
+    const raw = (a.styles.px ?? 0) * 2 + (a.styles.border ?? 0) * 2 + icon + (icon && txt ? g : 0) + txt;
+    return Math.max(a.styles.min_w ?? 0, raw);
+  };
+  let rows = 0;
+  let used = 0;
+  for (const a of acts) {
+    const w = actW(a);
+    if (used > 0 && used + rowGap + w > contentW + 0.5) { rows++; used = w; }
+    else used += (used > 0 ? rowGap : 0) + w;
+  }
+  if (used > 0) rows++;
+  const btnH = acts.length ? Math.max(...acts.map((a) => a.styles.h ?? 26)) : 0;
+  const actionH = rows > 0 ? rows * btnH + (rows - 1) * rowGap + pt : 0;
+  const minContent = pad * 2 + gap * 2 + headerH + actionH;
+  const bodyH = (dor.styles.max_h ?? 0) - minContent;
+  return { w: dor.styles.w, cap: dor.styles.max_h, pad, gap, headerH, actionH, rows, btnH, minContent, bodyH, contentW, acts: acts.map((a) => ({ id: a.id, w: actW(a), h: a.styles.h, text: (a.texts ?? []).join("") })) };
+}
+
+/** Stacked message row metrics at dossier widths <= 240. */
+function stackedMessageMetrics(run, id) {
+  const dor = run.byId(`card-dossier-${id}`)?.__node();
+  if (!dor) return null;
+  const pad = lastCall(dor, "p") ?? 14;
+  const contentW = (dor.styles.w ?? 0) - pad * 2 - 2;
+  const rows = idsWithPrefix(run, `msg-${id}-`).map((rid) => {
+    const el = run.byId(rid);
+    const n = nodeOf(el);
+    const kids = childrenOf(el).map((c) => nodeOf(c));
+    const topKids = kids[0] ? kids[0].children.filter((c) => typeof c !== "string").map((c) => nodeOf(c)) : [];
+    const to = topKids[1] ?? null;
+    return {
+      id: n.id,
+      vertical: kids.length === 2 && kids[0]?.styles.gap !== undefined && (kids[0].children ?? []).length === 2,
+      topKids: topKids.length,
+      toMinH: to?.styles.min_h ?? null,
+      toTooltip: to ? null : null,
+      bodyFixed: kids[1]?.styles.w ?? null,
+      bodyText: (kids[1]?.texts ?? []).join(""),
+      contentW,
+    };
+  });
+  return { contentW, rows };
+}
+
 function storedArray(run, key) {
   const raw = run.storageData[key];
   if (Array.isArray(raw)) return raw;
@@ -145,8 +220,9 @@ function railRowInfo(run, spaceId) {
   const header = kids.find((c) => childrenOf(c).length >= 3) ?? kids[0];
   const headerKids = childrenOf(header);
   const name = headerKids.find((c) => nodeOf(c).styles.font_weight !== undefined);
-  const count = headerKids[headerKids.length - 1];
-  const blocked = headerKids.length >= 5 ? headerKids[headerKids.length - 2] : null;
+  // Count order is name -> total -> blocked icon/count, so blocked (when present) is last.
+  const count = headerKids.length >= 5 ? headerKids[headerKids.length - 2] : headerKids[headerKids.length - 1];
+  const blocked = headerKids.length >= 5 ? headerKids[headerKids.length - 1] : null;
   const branch = kids.find((c) => c !== header && norm(textOf(c)).length > 0);
   const n = nodeOf(row);
   const labelCall = (n.calls ?? []).find((c) => c[0] === "accessibility_label");
@@ -692,7 +768,7 @@ export async function dossier(run) {
 
     await run.click("rail-space:s1");
     expectNoRunsOrClose(run, "rail click web");
-    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "space web, 1 agents" }, "web rail selection");
+    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "space web, 1 agent" }, "web rail selection");
     expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "web rail selection (remote box unselected)");
     expectVisibleCards(run, ["card-t1"], "web membership");
     const outStub = run.byId("stub-t1-t3");
@@ -724,6 +800,7 @@ export async function dossier(run) {
 
     await run.click("rail-space:pi/s9");
     expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "remote box rail selection");
+    run.expect("rail row text orders name -> total count -> blocked -> branch", normText(run.byId("rail-space:pi/s9")) === "pi · box 2 1 remote-main", normText(run.byId("rail-space:pi/s9")));
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
     const remoteIn = run.byId("stub-pi/t7-pi/t5");
     const remoteBoxOut = run.byId("stub-pi/t7-t1");
@@ -753,7 +830,7 @@ export async function dossier(run) {
     run.expect("qualified child link id is go-pi/t7-pi/t8", Boolean(run.byId("go-pi/t7-pi/t8")) && hasClickHandler(run, "go-pi/t7-pi/t8"));
 
     await run.click("rail-space:?:pi");
-    expectRailRow(run, "space:?:pi", { selected: true, name: "pi · unplaced", count: "1", a11yLabel: "space pi · unplaced, 1 agents" }, "remote unplaced rail selection");
+    expectRailRow(run, "space:?:pi", { selected: true, name: "pi · unplaced", count: "1", a11yLabel: "space pi · unplaced, 1 agent" }, "remote unplaced rail selection");
     expectVisibleCards(run, ["card-pi/t5"], "remote unplaced membership");
     const remoteOut = run.byId("stub-pi/t5-pi/t7");
     run.expect("remote unplaced has outbound qualified stub pi/t5->pi/t7", Boolean(remoteOut) && remoteOut.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteOut?.__node().tooltip ?? null);
@@ -877,7 +954,7 @@ export async function dossier(run) {
     await run.clickCard("card-t1");
     const dossierNode = () => run.byId("card-dossier-t1")?.__node();
     run.expect("normal viewport keeps a 460px dossier", dossierNode()?.styles.w === 460, dossierNode()?.styles);
-    for (const [w, h] of [[620, 320], [520, 300], [420, 300]]) {
+    for (const [w, h] of [[620, 320], [520, 300], [420, 300], [400, 300]]) {
       await run.resize(w, h);
       const canvasW = w - 184;
       const plane = run.byId("fleet-canvas").__node().children.find((c) => typeof c !== "string").__node();
@@ -960,25 +1037,47 @@ export async function dossier(run) {
       row420 ? { calls: row420.calls.map((c) => String(c[0])), styles: row420.styles } : null);
 
     await run.startFresh(messages());
-    for (const [w, h] of [[520, 300], [420, 300]]) {
+    for (const [w, h] of [[520, 300], [420, 300], [400, 300]]) {
       await run.resize(w, h);
       await run.clickCard("card-t2");
       const dossier = nodeOf(run.byId("card-dossier-t2"));
       const innerW = (dossier.styles?.w ?? 0) - 28;
       const rows = idsWithPrefix(run, "msg-t2-").map((id) => run.byId(id).__node());
-      const narrow = (dossier.styles?.w ?? 0) - 28 <= 292;
-      run.expect(`at ${w}x${h} dossier message rows use compact fixed widths leaving positive width for the body`,
-        rows.length > 0 && rows.every((r) => {
-          const kids = r.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
-          const time = kids[0], to = kids[1], body = kids[2];
-          const fixed = (time?.styles.w ?? 0) + (to?.styles.w ?? 0) + (r.styles.gap ?? 8) * 2;
-          return time?.styles.w === (narrow ? 56 : 68) && to?.styles.w === (narrow ? 84 : 110)
-            && body && body.styles.min_w === 0 && body.calls.some((c) => c[0] === "flex_1" || c[1] === 1 || c[0] === "flex_1")
-            && innerW - fixed > 0;
-        }),
-        { dossierW: dossier.styles?.w, innerW, rows: rows.map((r) => ({ id: r.id, gap: r.styles.gap, kids: r.children.filter((c) => typeof c !== "string").map((c) => ({ text: (nodeOf(c).texts ?? []).join(""), w: nodeOf(c).styles.w, min_w: nodeOf(c).styles.min_w, calls: nodeOf(c).calls.map((x) => String(x[0])) })) })) });
+      if (dossier.styles?.w <= 240) {
+        // Cycle-4 V-C4-05: narrow scoped message rows stack vertically so the body gets the full column.
+        const stacked = stackedMessageMetrics(run, "t2");
+        run.expect(`at ${w}x${h} narrow dossier stacks message rows with full-width body text and 24px recipient targets`,
+          Boolean(stacked) && stacked.contentW >= 100 && stacked.rows.length > 0 && stacked.rows.every((r) => r.vertical && r.topKids === 2 && r.toMinH >= 24 && r.bodyFixed === null),
+          { dossierW: dossier.styles?.w, stacked });
+      } else {
+        const narrow = (dossier.styles?.w ?? 0) - 28 <= 292;
+        run.expect(`at ${w}x${h} dossier message rows use compact fixed widths leaving positive width for the body`,
+          rows.length > 0 && rows.every((r) => {
+            const kids = r.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+            const time = kids[0], to = kids[1], body = kids[2];
+            const fixed = (time?.styles.w ?? 0) + (to?.styles.w ?? 0) + (r.styles.gap ?? 8) * 2;
+            return time?.styles.w === (narrow ? 56 : 68) && to?.styles.w === (narrow ? 84 : 110)
+              && body && body.styles.min_w === 0 && body.calls.some((c) => c[0] === "flex_1" || c[1] === 1 || c[0] === "flex_1")
+              && innerW - fixed > 0;
+          }),
+          { dossierW: dossier.styles?.w, innerW, rows: rows.map((r) => ({ id: r.id, gap: r.styles.gap, kids: r.children.filter((c) => typeof c !== "string").map((c) => ({ text: (nodeOf(c).texts ?? []).join(""), w: nodeOf(c).styles.w, min_w: nodeOf(c).styles.min_w, calls: nodeOf(c).calls.map((x) => String(x[0])) })) })) });
+      }
       await run.key("escape");
       if (run.isOpen("t2")) await run.key("escape");
+    }
+
+    // Cycle-4 V-C4-04: 400/420 scoped dossiers with 4 or 3 actions keep actions in <=2 rows and body >=40px.
+    for (const [w, h] of [[400, 300], [420, 300]]) {
+      for (const [name, fx, cardId] of [["overview t1", overview(), "card-t1"], ["crossSpace t1", crossSpace(), "card-t1"], ["messages t2", messages(), "card-t2"]]) {
+        await run.startFresh(fx);
+        await run.resize(w, h);
+        await run.clickCard(cardId);
+        const id = cardId.slice(5);
+        const m = narrowDossierMetrics(run, id);
+        run.expect(`${name} at ${w}x${h} compact actions wrap to <=2 rows with body >=40px and all buttons inside the cap`,
+          Boolean(m) && m.rows >= 1 && m.rows <= 2 && m.bodyH >= 40 && m.minContent <= m.cap + 1e-6 && m.acts.length >= 3 && m.acts.every((a) => a.h >= 24),
+          m);
+      }
     }
   });
 

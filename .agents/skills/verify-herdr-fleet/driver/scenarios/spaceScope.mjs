@@ -173,7 +173,11 @@ function legendEdgeItems(run) {
     const svg = find(e, (_x, m) => m.tag === "svg");
     if (svg && n.tooltip) {
       const src = (nodeOf(svg).calls ?? []).find((c) => c[0] === "src")?.[1] ?? "";
-      if (String(src).includes("/edge-")) out.push({ src: String(src), tooltip: n.tooltip, text: norm(textOf(e)) });
+      if (String(src).includes("/edge-")) {
+        const role = (n.calls ?? []).find((c) => c[0] === "role")?.[1] ?? null;
+        const label = (n.calls ?? []).find((c) => c[0] === "accessibility_label")?.[1] ?? null;
+        out.push({ src: String(src), tooltip: n.tooltip, text: norm(textOf(e)), role, label });
+      }
     }
     for (const c of n.children) if (typeof c !== "string") walk(c);
   };
@@ -284,7 +288,7 @@ function expectedHomePlane(run, ids, viewport, label) {
 }
 
 export async function spaceScope(run) {
-  const { wide, overview, crossSpace, denseFan } = await import("../fixtures.mjs");
+  const { wide, overview, crossSpace, denseFan, makeTerm } = await import("../fixtures.mjs");
   let scopedHome = null;
 
   await run.step("a fleet that cannot fit opens scoped to web with a rail", async () => {
@@ -296,9 +300,10 @@ export async function spaceScope(run) {
     const s1Row = railRow(run, S1);
     const s2Row = railRow(run, S2);
     const railText = norm(textOf(run.byId("fleet-rail")));
+    // Count order standardized to name -> total -> blocked -> branch (cycle-4 FJ4-4).
     run.expect(
-      "auto scope: rail-space:s1 content is web 1 3 main",
-      s1Row !== null && s1Row.text === "web 1 3 main",
+      "auto scope: rail-space:s1 content is web 3 1 main",
+      s1Row !== null && s1Row.text === "web 3 1 main",
       s1Row,
     );
     run.expect(
@@ -779,8 +784,8 @@ export async function spaceScope(run) {
           run.expect(`${label}: legend has no status row for a healthy non-empty log`, statuses.length === 0, statuses);
         }
         const edgeItems = legendEdgeItems(run);
-        run.expect(`${label}: compact/edge legend items keep tooltips and are inside the flow row width`,
-          edgeItems.length >= 2 && edgeItems.every((i) => Boolean(i.tooltip)) && Boolean(structure) && structure.box.right <= w + 1e-6,
+        run.expect(`${label}: compact/edge legend items keep tooltips/role image/accessibility label and are inside the flow row width`,
+          edgeItems.length >= 2 && edgeItems.every((i) => Boolean(i.tooltip) && i.role === "image" && i.label === i.tooltip) && Boolean(structure) && structure.box.right <= w + 1e-6,
           { edgeItems, structure });
         const plane = planePos(run);
         const ids = run.fleet.cards.map((id) => `card-${id}`);
@@ -890,6 +895,53 @@ export async function spaceScope(run) {
       Boolean(railRow) && String(railRow.__node().tooltip) === `${longSpace} / ${longBranch}`
         && railRow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(longSpace)),
       railRow ? { tip: railRow.__node().tooltip, calls: railRow.__node().calls } : null);
+  });
+
+  run.storage.api.clear();
+  await run.step("remote-only single-machine fleet keeps pi prefix in overview, heading, rail, tooltip and a11y", async () => {
+    const now = Date.now();
+    const remoteOnly = () => ({
+      terminals: [makeTerm("pi/t2", { now, status: "blocked", kind: "permission", title: "Remote web", labels: { "herdr.space": "pi/s1", "herdr.tab": "pi/tab1" }, msg: "Remote wait" })],
+      agents: [{ address: "pi/t2", space: "pi/s1", tab: "pi/tab1", pane: "p1", focused: true }],
+      spaces: [{ id: "pi/s1", name: "web", machine: "pi", branch: "remote-main", active: true, tabs: [{ id: "pi/tab1", name: "1", index: 1 }] }],
+      machines: [{ name: null, layout: "ready" }, { name: "pi", layout: "ready" }],
+      screens: {},
+    });
+    const remoteOnlyUnplaced = () => ({
+      terminals: [makeTerm("pi/t5", { now, status: "idle", title: "Remote stray", labels: {}, msg: "idle" })],
+      agents: [],
+      spaces: [],
+      machines: [{ name: null, layout: "ready" }, { name: "pi", layout: "ready" }],
+      screens: {},
+    });
+    await run.startFresh(remoteOnly());
+    await run.resize(1400, 900);
+    const area = run.byId("area-space:pi/s1");
+    run.expect("remote-only overview area carries pi · web prefix in text/tooltip/a11y",
+      Boolean(area) && norm(textOf(area)).startsWith("P I · W E B") && String(area.__node().tooltip).includes("pi · web")
+        && area.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("pi · web")),
+      area ? { text: norm(textOf(area)), tip: area.__node().tooltip, calls: area.__node().calls } : null);
+    await run.key("z");
+    const rail = run.byId("rail-space:pi/s1");
+    const heading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === "pi · web");
+    run.expect("remote-only scoped heading/rail keep pi · web prefix and pluralize 1 agent",
+      Boolean(rail) && norm(textOf(rail)).startsWith("pi · web") && rail.__node().tooltip === "pi · web / remote-main"
+        && rail.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · web, 1 agent, 1 blocked")
+        && Boolean(heading) && norm(textOf(heading)).includes("P I · W E B"),
+      { rail: rail ? { text: norm(textOf(rail)), tip: rail.__node().tooltip, calls: rail.__node().calls } : null, heading: heading ? norm(textOf(heading)) : null });
+
+    await run.startFresh(remoteOnlyUnplaced());
+    await run.resize(1100, 700);
+    const ua = run.byId("area-space:?:pi");
+    run.expect("remote-only unplaced area carries pi · unplaced prefix",
+      Boolean(ua) && norm(textOf(ua)).startsWith("P I · U N P L A C E D") && String(ua.__node().tooltip).includes("pi · unplaced")
+        && ua.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("pi · unplaced")),
+      ua ? { text: norm(textOf(ua)), tip: ua.__node().tooltip } : null);
+    await run.key("z");
+    const ur = run.byId("rail-space:?:pi");
+    run.expect("remote-only unplaced rail carries pi · unplaced prefix and 1 agent a11y",
+      Boolean(ur) && ur.__node().tooltip === "pi · unplaced" && ur.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · unplaced, 1 agent"),
+      ur ? { text: norm(textOf(ur)), tip: ur.__node().tooltip, calls: ur.__node().calls } : null);
   });
 
   run.storage.api.clear();
