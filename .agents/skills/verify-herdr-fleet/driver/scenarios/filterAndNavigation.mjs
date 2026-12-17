@@ -682,6 +682,7 @@ export async function filterAndNavigation(run) {
     const s2Row = run.byId("rail-space:s2")?.__node();
     const s1Row = run.byId("rail-space:s1")?.__node();
     run.expect("scoped cross-space filter auto-switches the rail selection to docs", Boolean(s2Row && s1Row) && (s2Row.styles.bg ?? null) !== null && (s1Row.styles.bg ?? null) === null, { s1: s1Row?.styles ?? null, s2: s2Row?.styles ?? null });
+    run.expect("scoped cross-space filter auto-switch is transient (space and mode stay unpersisted)", storedValue(run, "space") === undefined && storedValue(run, "mode") === undefined, { space: run.storageData.space, mode: run.storageData.mode });
     const s15 = summaryInner(run.byId("card-summary-t15"));
     const s13 = summaryInner(run.byId("card-summary-t13"));
     const scopedBase = nodeOf(run.root).styles.bg;
