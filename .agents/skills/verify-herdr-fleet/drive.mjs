@@ -63,7 +63,7 @@ const { FIXTURES, overview } = await import("./driver/fixtures.mjs");
 const FEATURE_MAP = {
   overview: { file: "features/overview.md", ids: ["overview-empty", "overview-cards", "overview-counts", "overview-spaces", "overview-arrows", "overview-autoscope", "overview-resize"] },
   dossier: { file: "features/dossier.md", ids: ["dossier-open", "dossier-content", "dossier-links", "dossier-actions", "dossier-close", "dossier-persist", "dossier-topology"] },
-  spaceScope: { file: "features/space-scope.md", ids: ["scope-auto", "scope-rail", "scope-rail-click", "scope-keys", "scope-label-open", "scope-stub"] },
+  spaceScope: { file: "features/space-scope.md", ids: ["scope-auto", "scope-rail", "scope-rail-click", "scope-keys", "scope-label-open", "scope-stub", "scope-msgto", "scope-edge-pan"] },
   messages: { file: "features/messages.md", ids: ["msg-discover", "msg-edge", "msg-jump", "msg-log", "msg-link", "msg-persist", "msg-none"] },
   filterAndNavigation: { file: "features/filter-and-navigation.md", ids: ["nav-filter", "nav-filter-commit", "nav-toggles", "nav-blocked", "nav-keys", "nav-mouse", "nav-close", "nav-empty"] },
   liveUpdates: { file: "features/live-updates.md", ids: ["live-poll", "live-ended", "live-ended-details", "live-ended-actions", "live-expiry", "live-finished-toggle", "live-delayed-read", "live-read-queue", "live-spark"] },

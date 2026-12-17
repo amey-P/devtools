@@ -132,6 +132,11 @@ function scopedViewport(width, height) {
   return { w: width - RAIL_W, h: height - HEADER - FOOTER };
 }
 
+function msgToId(run, addr) {
+  const el = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith(`msgto-${addr}-`));
+  return el ? el.__node().id : null;
+}
+
 function cardBox(run, id) {
   const el = run.byId(id);
   if (!el) return null;
@@ -376,5 +381,84 @@ export async function spaceScope(run) {
     expectPlane(run, beforeCold, "after cold reopen and resize (clean home, no stale reveal pan)");
     expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after cold reopen and resize");
     expectSpacePans(run, undefined, "after cold reopen and resize");
+  });
+
+  await run.step("cross-space msgto recipient link from a pinned dossier switches spaces and keeps mode", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(1100, 700);
+    run.expect(
+      "fresh crossSpace overview is unscoped with the cross-space message edge",
+      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")) && Boolean(run.byId("edge-t1-t4")),
+      run.view().ids,
+    );
+
+    await run.key("z");
+    expectRail(run, S1, "after pinning web with z");
+    expectCards(run, ["card-t1", "card-t2"], "after pinning web with z");
+    run.expect("footer shows space pinned after z", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after pinning web with z", { space: null, mode: "space" });
+    expectSpacePans(run, undefined, "after pinning web with z");
+    run.expect("pinned web has outbound stub t1 -> t4", Boolean(run.byId("stub-t1-t4")));
+
+    await run.click("stub-t1-t4");
+    run.expect("stub jump opens t4 dossier in docs", Boolean(run.byId("open-t4")) && !run.byId("card-t4"), run.view().ids);
+    expectRail(run, S2, "after stub jump to docs");
+    run.expect("stub jump keeps footer SPACE · PINNED", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after stub jump to docs", { space: S2, mode: "space" });
+    expectSpacePans(run, undefined, "after stub jump to docs");
+    const linkId = msgToId(run, "t4");
+    run.expect("pinned t4 dossier has a msgto recipient link to t1", Boolean(linkId), run.view().ids);
+
+    await run.click(linkId);
+    const linkDelta = run.current.actions.at(-1).delta;
+    run.expect("msgto link opens t1 dossier and closes t4", Boolean(run.byId("open-t1")) && !run.byId("open-t4"), run.view().ids);
+    expectRail(run, S1, "after msgto link to t1");
+    expectCards(run, ["card-t2"], "after msgto link to t1 (t1 open, t2 closed)");
+    run.expect(
+      "msgto link keeps footer SPACE · PINNED unchanged",
+      run.hasText("S P A C E · P I N N E D") && !run.hasText("S P A C E · A U T O"),
+      run.textNorm().slice(-120),
+    );
+    expectStorage(run, "after msgto link to t1", { space: S1, mode: "space" });
+    expectSpacePans(run, undefined, "after msgto link to t1");
+    run.expect(
+      "msgto link action persists only space and changes no mode or spacePans",
+      Boolean(linkDelta?.storageChanges.space) && !linkDelta?.storageChanges.mode && !linkDelta?.storageChanges.spacePans && !linkDelta?.runs.length && !linkDelta?.closed.length,
+      { storageChanges: linkDelta?.storageChanges ?? null, runs: linkDelta?.runs ?? null, closed: linkDelta?.closed ?? null },
+    );
+  });
+
+  await run.step("unscoped cross-space edge selection writes no pan and restores the clean overview", async () => {
+    await run.startFresh(crossSpace());
+    await run.resize(700, 700);
+    run.expect(
+      "fresh crossSpace overview at 700x700 is unscoped with edge-t1-t4",
+      !run.byId("fleet-rail") && Boolean(run.byId("edge-t1-t4")) && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")),
+      run.view().ids,
+    );
+    expectPlane(run, { x: 14, y: 0 }, "fresh crossSpace overview before edge selection");
+    run.expect("fresh crossSpace overview has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
+
+    await run.click("edge-t1-t4");
+    run.expect("first edge click selects sender t1", Boolean(run.byId("open-t1")), run.view().ids);
+    await run.click("edge-t1-t4");
+    const edgeClick = run.current.actions.at(-1);
+    run.expect("second edge click selects receiver t4", Boolean(run.byId("open-t4")), run.view().ids);
+    run.expect(
+      "edge selection action writes no pan storage",
+      !edgeClick?.delta?.storageChanges?.pan && run.storageData.pan === undefined,
+      { storageChanges: edgeClick?.delta?.storageChanges ?? null, pan: run.storageData.pan ?? null, plane: planePos(run) },
+    );
+
+    await run.key("escape");
+    run.expect("escape closes t4 dossier and returns to the overview cards", !run.byId("open-t4") && Boolean(run.byId("card-t4")), run.view().ids);
+    expectPlane(run, { x: 14, y: 0 }, "after escape closes the edge-selected dossier");
+    run.expect("no pan stored after closing the edge-selected dossier", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
+
+    await run.coldReopen();
+    await run.resize(700, 700);
+    run.expect("cold reopen restores the unscoped overview with edge t1 -> t4", !run.byId("fleet-rail") && Boolean(run.byId("card-t4")) && Boolean(run.byId("edge-t1-t4")), run.view().ids);
+    expectPlane(run, { x: 14, y: 0 }, "after cold reopen at 700x700");
+    run.expect("cold reopen still has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
   });
 }
