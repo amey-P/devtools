@@ -52,7 +52,7 @@ Inspect / collect side effects:
   state [--out <file>]                launch state (never secrets)
   url                                 print the isolated origin URL
   fixture <name>                      copy a skill fixture into the isolated runtime work dir and print its path
-  config <install.mjs config args>    run the real settings CLI against the isolated app home
+  config [install.mjs config args...] run the real settings CLI (bare config shows all settings)
   web-url                             run installed peruse.mjs web against the running server
   inspect <review-id> [--out <file>]  request/decision/sent/cancelled files + hc send log
   hc-log [--out <file>]               everything the fake hc send received
@@ -580,7 +580,6 @@ async function clientResult(runId, positional, flags) {
 function configCli(runId, args) {
   const p = paths(runId);
   const { state } = loadState(runId);
-  if (!args.length) throw new Error("config needs args, e.g. window.place right, window.place, prompts.deny --reset");
   const r = spawnSync(process.execPath, [join(APP_DIR, "install.mjs"), "config", ...args], { env: childEnv(p, state), cwd: REPO, encoding: "utf8" });
   process.stdout.write(r.stdout || "");
   process.stderr.write(r.stderr || "");
@@ -1100,7 +1099,6 @@ async function main() {
   if (cmd === "state") return writeStateOut(runId, flags);
   if (cmd === "url") return printUrl(runId);
   if (cmd === "fixture") return copyFixture(runId, positional[1]);
-  if (cmd === "config") return configCli(runId, positional.slice(1));
   if (cmd === "web-url") return webUrl(runId);
   if (cmd === "browser") return browserCommand(runId, positional, flags);
   throw new Error(`unknown command ${cmd}`);
