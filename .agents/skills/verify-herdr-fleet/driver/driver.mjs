@@ -484,8 +484,24 @@ export class Run {
     }, { reset: true });
   }
 
+  /**
+   * Start a fresh Fleet on the fixture while preserving this run's storage file. Use this when a
+   * step deliberately carries storage from an earlier step; use startFresh() for an empty start.
+   */
   async startWith(fixture) {
     await this.act("startWith", {}, async () => {
+      await this._startWith(fixture);
+    }, { reset: true });
+  }
+
+  /**
+   * Start a fresh Fleet on the fixture with empty storage: clear this run's own storage file via
+   * the documented storage.api.clear(), then start. Use this to declare a fresh precondition
+   * instead of silently inheriting prior storage.
+   */
+  async startFresh(fixture) {
+    await this.act("startFresh", {}, async () => {
+      this.storage.api.clear();
       await this._startWith(fixture);
     }, { reset: true });
   }

@@ -242,14 +242,27 @@ export async function spaceScope(run) {
     expectStorage(run, "after cold reopen", { space: S1, mode: "space" });
   });
 
-  await run.step("stub chip jumps to the other space and selects the far agent", async () => {
-    await run.startWith(crossSpace());
+  await run.step("cross-space chip step starts fresh, rail click persists web, and stub chip jumps to docs", async () => {
+    await run.startFresh(crossSpace());
     await run.resize(620, 320);
     run.expect("rail present before choosing a space", Boolean(run.byId("fleet-rail")));
+    expectRail(run, S1, "auto scope on fresh crossSpace");
+    expectCards(run, ["card-t1", "card-t2"], "auto scope on fresh crossSpace (web)");
+    run.expect("footer shows space auto on fresh crossSpace", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "auto scope on fresh crossSpace", { space: null, mode: null });
+
     await run.click("rail-space:s1");
-    expectRail(run, S1, "before stub jump (web selected)");
-    expectCards(run, ["card-t1", "card-t2"], "before stub jump (web)");
-    expectStorage(run, "before stub jump (web)", { space: S1, mode: "space" });
+    expectRail(run, S1, "after rail click on the already-shown web row");
+    expectCards(run, ["card-t1", "card-t2"], "after rail click on web");
+    run.expect("footer shows space auto after rail click on web", run.hasText("S P A C E · A U T O"));
+    expectStorage(run, "after rail click on web", { space: S1, mode: null });
+
+    await run.coldReopen();
+    expectStorage(run, "after cold reopen", { space: S1, mode: null });
+    await run.resize(620, 320);
+    expectRail(run, S1, "after cold reopen (chosen web persisted)");
+    expectCards(run, ["card-t1", "card-t2"], "after cold reopen (chosen web persisted)");
+    run.expect("footer shows space auto after cold reopen", run.hasText("S P A C E · A U T O"));
     run.expect("stub chip for t1 -> t4", Boolean(run.byId("stub-t1-t4")));
 
     await run.click("stub-t1-t4");
@@ -257,7 +270,7 @@ export async function spaceScope(run) {
     expectRail(run, S2, "after stub jump");
     expectCards(run, ["card-t3"], "after stub jump (docs with t4 open)");
     run.expect("t4 card is replaced by its open dossier and web cards are absent", !run.byId("card-t4") && !run.byId("card-t1") && !run.byId("card-t2"));
-    run.expect("footer shows space pinned after stub jump", run.hasText("S P A C E · P I N N E D"));
-    expectStorage(run, "after stub jump", { space: S2, mode: "space" });
+    run.expect("footer shows space auto and not pinned after stub jump", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "after stub jump", { space: S2, mode: null });
   });
 }
