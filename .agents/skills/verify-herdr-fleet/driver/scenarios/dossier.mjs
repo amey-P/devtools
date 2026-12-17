@@ -730,15 +730,15 @@ export async function dossier(run) {
       : t));
     await run.startFresh(f);
     await run.resize(1100, 700);
-    const titleEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 13);
-    const lineEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 12);
+    const titleEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 14);
+    const lineEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 13);
     const templateTag = find(run.byId("card-summary-t1"), (_e, n) => n.tooltip === longTemplate);
     run.expect("card title tooltip carries the full name", Boolean(titleEl) && titleEl.__node().tooltip === longName, titleEl ? titleEl.__node().tooltip : null);
     run.expect("card now line tooltip carries the full text", Boolean(lineEl) && lineEl.__node().tooltip === longLine, lineEl ? lineEl.__node().tooltip : null);
     run.expect("card template tag tooltip carries the full template", Boolean(templateTag), run.byId("card-summary-t1") ? run.byId("card-summary-t1").__node().calls : null);
     run.expect("area branch tooltip carries the full branch", Boolean(find(run.byId("area-space:s1"), (_e, n) => n.tooltip === longBranch)), run.byId("area-space:s1") ? run.byId("area-space:s1").__node().calls : null);
     await run.clickCard("card-t1");
-    const headName = find(run.byId("open-head-t1"), (_e, n) => n.styles.text_size === 15);
+    const headName = find(run.byId("open-head-t1"), (_e, n) => n.styles.text_size === 16);
     run.expect("dossier header name tooltip carries the full name", Boolean(headName) && headName.__node().tooltip === longName, headName ? headName.__node().tooltip : null);
   });
 

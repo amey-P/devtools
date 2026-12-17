@@ -5,12 +5,15 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings } from "herdr";
 import { buckets, glyph as cell } from "./activity.js";
+import { palette } from "./palette.js";
+
+export { palette } from "./palette.js";
 
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("gpui-kit").Element} Element */
 
-/** Fleet's type scale: nothing is drawn smaller than micro. */
-export const FS = { micro: 10, small: 11, body: 12, title: 13, big: 15 };
+/** Fleet's type scale: body/instruction/metadata stay comfortably readable, micro floor 11. */
+export const FS = { micro: 11, small: 12, body: 13, title: 14, big: 16 };
 
 /** Shipped UI and HUD families; the terminal family stays for braille/box/fixed columns. */
 export const FONT = { ui: "Geist", mono: "Geist Mono" };
@@ -50,7 +53,7 @@ export const tag = (t, s, hot = false, o = {}) => div()
   .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
   .when(!o.shrink, (e) => e.flex_none())
   .px(5).h(16).flex().items_center().border(1).rounded(2)
-  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).font_family(FONT.mono).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
+  .border_color(hot ? t.blocked : (t.border ?? alpha(t.muted, 0.45))).font_family(FONT.mono).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
   .tooltip(o.tip ?? s)
   .child(o.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
 
@@ -114,16 +117,24 @@ export function meter(pct, cells = 12) {
   return "⣿".repeat(filled) + "⣀".repeat(cells - filled);
 }
 
-/** A HUD button: hairline box, mono caps, optional leading icon; it stops the press so the window doesn't drag. @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico] */
+/**
+ * A HUD button: hairline box, mono caps, optional leading icon; it stops the press so the window doesn't drag.
+ * Shared semantics: button role, accessible label, tab stop when enabled, disabled state and no click
+ * handler when off, 26px target, and palette borders that stay visible on dark and light themes.
+ * @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico]
+ */
 export function button(t, id, text, act, on = true, ico = null) {
   const color = on ? t.foreground : t.dim;
-  return div().id(id).flex_none().px(8).h(22).flex().items_center().gap(5).border(1).rounded(2).border_color(alpha(t.muted, 0.5))
+  return div().id(id).flex_none().px(8).h(26).min_h(26).flex().items_center().gap(5).border(1).rounded(2)
+    .border_color(on ? (t.border ?? alpha(t.muted, 0.5)) : (t.hairline ?? alpha(t.muted, 0.4)))
     .font_family(FONT.mono).text_size(FS.micro).text_color(color).whitespace_nowrap()
+    .role("button").accessibility_label(text).disabled(!on)
     .when(Boolean(ico), (e) => e.child(ic(ico, 11, color)))
     .child(track(text))
-    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.foreground))
       .active((s) => s.bg(t.hover).border_color(t.foreground).opacity(0.85))
       .transition("opacity", FAST)
+      .tab_index(0).tab_stop(true)
       .on_click((_e, cx) => { cx.stop_propagation(); act(); }))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 }
