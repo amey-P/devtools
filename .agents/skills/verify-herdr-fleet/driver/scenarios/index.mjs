@@ -1,0 +1,9 @@
+// Scenario registry for the Fleet headless driver.
+import { overview } from "./overview.mjs";
+import { dossier } from "./dossier.mjs";
+import { spaceScope } from "./spaceScope.mjs";
+import { messages } from "./messages.mjs";
+import { filterAndNavigation } from "./filterAndNavigation.mjs";
+
+/** @type {Record<string, (run: import("../driver.mjs").Run) => Promise<void>>} */
+export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation };

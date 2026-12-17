@@ -1,0 +1,39 @@
+// Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
+export async function overview(run) {
+  await run.step("empty fleet shows the empty state", async () => {
+    await run.startWith((await import("../fixtures.mjs")).empty());
+    run.expect("empty-state message", run.hasText("No agents yet. They show up here when they report their status."));
+    run.expect("no cards", !run.byId("card-t1"));
+    await run.key("/");
+    await run.type("x");
+    run.expect("filter on empty layout reports no matches", run.hasText('Nothing matches "x".'));
+    await run.key("escape");
+  });
+
+  await run.step("overview renders cards, counts, spaces and parent arrows", async () => {
+    await run.startWith((await import("../fixtures.mjs")).overview());
+    await run.resize(1100, 700);
+    run.expect("lead card", Boolean(run.byId("card-t1")));
+    run.expect("headless child card", Boolean(run.byId("card-t2")));
+    run.expect("docs card", Boolean(run.byId("card-t3")));
+    run.expect("shell hidden by default", !run.byId("card-t9"));
+    run.expect("web space wash", Boolean(run.byId("area-space:s1")));
+    run.expect("docs space wash", Boolean(run.byId("area-space:s2")));
+    run.expect("header says FLEET", run.hasText("F L E E T"));
+    run.expect("header live count 03", run.hasText("03 L I V E") || run.hasText("0 3 L I V E"), run.textNorm().slice(0, 200));
+    run.expect("header blocked count 01", run.hasText("01 B L O C K E D"));
+    run.expect("header headless count 01", run.hasText("01 H E A D L E S S"));
+    run.expect("headless tag on child", run.hasText("HEADLESS"));
+    run.expect("model tag", run.hasText("OPUS"));
+    run.expect("parent arrow path painted", run.host.paintPaths.some((p) => p.path.kind === "stroke" && p.path.ops.some((op) => op[0] === "cubic" && op[1] !== undefined)));
+    run.expect("empty space listed bottom-left", run.hasText("scratch"));
+  });
+
+  await run.step("a small window switches to one space with a rail", async () => {
+    await run.resize(520, 300);
+    run.expect("space rail visible", Boolean(run.byId("fleet-rail")));
+    run.expect("rail row for web", Boolean(run.byId("rail-space:s1")));
+    run.expect("footer says space", run.hasText("S P A C E"));
+    run.expect("both spaces present in rail", Boolean(run.byId("rail-space:s2")));
+  });
+}

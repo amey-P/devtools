@@ -96,6 +96,7 @@ export class PathBuilder {
   add_polygon(/** @type {number[][]} */ pts, /** @type {boolean} */ close = false) {
     this.ops.push(["polygon", pts, close]); return this;
   }
+  close() { this.ops.push(["close"]); return this; }
   build() { return { kind: this.kind, width: this.width, ops: [...this.ops] }; }
 }
 

@@ -12,7 +12,7 @@
 
 import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { terminals, agents, spaces, machines, run, hc, home, theme, props, closeOverlay, nextCommand } from "herdr";
+import { terminals, agents, spaces, machines, run, hc, home, theme, props, closeOverlay, nextCommand, checking } from "herdr";
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { FS, alpha, mono, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, tilde, spark } from "./ui.js";
 import { parseHc, merge, edges as messageEdges, involving } from "./messages.js";
@@ -112,6 +112,9 @@ export default class Fleet extends View {
     this.order = [];
     /** @type {Map<string, Node> | null} */
     this.byAddress = null;
+    // herdr-app check renders the initial view and runs init(); guard side effects so a check
+    // does not make real hc calls, start timers, or leave a pending nextCommand task.
+    if (checking()) return;
     this.pollFinished(cx);
     cx.timer.every(1000, (cx) => cx.notify());
     cx.timer.every(10000, (cx) => this.pollFinished(cx));
