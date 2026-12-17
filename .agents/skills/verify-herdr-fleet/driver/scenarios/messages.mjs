@@ -18,6 +18,16 @@ const T1_DOSSIER_ROWS_GROWN = [
   { id: "msg-t1-66ae0f5f", arrowId: "msgto-t1-66ae0f5f", arrow: "← t2 pi", body: NEW_MESSAGE_TEXT },
   ...T1_DOSSIER_ROWS,
 ];
+const TEN_MESSAGE_CAP_ROWS = [
+  { id: "msg-t2-707326ee", arrowId: "msgto-t2-707326ee", arrow: "← t1 Claude Code", body: "Message number 9" },
+  { id: "msg-t2-738cdb89", arrowId: "msgto-t2-738cdb89", arrow: "← t1 Claude Code", body: "Message number 8" },
+  { id: "msg-t2-25768c9c", arrowId: "msgto-t2-25768c9c", arrow: "← t1 Claude Code", body: "Message number 7" },
+  { id: "msg-t2-c88faa17", arrowId: "msgto-t2-c88faa17", arrow: "← t1 Claude Code", body: "Message number 6" },
+  { id: "msg-t2-8343c0d2", arrowId: "msgto-t2-8343c0d2", arrow: "← t1 Claude Code", body: "Message number 5" },
+  { id: "msg-t2-265cde4d", arrowId: "msgto-t2-265cde4d", arrow: "← t1 Claude Code", body: "Message number 4" },
+  { id: "msg-t2-e9db5ab0", arrowId: "msgto-t2-e9db5ab0", arrow: "← t1 Claude Code", body: "Message number 3" },
+  { id: "msg-t2-8cf4782b", arrowId: "msgto-t2-8cf4782b", arrow: "← t1 Claude Code", body: "Message number 2" },
+];
 
 export async function messages(run) {
   const { messages, overview } = await import("../fixtures.mjs");
@@ -225,6 +235,38 @@ export async function messages(run) {
     run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
+
+  await run.step("dossier caps ten stored messages at the newest eight rows", async () => {
+    const ten = overview();
+    const lines = [];
+    for (let i = 0; i < 10; i++) lines.push(`<hc from="t1 Claude Code">Message number ${i}</hc>`);
+    ten.screens = { t2: `\n${lines.join("\n")}\n` };
+    ten.terminals = ten.terminals.map((t) => (t.address === "t2" ? { ...t, turn: 5 } : t));
+    await run.startFresh(ten);
+    await run.resize(1100, 700);
+    const stored = storedLog(run);
+    run.expect(
+      "ten messages are stored for t2",
+      Array.isArray(stored) && stored.length === 10 && stored.every((m) => m.to === "t2" && m.from === "t1"),
+      Array.isArray(stored) ? stored.map((m) => ({ id: m.id, from: m.from, to: m.to, text: m.text })) : stored,
+    );
+
+    await run.clickCard("card-t2");
+    run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("M E S S A G E S · 1 0"));
+    expectMessageRows(run, "t2", TEN_MESSAGE_CAP_ROWS, "ten-message cap");
+    const rows = messageRows(run, "t2");
+    const dossierText = norm(textOf(run.byId("open-t2")));
+    const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
+    run.expect(
+      "ten-message dossier shows documented truncation: newest 8 rows and no hidden-count indicator",
+      rows.length === 8 && !dossierText.includes("Message number 0") && !dossierText.includes("Message number 1") && !hiddenIndicator,
+      { rowCount: rows.length, rowIds: rows.map((row) => row.id), hiddenIndicator: hiddenIndicator?.[0] ?? null },
+    );
+  });
+}
+
+function norm(s) {
+  return s.replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
 }
 
 /** Parse the serialized message log stored in the run's storage file. */
