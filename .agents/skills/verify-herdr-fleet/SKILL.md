@@ -79,6 +79,7 @@ Scenarios live in `driver/scenarios/index.mjs` (registry exporting `SCENARIOS`) 
 | `spaceScope` | `wide`, `overview`, `crossSpace` | `features/space-scope.md` |
 | `messages` | `messages` | `features/messages.md` |
 | `filterAndNavigation` | `overview` | `features/filter-and-navigation.md` |
+| `liveUpdates` | `liveUpdates`, `wide` | `features/live-updates.md` |
 
 Driver primitives mirror the real handlers. Do not bypass them with private setters:
 

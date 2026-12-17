@@ -38,6 +38,7 @@ const FEATURE_MAP = {
   spaceScope: { file: "features/space-scope.md", ids: ["scope-auto", "scope-rail", "scope-rail-click", "scope-keys", "scope-label-open", "scope-stub"] },
   messages: { file: "features/messages.md", ids: ["msg-discover", "msg-edge", "msg-jump", "msg-log", "msg-link", "msg-persist"] },
   filterAndNavigation: { file: "features/filter-and-navigation.md", ids: ["nav-filter", "nav-filter-commit", "nav-toggles", "nav-blocked", "nav-keys", "nav-mouse", "nav-close", "nav-empty"] },
+  liveUpdates: { file: "features/live-updates.md", ids: ["live-poll", "live-ended", "live-ended-details", "live-ended-actions", "live-expiry", "live-finished-toggle", "live-delayed-read", "live-read-queue", "live-spark"] },
 };
 
 function parseArgs(argv) {
