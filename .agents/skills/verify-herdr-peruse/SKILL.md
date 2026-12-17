@@ -50,7 +50,7 @@ The helper is `.agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs` (ex
 
 Publishing reviews (production entry points, fake Herdr boundary on `PATH`):
 
-- `publish plan <file>` runs `plugins/peruse/bin/claude-plan.mjs` with the fixture file as `ExitPlanMode` plan input. Blocks until the browser decision; prints `review=<id> client=<key>`. `client-result <key>` waits for the hook to exit and prints its JSON stdout/stderr/exit. This is how a plan reaches the spool with `kind: "plan"`.
+- `publish plan <file>` runs `plugins/peruse/bin/claude-plan.mjs` with the fixture file as `ExitPlanMode` plan input. It starts the hook in the background and returns once the new review request appears in the spool; prints `review=<id> client=<key>`. `client-result <key>` waits for the hook to exit with the decision and prints its JSON stdout/stderr/exit. This is how a plan reaches the spool with `kind: "plan"`.
 - `publish doc <file> [--wait]` runs `peruse.mjs <file>` (send mode by default, decision mode with `--wait`); prints `review=<id>` (send) or `review=<id> client=<key>` (`--wait`).
 - `publish open <file>` runs `peruse.mjs open <file>` (`kind: "file"`, `target: null`; send mode, person-opened). If the fake terminal has `app: pi` notes go to the tab's agent; with `set-agent none` notes are saved to `<file>.notes.md`.
 - `publish ask <ask.mjs args...>` passes arguments literally to the installed `ask.mjs` (e.g. a question with `-o` options, or a spec JSON file). Prints `review=<id> client=<key>`.
@@ -125,7 +125,7 @@ If `state.json` is missing, cleanup still removes the exact temp runtime for tha
 ## Helpers
 
 - `.agents/skills/verify-herdr-peruse/scripts/peruse-verify.mjs` — the executable driver (invoked above; `--help` prints the subcommand list). It has no npm dependencies, uses Node's built-in `fetch`/`WebSocket`, and requires Node 22+ (this repo's Node 26 is fine) plus Chrome/Chromium for browser commands.
-- `.agents/skills/verify-herdr-peruse/fixtures/` — deterministic fixtures used by the map: `plan.md`, `doc.md`, `doc.html`, `notes-target.md`, `ask-spec.json`.
+- `.agents/skills/verify-herdr-peruse/fixtures/` — deterministic fixtures used by the map: `release-plan.md`, `doc.md`, `doc.html`, `notes-target.md`, `ask-spec.json`.
 - `.agents/skills/verify-herdr-peruse/features/` — the maintained feature map and recipes.
 
 ## Maintenance notes
