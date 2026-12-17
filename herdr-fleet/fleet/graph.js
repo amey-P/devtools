@@ -34,6 +34,15 @@ export const TRUNK = 18;
 export const OPEN_W = 460;
 export const OPEN_MIN_H = 360;
 export const OPEN_PAD = 8;
+/** Stub chips: main.js draws one at left = x1 + STUB_CHIP_GAP, top = y1 - STUB_CHIP_H / 2, height STUB_CHIP_H, max width maxW. */
+export const STUB_CHIP_H = 24;
+export const STUB_CHIP_GAP = 4;
+export const STUB_MAX_W = 190;
+/** Narrowest chip to keep in the right-hand lane; below this the chip goes below the cards. */
+export const STUB_MIN_W = 96;
+export const STUB_LINK = 56;
+export const STUB_MIN_LINK = 24;
+export const STUB_BELOW_GAP = 12;
 
 /** @typedef {{ id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }} Group */
 
@@ -333,8 +342,10 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
   const { nodes, edges } = realize(groups.map((g, i) => ({
     block: inner[i], x: areas[i].x + PAD, y: areas[i].y + PAD + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])),
   })), messages, opts, resolved);
-  const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN));
-  const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN));
+  const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN), ...nodes.map((n) => n.x + n.w + MARGIN));
+  const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN), ...nodes.map((n) => n.y + n.h + MARGIN));
+  const insideTopLeft = Math.min(0, ...areas.map((a) => a.x), ...nodes.map((n) => n.x)) >= 0
+    && Math.min(0, ...areas.map((a) => a.y), ...nodes.map((n) => n.y)) >= 0;
   let right = Math.max(width, cw, ...nodes.map((n) => n.x + n.w + MARGIN));
   let bottom = Math.max(MARGIN * 2, ch, ...nodes.map((n) => n.y + n.h + MARGIN));
   /** @type {OpenRect | null} */
@@ -355,13 +366,16 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
       }
     }
   }
-  const fits = resolved ? closedFits : cw <= width * 1.1 && ch <= height * 1.1;
+  const fits = resolved ? closedFits : insideTopLeft && cw <= width && ch <= height;
   return { nodes, areas, edges, empty, bounds: { w: right, h: bottom }, fits, open };
 }
 
 /**
  * One space alone, for the space-scoped mode: its agents at full size and, for messages to or
- * from agents elsewhere, stubs that end in a chip naming the other side, stacked at the right.
+ * from agents elsewhere, stubs that end in a chip naming the other side. Chips sit right of the
+ * cards when the lane fits STUB_MIN_W, otherwise stacked below the card lane; each stub carries
+ * `maxW` so the chip rect ([x1 + STUB_CHIP_GAP, y1 - STUB_CHIP_H / 2], width maxW) stays inside
+ * the viewport width.
  * @param {Node[]} roots @param {string} spaceId @param {MessageEdge[]} messages @param {number} width
  * @param {LayoutOpts & { height?: number }} [opts]
  * @returns {{ nodes: CanvasNode[], edges: GraphEdge[], stubs: Stub[], bounds: { w: number, h: number }, group: Group | null, open: OpenRect | null }}
@@ -400,13 +414,12 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
     return grp ? { local, far, out: inFrom, grp } : null;
   };
   const hasStub = messages.some((m) => crossOf(m) !== null);
-  const stubW = hasStub ? 190 : 0;
+  const stubW = hasStub ? STUB_MAX_W : 0;
   const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
   const at = new Map(nodes.map((n) => [n.id, n]));
-  const chipX = MARGIN + b.w + 56;
   const selected = resolved ? at.get(resolved.id) ?? null : null;
-  let right0 = Math.max(width, MARGIN + b.w + (hasStub ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
+  let right0 = Math.max(width, MARGIN + b.w + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
   /** @type {OpenRect | null} */
   let open = null;
   if (selected && openOpt) {
@@ -437,18 +450,39 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
       byPair.set(key, { local, far: cr.far, space: cr.grp.id, spaceLabel: cr.grp.label, out: cr.out, count: m.count, last: m.last, text: m.text });
     }
   }
+  // Place chips inside the viewport width: right of every card when a useful lane fits, else
+  // stacked in a lane below all cards and the plane grows down to include them.
+  const cardRight = Math.max(0, ...nodes.map((n) => n.x + n.w));
+  const cardsBottom = Math.max(0, ...nodes.map((n) => n.y + n.h));
+  const rightLimit = width - MARGIN;
+  const lane = rightLimit - cardRight;
+  const horizontal = lane >= STUB_MIN_W + STUB_MIN_LINK + STUB_CHIP_GAP;
+  const gap = horizontal && lane - STUB_CHIP_GAP - STUB_MIN_W >= STUB_LINK ? STUB_LINK : STUB_MIN_LINK;
+  const chipX1 = horizontal ? cardRight + gap : MARGIN + STUB_CHIP_GAP;
+  const chipMaxW = Math.max(0, Math.min(STUB_MAX_W, rightLimit - (chipX1 + STUB_CHIP_GAP)));
+  const belowY1 = cardsBottom + STUB_BELOW_GAP + STUB_CHIP_H / 2;
   /** @type {Stub[]} */
   const stubs = [];
   for (const s of byPair.values()) {
     const c = at.get(s.local);
     if (!c) continue;
-    stubs.push({ ...s, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX, y1: c.y + c.h / 2 });
+    stubs.push({ ...s, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX1, y1: horizontal ? c.y + c.h / 2 : belowY1, maxW: chipMaxW });
   }
   // Stack chips so they don't collide.
   stubs.sort((a, b) => a.y1 - b.y1);
-  for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + 24);
-  let right = Math.max(width, MARGIN + b.w + (stubs.length ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
-  let bottom = Math.max(height, MARGIN + LABEL + b.h + MARGIN, ...stubs.map((s) => s.y1 + 24));
+  for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + STUB_CHIP_H);
+  let right = Math.max(
+    width,
+    MARGIN + b.w + MARGIN,
+    ...nodes.map((n) => n.x + n.w + MARGIN),
+    ...stubs.map((s) => s.x1 + STUB_CHIP_GAP + (s.maxW ?? STUB_MAX_W) + MARGIN),
+  );
+  let bottom = Math.max(
+    height,
+    MARGIN + LABEL + b.h + MARGIN,
+    ...nodes.map((n) => n.y + n.h + MARGIN),
+    ...stubs.map((s) => s.y1 + STUB_CHIP_H / 2 + MARGIN),
+  );
   if (open) {
     right = Math.max(right, open.x + open.w + MARGIN);
     bottom = Math.max(bottom, open.y + open.h + MARGIN);

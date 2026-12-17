@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildTree } from "../fleet/tree.js";
 import {
   layoutCanvas, layoutSpace, openRectFor, CARD_W, CARD_H, VGAP, MARGIN,
-  OPEN_W, OPEN_MIN_H, OPEN_PAD,
+  OPEN_W, OPEN_MIN_H, OPEN_PAD, STUB_CHIP_GAP, STUB_CHIP_H, STUB_MAX_W,
 } from "../fleet/graph.js";
 
 const claude = { key: "claude", name: "Claude Code", icon: null, tint: false, agent: true, shell: false };
@@ -175,17 +175,23 @@ test("layoutSpace with an open tile and stubs uses expanded geometry and bounds"
   assert.deepEqual(g.edges, closed.edges);
   assert.equal(g.stubs.length, closed.stubs.length);
 
+  const closedStub = closed.stubs.find((s) => s.local === "t1");
   const stub = g.stubs.find((s) => s.local === "t1");
-  assert.ok(stub);
+  assert.ok(closedStub && stub);
   assert.equal(stub.x0, sel.x + sel.w, "stub anchor uses expanded card right edge");
   assert.equal(stub.y0, sel.y + sel.h / 2, "stub anchor uses expanded card middle");
-  assert.ok(stub.x1 > closed.stubs.find((s) => s.local === "t1").x1, "chip moves right with expanded block");
-  assert.ok(stub.x1 > Math.max(...g.nodes.map((n) => n.x + n.w)), "chip stands right of every card");
+  // At 800 wide the expanded 700px card leaves only 60px right of the card, too narrow for a
+  // useful chip lane: the chip moves below every card and stays inside the 800px viewport.
+  assert.ok((stub.maxW ?? 0) > 0 && (stub.maxW ?? 0) <= STUB_MAX_W, "stub carries a bounded chip width");
+  assert.ok(stub.x1 + STUB_CHIP_GAP + (stub.maxW ?? 0) <= 800 + 1e-9, "chip stays inside the viewport width");
+  assert.ok(stub.y1 - STUB_CHIP_H / 2 >= Math.max(...g.nodes.map((n) => n.y + n.h)), "chip sits below every card");
+  assert.ok(closedStub.x1 > Math.max(...closed.nodes.map((n) => n.x + n.w)), "closed stub keeps its right-hand lane");
   assert.ok(g.bounds.w >= g.open.x + g.open.w + MARGIN - 1e-9);
   assert.ok(g.bounds.h >= g.open.y + g.open.h + MARGIN - 1e-9);
-  assert.ok(g.bounds.w >= stub.x1 + 190, "bounds width accommodates the stub chip");
-  assert.ok(g.bounds.h >= stub.y1 + 24, "bounds height accommodates the stub chip");
-  assert.ok(g.bounds.w > closed.bounds.w, "bounds grows for the expanded block");
+  assert.ok(g.bounds.w >= stub.x1 + STUB_CHIP_GAP + (stub.maxW ?? 0), "bounds width accommodates the stub chip");
+  assert.ok(g.bounds.h >= stub.y1 + STUB_CHIP_H / 2 + MARGIN - 1e-9, "bounds height accommodates the stub chip");
+  assert.ok(g.bounds.w <= 800 + 1e-9, "bounds width does not grow past the viewport for the below-lane chip");
+  assert.ok(g.bounds.h > closed.bounds.h, "bounds grows down for the expanded block and below-lane chip");
   assert.equal(closed.open, null);
 });
 
@@ -200,19 +206,21 @@ const bigFleet = () => {
   return buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
 };
 
-test("fits is computed from the closed layout near and beyond the threshold", () => {
-  // At height 480 this fleet's closed layout just fits (518 <= 528); opening t1 pushes
-  // its area to ~1214 tall, far past the view, but fits must stay true.
-  const closed = layoutCanvas(tree(), [], 1600, { height: 480 });
+test("fits is strict and computed from the closed layout near and beyond the threshold", () => {
+  // Closed content height + MARGIN is 518 at 1600 wide. At exactly 518 every area/card fits;
+  // opening t1 pushes its area far past the view, but fits must stay true.
+  const closed = layoutCanvas(tree(), [], 1600, { height: 518 });
   assert.equal(closed.fits, true);
-  const opened = layoutCanvas(tree(), [], 1600, { height: 480, open: { id: "t1", h: 800 } });
-  assert.ok(Math.max(...opened.areas.map((a) => a.y + a.h + MARGIN)) > 480 * 1.1, "expanded areas exceed the view");
+  for (const a of closed.areas) assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= 1600 && a.y + a.h <= 518, `${a.id} inside view`);
+  for (const n of closed.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 518, `${n.id} inside view`);
+  const opened = layoutCanvas(tree(), [], 1600, { height: 518, open: { id: "t1", h: 800 } });
+  assert.ok(Math.max(...opened.areas.map((a) => a.y + a.h + MARGIN)) > 518, "expanded areas exceed the view");
   assert.equal(opened.fits, true, "opening never flips fits");
 
-  // Just below the threshold the closed layout fails; opening still fails.
-  const closedBelow = layoutCanvas(tree(), [], 1600, { height: 470 });
+  // One pixel short fails strictly; the old 110% tolerance accepted 518 <= 569.8.
+  const closedBelow = layoutCanvas(tree(), [], 1600, { height: 517 });
   assert.equal(closedBelow.fits, false);
-  assert.equal(layoutCanvas(tree(), [], 1600, { height: 470, open: { id: "t1", h: 300 } }).fits, false);
+  assert.equal(layoutCanvas(tree(), [], 1600, { height: 517, open: { id: "t1", h: 300 } }).fits, false);
 
   const big = bigFleet();
   const bigClosed = layoutCanvas(big, [], 1600, { height: 900 });
