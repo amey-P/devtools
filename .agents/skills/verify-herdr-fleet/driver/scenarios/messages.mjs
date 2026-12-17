@@ -3,7 +3,9 @@ import { find, nodeOf, textOf } from "../element.mjs";
 
 const MESSAGE_TEXT = "Please check the login flow";
 const NOTE_TEXT = "t2 pi is blocked (permission). See: hc read t2";
+const NEW_MESSAGE_TEXT = "Follow-up on the login flow";
 const MESSAGE_TOOLTIP = "t1 → t2 · 1 message · last: Please check the login flow";
+const NEW_MESSAGE_TOOLTIP = "t2 → t1 · 2 messages · last: Follow-up on the login flow";
 const T2_DOSSIER_ROWS = [
   { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "← t1 Claude Code", body: MESSAGE_TEXT },
   { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "•→ t1 Claude Code", body: NOTE_TEXT },
@@ -11,6 +13,10 @@ const T2_DOSSIER_ROWS = [
 const T1_DOSSIER_ROWS = [
   { id: "msg-t1-734d3739", arrowId: "msgto-t1-734d3739", arrow: "→ t2 pi", body: MESSAGE_TEXT },
   { id: "msg-t1-0e3c09cc", arrowId: "msgto-t1-0e3c09cc", arrow: "• t2 pi", body: NOTE_TEXT },
+];
+const T1_DOSSIER_ROWS_GROWN = [
+  { id: "msg-t1-66ae0f5f", arrowId: "msgto-t1-66ae0f5f", arrow: "← t2 pi", body: NEW_MESSAGE_TEXT },
+  ...T1_DOSSIER_ROWS,
 ];
 
 export async function messages(run) {
@@ -143,6 +149,81 @@ export async function messages(run) {
     const edge = run.byId("edge-t1-t2");
     run.expect("edge count stays x1 after duplicate reread", edge ? textOf(edge) === "×1" : false, edge ? textOf(edge) : null);
     run.expect("edge tooltip stays exact after duplicate reread", edge?.__node().tooltip === MESSAGE_TOOLTIP, edge?.__node().tooltip ?? null);
+  });
+
+  await run.step("a new message between agents grows the badge, tooltip, dossier and survives cold reopen", async () => {
+    if (!run.byId("open-t1")) await run.clickCard("card-t1");
+    const grown = await changeFixtureAndRender(
+      run,
+      "hostAppendMessageFromT2ToT1AndAdvanceTurn",
+      { terminal: "t1", turn: 2 },
+      (host) => {
+        host.screens.t1 = `${screens.t1}\n<hc from="t2 pi">${NEW_MESSAGE_TEXT}</hc>\n`;
+        const t1 = host.terminals.find((t) => t.address === "t1");
+        if (!t1) throw new Error("fixture missing t1");
+        t1.turn = 2;
+      },
+    );
+    run.expect(
+      "host mutation action records the changed t1 screen and turn",
+      Boolean(grown.fixtureChanges.screens) && Boolean(grown.fixtureChanges.terminals),
+      Object.keys(grown.fixtureChanges),
+    );
+    const reads = grown.hcCalls.filter((a) => a[0] === "read");
+    run.expect("new message on t1 issues exactly one read for t1", JSON.stringify(reads) === JSON.stringify([["read", "t1", "--lines", "600"]]), reads);
+    run.expect("new message write recorded in storage log delta", Object.prototype.hasOwnProperty.call(grown.storageChanges, "log"), Object.keys(grown.storageChanges));
+
+    const log = storedLog(run);
+    run.expect("persisted log now has three entries", Array.isArray(log) && log.length === 3, log);
+    const fresh = Array.isArray(log) ? log.find((m) => m.text === NEW_MESSAGE_TEXT) : null;
+    run.expect(
+      "persisted log contains the new message with sender, receiver and kind",
+      fresh?.from === "t2" && fresh?.to === "t1" && fresh?.kind === "message",
+      fresh ?? null,
+    );
+
+    const noteEdge = run.byId("edge-t2-t1");
+    run.expect("edge t2->t1 grows to x2", noteEdge ? textOf(noteEdge) === "×2" : false, noteEdge ? textOf(noteEdge) : null);
+    run.expect("edge t2->t1 tooltip shows 2 messages and the new last text", noteEdge?.__node().tooltip === NEW_MESSAGE_TOOLTIP, noteEdge?.__node().tooltip ?? null);
+    const msgEdge = run.byId("edge-t1-t2");
+    run.expect("opposite edge t1->t2 remains x1", msgEdge ? textOf(msgEdge) === "×1" : false, msgEdge ? textOf(msgEdge) : null);
+    run.expect("opposite edge t1->t2 keeps its original tooltip", msgEdge?.__node().tooltip === MESSAGE_TOOLTIP, msgEdge?.__node().tooltip ?? null);
+
+    run.expect("t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "new message dossier");
+
+    await run.coldReopen();
+    await run.resize(1100, 700);
+    await run.render();
+    const reopen = run.current.actions.find((a) => a.action === "coldReopen");
+    run.expect("cold reopen after new message starts from blank screens", Object.keys(run.host.screens).length === 0, { ...run.host.screens });
+    const reopenReads = reopen?.delta.hcCalls.filter((a) => a[0] === "read") ?? [];
+    run.expect(
+      "cold reopen after new message issued its normal screen reads for live agents",
+      JSON.stringify(reopenReads.map((a) => a[1]).sort()) === JSON.stringify(["t1", "t2", "t3"]),
+      reopenReads,
+    );
+    const coldNoteEdge = run.byId("edge-t2-t1");
+    run.expect("cold reopen keeps edge-t2-t1 at x2", coldNoteEdge ? textOf(coldNoteEdge) === "×2" : false, coldNoteEdge ? textOf(coldNoteEdge) : null);
+    run.expect("cold reopen keeps the grown edge tooltip", coldNoteEdge?.__node().tooltip === NEW_MESSAGE_TOOLTIP, coldNoteEdge?.__node().tooltip ?? null);
+    const coldMsgEdge = run.byId("edge-t1-t2");
+    run.expect("cold reopen keeps opposite edge-t1-t2 at x1", coldMsgEdge ? textOf(coldMsgEdge) === "×1" : false, coldMsgEdge ? textOf(coldMsgEdge) : null);
+    run.expect("cold reopen keeps opposite edge tooltip", coldMsgEdge?.__node().tooltip === MESSAGE_TOOLTIP, coldMsgEdge?.__node().tooltip ?? null);
+
+    const coldLog = storedLog(run);
+    run.expect("cold reopen storage keeps three entries", Array.isArray(coldLog) && coldLog.length === 3, coldLog);
+    const coldFresh = Array.isArray(coldLog) ? coldLog.find((m) => m.text === NEW_MESSAGE_TEXT) : null;
+    run.expect(
+      "cold reopen storage keeps the new message fields",
+      coldFresh?.from === "t2" && coldFresh?.to === "t1" && coldFresh?.kind === "message",
+      coldFresh ?? null,
+    );
+    const coldNote = Array.isArray(coldLog) ? coldLog.find((m) => m.kind === "note") : null;
+    run.expect("cold reopen storage keeps the original hc note", coldNote?.about === "t2" && coldNote?.to === "t1" && coldNote?.text === NOTE_TEXT, coldNote ?? null);
+
+    await run.clickCard("card-t1");
+    run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
 }
 
