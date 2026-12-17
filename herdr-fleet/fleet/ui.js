@@ -133,8 +133,9 @@ export function button(t, id, text, act, on = true, ico = null) {
     .child(track(text))
     .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.foreground))
       .active((s) => s.bg(t.hover).border_color(t.foreground).opacity(0.85))
+      .focus((s) => s.border_color(t.foreground).bg(t.hover))
       .transition("opacity", FAST)
-      .tab_index(0).tab_stop(true)
+      .tab_stop(true)
       .on_click((_e, cx) => { cx.stop_propagation(); act(); }))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 }
@@ -147,11 +148,11 @@ export const tilde = (p, home) => (p && home && p.startsWith(home) ? `~${p.slice
  * blocked time in the blocked color. Runs of one color make one span each.
  * @param {Theme} t @param {[number, string][] | undefined} list @param {number} now @param {number} cols
  */
-export function spark(t, list, now, cols) {
+export function spark(t, list, now, cols, dim = false) {
   /** @type {{ color: import("gpui-kit").Color, text: string }[]} */
   const runs = [];
   for (const x of buckets(list, now, cols, 3600000 / cols)) {
-    const color = x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
+    const color = dim ? t.dim : x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
     const ch = cell(x);
     if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
     else runs.push({ color, text: ch });

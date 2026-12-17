@@ -147,6 +147,9 @@ function cardBox(run, id) {
 
 function expectCardsInsideViewport(run, ids, viewport, label) {
   const plane = planePos(run);
+  const lane = legendLane(run);
+  const legend = run.byId("fleet-legend")?.__node();
+  const legendTop = viewport.h - (legend?.styles.bottom ?? 8) - (legend?.styles.h ?? legend?.styles.min_h ?? 20);
   for (const id of ids) {
     const b = cardBox(run, id);
     const screen = b ? {
@@ -156,11 +159,35 @@ function expectCardsInsideViewport(run, ids, viewport, label) {
       bottom: b.top + plane.y + b.h,
     } : null;
     run.expect(
-      `${label}: ${id} is fully inside the scoped viewport ${viewport.w}x${viewport.h}`,
-      Boolean(screen) && screen.left >= 0 && screen.top >= 0 && screen.right <= viewport.w && screen.bottom <= viewport.h,
-      { plane, viewport, screen, card: b },
+      `${label}: ${id} fits the scoped width ${viewport.w} and clears the ${lane}px legend lane at home`,
+      Boolean(screen) && screen.left >= 0 && screen.right <= viewport.w + 1e-6 && screen.bottom <= viewport.h - lane + 1e-6
+        && screen.top >= -lane - 1e-6 && screen.top < legendTop + 1e-6 && screen.bottom - Math.max(0, screen.top) > 0,
+      { plane, viewport, lane, screen, card: b },
     );
   }
+  const boxes = cardScreenBoxes(run, ids);
+  const legendBox = { left: 0, right: viewport.w - (legend?.styles.right ?? 14), top: legendTop, bottom: viewport.h - (legend?.styles.bottom ?? 8) };
+  const overlaps = boxes.filter((c) => c.left < legendBox.right && c.right > legendBox.left && c.top < legendBox.bottom && c.bottom > legendBox.top);
+  run.expect(`${label}: no home card intersects the legend lane`, overlaps.length === 0, { legendBox, overlaps });
+}
+
+function legendLane(run) {
+  const legend = run.byId("fleet-legend");
+  const n = legend?.__node();
+  const h = n?.styles.h ?? n?.styles.min_h ?? 20;
+  const bottom = n?.styles.bottom ?? 8;
+  return h + bottom;
+}
+
+function cardScreenBoxes(run, ids) {
+  const plane = planePos(run);
+  const out = [];
+  for (const id of ids) {
+    const b = cardBox(run, id);
+    if (!b) continue;
+    out.push({ id, left: plane.x + b.left, top: plane.y + b.top, right: plane.x + b.left + b.w, bottom: plane.y + b.top + b.h });
+  }
+  return out;
 }
 
 function expectedHomePlane(run, ids, viewport, label) {
@@ -174,20 +201,59 @@ function expectedHomePlane(run, ids, viewport, label) {
     minY = Math.min(minY, b.top);
     maxY = Math.max(maxY, b.top + b.h);
   }
+  const vh = viewport.h - legendLane(run);
   let x = 0, y = 0;
   if (maxX - minX <= viewport.w) {
     if (minX < 0) x = -minX;
     else if (maxX > viewport.w) x = viewport.w - maxX;
   }
-  if (maxY - minY <= viewport.h) {
+  if (maxY - minY <= vh) {
     if (minY < 0) y = -minY;
-    else if (maxY > viewport.h) y = viewport.h - maxY;
+    else if (maxY > vh) y = vh - maxY;
+  } else if (maxY > vh) {
+    y = vh - maxY;
   }
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+function monoW(text, size) {
+  return [...String(text ?? "")].reduce((sum, ch) => sum + (ch === "\u200a" ? 0.16 : ch === " " ? 0.32 : 0.6) * (size || 11), 0);
+}
+
+function legendMetrics(run, canvasW, canvasH) {
+  const legend = run.byId("fleet-legend");
+  if (!legend) return null;
+  const n = legend.__node();
+  const px = n.styles.px ?? 8;
+  const gap = n.styles.gap ?? 14;
+  const kids = n.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+  let w = px * 2;
+  const items = kids.map((k) => {
+    if (k.tag === "div") {
+      const tw = monoW((k.texts ?? []).join(""), k.styles.text_size ?? 11);
+      w += tw;
+      return { kind: "status", text: (k.texts ?? []).join(""), estW: tw };
+    }
+    const sub = k.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+    const svg = sub.find((x) => x.tag === "svg");
+    const txt = sub.find((x) => x.tag === "div" || x.tag === "h_flex" || x.tag === "v_flex");
+    const tw = (svg ? 14 : 0) + (txt ? (svg ? (k.styles.gap ?? 5) : 0) + monoW((txt.texts ?? []).join(""), txt.styles.text_size ?? 11) : 0);
+    w += tw;
+    return { kind: "item", text: txt ? (txt.texts ?? []).join("") : "", tooltip: k.tooltip ?? null, estW: tw };
+  });
+  w += gap * Math.max(0, kids.length - 1);
+  const right = n.styles.right ?? 14;
+  const bottom = n.styles.bottom ?? 8;
+  const h = n.styles.h ?? n.styles.min_h ?? 20;
+  return {
+    estW: w, px, gap, items, styles: n.styles,
+    box: { left: canvasW - right - w, right: canvasW - right, top: canvasH - bottom - h, bottom: canvasH - bottom },
+  };
+}
+
 export async function spaceScope(run) {
   const { wide, overview, crossSpace } = await import("../fixtures.mjs");
+  let scopedHome = null;
 
   await run.step("a fleet that cannot fit opens scoped to web with a rail", async () => {
     await run.startFresh(wide());
@@ -266,17 +332,18 @@ export async function spaceScope(run) {
     run.expect("precondition: no stored spacePans before panning", storedValue(run, "spacePans") === undefined, { spacePans: run.storageData.spacePans });
     expectRail(run, S1, "before scoped pan");
     const home = planePos(run);
+    scopedHome = home;
 
     await run.wheel(40, 30);
     expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "after scoped wheel(40, 30) on s1");
-    expectSpacePans(run, { [S1]: { x: 40, y: 30 } }, "after scoped wheel(40, 30) on s1");
+    expectSpacePans(run, { [S1]: { x: home.x + 40, y: home.y + 30 } }, "after scoped wheel(40, 30) on s1");
 
     await run.key("]");
     expectRail(run, S2, "after ] from panned s1");
     expectPlane(run, home, "s2 starts at home without its own pan");
     await run.wheel(13, -7);
     expectPlane(run, { x: home.x + 13, y: home.y - 7 }, "after scoped wheel(13, -7) on s2");
-    expectSpacePans(run, { [S1]: { x: 40, y: 30 }, [S2]: { x: 13, y: -7 } }, "after scoped wheel(13, -7) on s2");
+    expectSpacePans(run, { [S1]: { x: home.x + 40, y: home.y + 30 }, [S2]: { x: home.x + 13, y: home.y - 7 } }, "after scoped wheel(13, -7) on s2");
 
     await run.key("[");
     expectRail(run, S1, "after [ back to s1");
@@ -284,7 +351,7 @@ export async function spaceScope(run) {
 
     await run.key("0");
     expectPlane(run, home, "after 0 resets the scoped view home");
-    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "after 0 resets only s1");
+    expectSpacePans(run, { [S1]: { x: home.x, y: home.y }, [S2]: { x: home.x + 13, y: home.y - 7 } }, "after 0 resets only s1 homePan");
     expectRail(run, S1, "after 0 keeps s1 shown");
   });
 
@@ -333,7 +400,8 @@ export async function spaceScope(run) {
     run.expect("overview starts unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     expectCards(run, ["card-t1", "card-t2", "card-t3"], "overview precondition");
     expectStorage(run, "overview precondition", { space: S2, mode: "auto" });
-    expectSpacePans(run, { [S1]: { x: 0, y: 0 }, [S2]: { x: 13, y: -7 } }, "overview precondition (carried pan reset)");
+    const carried = scopedHome ?? { x: 0, y: 0 };
+    expectSpacePans(run, { [S1]: { x: carried.x, y: carried.y }, [S2]: { x: carried.x + 13, y: carried.y - 7 } }, "overview precondition (carried pan reset)");
     run.expect(
       "overview precondition carries exactly history, spacePans, space and mode",
       JSON.stringify(Object.keys(run.storageData).sort()) === JSON.stringify(["history", "mode", "space", "spacePans"]),
@@ -551,7 +619,7 @@ export async function spaceScope(run) {
     expectPlane(run, { x: home.x + 40, y: home.y + 30 }, "after scoped wheel before fleet-home");
     await run.click("fleet-home");
     expectPlane(run, home, "after scoped fleet-home resets the space home");
-    expectSpacePans(run, { [S1]: { x: 0, y: 0 } }, "after scoped fleet-home");
+    expectSpacePans(run, { [S1]: { x: home.x, y: home.y } }, "after scoped fleet-home stores the space homePan");
     run.expect("scoped rail row exposes aria_selected true and button semantics", Boolean(run.byId(`rail-${S1}`)) && run.byId(`rail-${S1}`).__node().calls.some((c) => c[0] === "aria_selected" && c[1] === true) && run.byId(`rail-${S1}`).__node().calls.some((c) => c[0] === "role" && c[1] === "button"), run.byId(`rail-${S1}`)?.__node().calls);
     const selectedRail = run.byId(`rail-${S1}`);
     run.expect("scoped rail row is at least 24px tall and exposes a button label and tab stop",
@@ -571,11 +639,117 @@ export async function spaceScope(run) {
     run.expect("long-name stub chip renders", Boolean(chip), run.view().ids);
     const chipNode = nodeOf(chip);
     const planeNode = nodeOf(run.byId("fleet-plane"));
-    run.expect("stub chip height is at least 24 and width is bounded", chipNode.styles.h >= 24 && chipNode.styles.min_h >= 24 && chipNode.styles.max_w <= 190, chipNode.styles);
+    run.expect("stub chip height is at least 24 and width is bounded by graph maxW", chipNode.styles.h >= 24 && chipNode.styles.min_h >= 24 && chipNode.styles.max_w > 0 && chipNode.styles.max_w <= 190, chipNode.styles);
     const labels = chipNode.children.filter((c) => typeof c !== "string").filter((c) => !nodeOf(c).texts.join("").startsWith("×"));
     run.expect("every dynamic stub label truncates with min_w 0 and carries a full tooltip", labels.length >= 2 && labels.every((l) => nodeOf(l).calls.some((c) => c[0] === "min_w" && c[1] === 0) && nodeOf(l).calls.some((c) => c[0] === "truncate") && Boolean(nodeOf(l).tooltip)), labels.map((l) => ({ text: nodeOf(l).texts.join(""), tip: nodeOf(l).tooltip })));
-    run.expect("stub chip never exceeds the layout's reserved width", chipNode.styles.left + 190 <= planeNode.styles.w + 1e-6, { chipLeft: chipNode.styles.left, planeW: planeNode.styles.w });
-    run.expect("stub chip exposes button role, label and tab stop", chipNode.calls.some((c) => c[0] === "role" && c[1] === "button") && chipNode.calls.some((c) => c[0] === "accessibility_label") && chipNode.calls.some((c) => c[0] === "tab_stop" && c[1] === true), chipNode.calls);
+    const planePosNow = planePos(run);
+    const canvasW = 620 - RAIL_W;
+    const countText = chipNode.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c).texts.join("")).find((t) => t.startsWith("×"));
+    run.expect("stub chip max width stays in the scoped canvas from the plane origin and the xN count renders",
+      planePosNow.x + chipNode.styles.left >= 0 && planePosNow.x + chipNode.styles.left + chipNode.styles.max_w <= canvasW - 20 + 1e-6 && Boolean(countText),
+      { plane: planePosNow, chipLeft: chipNode.styles.left, maxW: chipNode.styles.max_w, canvasW, countText, planeW: planeNode.styles.w });
+    run.expect("stub chip exposes button role, label, focus ring and tab stop", chipNode.calls.some((c) => c[0] === "role" && c[1] === "button") && chipNode.calls.some((c) => c[0] === "accessibility_label") && chipNode.calls.some((c) => c[0] === "tab_stop" && c[1] === true) && chipNode.calls.some((c) => c[0] === "focus" && typeof c[1] === "function"), chipNode.calls);
+  });
+
+  run.storage.api.clear();
+  await run.step("strict click on an area label opens that space and pins space mode", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    const area = run.byId("area-space:s2");
+    const an = area?.__node();
+    run.expect("area label keeps button role, label, focus ring, tab stop and truthful click tooltip",
+      Boolean(area) && an.calls.some((c) => c[0] === "role" && c[1] === "button") && an.calls.some((c) => c[0] === "accessibility_label")
+        && an.calls.some((c) => c[0] === "tab_stop" && c[1] === true) && an.calls.some((c) => c[0] === "focus" && typeof c[1] === "function")
+        && /click/i.test(String(an.tooltip)) && /open this space/i.test(String(an.tooltip)),
+      an ? { tip: an.tooltip, calls: an.calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
+    await run.click("area-space:s2");
+    const d = run.current.actions.at(-1).delta;
+    expectRail(run, S2, "after strict click on area-space:s2");
+    expectCards(run, ["card-t3"], "after strict click on area-space:s2");
+    run.expect("strict click on area label opens docs with space pinned and no host effect",
+      run.fleet.mode === "space" && run.fleet.space === S2 && run.hasText("S P A C E · P I N N E D") && d.runs.length === 0 && d.closed.length === 0,
+      { mode: run.fleet.mode, space: run.fleet.space, runs: d.runs, closed: d.closed, footer: run.textNorm().slice(-120) });
+    expectStorage(run, "after strict click on area-space:s2", { space: S2, mode: "space" });
+  });
+
+  run.storage.api.clear();
+  await run.step("stub chips stay inside the viewport for s1/s2 normal and long names at 620/520", async () => {
+    for (const long of [false, true]) {
+      const base = crossSpace();
+      if (long) {
+        const longSpace = "documentation-and-release-engineering-space-with-a-very-long-name";
+        const longFar = "Remote-Review-Checker-With-A-Very-Long-Agent-Name";
+        base.spaces = base.spaces.map((sp) => (sp.id === "s2" ? { ...sp, name: longSpace } : sp));
+        base.terminals = base.terminals.map((t) => (t.address === "t4" ? { ...t, name: longFar } : t));
+      }
+      for (const [w, h] of [[620, 320], [520, 300]]) {
+        for (const space of [S1, S2]) {
+          await run.startFresh(base);
+          await run.resize(w, h);
+          await run.click(`rail-${space}`);
+          const chip = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("stub-"));
+          const planeNode = run.byId("fleet-plane").__node();
+          const plane = planePos(run);
+          const label = `${long ? "long" : "normal"} ${space} at ${w}x${h}`;
+          run.expect(`${label}: stub chip exists`, Boolean(chip), run.view().ids);
+          if (!chip) continue;
+          const n = nodeOf(chip);
+          const canvasW = w - RAIL_W;
+          const canvasH = h - HEADER - FOOTER;
+          const screenLeft = plane.x + n.styles.left;
+          const screenRight = screenLeft + n.styles.max_w;
+          const screenTop = plane.y + n.styles.top;
+          const screenBottom = screenTop + n.styles.h;
+          const lane = legendLane(run);
+          const kids = n.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c));
+          const count = kids.at(-1);
+          run.expect(`${label}: chip stays horizontally inside the canvas with graph maxW and renders the xN count`,
+            n.styles.max_w > 0 && n.styles.max_w <= 190 && screenLeft >= 0 && screenRight <= canvasW - 20 + 1e-6
+              && count && count.texts.join("").startsWith("×") && count.calls.some((c) => c[0] === "flex_none"),
+            { plane, left: n.styles.left, max_w: n.styles.max_w, screenLeft, screenRight, canvasW, planeW: planeNode.styles.w, count: count?.texts.join("") ?? null });
+          run.expect(`${label}: chip stays vertically visible above the legend lane at home`,
+            screenTop >= 0 && screenBottom <= canvasH - lane + 1e-6,
+            { plane, top: n.styles.top, h: n.styles.h, screenTop, screenBottom, canvasH, lane });
+        }
+      }
+    }
+  });
+
+  run.storage.api.clear();
+  await run.step("scoped legend stays inside canvas width and clear of cards for message, empty and poll-failure states", async () => {
+    const { setHcHook, clearHcHook } = await import("../fakes/herdr.mjs");
+    for (const [w, h] of [[620, 320], [520, 300]]) {
+      const cases = [
+        { name: "message", fixture: crossSpace(), status: null },
+        { name: "empty", fixture: overview(), status: "no messages seen yet" },
+        { name: "poll failure", fixture: crossSpace(), status: "poll failed · retrying", pollFail: true },
+      ];
+      for (const c of cases) {
+        if (c.pollFail) setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
+        await run.startFresh(c.fixture);
+        if (c.pollFail) clearHcHook("ls");
+        await run.resize(w, h);
+        const canvasW = w - RAIL_W;
+        const canvasH = h - HEADER - FOOTER;
+        const metrics = legendMetrics(run, canvasW, canvasH);
+        const label = `${c.name} legend at ${w}x${h}`;
+        run.expect(`${label}: legend exists with max_w constrained to canvasW - margins`, Boolean(metrics) && metrics.styles.max_w <= canvasW - 28 + 1e-6, metrics ? { styles: metrics.styles, canvasW } : null);
+        run.expect(`${label}: estimated legend width fits inside canvas margins`, Boolean(metrics) && metrics.estW <= metrics.styles.max_w + 1e-6 && metrics.box.left >= 14 - 1e-6 && metrics.box.right <= canvasW - 14 + 1e-6,
+          metrics ? { estW: metrics.estW, max_w: metrics.styles.max_w, box: metrics.box, canvasW } : null);
+        if (c.status) {
+          run.expect(`${label}: full status text stays visible`, Boolean(metrics) && metrics.items.some((i) => i.kind === "status" && i.text.includes(c.status)), metrics?.items);
+        } else {
+          run.expect(`${label}: legend has no status row for a healthy non-empty log`, Boolean(metrics) && !metrics.items.some((i) => i.kind === "status"), metrics?.items);
+        }
+        const iconItems = metrics ? metrics.items.filter((i) => i.kind === "item") : [];
+        run.expect(`${label}: compact legend icon items carry tooltips`, iconItems.length >= 3 && iconItems.every((i) => Boolean(i.tooltip)), iconItems);
+        const ids = run.fleet.cards.map((c) => `card-${c.id}`);
+        const cards = cardScreenBoxes(run, ids);
+        const legendBox = metrics ? { left: metrics.box.left, right: metrics.box.right, top: metrics.box.top, bottom: metrics.box.bottom } : null;
+        const overlaps = legendBox ? cards.filter((c) => c.left < legendBox.right && c.right > legendBox.left && c.top < legendBox.bottom && c.bottom > legendBox.top) : [];
+        run.expect(`${label}: legend does not overlap any card at home`, overlaps.length === 0, { legendBox, overlaps, cards });
+      }
+    }
   });
 
   run.storage.api.clear();
