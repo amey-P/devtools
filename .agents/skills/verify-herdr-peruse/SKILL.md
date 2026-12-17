@@ -101,7 +101,7 @@ Every run writes evidence to `artifacts/verify-herdr-peruse/evidence/<RUN_ID>/` 
   - CLI proof: save `client-result` to evidence (`--out`), which records exit code, stdout and stderr (hook decision JSON, `ask.mjs` JSON answers, `peruse.mjs --wait` feedback); on timeout it writes `{key, pending: true, stdout, stderr}` before exiting `2`.
   - Side-effect proof: `inspect <id> --out <evidence>/<name>.json` plus, where relevant, `wait-hc --text ...` / `hc-log --out ...` and `cat` of a saved `.notes.md`. Confirm the stored `decision.json`/`sent.json` and delivered `hc send` text agree with what the UI showed.
 - Mocks are allowed only at the production boundary already isolating the external system: the fake Herdr app (`herdr-app`) and `hc send` sink. Never mock Peruse's own HTTP server, bridge, or web app; never seed `request.json` directly.
-- A dry run or "done" banner alone is not proof. Verify files/messages actually written (`decision.json`, `sent.json`, `<file>.notes.md`, `hc-sent.jsonl`) and that `request.json` matches the fixture.
+- A dry run or "done" banner alone is not proof. Verify files/messages actually written (`decision.json`, `sent.json`, `<file>.notes.md`, `hc-sent.jsonl`) and that `request.json` metadata/content length matches the fixture (`inspect` prints `contentLength` and the spool `dir` if you need a read-only direct read of the full content).
 - Report an unreachable/skipped journey with the attempted command and the unmet precondition. Never mark an entry point verified through a different path.
 - Evidence files are small text/PNG artifacts. Do not put secrets in them; the isolated home contains no user data.
 
