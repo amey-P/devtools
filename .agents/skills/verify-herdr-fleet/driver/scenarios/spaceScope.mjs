@@ -3,6 +3,10 @@ import { find, nodeOf, textOf } from "../element.mjs";
 
 const S1 = "space:s1";
 const S2 = "space:s2";
+// Fleet layout geometry (documented in features/space-scope.md): header 38, footer 26, rail 184.
+const HEADER = 38;
+const FOOTER = 26;
+const RAIL_W = 184;
 
 function norm(s) {
   return s.replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
@@ -124,6 +128,58 @@ function expectSpacePans(run, expected, label) {
   );
 }
 
+function scopedViewport(width, height) {
+  return { w: width - RAIL_W, h: height - HEADER - FOOTER };
+}
+
+function cardBox(run, id) {
+  const el = run.byId(id);
+  if (!el) return null;
+  const s = nodeOf(el).styles;
+  return { left: s.left, top: s.top, w: s.w, h: s.h };
+}
+
+function expectCardsInsideViewport(run, ids, viewport, label) {
+  const plane = planePos(run);
+  for (const id of ids) {
+    const b = cardBox(run, id);
+    const screen = b ? {
+      left: b.left + plane.x,
+      top: b.top + plane.y,
+      right: b.left + plane.x + b.w,
+      bottom: b.top + plane.y + b.h,
+    } : null;
+    run.expect(
+      `${label}: ${id} is fully inside the scoped viewport ${viewport.w}x${viewport.h}`,
+      Boolean(screen) && screen.left >= 0 && screen.top >= 0 && screen.right <= viewport.w && screen.bottom <= viewport.h,
+      { plane, viewport, screen, card: b },
+    );
+  }
+}
+
+function expectedHomePlane(run, ids, viewport, label) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const id of ids) {
+    const b = cardBox(run, id);
+    run.expect(`${label}: ${id} exists for home-plane geometry`, Boolean(b), { id, view: run.view().ids });
+    if (!b) continue;
+    minX = Math.min(minX, b.left);
+    maxX = Math.max(maxX, b.left + b.w);
+    minY = Math.min(minY, b.top);
+    maxY = Math.max(maxY, b.top + b.h);
+  }
+  let x = 0, y = 0;
+  if (maxX - minX <= viewport.w) {
+    if (minX < 0) x = -minX;
+    else if (maxX > viewport.w) x = viewport.w - maxX;
+  }
+  if (maxY - minY <= viewport.h) {
+    if (minY < 0) y = -minY;
+    else if (maxY > viewport.h) y = viewport.h - maxY;
+  }
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
 export async function spaceScope(run) {
   const { wide, overview, crossSpace } = await import("../fixtures.mjs");
 
@@ -242,6 +298,29 @@ export async function spaceScope(run) {
     expectStorage(run, "after cold reopen", { space: S1, mode: "space" });
   });
 
+  await run.step("z from an unscoped overview pins one space and returns to auto", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    run.expect("fresh overview is unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t1", "card-t2", "card-t3"], "fresh overview before z");
+    run.expect("footer shows overview auto before z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "fresh overview before z", { space: null, mode: null });
+
+    await run.key("z");
+    run.expect("rail appears after z from the unscoped overview", Boolean(run.byId("fleet-rail")));
+    expectRail(run, S1, "after z from the unscoped overview");
+    expectCards(run, ["card-t1", "card-t2"], "after z from the unscoped overview");
+    run.expect("footer shows space pinned after z from overview", run.hasText("S P A C E · P I N N E D"));
+    expectStorage(run, "after z from the unscoped overview", { space: null, mode: "space" });
+
+    await run.key("z");
+    run.expect("rail gone after second z", !run.byId("fleet-rail"));
+    run.expect("area labels return after second z", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
+    expectCards(run, ["card-t1", "card-t2", "card-t3"], "after second z");
+    run.expect("footer shows overview auto after second z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    expectStorage(run, "after second z", { space: null, mode: "auto" });
+  });
+
   await run.step("cross-space chip step starts fresh, rail click persists web, and stub chip jumps to docs", async () => {
     await run.startFresh(crossSpace());
     await run.resize(620, 320);
@@ -272,5 +351,30 @@ export async function spaceScope(run) {
     run.expect("t4 card is replaced by its open dossier and web cards are absent", !run.byId("card-t4") && !run.byId("card-t1") && !run.byId("card-t2"));
     run.expect("footer shows space auto and not pinned after stub jump", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
     expectStorage(run, "after stub jump", { space: S2, mode: null });
+    expectSpacePans(run, undefined, "after stub jump (scoped dossier reveal is transient)");
+    const stubDelta = run.current.actions.filter((a) => a.action === "click" && a.id === "stub-t1-t4").at(-1)?.delta;
+    run.expect(
+      "stub click persists space and does not write spacePans",
+      Boolean(stubDelta?.storageChanges.space) && !stubDelta?.storageChanges.spacePans && !stubDelta?.storageChanges.mode,
+      stubDelta?.storageChanges,
+    );
+
+    await run.key("escape");
+    run.expect("t4 dossier closed and both docs cards rendered", !run.byId("open-t4") && Boolean(run.byId("card-t3")) && Boolean(run.byId("card-t4")), run.view().ids);
+    const viewport = scopedViewport(620, 320);
+    const home = expectedHomePlane(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
+    expectPlane(run, home, "after Esc closes t4 dossier");
+    expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after Esc closes t4 dossier");
+    expectSpacePans(run, undefined, "after Esc closes t4 dossier");
+
+    const beforeCold = planePos(run);
+    await run.coldReopen();
+    await run.resize(620, 320);
+    expectStorage(run, "after cold reopen (chosen docs persisted)", { space: S2, mode: null });
+    expectRail(run, S2, "after cold reopen (chosen docs persisted)");
+    expectCards(run, ["card-t3", "card-t4"], "after cold reopen (chosen docs persisted)");
+    expectPlane(run, beforeCold, "after cold reopen and resize (clean home, no stale reveal pan)");
+    expectCardsInsideViewport(run, ["card-t3", "card-t4"], viewport, "after cold reopen and resize");
+    expectSpacePans(run, undefined, "after cold reopen and resize");
   });
 }

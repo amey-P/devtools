@@ -102,6 +102,8 @@ export default class Fleet extends View {
     this.spaceOrder = [];
     /** A card to bring into view once the next layout exists. @type {string | null} */
     this.pendingReveal = null;
+    /** A transient scoped reveal pan, not saved to spacePans; cleared on close or explicit pan. @type {{ space: string, pan: { x: number, y: number } } | null} */
+    this.revealPan = null;
     /** Cards someone dragged: offsets from their automatic spot. @type {Record<string, { dx: number, dy: number }>} */
     this.moved = load("moved", {});
     /** A press in progress: panning, or a card being pressed or dragged. @type {any} */
@@ -215,15 +217,41 @@ export default class Fleet extends View {
     localStorage.setItem(which, JSON.stringify(which === "shells" ? this.showShells : this.showFinished));
   }
 
+  /** The default pan for a scoped space: origin, shifted just enough to show all its cards when they fit. */
+  homePan() {
+    if (!this.scoped || !this.cards.length) return { x: 0, y: 0 };
+    const vw = this.width - RAIL_W, vh = this.height - HEADER - FOOTER;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const c of this.cards) {
+      minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x + c.w);
+      minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y + c.h);
+    }
+    let x = 0, y = 0;
+    if (maxX - minX <= vw) {
+      if (minX < 0) x = -minX;
+      else if (maxX > vw) x = vw - maxX;
+    }
+    if (maxY - minY <= vh) {
+      if (minY < 0) y = -minY;
+      else if (maxY > vh) y = vh - maxY;
+    }
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
   /** The current view's pan. */
   getPan() {
-    if (this.scoped) return this.spacePans[this.space ?? ""] ?? { x: 0, y: 0 };
+    if (this.scoped) {
+      const key = this.space ?? "";
+      if (this.revealPan && this.revealPan.space === key) return this.revealPan.pan;
+      return this.spacePans[key] ?? this.homePan();
+    }
     return this.panned ? this.pan : this.autoPan;
   }
 
   /** @param {{ x: number, y: number }} p @param {boolean} [save] */
   setPan(p, save = true) {
     const v = { x: Math.round(p.x), y: Math.round(p.y) };
+    this.revealPan = null;
     if (this.scoped) {
       this.spacePans[this.space ?? ""] = v;
       if (save) localStorage.setItem("spacePans", JSON.stringify(this.spacePans));
@@ -239,6 +267,7 @@ export default class Fleet extends View {
     if (!id) return;
     const changed = id !== this.space;
     this.space = id;
+    if (changed) this.revealPan = null;
     localStorage.setItem("space", JSON.stringify(id));
     if (changed && this.sel && this.homeOf.get(this.sel) !== id) this.sel = null;
   }
@@ -273,11 +302,15 @@ export default class Fleet extends View {
     if (c.y + y < 12) y = 12 - c.y;
     else if (c.y + h + y > vh - 12) y = Math.max(12 - c.y, vh - 12 - h - c.y);
     const p = this.getPan();
-    if (x !== p.x || y !== p.y) this.setPan({ x, y });
+    if (x !== p.x || y !== p.y) {
+      if (this.scoped) this.revealPan = { space: this.space ?? "", pan: { x: Math.round(x), y: Math.round(y) } };
+      else this.setPan({ x, y });
+    }
   }
 
   /** Opens a card; when scoped, on the space it lives in. @param {string | null} id */
   select(id) {
+    this.revealPan = null;
     if (id && this.scoped) this.showSpace(this.homeOf.get(id) ?? this.space);
     this.sel = id;
     this.pendingReveal = id;
@@ -319,7 +352,7 @@ export default class Fleet extends View {
     else if (k === "]") this.stepSpace(1);
     else if (k === "escape") {
       if (this.filter) this.filter = "";
-      else if (this.sel) this.sel = null;
+      else if (this.sel) { this.sel = null; this.revealPan = null; }
       else { this.close(); return; }
     } else return;
     cx.stop_propagation();
@@ -373,10 +406,14 @@ export default class Fleet extends View {
     this.drag = null;
     if (d.kind === "pan") {
       if (d.moved) this.setPan(this.getPan());
-      else this.sel = null;
+      else { this.sel = null; this.revealPan = null; }
     } else if (d.moved) localStorage.setItem("moved", JSON.stringify(this.moved));
     else if (d.double) this.focusAgent(this.byAddress?.get(d.id));
-    else this.sel = this.sel === d.id ? null : d.id;
+    else {
+      const next = this.sel === d.id ? null : d.id;
+      if (next !== this.sel) this.revealPan = null;
+      this.sel = next;
+    }
     cx.notify();
   }
 
@@ -483,7 +520,7 @@ export default class Fleet extends View {
     return stop(v_flex().id(`open-${n.id}`).absolute().left(x).top(c.y).w(OPEN_W).p(14).gap(5)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
       .child(h_flex().id(`open-head-${n.id}`).items_center().gap(8).pb(9).mb(4).border_b(1).border_color(alpha(t.muted, 0.4)).cursor_pointer()
-        .on_click((_e, cx) => { this.sel = null; cx.notify(); })
+        .on_click((_e, cx) => { this.sel = null; this.revealPan = null; cx.notify(); })
         .child(glyph(t, n.status, term.live, 14))
         .when(Boolean(icon(term.program, 13, t.foreground)), (e) => e.child(icon(term.program, 13, t.foreground)))
         .child(div().min_w(0).truncate().text_size(FS.big).font_weight(700).text_color(t.foreground).child(n.label))
@@ -561,6 +598,7 @@ export default class Fleet extends View {
     this.spaceOrder = over.areas.map((a) => a.id);
     this.scoped = over.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !over.fits));
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, over.areas);
+    if (this.revealPan && (!this.scoped || this.revealPan.space !== (this.space ?? ""))) this.revealPan = null;
 
     const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, Math.max(420, this.width - RAIL_W), { ...opts, height: vh }) : null;
     const g = scope
@@ -804,7 +842,7 @@ export default class Fleet extends View {
     this.byAddress = byAddress;
     const agentList = agentsIn(roots);
     this.order = agentList.map((n) => n.id);
-    if (this.sel && !byAddress.has(this.sel)) this.sel = null;
+    if (this.sel && !byAddress.has(this.sel)) { this.sel = null; this.revealPan = null; }
     this.watchTurns(terms, cx);
     // When an agent's state began: its status_ms, else what Herdr saw (agents().since, panes only).
     const since = new Map(paneAgents.map((a) => [a.address, a.since]));
