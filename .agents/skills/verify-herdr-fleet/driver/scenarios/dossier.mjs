@@ -1,5 +1,7 @@
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
-import { findHandler } from "../element.mjs";
+import { childrenOf, findHandler, nodeOf, textOf } from "../element.mjs";
+
+const EPS = 1e-4;
 
 function lastAction(run) {
   const entry = run.actions[run.actions.length - 1];
@@ -33,8 +35,318 @@ function expectCloseOnceFleet(run, label) {
   return delta;
 }
 
+function norm(s) {
+  return String(s ?? "").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, " ").trim();
+}
+
+function normText(el) {
+  if (!el) return "";
+  return norm(textOf(el));
+}
+
+function plainText(s) {
+  return String(s ?? "").replace(/[\s\u2000-\u200a\u202f\u205f\u3000]+/g, "");
+}
+
+function storedArray(run, key) {
+  const raw = run.storageData[key];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function idsWithPrefix(run, prefix) {
+  const out = [];
+  const walk = (e) => {
+    const n = nodeOf(e);
+    if (typeof n.id === "string" && n.id.startsWith(prefix)) out.push(n.id);
+    for (const c of n.children) if (typeof c !== "string") walk(c);
+  };
+  walk(run.root);
+  return out.sort();
+}
+
+function visibleCardIds(run) {
+  return idsWithPrefix(run, "card-");
+}
+
+function expectVisibleCards(run, expected, label) {
+  const actual = visibleCardIds(run);
+  const want = [...expected].sort();
+  run.expect(
+    `${label}: visible cards are ${want.join(", ") || "none"}`,
+    actual.length === want.length && actual.every((id, i) => id === want[i]),
+    { actual, expected: want },
+  );
+}
+
+function cardRect(run, id) {
+  const el = run.byId(id);
+  if (!el) throw new Error(`no rendered #${id}`);
+  const n = nodeOf(el);
+  const { left, top, w, h } = n.styles;
+  if (![left, top, w, h].every((v) => typeof v === "number")) {
+    throw new Error(`#${id} has no numeric rect: ${JSON.stringify(n.styles)}`);
+  }
+  return { x: left, y: top, w, h };
+}
+
+function stubChip(run, id) {
+  const el = run.byId(id);
+  if (!el) throw new Error(`no rendered #${id}`);
+  const { left, top } = nodeOf(el).styles;
+  if (typeof left !== "number" || typeof top !== "number") throw new Error(`#${id} has no chip position`);
+  return { x: left - 4, y: top + 9 };
+}
+
+function railRowInfo(run, spaceId) {
+  const row = run.byId(`rail-${spaceId}`);
+  if (!row) return null;
+  const kids = childrenOf(row);
+  const header = kids.find((c) => childrenOf(c).length >= 3) ?? kids[0];
+  const headerKids = childrenOf(header);
+  const marker = headerKids.find((c) => nodeOf(c).styles.w === 8);
+  const name = headerKids.find((c) => nodeOf(c).styles.font_weight !== undefined);
+  const count = headerKids[headerKids.length - 1];
+  const blocked = headerKids.find((c) => /^▲\d+$/.test(textOf(c)));
+  const branch = kids.find((c) => textOf(c).startsWith("⎇"));
+  const n = nodeOf(row);
+  return {
+    selected: marker ? textOf(marker) === "▸" : false,
+    marker: marker ? textOf(marker) : null,
+    name: name ? textOf(name) : null,
+    weight: name ? nodeOf(name).styles.font_weight : null,
+    count: count ? textOf(count) : null,
+    blocked: blocked ? textOf(blocked) : null,
+    branch: branch ? textOf(branch) : null,
+    bg: n.styles.bg ?? null,
+  };
+}
+
+function expectRailRow(run, spaceId, expected, label) {
+  const row = railRowInfo(run, spaceId);
+  run.expect(`${label}: rail row rail-${spaceId} present`, Boolean(row), row);
+  if (!row) return;
+  const wantSelected = Boolean(expected.selected);
+  run.expect(
+    `${label}: rail row rail-${spaceId} selected state is ${wantSelected}`,
+    row.selected === wantSelected
+      && row.marker === (wantSelected ? "▸" : "")
+      && row.weight === (wantSelected ? 700 : 400)
+      && (wantSelected ? row.bg !== null : row.bg === null),
+    { actual: row, expected: { selected: wantSelected } },
+  );
+  for (const key of ["name", "count", "blocked", "branch"]) {
+    if (!Object.prototype.hasOwnProperty.call(expected, key)) continue;
+    run.expect(
+      `${label}: rail row rail-${spaceId} ${key} is ${JSON.stringify(expected[key])}`,
+      row[key] === expected[key],
+      { actual: row[key], expected: expected[key], row },
+    );
+  }
+}
+
+function numEq(a, b) {
+  return typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= EPS;
+}
+
+function ptEq(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length >= 2 && b.length >= 2 && numEq(a[0], b[0]) && numEq(a[1], b[1]);
+}
+
+function currentPaint(run, label) {
+  const entry = lastAction(run);
+  const paint = entry.delta.paint;
+  run.expect(`${label}: paint evidence is the latest rendered frame`, paint.frame === run.host.paintFrame, { paintFrame: paint.frame, hostFrame: run.host.paintFrame });
+  return paint;
+}
+
+/** Split stroke paths into move-to subpaths, keeping each path's dash pattern and width. */
+function strokeSubpaths(paint) {
+  const out = [];
+  for (const p of paint.paths) {
+    if (p.kind !== "stroke") continue;
+    const dashOp = p.ops.find((op) => op[0] === "dash");
+    const dash = dashOp ? dashOp[1] : null;
+    let cur = null;
+    for (const op of p.ops) {
+      if (op[0] === "dash") continue;
+      if (op[0] === "move") {
+        cur = { start: [op[1], op[2]], ops: [], dash, width: p.width, color: p.color };
+        out.push(cur);
+      } else if (cur) {
+        cur.ops.push(op);
+      }
+    }
+  }
+  return out;
+}
+
+function subpathEnd(sp) {
+  for (let i = sp.ops.length - 1; i >= 0; i--) {
+    const op = sp.ops[i];
+    // Fleet calls gpui-kit's cubic_bezier_to(end x, end y, control1 x, control1 y, control2 x, control2 y).
+    if (op[0] === "line" || op[0] === "cubic") return [op[1], op[2]];
+  }
+  return sp.start;
+}
+
+function fillPolygons(paint) {
+  const out = [];
+  for (const p of paint.paths) {
+    if (p.kind !== "fill") continue;
+    for (const op of p.ops) if (op[0] === "polygon") out.push({ points: op[1], close: op[2] });
+  }
+  return out;
+}
+
+function arrowheadTriangle(tip, from, size = 6) {
+  const dx = tip[0] - from[0], dy = tip[1] - from[1], len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len, uy = dy / len;
+  return [
+    [tip[0], tip[1]],
+    [tip[0] - ux * size - uy * size / 2, tip[1] - uy * size + ux * size / 2],
+    [tip[0] - ux * size + uy * size / 2, tip[1] - uy * size - ux * size / 2],
+  ];
+}
+
+function expectPolygonTriangle(run, polygons, tip, expected, label) {
+  const matches = polygons.filter((p) => ptEq(p.points[0], tip));
+  run.expect(
+    `${label}: exactly one arrowhead tip at (${tip[0]}, ${tip[1]})`,
+    matches.length === 1,
+    { tip, polygons: polygons.map((p) => p.points) },
+  );
+  if (matches.length !== 1) return;
+  const actual = matches[0].points;
+  run.expect(
+    `${label}: arrowhead polygon matches tip and direction`,
+    matches[0].close === true && actual.length === 3 && actual.every((pt, i) => ptEq(pt, expected[i])),
+    { actual, expected },
+  );
+}
+
+function expectStubGeometry(run, paint, { stubId, localCardId, outbound, label }) {
+  const chip = stubChip(run, stubId);
+  const local = cardRect(run, localCardId);
+  const localRight = [local.x + local.w, local.y + local.h / 2];
+  const sps = strokeSubpaths(paint).filter((sp) => sp.dash !== null && ptEq(sp.start, localRight) && ptEq(subpathEnd(sp), [chip.x, chip.y]));
+  run.expect(
+    `${label}: one dashed stub curve from ${localCardId} to chip ${stubId}`,
+    sps.length === 1,
+    { count: sps.length, expectedStart: localRight, expectedEnd: [chip.x, chip.y], subpaths: strokeSubpaths(paint).map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })) },
+  );
+  if (sps.length !== 1) return;
+  const sp = sps[0];
+  run.expect(`${label}: stub dash pattern is [4,3]`, JSON.stringify(sp.dash) === JSON.stringify([4, 3]), sp.dash);
+  run.expect(`${label}: stub curve is one cubic`, sp.ops.length === 1 && sp.ops[0][0] === "cubic", sp.ops);
+  if (sp.ops.length !== 1 || sp.ops[0][0] !== "cubic") return;
+  const op = sp.ops[0];
+  const end = [op[1], op[2]], c1 = [op[3], op[4]], c2 = [op[5], op[6]];
+  run.expect(`${label}: stub cubic ends at its chip center`, ptEq(end, [chip.x, chip.y]), { end, chip });
+  const tip = outbound ? end : sp.start;
+  const from = outbound ? c2 : c1;
+  expectPolygonTriangle(
+    run,
+    fillPolygons(paint),
+    tip,
+    arrowheadTriangle(tip, from),
+    `${label} (${outbound ? "outbound" : "inbound"})`,
+  );
+}
+
+function expectParentCurveGeometry(run, paint, { parentCardId, childCardId, label }) {
+  const a = cardRect(run, parentCardId);
+  const b = cardRect(run, childCardId);
+  const start = [a.x + a.w / 2, a.y + a.h];
+  const end = [b.x + b.w / 2, b.y];
+  const matches = strokeSubpaths(paint).filter((sp) => sp.dash === null && sp.ops.length === 1 && sp.ops[0][0] === "cubic" && ptEq(sp.start, start) && ptEq(subpathEnd(sp), end));
+  run.expect(
+    `${label}: one solid parent curve from ${parentCardId} bottom center to ${childCardId} top center`,
+    matches.length === 1,
+    { expectedStart: start, expectedEnd: end, subpaths: strokeSubpaths(paint).map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash, ops: sp.ops })) },
+  );
+  if (matches.length !== 1) return;
+  const sp = matches[0];
+  run.expect(`${label}: parent stroke width is 1.25`, numEq(sp.width, 1.25), sp.width);
+  const op = sp.ops[0];
+  const c1 = [op[3], op[4]], c2 = [op[5], op[6]];
+  const k = Math.max(16, Math.abs(end[1] - start[1]) / 2);
+  const expectedC1 = [start[0], start[1] + k];
+  const expectedC2 = [end[0], end[1] - k];
+  run.expect(
+    `${label}: parent cubic control points match the curve`,
+    ptEq(c1, expectedC1) && ptEq(c2, expectedC2),
+    { actual: { c1, c2 }, expected: { c1: expectedC1, c2: expectedC2 } },
+  );
+  expectPolygonTriangle(run, fillPolygons(paint), end, arrowheadTriangle(end, c2), label);
+}
+
+function expectWrappedFanGeometry(run, paint, { parentCardId, childCardIds, label }) {
+  const parent = cardRect(run, parentCardId);
+  const start = [parent.x + parent.w / 2, parent.y + parent.h];
+  const bendY = start[1] + 18;
+  const lineSubpaths = strokeSubpaths(paint).filter((sp) => sp.dash === null && sp.ops.some((op) => op[0] === "line"));
+  run.expect(
+    `${label}: one wrapped elbow per child`,
+    lineSubpaths.length === childCardIds.length,
+    { actual: lineSubpaths.length, expected: childCardIds.length, subpaths: lineSubpaths.map((sp) => ({ start: sp.start, end: subpathEnd(sp), ops: sp.ops })) },
+  );
+  const rows = [];
+  for (const id of childCardIds) {
+    const b = cardRect(run, id);
+    const end = [b.x, b.y + b.h / 2];
+    const matches = lineSubpaths.filter((sp) => ptEq(sp.start, start) && ptEq(subpathEnd(sp), end));
+    run.expect(
+      `${label}: wrapped elbow for ${id} starts at parent bottom center and ends at child left center`,
+      matches.length === 1,
+      { id, expectedStart: start, expectedEnd: end },
+    );
+    if (matches.length !== 1) continue;
+    const sp = matches[0];
+    run.expect(`${label}: wrapped elbow for ${id} has no dash`, sp.dash === null, sp.dash);
+    run.expect(`${label}: wrapped elbow stroke for ${id} width is 1.25`, numEq(sp.width, 1.25), sp.width);
+    const trunk = end[0] - 14;
+    const expectedOps = [
+      ["line", start[0], bendY],
+      ["line", trunk, bendY],
+      ["line", trunk, end[1]],
+      ["line", end[0], end[1]],
+    ];
+    run.expect(
+      `${label}: wrapped elbow for ${id} has exact down/over/down/right coordinates`,
+      sp.ops.length === 4 && sp.ops.every((op, i) => op[0] === "line" && numEq(op[1], expectedOps[i][1]) && numEq(op[2], expectedOps[i][2])),
+      { id, actual: sp.ops, expected: expectedOps },
+    );
+    rows.push({ id, trunk, childX: b.x, start, end });
+  }
+  const polygons = fillPolygons(paint);
+  run.expect(
+    `${label}: one wrapped arrowhead polygon per child`,
+    polygons.length === childCardIds.length,
+    { actual: polygons.length, expected: childCardIds.length },
+  );
+  for (const id of childCardIds) {
+    const b = cardRect(run, id);
+    const tip = [b.x, b.y + b.h / 2];
+    const expected = [[tip[0], tip[1]], [tip[0] - 6, tip[1] - 3], [tip[0] - 6, tip[1] + 3]];
+    const matches = polygons.filter((p) => ptEq(p.points[0], tip));
+    run.expect(
+      `${label}: wrapped arrowhead for ${id} is a closed left-pointing triangle`,
+      matches.length === 1 && matches[0].close === true && matches[0].points.length === 3 && matches[0].points.every((pt, i) => ptEq(pt, expected[i])),
+      { id, actual: matches.map((p) => p.points), expected },
+    );
+  }
+  return rows;
+}
+
 export async function dossier(run) {
-  const { overview } = await import("../fixtures.mjs");
+  const { overview, dossierFields, remoteUnplaced, denseFan } = await import("../fixtures.mjs");
   await run.startWith(overview());
   await run.resize(1200, 800);
 
@@ -50,6 +362,7 @@ export async function dossier(run) {
     run.expect("focus button", Boolean(run.byId("act-focus-t1")));
     run.expect("peek button", Boolean(run.byId("act-peek-t1")));
     run.expect("pin button for a pane agent", Boolean(run.byId("act-pin-t1")));
+    run.expect("unpinned pin button says pin", plainText(textOf(run.byId("act-pin-t1"))) === "PIN", textOf(run.byId("act-pin-t1")));
     run.expect("fold button for an agent with children", Boolean(run.byId("act-fold-t1")));
     run.expect("no keep button for a pane agent", !run.byId("act-keep-t1"));
     run.expect("dossier header closes it back", Boolean(run.byId("open-head-t1")));
@@ -85,17 +398,48 @@ export async function dossier(run) {
     run.expect("Fleet reopened after Esc close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
   });
 
-  await run.step("child link opens the child dossier; headless keep dispatches exact terminal.keep", async () => {
+  await run.step("child link and parent backlink navigate, and keep updates post-keep pane state", async () => {
     await run.clickCard("card-t1");
     run.expect("lead dossier open", Boolean(run.byId("open-t1")));
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "child link");
     run.expect("child dossier open", Boolean(run.byId("open-t2")));
+    run.expect("parent field names t1 and its working state", run.hasText("t1 Claude Code working"));
+    run.expect("parent backlink present", Boolean(run.byId("go-t2-t1")));
+    run.expect("parent backlink has click handler", hasClickHandler(run, "go-t2-t1"));
+    await run.click("go-t2-t1");
+    expectNoRunsOrClose(run, "parent backlink");
+    run.expect("parent backlink opens parent dossier", Boolean(run.byId("open-t1")) && !run.byId("open-t2"));
+    await run.click("go-t1-t2");
+    expectNoRunsOrClose(run, "return to child");
+    run.expect("child dossier open again", Boolean(run.byId("open-t2")));
+    run.expect("headless dossier shows HEADLESS tag", normText(run.byId("open-t2")).includes("HEADLESS"), normText(run.byId("open-t2")));
     run.expect("keep button for headless agent", Boolean(run.byId("act-keep-t2")));
     run.expect("no pin button for headless agent", !run.byId("act-pin-t2"));
     run.expect("keep control has click handler", hasClickHandler(run, "act-keep-t2"));
     await run.click("act-keep-t2");
     expectExactRuns(run, "keep", [{ cmd: "terminal.keep", args: { terminal: "t2" } }]);
+
+    const keepIndex = run.current.actions.length;
+    await run.act("hostApplyKeepPane", { terminal: "t2" }, async () => {
+      run.host.agents.push({ address: "t2", space: "s1", tab: "tab1", pane: "p2" });
+      await run.render();
+    });
+    const applied = run.current.actions[keepIndex].delta;
+    run.expect("host applying keep changes fixture agents only",
+      Boolean(applied.fixtureChanges.agents)
+      && applied.fixtureChanges.agents.before.length === 2
+      && applied.fixtureChanges.agents.after.length === 3
+      && applied.runs.length === 0
+      && applied.closed.length === 0,
+      { fixtureChanges: Object.keys(applied.fixtureChanges), runs: applied.runs, closed: applied.closed, agents: applied.fixtureChanges.agents });
+    run.expect("kept agent dossier stays open", Boolean(run.byId("open-t2")));
+    run.expect("post-keep dossier has no keep button", !run.byId("act-keep-t2"));
+    run.expect("post-keep dossier gains pin button with click handler", Boolean(run.byId("act-pin-t2")) && hasClickHandler(run, "act-pin-t2"));
+    run.expect("post-keep dossier shows pane flag and no HEADLESS tag",
+      run.hasText("pane · task sent") && !normText(run.byId("open-t2")).includes("HEADLESS"),
+      normText(run.byId("open-t2")));
+    run.expect("post-keep header headless count is 00", run.hasText("00 H E A D L E S S"), run.textNorm().slice(0, 240));
   });
 
   await run.step("peek and pin dispatch exact host commands without closing Fleet", async () => {
@@ -121,7 +465,29 @@ export async function dossier(run) {
     run.expect("Fleet reopened after focus close", Boolean(run.byId("fleet")) && !run.byId("open-t1"));
   });
 
+  await run.step("a pinned agent shows unpin and dispatches terminal.pin with pinned false", async () => {
+    const pinIndex = run.current.actions.length;
+    await run.act("hostPinState", { terminal: "t1", pinned: true }, async () => {
+      const agent = run.host.agents.find((a) => a.address === "t1");
+      if (!agent) throw new Error("fixture missing t1 agent");
+      agent.pinned = true;
+      await run.render();
+    });
+    const pinned = run.current.actions[pinIndex].delta;
+    run.expect("host pinned flag change is recorded in fixture agents",
+      Boolean(pinned.fixtureChanges.agents) && pinned.runs.length === 0 && pinned.closed.length === 0,
+      { fixtureChanges: Object.keys(pinned.fixtureChanges), runs: pinned.runs, closed: pinned.closed });
+    await run.clickCard("card-t1");
+    run.expect("pinned dossier open", Boolean(run.byId("open-t1")));
+    run.expect("dossier flags include pinned", run.hasText("pinned"));
+    const pinBtn = run.byId("act-pin-t1");
+    run.expect("pinned action button says unpin", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN", pinBtn ? textOf(pinBtn) : null);
+    await run.click("act-pin-t1");
+    expectExactRuns(run, "unpin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: false } }]);
+  });
+
   await run.step("fold writes storage and persists across a cold reopen", async () => {
+    run.storage.api.clear();
     await run.startWith(overview());
     await run.resize(1200, 800);
     await run.clickCard("card-t1");
@@ -139,6 +505,197 @@ export async function dossier(run) {
     await run.resize(1200, 800);
     run.expect("still folded after cold reopen", !run.byId("card-t2"));
     run.expect("fold persisted marker on parent card", run.hasText("+1"));
-    run.expect("storage still holds folded t1 after cold reopen", run.storageData.folded?.includes("t1"), run.storageData.folded);
+    run.expect("storage still holds folded t1 after cold reopen", storedArray(run, "folded")?.includes("t1"), run.storageData.folded);
+  });
+
+  await run.step("unfold restores the child, clears stored folded and persists across a cold reopen", async () => {
+    run.expect("precondition: folded t1 hides child after cold reopen", !run.byId("card-t2") && storedArray(run, "folded")?.includes("t1"), run.storageData.folded);
+    await run.clickCard("card-t1");
+    const before = run.byId("act-fold-t1");
+    run.expect("fold control says unfold for folded t1", Boolean(before) && plainText(textOf(before)) === "UNFOLD␣", before ? textOf(before) : null);
+    await run.click("act-fold-t1");
+    const unfold = expectNoRunsOrClose(run, "unfold");
+    const after = typeof unfold.storageChanges.folded?.after === "string" ? JSON.parse(unfold.storageChanges.folded.after) : null;
+    run.expect("unfold clears folded storage delta", Array.isArray(after) && !after.includes("t1"), { after, storageChanges: unfold.storageChanges });
+    run.expect("storageData folded no longer includes t1", !(storedArray(run, "folded") ?? []).includes("t1"), run.storageData.folded);
+    run.expect("child card visible after unfold", Boolean(run.byId("card-t2")));
+    const afterBtn = run.byId("act-fold-t1");
+    run.expect("fold control says fold again after unfold", Boolean(afterBtn) && plainText(textOf(afterBtn)) === "FOLD␣", afterBtn ? textOf(afterBtn) : null);
+    await run.coldReopen();
+    await run.resize(1200, 800);
+    run.expect("cold reopen keeps the agent unfolded", Boolean(run.byId("card-t2")));
+    run.expect("cold reopen keeps folded storage without t1", !(storedArray(run, "folded") ?? []).includes("t1"), run.storageData.folded);
+  });
+
+  await run.step("dossier shows progress, permission mode, permission tag and ended details", async () => {
+    run.storage.api.clear();
+    await run.startWith(dossierFields());
+    await run.resize(1200, 800);
+    await run.clickCard("card-t1");
+    run.expect("progress fixture dossier open", Boolean(run.byId("open-t1")));
+    const t1Text = normText(run.byId("open-t1"));
+    const meter63 = `${"⣿".repeat(8)}${"⣀".repeat(4)}`;
+    run.expect("progress field label shown", t1Text.includes("P R O G R E S S"), t1Text);
+    run.expect("progress meter and percentage shown", t1Text.includes(meter63) && t1Text.includes("63%"), { meter63, text: t1Text });
+    run.expect("agent line shows permission mode", t1Text.includes("model opus · effort high · perm acceptEdits"), t1Text);
+    await run.click("go-t1-t2");
+    expectNoRunsOrClose(run, "child link for permission tag");
+    const t2Text = normText(run.byId("open-t2"));
+    run.expect("blocked permission child shows PERMISSION tag", t2Text.includes("PERMISSION"), t2Text);
+    await run.click("open-head-t2");
+    await run.key("f");
+    run.expect("f shows finished t4 card", Boolean(run.byId("card-t4")));
+    await run.clickCard("card-t4");
+    const t4Text = normText(run.byId("open-t4"));
+    run.expect("ended dossier shows ended state and killed tag", t4Text.includes("E N D E D") && t4Text.includes("KILLED"), t4Text);
+    run.expect("ended dossier shows reason and exit code", t4Text.includes("killed · exit 137"), t4Text);
+    run.expect("ended dossier disables focus/peek and omits keep/pin",
+      !hasClickHandler(run, "act-focus-t4")
+      && !hasClickHandler(run, "act-peek-t4")
+      && !run.byId("act-keep-t4")
+      && !run.byId("act-pin-t4"),
+      { focus: hasClickHandler(run, "act-focus-t4"), peek: hasClickHandler(run, "act-peek-t4"), keep: Boolean(run.byId("act-keep-t4")), pin: Boolean(run.byId("act-pin-t4")) });
+  });
+
+  await run.step("remote/unplaced topology shows qualified ids, exact membership/counts and inbound/outbound stub geometry", async () => {
+    run.storage.api.clear();
+    await run.startWith(remoteUnplaced());
+    await run.resize(1400, 900);
+    run.expect("overview shows local and remote space and unplaced areas",
+      Boolean(run.byId("area-space:s1"))
+      && Boolean(run.byId("area-space:s2"))
+      && Boolean(run.byId("area-space:?:"))
+      && Boolean(run.byId("area-space:pi/s9"))
+      && Boolean(run.byId("area-space:?:pi")),
+      {
+        s1: Boolean(run.byId("area-space:s1")),
+        s2: Boolean(run.byId("area-space:s2")),
+        localUnplaced: Boolean(run.byId("area-space:?:")),
+        remoteSpace: Boolean(run.byId("area-space:pi/s9")),
+        remoteUnplaced: Boolean(run.byId("area-space:?:pi")),
+      });
+    expectVisibleCards(run, ["card-pi/t5", "card-pi/t7", "card-pi/t8", "card-t1", "card-t3", "card-t5"], "remote/unplaced overview");
+    run.expect("header counts six live, one blocked, two working, three headless",
+      run.hasText("06 L I V E")
+      && run.hasText("01 B L O C K E D")
+      && run.hasText("02 W O R K I N G")
+      && run.hasText("03 H E A D L E S S"),
+      run.textNorm().slice(0, 260));
+    run.expect("local web area label shows exact count and branch", normText(run.byId("area-space:s1")) === "W E B 1 ⎇ main", normText(run.byId("area-space:s1")));
+    run.expect("docs area label shows exact count and branch", normText(run.byId("area-space:s2")) === "D O C S 1 ⎇ docs", normText(run.byId("area-space:s2")));
+    run.expect("local unplaced area label shows exact count", normText(run.byId("area-space:?:")) === "U N P L A C E D 1", normText(run.byId("area-space:?:")));
+    run.expect("remote box area label shows pi prefix, count, blocked and branch", normText(run.byId("area-space:pi/s9")) === "P I · B O X 2 ▲ 1 ⎇ remote-main", normText(run.byId("area-space:pi/s9")));
+    run.expect("remote unplaced area label shows pi prefix and count", normText(run.byId("area-space:?:pi")) === "P I · U N P L A C E D 1", normText(run.byId("area-space:?:pi")));
+
+    await run.resize(640, 360);
+    run.expect("small window scopes and shows the rail", Boolean(run.byId("fleet-rail")) && !run.byId("area-space:s1"));
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "auto scope chooses blocked remote box");
+    expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "auto scope remote box membership");
+
+    await run.click("rail-space:s1");
+    expectNoRunsOrClose(run, "rail click web");
+    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "⎇ main" }, "web rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: false, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "web rail selection (remote box unselected)");
+    expectVisibleCards(run, ["card-t1"], "web membership");
+    const outStub = run.byId("stub-t1-t3");
+    const inStub = run.byId("stub-t1-pi/t7");
+    run.expect("web has outbound stub t1->t3 and inbound remote stub pi/t7->t1", Boolean(outStub) && Boolean(inStub), { out: Boolean(outStub), inbound: Boolean(inStub) });
+    run.expect("outbound stub tooltip names t1->t3 and message", outStub?.__node().tooltip === "t1 → t3 · 1 · last: Local handoff", outStub?.__node().tooltip ?? null);
+    run.expect("outbound stub chip shows far id, docs space and count", normText(outStub).includes("t3") && normText(outStub).includes("D O C S") && normText(outStub).includes("×1"), normText(outStub));
+    run.expect("inbound stub tooltip names qualified pi/t7->t1 and message", inStub?.__node().tooltip === "pi/t7 → t1 · 1 · last: Remote hello", inStub?.__node().tooltip ?? null);
+    run.expect("inbound stub chip shows qualified far id, remote box space and count", normText(inStub).includes("pi/t7") && normText(inStub).includes("P I · B O X") && normText(inStub).includes("×1"), normText(inStub));
+    const webPaint = currentPaint(run, "web stubs");
+    const webDashed = strokeSubpaths(webPaint).filter((sp) => sp.dash !== null);
+    run.expect("web has exactly two dashed stub curves", webDashed.length === 2, webDashed.map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })));
+    expectStubGeometry(run, webPaint, { stubId: "stub-t1-t3", localCardId: "card-t1", outbound: true, label: "web outbound stub" });
+    expectStubGeometry(run, webPaint, { stubId: "stub-t1-pi/t7", localCardId: "card-t1", outbound: false, label: "web inbound stub" });
+
+    await run.click("rail-space:s2");
+    expectRailRow(run, "space:s2", { selected: true, name: "docs", count: "1", branch: "⎇ docs" }, "docs rail selection");
+    expectVisibleCards(run, ["card-t3"], "docs membership");
+    const docsStub = run.byId("stub-t3-t1");
+    run.expect("docs has inbound stub t3<-t1", Boolean(docsStub) && docsStub.__node().tooltip === "t1 → t3 · 1 · last: Local handoff", docsStub?.__node().tooltip ?? null);
+    const docsPaint = currentPaint(run, "docs stub");
+    run.expect("docs has exactly one dashed stub curve", strokeSubpaths(docsPaint).filter((sp) => sp.dash !== null).length === 1, strokeSubpaths(docsPaint).map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })));
+    expectStubGeometry(run, docsPaint, { stubId: "stub-t3-t1", localCardId: "card-t3", outbound: false, label: "docs inbound stub" });
+
+    await run.click("rail-space:?:");
+    expectRailRow(run, "space:?:", { selected: true, name: "unplaced", count: "1" }, "local unplaced rail selection");
+    expectVisibleCards(run, ["card-t5"], "local unplaced membership");
+    run.expect("local unplaced space has no stubs", idsWithPrefix(run, "stub-").length === 0 && strokeSubpaths(currentPaint(run, "local unplaced")).every((sp) => sp.dash === null), idsWithPrefix(run, "stub-"));
+
+    await run.click("rail-space:pi/s9");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "remote box rail selection");
+    expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
+    const remoteIn = run.byId("stub-pi/t7-pi/t5");
+    const remoteBoxOut = run.byId("stub-pi/t7-t1");
+    run.expect("remote box has inbound qualified stub pi/t5->pi/t7", Boolean(remoteIn) && remoteIn.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteIn?.__node().tooltip ?? null);
+    run.expect("remote box has outbound qualified stub pi/t7->t1", Boolean(remoteBoxOut) && remoteBoxOut.__node().tooltip === "pi/t7 → t1 · 1 · last: Remote hello", remoteBoxOut?.__node().tooltip ?? null);
+    run.expect("remote inbound chip shows qualified far id, remote unplaced label and count",
+      normText(remoteIn).includes("pi/t5") && normText(remoteIn).includes("P I · U N P L A C E D") && normText(remoteIn).includes("×1"),
+      normText(remoteIn));
+    run.expect("remote outbound chip shows far t1, web label and count",
+      normText(remoteBoxOut).includes("t1") && normText(remoteBoxOut).includes("W E B") && normText(remoteBoxOut).includes("×1"),
+      normText(remoteBoxOut));
+    const boxPaint = currentPaint(run, "remote box geometry");
+    expectParentCurveGeometry(run, boxPaint, { parentCardId: "card-pi/t7", childCardId: "card-pi/t8", label: "remote parent arrow" });
+    const boxDashed = strokeSubpaths(boxPaint).filter((sp) => sp.dash !== null);
+    run.expect("remote box has exactly two dashed stub curves", boxDashed.length === 2, boxDashed.map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })));
+    expectStubGeometry(run, boxPaint, { stubId: "stub-pi/t7-pi/t5", localCardId: "card-pi/t7", outbound: false, label: "remote box inbound stub" });
+    expectStubGeometry(run, boxPaint, { stubId: "stub-pi/t7-t1", localCardId: "card-pi/t7", outbound: true, label: "remote box outbound stub" });
+
+    await run.clickCard("card-pi/t8");
+    expectNoRunsOrClose(run, "open remote child dossier");
+    run.expect("qualified child dossier open-pi/t8", Boolean(run.byId("open-pi/t8")));
+    run.expect("qualified parent backlink id is go-pi/t8-pi/t7", Boolean(run.byId("go-pi/t8-pi/t7")) && hasClickHandler(run, "go-pi/t8-pi/t7"));
+    run.expect("qualified parent field names pi/t7 and its working state", run.hasText("pi/t7 Claude Code working"));
+    await run.click("go-pi/t8-pi/t7");
+    expectNoRunsOrClose(run, "qualified parent backlink");
+    run.expect("qualified parent link opens open-pi/t7", Boolean(run.byId("open-pi/t7")) && !run.byId("open-pi/t8"));
+    run.expect("qualified child link id is go-pi/t7-pi/t8", Boolean(run.byId("go-pi/t7-pi/t8")) && hasClickHandler(run, "go-pi/t7-pi/t8"));
+
+    await run.click("rail-space:?:pi");
+    expectRailRow(run, "space:?:pi", { selected: true, name: "unplaced", count: "1" }, "remote unplaced rail selection");
+    expectVisibleCards(run, ["card-pi/t5"], "remote unplaced membership");
+    const remoteOut = run.byId("stub-pi/t5-pi/t7");
+    run.expect("remote unplaced has outbound qualified stub pi/t5->pi/t7", Boolean(remoteOut) && remoteOut.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteOut?.__node().tooltip ?? null);
+    const remoteOutPaint = currentPaint(run, "remote unplaced stub");
+    run.expect("remote unplaced has exactly one dashed stub curve", strokeSubpaths(remoteOutPaint).filter((sp) => sp.dash !== null).length === 1, strokeSubpaths(remoteOutPaint).map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })));
+    expectStubGeometry(run, remoteOutPaint, { stubId: "stub-pi/t5-pi/t7", localCardId: "card-pi/t5", outbound: true, label: "remote unplaced outbound stub" });
+
+    await run.click("rail-space:s1");
+    expectVisibleCards(run, ["card-t1"], "web before remote stub jump");
+    await run.click("stub-t1-pi/t7");
+    expectNoRunsOrClose(run, "remote stub chip jump");
+    run.expect("remote stub jump selects qualified far agent pi/t7", Boolean(run.byId("open-pi/t7")));
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "box", count: "2", blocked: "▲1", branch: "⎇ remote-main" }, "after remote stub jump");
+    expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
+    run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
+  });
+
+  await run.step("dense fan wraps parent arrows into three trunked columns with exact geometry and counts", async () => {
+    run.storage.api.clear();
+    await run.startWith(denseFan());
+    await run.resize(1400, 900);
+    run.expect("dense fan overview shows web with no rail and no docs area", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && !run.byId("area-space:s2"));
+    expectVisibleCards(run, ["card-k0", "card-k1", "card-k2", "card-k3", "card-k4", "card-k5", "card-k6", "card-k7", "card-k8", "card-p"], "dense fan overview");
+    run.expect("dense fan header counts ten live, three blocked, one working, nine headless",
+      run.hasText("10 L I V E")
+      && run.hasText("03 B L O C K E D")
+      && run.hasText("01 W O R K I N G")
+      && run.hasText("09 H E A D L E S S"),
+      run.textNorm().slice(0, 260));
+    run.expect("web area label shows exact dense fan count and blocked count", normText(run.byId("area-space:s1")) === "W E B 10 ▲ 3 ⎇ main", normText(run.byId("area-space:s1")));
+    const paint = currentPaint(run, "dense fan");
+    const childIds = Array.from({ length: 9 }, (_, i) => `card-k${i}`);
+    const rows = expectWrappedFanGeometry(run, paint, { parentCardId: "card-p", childCardIds: childIds, label: "dense fan" });
+    const trunks = [...new Set(rows.map((r) => r.trunk))];
+    const childXs = [...new Set(rows.map((r) => r.childX))];
+    run.expect("wrapped fan uses three trunks for three columns", trunks.length === 3 && childXs.length === 3, { trunks, childXs });
+    run.expect("each wrapped column holds three children",
+      trunks.every((trunk) => rows.filter((r) => r.trunk === trunk).length === 3)
+      && childXs.every((x) => rows.filter((r) => r.childX === x).length === 3),
+      rows.map((r) => ({ id: r.id, trunk: r.trunk, childX: r.childX })));
+    run.expect("dense fan has no dashed paths without messages", !paint.paths.some((p) => p.ops.some((op) => op[0] === "dash")), paint.paths.map((p) => ({ kind: p.kind, width: p.width, dash: p.ops.filter((op) => op[0] === "dash") })));
   });
 }

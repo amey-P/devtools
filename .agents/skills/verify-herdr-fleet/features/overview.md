@@ -7,8 +7,8 @@ Fleet opens on one canvas showing every agent and sub-agent as a card, its space
 - `overview-empty` shows `No agents yet. They show up here when they report their status.` when there are no agents; a filter with no matches on that empty layout shows `Nothing matches "<query>".`.
 - `overview-cards` draws a card per shown agent with its state glyph, name, address, status line, tags (headless, role, model, tab, machine, ended) and a last-hour sparkline.
 - `overview-counts` shows `FLEET` and the live, blocked, working, headless and messages-in-30m counts in the header, plus machine status and the clock.
-- `overview-spaces` draws each space as a washed area with its name, agent count, blocked count and branch; empty spaces sit as chips at bottom-left.
-- `overview-arrows` paints a solid parent-to-child path for each parent/child link.
+- `overview-spaces` draws each space as a washed area with its name, exact agent count, blocked count and branch; remote machines prefix their spaces and UNPLACED groups with the machine name, and empty spaces sit as chips at bottom-left.
+- `overview-arrows` paints a solid parent-to-child path with an arrowhead at the child edge for each parent/child link: a cubic curve normally, or wrapped down/across a column trunk/down/right elbows when a dense fan exceeds four children; message and cross-space stub paths are dashed `[4,3]` curves.
 - `overview-autoscope` shows a space rail instead of the whole overview when the fleet cannot fit the window.
 - `overview-resize` reacts to `on_size_change`: a smaller window switches from overview to one space.
 
@@ -30,6 +30,7 @@ Preconditions:
 - **Cards and tags.** With the `overview` fixture at 1100×700, assert `card-t1`, `card-t2`, `card-t3` exist and `card-t9` does not (shells off). The card text carries plain tags `HEADLESS` on `t2` and `OPUS` on `t1`.
 - **Header counts.** Assert normalized header text contains `F L E E T`, `03 L I V E`, `01 B L O C K E D`, `01 H E A D L E S S`.
 - **Spaces and arrows.** Assert `area-space:s1` and `area-space:s2` exist, `scratch` appears as an empty chip, and at least one painted stroke path includes a cubic Bezier (a parent curve).
+- **Exact topology and arrow geometry (dossier scenario).** Run the `dossier` scenario for `remoteUnplaced` (1400×900 overview and 640×360 scoped rail) and `denseFan` (1400×900). Assert qualified ids (`card-pi/t7`, `card-pi/t8`, `go-pi/t8-pi/t7`), exact area/rail counts and membership for local, remote and unplaced spaces, solid width-1.25 parent cubics and wrapped elbows with exact endpoints and arrowhead triangles, and dashed `[4,3]` inbound/outbound stub curves with arrowheads at the local card or chip end. See `features/dossier.md` for the exact steps and mutation proof.
 - **Automatic scoping.** Resize to 520×300 with `resize(520, 300)`. `fleet-rail`, `rail-space:s1` and `rail-space:s2` appear and the footer shows `SPACE` (normalized).
 - **Proof.** Run `node .agents/skills/verify-herdr-fleet/drive.mjs run overview --run-id overview-1`; exit `0`, `artifacts/verify-herdr-fleet/overview-1/assertions.txt` all `PASS`, `steps.json` holds the actions and snapshots.
 
@@ -38,5 +39,5 @@ Preconditions:
 - The shell card `t9` is intentionally hidden until `s` turns shells on; its absence is not a failure.
 - Header/footer labels use tracking (hair spaces, U+200A); compare normalized text, not raw snapshots.
 - The empty-state "Nothing matches" message appears only when the layout has zero nodes. On a populated fleet, filtering dims unmatched closed cards to opacity 0.25 instead of removing them (see `filter-and-navigation.md`).
-- The harness proves Fleet's tree/handler behavior, not GPUI layout or paint; pixel placement, font rendering and clipping are not covered.
+- The harness proves Fleet's tree/handler behavior and the route/fill ops handed to `paint_path`, not GPUI's final rasterization; pixel placement, font rendering and clipping are not covered. Exact endpoints, arrowheads, trunks and dash patterns are asserted by the `dossier` scenario from frame-scoped paint ops.
 - Live-window rendering and the global shortcut/palette binding are unverified by this harness.
