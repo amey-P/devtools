@@ -81,10 +81,12 @@ export function clock(ms) {
 // What an agent puts before its title: a status glyph or spinner and its separator (from the shipped agents mod).
 export const clean = (/** @type {string | null | undefined} */ s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]️?(?=\s)|(?!(?:\p{Emoji}️|[#*]⃣))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-/** The program's icon: a one-color glyph or a picture. @param {any} p @param {number} size @param {import("gpui-kit").Color} color */
-export function icon(p, size, color) {
+/** The program's icon: a one-color glyph or a picture; unmatched-card pictures dim by opacity. @param {any} p @param {number} size @param {import("gpui-kit").Color} color @param {boolean} [dim] */
+export function icon(p, size, color, dim = false) {
   if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+  return p.tint
+    ? svg(p.icon).size(size).flex_none().text_color(color)
+    : image(p.icon).w(size).h(size).flex_none().when(dim, (e) => e.opacity(0.45));
 }
 
 /** The color a state draws in: monochrome brightness, blocked and error in the blocked color. @param {Theme} t @param {string | null | undefined} s */

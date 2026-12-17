@@ -56,8 +56,16 @@ const EMPTY_TRAY_LANE = 26;
 const TINY_CHROME_W = 440;
 /** Border width on card tiles so keyboard focus has a drawable ring around the inset summary. */
 const TILE_BORDER = 2;
-/** Below this logical width the header collapses secondary counters into an overflow control. */
+/** Below this logical width secondary counters only render when they fit the estimated header budget. */
 const HEADER_FULL_W = 760;
+/** Safety margin (px) reserved in dynamic header/footer fit estimates. */
+const CHROME_SAFETY = 6;
+/** Narrow scoped dossiers compact their header/actions/padding below this width. */
+const COMPACT_DOSSIER_W = 260;
+/** Narrow scoped dossier message rows stack vertically below this dossier width. */
+const STACK_MESSAGES_W = 240;
+/** Card tag row width budget for collapsing excess tags into +N. */
+const CARD_TAG_ROW_W = 224;
 
 /** Conservative mono text width for the legend row height estimate. @param {string} s @param {number} [size] */
 function monoTextW(s, size = FS.micro) {
@@ -179,6 +187,8 @@ export default class Fleet extends View {
     /** The filter committed before the current edit, restored by Esc. @type {string} */
     this.filterPrev = "";
     this.filtering = false;
+    /** Prior scoped space before a transient filter auto-switch, restored when the filter clears. @type {string | null} */
+    this.filterAutoFrom = null;
     /** Whether the shortcut help overlay is open. @type {boolean} */
     this.helpOpen = false;
     /** Finished terminals from `hc ls --all` (terminals() lists live ones only). @type {Record<string, any>[]} */
@@ -593,9 +603,10 @@ export default class Fleet extends View {
     }
   }
 
-  /** @param {string | null} id */
-  showSpace(id) {
+  /** @param {string | null} id @param {boolean} [explicit] true for a user/rail/space choice (cancels transient filter auto-switch) */
+  showSpace(id, explicit = true) {
     if (!id) return;
+    if (explicit) this.filterAutoFrom = null;
     const changed = id !== this.space;
     if (changed) this.restoreRevealPan();
     this.space = id;
@@ -605,6 +616,10 @@ export default class Fleet extends View {
 
   /** @param {"auto" | "overview" | "space"} m */
   setMode(m) {
+    if (this.filterAutoFrom != null) {
+      if (m === "space" && this.space) localStorage.setItem("space", JSON.stringify(this.space));
+      this.filterAutoFrom = null;
+    }
     if (m !== this.mode) this.restoreRevealPan();
     this.mode = m;
     localStorage.setItem("mode", JSON.stringify(m));
@@ -642,7 +657,7 @@ export default class Fleet extends View {
   select(id) {
     if (id !== this.sel && !this.inJump) this.msgJump = null;
     if (id) this.unfoldFor(id);
-    if (id && this.scoped) this.showSpace(this.spaceOf.get(id) ?? this.homeOf.get(id) ?? this.space);
+    if (id && this.scoped) this.showSpace(this.spaceOf.get(id) ?? this.homeOf.get(id) ?? this.space, false);
     if (id !== this.sel) {
       const reopening = Boolean(id && id === this.prevSel && this.dossierH.has(id));
       if (this.sel) this.dossierShown.delete(this.sel);
@@ -751,7 +766,11 @@ export default class Fleet extends View {
       if (next) this.select(next);
     } else if (k === "tab") {
       const o = this.order;
-      if (o.length) this.select(o[((this.sel ? o.indexOf(this.sel) : -1) + (shift ? -1 : 1) + o.length) % o.length]);
+      if (o.length) {
+        const i = this.sel ? o.indexOf(this.sel) : -1;
+        const next = i < 0 ? (shift ? o.length - 1 : 0) : (i + (shift ? -1 : 1) + o.length) % o.length;
+        this.select(o[next]);
+      }
     } else if (k === "enter") this.focusAgent(cur);
     else if (k === "space" && cur) this.toggleFold(cur.id);
     else if (k === "p") this.peek(cur);
@@ -870,26 +889,58 @@ export default class Fleet extends View {
     const term = n.term;
     const f = flagsOf(term);
     const hot = n.status === "blocked" || n.status === "error";
-    const o = compact ? { shrink: true } : undefined;
     const model = f.model ? (compact && f.model.includes("/") ? f.model.slice(f.model.lastIndexOf("/") + 1) || f.model : f.model) : "";
-    const make = (/** @type {string} */ s, /** @type {boolean} */ isHot, /** @type {{ shrink?: boolean, tip?: string, dim?: boolean }} */ opts) => interactive
-      ? tag(t, s, isHot, { ...opts, tip: opts.tip ?? s, dim })
-      : div().px(5).h(16).flex().items_center().border(1).rounded(2)
-        .when(opts.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
-        .when(!opts.shrink, (e) => e.flex_none())
-        .border_color(dim ? (t.hairline ?? alpha(t.muted, 0.35)) : isHot ? t.blocked : t.border)
-        .font_family(FONT.mono).text_size(FS.micro).text_color(dim ? t.muted : isHot ? t.blocked : t.muted).whitespace_nowrap()
-        .tooltip(opts.tip ?? s)
-        .child(opts.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
-    return [
-      hot && term.report?.kind ? make(term.report.kind, true, compact ? { shrink: true, tip: term.report.kind } : {}) : null,
-      n.headless ? make("headless", false, o ?? {}) : null,
-      term.template ? make(term.template, false, o ? { ...o, tip: term.template } : { tip: term.template }) : null,
-      f.model ? make(model, false, compact ? { shrink: true, tip: f.model } : {}) : null,
-      c.tab ? make(c.tab, false, o ?? {}) : null,
-      term.machine ? make(term.machine, false, o ?? {}) : null,
-      !term.live ? make(term.reason ?? "ended", false, o ?? {}) : null,
-    ].filter(Boolean);
+    /** @type {{ s: string, hot: boolean, priority: number, tip?: string }[]} */
+    const specs = [];
+    if (hot && term.report?.kind) specs.push({ s: term.report.kind, hot: true, priority: 0, tip: term.report.kind });
+    if (n.headless) specs.push({ s: "headless", hot: false, priority: 3 });
+    if (term.template) specs.push({ s: term.template, hot: false, priority: 2, tip: term.template });
+    if (f.model) specs.push({ s: model, hot: false, priority: 1, tip: f.model });
+    if (c.tab) specs.push({ s: c.tab, hot: false, priority: 4 });
+    if (term.machine) specs.push({ s: term.machine, hot: false, priority: 5 });
+    if (!term.live) specs.push({ s: term.reason ?? "ended", hot: false, priority: 6 });
+    const renderTag = (/** @type {any} */ spec, /** @type {{ shrink?: boolean, tip?: string }} */ opts) => {
+      const tip = opts.tip ?? spec.tip ?? spec.s;
+      if (interactive) return tag(t, spec.s, spec.hot, { ...opts, tip, dim });
+      const shrink = Boolean(opts.shrink);
+      return div().px(5).h(16).flex().items_center().border(1).rounded(2)
+        .when(shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
+        .when(!shrink, (e) => e.flex_none())
+        .border_color(dim ? (t.hairline ?? alpha(t.muted, 0.35)) : spec.hot ? t.blocked : t.border)
+        .font_family(FONT.mono).text_size(FS.micro).text_color(dim ? t.muted : spec.hot ? t.blocked : t.muted).whitespace_nowrap()
+        .tooltip(tip)
+        .child(shrink ? div().min_w(0).truncate().child(spec.s.toUpperCase()) : spec.s.toUpperCase());
+    };
+    // Five or more tags collapse the excess into a +N badge, keeping hot/identity tags readable.
+    if (compact && specs.length > 4) {
+      const widthOf = (/** @type {{ s: string }} */ spec) => 12 + monoTextW(spec.s.toUpperCase(), FS.micro);
+      const ordered = [...specs].sort((a, b) => a.priority - b.priority);
+      /** @type {typeof specs} */
+      const kept = [];
+      /** @type {typeof specs} */
+      const hidden = [];
+      const totalRowsW = (/** @type {typeof specs} */ list, /** @type {number} */ hiddenN) => list.reduce((sum, x) => sum + widthOf(x), 0)
+        + Math.max(0, list.length - 1) * 4
+        + (hiddenN > 0 ? 4 + widthOf({ s: `+${hiddenN}` }) : 0);
+      for (let i = 0; i < ordered.length; i++) {
+        const spec = ordered[i];
+        const hiddenAfter = hidden.length + (ordered.length - i - 1);
+        const next = [...kept, spec];
+        if (spec.priority <= 1 || totalRowsW(next, hiddenAfter) <= CARD_TAG_ROW_W) kept.push(spec);
+        else hidden.push(spec);
+      }
+      const keptSet = new Set(kept);
+      const visible = specs.filter((x) => keptSet.has(x));
+      const out = visible.map((spec) => renderTag(spec, { shrink: false }));
+      if (hidden.length > 0) {
+        const hiddenTip = `hidden tags: ${hidden.map((h) => h.s.toUpperCase()).join(" · ")}`;
+        const overflowSpec = { s: `+${hidden.length}`, hot: false, priority: 9, tip: hiddenTip };
+        out.push(renderTag(overflowSpec, { shrink: false, tip: hiddenTip }));
+      }
+      return out;
+    }
+    const o = compact ? { shrink: true } : undefined;
+    return specs.map((spec) => renderTag(spec, compact ? { ...o, ...(spec.tip ? { tip: spec.tip } : {}) } : (spec.tip ? { tip: spec.tip } : {})));
   }
 
   /**
@@ -902,7 +953,7 @@ export default class Fleet extends View {
     const live = term.live;
     const hot = n.status === "blocked" || n.status === "error";
     const done = live && n.status === "done";
-    const pic = icon(term.program, 13, dim ? t.dim : live ? t.foreground : t.dim);
+    const pic = icon(term.program, 13, dim ? t.dim : live ? t.foreground : t.dim, dim);
     const line = term.report?.msg || clean(term.title) || taskOf(term) || "";
     const since = term.statusAt ?? term.created;
     // Two layers: the canvas color underneath so arrows and washes don't show through, then a
@@ -984,8 +1035,11 @@ export default class Fleet extends View {
     const restFields = model.task.fields.filter((f) => f.label !== "now");
     const parent = model.system.parent;
     const children = model.system.children;
-    const compactHead = w <= 260;
-    const headGap = compactHead ? 6 : 8;
+    const compactDossier = w <= COMPACT_DOSSIER_W;
+    const compactHead = compactDossier;
+    const headGap = compactHead ? 4 : 8;
+    const dossierPad = compactDossier ? 10 : 14;
+    const dossierGap = compactDossier ? 4 : 5;
     // Reserve header tab indices first so tab order follows visual order: head, close, body links, actions.
     const headTab = active ? this.tabCursor++ : null;
     const closeTab = active ? this.tabCursor++ : null;
@@ -1000,11 +1054,30 @@ export default class Fleet extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.select(addr); cx.notify(); }), `open ${text}`);
     };
-    const act = (/** @type {string} */ id, /** @type {string} */ text, /** @type {() => void} */ fn, /** @type {boolean} */ on = true, /** @type {string | null} */ ico = null, /** @type {string | null} */ disabledTip = null) => {
+    const act = (/** @type {string} */ id, /** @type {string} */ text, /** @type {() => void} */ fn, /** @type {boolean} */ on = true, /** @type {string | null} */ ico = null, /** @type {string | null} */ disabledTip = null, /** @type {string | null} */ shortText = null) => {
+      const shown = compactDossier && shortText ? shortText : text;
       if (!active) {
-        return div().id(id).flex_none().px(8).h(26).min_h(26).flex().items_center().gap(5).border(1).rounded(2)
+        return div().id(id).flex_none().px(compactDossier ? 6 : 8).h(compactDossier ? 24 : 26).min_h(compactDossier ? 24 : 26).flex().items_center().gap(compactDossier ? 4 : 5).border(1).rounded(2)
           .border_color(on ? t.border : t.hairline).font_family(FONT.mono).text_size(FS.micro).text_color(on ? t.foreground : t.dim).whitespace_nowrap()
-          .child(track(text)).disabled(true);
+          .child(track(shown)).disabled(true);
+      }
+      if (compactDossier) {
+        const color = on ? t.foreground : t.dim;
+        const tip = on ? text : disabledTip ?? text;
+        const el = div().id(id).flex_none().px(6).h(24).min_h(24).flex().items_center().gap(4).border(1).rounded(2)
+          .border_color(on ? (t.border ?? alpha(t.muted, 0.5)) : (t.hairline ?? alpha(t.muted, 0.4)))
+          .font_family(FONT.mono).text_size(FS.micro).text_color(color).whitespace_nowrap()
+          .role("button").accessibility_label(text).disabled(!on).tooltip(tip)
+          .when(Boolean(ico), (e) => e.child(ic(ico, 11, color)))
+          .when(Boolean(shown), (e) => e.child(track(shown)))
+          .when(on, (e) => e.cursor_pointer().hover((st) => st.bg(t.hover).border_color(t.foreground))
+            .active((st) => st.bg(t.hover).border_color(t.foreground).opacity(0.85))
+            .focus((st) => st.border_color(t.foreground).bg(t.hover))
+            .transition("opacity", FAST)
+            .tab_stop(true)
+            .on_click((_e, cx) => { cx.stop_propagation(); fn(); }))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+        return on ? el.tab_index(this.tabCursor++) : el;
       }
       const el = button(t, id, text, fn, on, ico);
       const deco = el.h(26).min_h(26).role("button").accessibility_label(text).disabled(!on);
@@ -1066,7 +1139,7 @@ export default class Fleet extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.select(null); cx.notify(); }), `close dossier ${n.id}`, { index: Number(closeTab) });
     })();
-    return v_flex().id(`card-dossier-${n.id}`).absolute().left(0).top(0).w(w).max_h(cap).p(14).gap(5)
+    return v_flex().id(`card-dossier-${n.id}`).absolute().left(0).top(0).w(w).max_h(cap).p(dossierPad).gap(dossierGap)
       .bg(t.background).border(1).rounded(5).border_color(hot ? t.blocked : t.foreground).shadow_lg()
       .opacity(active && this.dossierShown.has(n.id) ? 1 : 0).transition("opacity", SOFT)
       .on_size_change((size, cx) => {
@@ -1080,7 +1153,7 @@ export default class Fleet extends View {
         this.pendingReveal = n.id;
         cx.notify();
       })
-      .child(h_flex().flex_none().items_center().gap(headGap).pb(9).mb(4).border_b(1).border_color(t.hairline)
+      .child(h_flex().flex_none().items_center().gap(headGap).pb(compactDossier ? 6 : 9).mb(compactDossier ? 2 : 4).border_b(1).border_color(t.hairline)
         .child(h_flex().id(`open-head-${n.id}`).flex_1().min_w(0).min_h(24).items_center().gap(headGap)
           .tooltip("close dossier (esc)")
           .when(active, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).active((s) => s.bg(t.hover).opacity(0.85))
@@ -1113,12 +1186,12 @@ export default class Fleet extends View {
           .child(label(t, "last hour"))
           .child(spark(t, model.activity.history, now, 48)))
         .children(this.messageLog(t, n, model, active, icons, w)))
-      .child(h_flex().flex_none().flex_wrap().min_w(0).gap(6).pt(10)
-        .child(act(`act-focus-${n.id}`, tr.live ? "focus ↵" : "focus", () => this.focusAgent(n), tr.live, "focus", !tr.live ? "agent ended (not live)" : null))
-        .child(act(`act-peek-${n.id}`, tr.live ? "peek p" : "peek", () => this.peek(n), tr.live, "peek", !tr.live ? "agent ended (not live)" : null))
-        .when(Boolean(n.headless), (e) => e.child(act(`act-keep-${n.id}`, tr.live ? "give pane ⇧k" : "give pane", () => this.keep(n), tr.live, "pane", !tr.live ? "agent ended (not live)" : null)))
-        .when(Boolean(n.pane), (e) => e.child(act(`act-pin-${n.id}`, n.pinned ? "unpin ⇧p" : "pin ⇧p", () => this.pin(n), true, "pin")))
-        .when(kids.length > 0, (e) => e.child(act(`act-fold-${n.id}`, this.folded.has(n.id) ? "unfold ␣" : "fold ␣", () => this.toggleFold(n.id), true, "fold"))));
+      .child(h_flex().flex_none().flex_wrap().min_w(0).gap(compactDossier ? 4 : 6).pt(compactDossier ? 8 : 10)
+        .child(act(`act-focus-${n.id}`, tr.live ? "focus ↵" : "focus", () => this.focusAgent(n), tr.live, "focus", !tr.live ? "agent ended (not live)" : null, "focus"))
+        .child(act(`act-peek-${n.id}`, tr.live ? "peek p" : "peek", () => this.peek(n), tr.live, "peek", !tr.live ? "agent ended (not live)" : null, "peek"))
+        .when(Boolean(n.headless), (e) => e.child(act(`act-keep-${n.id}`, tr.live ? "give pane ⇧k" : "give pane", () => this.keep(n), tr.live, "pane", !tr.live ? "agent ended (not live)" : null, "pane")))
+        .when(Boolean(n.pane), (e) => e.child(act(`act-pin-${n.id}`, n.pinned ? "unpin ⇧p" : "pin ⇧p", () => this.pin(n), true, "pin", null, n.pinned ? "unpin" : "pin")))
+        .when(kids.length > 0, (e) => e.child(act(`act-fold-${n.id}`, this.folded.has(n.id) ? "unfold ␣" : "fold ␣", () => this.toggleFold(n.id), true, "fold", null, this.folded.has(n.id) ? "unfold" : "fold"))));
   }
 
   /**
@@ -1130,8 +1203,9 @@ export default class Fleet extends View {
     const msgs = model.messages.items;
     if (!msgs.length) return [];
     const total = model.messages.total;
+    const stack = w <= STACK_MESSAGES_W;
     const narrow = w <= 320;
-    const timeW = narrow ? 56 : 68;
+    const timeW = stack ? 52 : narrow ? 56 : 68;
     const toW = narrow ? 84 : 110;
     const rowGap = narrow ? 6 : 8;
     return [v_flex().id(`open-messages-${n.id}`).gap(5).pt(6)
@@ -1144,21 +1218,33 @@ export default class Fleet extends View {
         const who = other ? (m.otherName ? `${other} ${m.otherName}` : other) : "hc";
         const known = Boolean(other) && Boolean(this.byAddress?.has(other));
         const arrowIcon = m.note ? "note" : m.arrow === "→" ? "arrow-right" : "arrow-left";
-        const to = h_flex().id(`msgto-${n.id}-${m.id}`).w(toW).flex_none().gap(4).items_center().min_w(0).min_h(24).font_family(term()).text_size(FS.small)
+        const toBase = h_flex().id(`msgto-${n.id}-${m.id}`)
+          .when(stack, (e) => e.flex_1().min_w(0))
+          .when(!stack, (e) => e.w(toW).flex_none())
+          .gap(4).items_center().min_w(0).min_h(24).font_family(term()).text_size(FS.small)
           .text_color(known ? t.muted : t.dim).tooltip(known ? who : `${who} is not in this fleet`)
           .child(icons ? ic(arrowIcon, 11, t.muted) : div().w(11).h(11).flex_none())
           .child(div().min_w(0).truncate().tooltip(who).child(who));
         const toEl = active && known
-          ? this.a11y(to.cursor_pointer().hover((s) => s.text_color(t.foreground))
+          ? this.a11y(toBase.cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); this.select(other); cx.notify(); }), `open ${who}`)
-          : active ? to.disabled(true).role("button").accessibility_label(`${who} is not available`) : to.disabled(true);
+          : active ? toBase.disabled(true).role("button").accessibility_label(`${who} is not available`) : toBase.disabled(true);
+        const time = div().w(timeW).flex_none().font_family(term()).text_size(FS.small).text_color(t.muted).child(m.time);
+        const body = div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
+          .tooltip(m.full || m.tip || m.text)
+          .child(m.text);
+        if (stack) {
+          return v_flex().id(`msg-${n.id}-${m.id}`).gap(2).min_w(0)
+            .child(h_flex().gap(rowGap).items_center().min_w(0).child(time).child(toEl))
+            .child(div().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
+              .tooltip(m.full || m.tip || m.text)
+              .child(m.text));
+        }
         return h_flex().id(`msg-${n.id}-${m.id}`).items_start().gap(rowGap)
-          .child(div().w(timeW).flex_none().font_family(term()).text_size(FS.small).text_color(t.muted).child(m.time))
+          .child(time)
           .child(toEl)
-          .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
-            .tooltip(m.full || m.tip || m.text)
-            .child(m.text));
+          .child(body);
       }))];
   }
 
@@ -1194,11 +1280,20 @@ export default class Fleet extends View {
         if (node && matches(node, q)) matchedIds.add(cn.id);
       }
     }
+    if (!activeQ && this.filterAutoFrom != null) {
+      this.restoreRevealPan();
+      this.space = this.filterAutoFrom;
+      this.filterAutoFrom = null;
+    }
     if (this.scoped && activeQ && matchedIds && matchedIds.size > 0) {
       const hasInSpace = overBase.nodes.some((n) => n.area === this.space && matchedIds.has(n.id));
       if (!hasInSpace) {
         const targetArea = overBase.areas.find((a) => overBase.nodes.some((n) => n.area === a.id && matchedIds.has(n.id)));
-        if (targetArea && targetArea.id !== this.space) { this.restoreRevealPan(); this.space = targetArea.id; }
+        if (targetArea && targetArea.id !== this.space) {
+          if (this.filterAutoFrom == null) this.filterAutoFrom = this.space;
+          this.restoreRevealPan();
+          this.space = targetArea.id;
+        }
       }
     }
     const revealView = this.revealPan ? (this.revealPan.scoped ? this.revealPan.space : null) : null;
@@ -1466,6 +1561,9 @@ export default class Fleet extends View {
   helpOverlay(t) {
     const canvasW = this.scoped ? Math.max(0, this.width - RAIL_W) : this.width;
     const w = Math.max(0, Math.min(420, canvasW - 32));
+    const compactHelp = this.width < 520 || w <= COMPACT_DOSSIER_W;
+    const helpPad = compactHelp ? 6 : 12;
+    const helpGap = compactHelp ? 1 : 5;
     const keyW = Math.max(56, Math.min(128, Math.floor(Math.max(0, w - 24) * 0.46)));
     /** @type {[string, string][]} */
     const rows = [
@@ -1497,7 +1595,7 @@ export default class Fleet extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.helpOpen = false; cx.notify(); });
     const canvasH = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(this.scoped));
-    return v_flex().id("fleet-help-overlay").absolute().left(16).top(12).w(w).max_h(Math.max(0, canvasH - 20)).p(12).gap(5).rounded(5)
+    return v_flex().id("fleet-help-overlay").absolute().left(16).top(12).w(w).max_h(Math.max(0, canvasH - 20)).p(helpPad).gap(helpGap).rounded(5)
       .bg(t.background).border(1).border_color(t.foreground).shadow_lg()
       .role("dialog").accessibility_label("keyboard shortcuts")
       .overflow_y_scrollbar()
@@ -1508,9 +1606,11 @@ export default class Fleet extends View {
           .child(label(t, "shortcuts"))
           .child(div().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child("? or esc closes")))
         .child(this.a11y(close, "close help (esc)")))
-      .children(rows.map(([k, d]) => h_flex().gap(8).items_start()
-        .child(div().w(keyW).flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.foreground).whitespace_normal().child(k))
-        .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(t.muted).child(d))));
+      .children(rows.map(([k, d]) => compactHelp
+        ? div().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).whitespace_normal().child(`${k} · ${d}`)
+        : h_flex().gap(8).items_start()
+          .child(div().w(keyW).flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.foreground).whitespace_normal().child(k))
+          .child(div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(t.muted).child(d))));
   }
 
   /**
@@ -1569,14 +1669,14 @@ export default class Fleet extends View {
               .when(on, (e) => e.child(ic("chevron-right", 10, t.foreground))))
             .child(glyph(t, n.rollup, true, 11))
             .child(div().flex_1().min_w(0).truncate().text_size(FS.body).font_weight(on ? 700 : 400).text_color(on ? t.foreground : t.muted).child(name(n)))
+            .child(div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted).child(String(n.count)))
             .when(blocked > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center()
               .child(ic("status-blocked", 10, t.blocked))
-              .child(div().font_family(FONT.mono).text_size(FS.small).text_color(t.blocked).child(String(blocked)))))
-            .child(div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted).child(String(n.count))))
+              .child(div().font_family(FONT.mono).text_size(FS.small).text_color(t.blocked).child(String(blocked))))))
           .when(Boolean(n.branch), (e) => e.child(h_flex().pl(28).gap(4).items_center()
             .child(ic("branch", 10, t.muted))
             .child(div().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(n.branch).child(n.branch))));
-        return this.a11y(row, `space ${name(n)}, ${n.count} agents${blocked > 0 ? `, ${blocked} blocked` : ""}`, { selected: on });
+        return this.a11y(row, `space ${name(n)}, ${n.count} agent${n.count === 1 ? "" : "s"}${blocked > 0 ? `, ${blocked} blocked` : ""}`, { selected: on });
       }))
       .when(idle.length > 0, (e) => e.child(div().px(14).pt(12).pb(4).child(label(t, "empty")))
         .children(idle.map((n) => div().px(28).py(2).truncate().text_size(FS.small).text_color(t.dim).tooltip(name(n)).child(name(n)))));
@@ -1599,11 +1699,14 @@ export default class Fleet extends View {
   legend(t) {
     const compact = this.width < COMPACT_LEGEND_W;
     const innerW = Math.max(0, this.width - LEGEND_PAD_X * 2);
-    const item = (/** @type {string} */ name, /** @type {string} */ text) => compact
-      ? h_flex().flex_none().items_center().tooltip(text).child(ic(name, 14, t.muted))
-      : h_flex().flex_none().gap(5).items_center().tooltip(text)
-        .child(ic(name, 14, t.muted))
-        .child(div().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(text));
+    const item = (/** @type {string} */ name, /** @type {string} */ text) => {
+      const base = h_flex().flex_none().items_center().role("image").accessibility_label(text).tooltip(text);
+      return compact
+        ? base.child(ic(name, 14, t.muted))
+        : base.gap(5)
+          .child(ic(name, 14, t.muted))
+          .child(div().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(text));
+    };
     /** @type {Element[]} */
     const items = [item("edge-parent", "parent"), item("edge-message", "message")];
     if (this.scoped) items.push(item("edge-stub", "another space"));
@@ -1621,29 +1724,77 @@ export default class Fleet extends View {
   /** The window's title bar: drag it to move the window. @param {Theme} t @param {ReturnType<typeof census>} c @param {number} now */
   header(t, c, now) {
     const recent = this.log.filter((m) => m.kind === "message" && now - m.at < 30 * 60000).length;
-    const bit = (/** @type {string} */ s, /** @type {Color} */ color) => div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(color).child(s);
-    const narrow = this.width < HEADER_FULL_W;
-    const tight = this.width < 560;
-    const tiny = this.width < TINY_CHROME_W;
-    const headGap = tiny ? 4 : tight ? 6 : narrow ? 10 : 16;
-    /** @type {Element[]} */
-    const secondary = [];
-    if (c.done > 0) secondary.push(bit(`${pad2(c.done)} ${track("done")}`, t.muted));
-    if (c.idle > 0) secondary.push(bit(`${pad2(c.idle)} ${track("idle")}`, t.muted));
-    if (c.unknown > 0) secondary.push(bit(`${pad2(c.unknown)} ${track("unknown")}`, t.muted));
-    if (c.headless > 0) secondary.push(bit(`${pad2(c.headless)} ${track("headless")}`, t.muted));
-    secondary.push(bit(`${pad2(recent)} ${track("msgs")} 30m`, recent ? t.foreground : t.muted));
-    if (c.finished > 0) secondary.push(bit(`${pad2(c.finished)} ${track("ended")}`, t.muted));
+    const width = this.width;
+    const tiny = width < TINY_CHROME_W;
+    const tight = width < 600;
+    const narrow = width < HEADER_FULL_W;
+    const headGap = tiny ? 2 : tight ? 4 : narrow ? 6 : 12;
+    const padX = tiny ? 3 : tight ? 6 : narrow ? 8 : 14;
+    const bitW = (/** @type {string} */ s) => monoTextW(s, FS.small);
+    const makeBit = (/** @type {string} */ s, /** @type {Color} */ color) => div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(color).child(s);
+    /** @type {{ text: string, color: Color }[]} */
+    const secondarySpecs = [];
+    if (c.done > 0) secondarySpecs.push({ text: `${pad2(c.done)} ${track("done")}`, color: t.muted });
+    if (c.idle > 0) secondarySpecs.push({ text: `${pad2(c.idle)} ${track("idle")}`, color: t.muted });
+    if (c.unknown > 0) secondarySpecs.push({ text: `${pad2(c.unknown)} ${track("unknown")}`, color: t.muted });
+    if (c.headless > 0) secondarySpecs.push({ text: `${pad2(c.headless)} ${track("headless")}`, color: t.muted });
+    secondarySpecs.push({ text: `${pad2(recent)} ${track("msgs")} 30m`, color: recent ? t.foreground : t.muted });
+    if (c.finished > 0) secondarySpecs.push({ text: `${pad2(c.finished)} ${track("ended")}`, color: t.muted });
     const overflowTip = `DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} · ENDED ${pad2(c.finished)}`;
+    const overflowText = `+${secondarySpecs.length}`;
+    const overflowW = bitW(overflowText);
+    const brandW = monoTextW(track("fleet"), FS.title);
+    const primarySpecs = [
+      { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
+      { text: `${pad2(c.blocked)} ${track("blocked")}`, color: c.blocked ? t.blocked : t.muted },
+      { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
+    ].map((b) => ({ ...b, w: bitW(b.text) }));
+    const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
+    const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
+    const allSecondaryW = baseSum + secondarySum + (5 + secondarySpecs.length - 1) * headGap;
+    const primaryOverflowW = baseSum + overflowW + 5 * headGap;
+    const allMachines = machines();
+    const machineState = (/** @type {any} */ m) => m.layout === "ready" ? "ready" : m.layout === "loading" ? "loading" : "offline";
+    const machineName = (/** @type {any} */ m) => m.name ?? "local";
+    const allMachineTip = `machines: ${allMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")}`;
+    const baseMaxMachineW = tiny ? 36 : tight ? 56 : narrow ? 68 : width < 900 ? 80 : 96;
+    const clockStr = clock(now);
+    const clockW = bitW(clockStr);
+    const makePlan = (/** @type {boolean} */ showClock, /** @type {number} */ shownCount, /** @type {number} */ maxMachineW) => {
+      const count = Math.max(0, Math.min(shownCount, allMachines.length));
+      const machineWidths = allMachines.slice(0, count).map((m) => 11 + 4 + Math.min(monoTextW(machineName(m), FS.small), maxMachineW));
+      const moreN = allMachines.length - count;
+      const moreW = moreN > 0 ? bitW(`+${moreN}`) : 0;
+      /** @type {number[]} */
+      const rightWidths = [...machineWidths];
+      if (moreN > 0) rightWidths.push(moreW);
+      rightWidths.push(1);
+      if (showClock) rightWidths.push(clockW);
+      rightWidths.push(24);
+      const rightW = rightWidths.reduce((sum, x) => sum + x, 0) + Math.max(0, rightWidths.length - 1) * headGap;
+      const leftAvail = width - padX * 2 - headGap - rightW - CHROME_SAFETY;
+      const showSecondary = !narrow && allSecondaryW <= leftAvail;
+      const needW = showSecondary ? allSecondaryW : primaryOverflowW;
+      return { showClock, shownCount: count, maxMachineW, moreN, rightW, leftAvail, showSecondary, ok: needW <= leftAvail };
+    };
+    let showClock = !tiny;
+    let shownMachines = Math.min(allMachines.length, narrow ? 1 : 2);
+    let maxMachineW = baseMaxMachineW;
+    let plan = makePlan(showClock, shownMachines, maxMachineW);
+    let guard = 0;
+    while (!plan.ok && guard++ < 40) {
+      if (showClock) { showClock = false; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
+      if (shownMachines > 0) { shownMachines--; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
+      if (maxMachineW > 0 && allMachines.length > 0) { maxMachineW = Math.max(0, maxMachineW - 12); plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
+      break;
+    }
     const left = h_flex().id("fleet-header-left").flex_1().min_w(0).overflow_hidden().gap(headGap).items_center()
       .child(div().flex_none().font_family(FONT.mono).text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .child(bit(`${pad2(c.live)} ${track("live")}`, t.foreground))
-      .child(bit(`${pad2(c.blocked)} ${track("blocked")}`, c.blocked ? t.blocked : t.muted))
-      .child(bit(`${pad2(c.working)} ${track("working")}`, c.working ? t.foreground : t.muted))
-      .when(!narrow, (e) => e.children(secondary))
-      .when(narrow, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
-        .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(`+${secondary.length}`)));
+      .children(primarySpecs.map((b) => makeBit(b.text, b.color)))
+      .when(plan.showSecondary, (e) => e.children(secondarySpecs.map((b) => makeBit(b.text, b.color))))
+      .when(!plan.showSecondary, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
+        .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(overflowText)));
     const close = div().id("fleet-close").flex_none().w(24).h(24).min_w(24).min_h(24).flex().items_center().justify_center().rounded(3).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .active((s) => s.bg(alpha(t.foreground, 0.14)).opacity(0.85))
@@ -1652,84 +1803,198 @@ export default class Fleet extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.close(); })
       .child(ic("close", 14, t.muted));
-    const allMachines = machines();
-    const shownMachines = allMachines.slice(0, narrow ? 1 : 2);
-    const moreMachines = allMachines.slice(shownMachines.length);
-    const machineState = (/** @type {any} */ m) => m.layout === "ready" ? "ready" : m.layout === "loading" ? "loading" : "offline";
+    const shownList = allMachines.slice(0, plan.shownCount);
+    const moreMachines = allMachines.slice(plan.shownCount);
     const machineBit = (/** @type {any} */ m) => {
-      const name = m.name ?? "local";
+      const name = machineName(m);
       const state = machineState(m);
       const label = `machine ${name} · ${state}`;
       const iconName = state === "ready" ? "status-done" : state === "loading" ? "status-working" : "status-ended";
       return h_flex().id(`machine-${name}`).flex_none().gap(4).items_center().role("status").accessibility_label(label).tooltip(label)
         .child(ic(iconName, 11, state === "ready" ? t.muted : t.dim))
-        .child(div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(state === "ready" ? t.muted : t.dim).child(name));
+        .child(div().flex_none().max_w(plan.maxMachineW).min_w(0).truncate().font_family(FONT.mono).text_size(FS.small).text_color(state === "ready" ? t.muted : t.dim).tooltip(label).child(name));
     };
-    const allMachineTip = `machines: ${allMachines.map((m) => `${m.name ?? "local"} ${machineState(m)}`).join(" · ")}`;
-    const moreMachinesTip = `${moreMachines.length} more machine${moreMachines.length === 1 ? "" : "s"}: ${moreMachines.map((m) => `${m.name ?? "local"} ${machineState(m)}`).join(" · ")} · ${allMachineTip}`;
+    const moreMachinesTip = `${moreMachines.length} more machine${moreMachines.length === 1 ? "" : "s"}: ${moreMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")} · ${allMachineTip}`;
     const right = h_flex().flex_none().gap(headGap).items_center()
-      .children(shownMachines.map(machineBit))
+      .children(shownList.map(machineBit))
       .when(moreMachines.length > 0, (e) => e.child(h_flex().id("header-machines-more").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
         .role("status").accessibility_label(moreMachinesTip).tooltip(moreMachinesTip).child(`+${moreMachines.length}`)))
       .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .when(!tiny, (e) => e.child(bit(clock(now), t.muted)))
+      .when(plan.showClock, (e) => e.child(makeBit(clockStr, t.muted)))
       .child(this.a11y(close, "close Fleet (esc)"));
-    return h_flex().id("fleet-header").h(HEADER).flex_none().px(tiny ? 6 : tight ? 8 : narrow ? 10 : 14).gap(headGap).items_center().border_b(1).border_color(t.hairline)
+    return h_flex().id("fleet-header").h(HEADER).flex_none().px(padX).gap(headGap).items_center().border_b(1).border_color(t.hairline)
       .child(left)
       .child(right);
   }
 
   /** @param {Theme} t */
   footer(t) {
+    const width = this.width;
     const full = "←↑↓→ move·↵ focus·p peek·⇧p pin·m msg·/ filter·s/f·r relayout·0 home·z·? help·esc";
     const compact = "r relayout·0 home·z·? help·esc";
-    const tight = this.width < 600;
-    const narrow = this.width < 700;
-    const tiny = this.width < TINY_CHROME_W;
-    const hintText = tiny ? "0·z·?·esc" : tight ? "r·0·z·? help·esc" : this.width < COMPACT_HINT_W ? compact : full;
-    const hint = this.filtering
-      ? (() => {
-          const editTab = this.tabCursor++;
-          return h_flex().id("fleet-filter-edit").flex_1().min_w(0).min_h(24).border(1).border_color(t.border).rounded(2).px(4)
-            .items_center().gap(6).text_size(FS.micro).text_color(t.foreground)
-            .cursor_pointer().tooltip("filter fleet")
-            .focus((s) => s.border_color(t.foreground).bg(t.hover))
-            .tab_index(editTab).tab_stop(true)
-            .role("search_input").accessibility_label("filter fleet")
-            .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.handle.focus(); })
-            .on_click((_e, cx) => { cx.stop_propagation(); this.handle.focus(); cx.notify(); })
-            .child(ic("filter", 11, t.foreground))
-            .child(div().min_w(0).truncate().font_family(FONT.mono).child(`filter: ${this.filter}`))
-            .child(div().flex_none().font_family(term()).child("▏"))
-            .child(div().flex_none().font_family(FONT.mono).text_color(t.muted).child("esc restore"))
-            .child(this.actionControl(t, "fleet-filter-keep", "keep", "keep filter (enter)", () => { this.filtering = false; this.handle.focus(); }, true, null, false))
-            .child(this.actionControl(t, "fleet-filter-clear", "clear", "clear filter", () => { this.filter = ""; this.filtering = false; this.handle.focus(); }, false, null, false));
-        })()
-      : div().id("fleet-hint").flex_1().min_w(0).whitespace_nowrap().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted)
-        .when(tiny, (e) => e.truncate().tooltip(hintText)).child(hintText);
+    const tight = width < 600;
+    const narrow = width < 700;
+    const tiny = width < TINY_CHROME_W;
+    const hintText = tiny ? "0·z·?·esc" : tight ? "r·0·z·? help·esc" : width < COMPACT_HINT_W ? compact : full;
+    const px = tight ? 2 : narrow ? 8 : 14;
+    const gap = tight ? 2 : narrow ? 6 : 10;
+    const wrapperGap = narrow ? 2 : 4;
+    const controlWidth = (/** @type {string} */ text, /** @type {string | null} */ ico) => {
+      const cpx = narrow ? 2 : 5;
+      const cg = narrow ? 3 : 4;
+      const inner = cpx * 2 + 2 + (ico ? 11 : 0) + (text && ico ? cg : 0) + (text ? monoTextW(text, FS.micro) : 0);
+      return Math.max(24, inner);
+    };
     const urgent = this.order.some((id) => {
       const n = this.byAddress?.get(id);
       return Boolean(n && (n.status === "blocked" || n.status === "error"));
     });
     const pinned = this.mode !== "auto" && this.spaceOrder.length > 0;
-    const controls = h_flex().flex_none().gap(narrow ? 2 : 4).items_center()
-      .child(this.actionControl(t, "fleet-filter", narrow ? "" : "filter", "filter fleet (/)", () => { this.handle.focus(); if (this.filtering) this.filtering = false; else { this.filterPrev = this.filter; this.filtering = true; } }, this.filtering, narrow ? "filter" : null, false))
-      .child(this.actionControl(t, "fleet-next", "next", urgent ? "next blocked or errored (n)" : "no blocked or errored agents", () => this.nextUrgent(), false, null, true, !urgent))
-      .child(this.actionControl(t, "fleet-shells", narrow ? "shells" : `shells ${this.showShells ? "on" : "off"}`, `toggle shells (s)${this.showShells ? " · on" : " · off"}`, () => this.toggleShow("shells"), this.showShells))
-      .child(this.actionControl(t, "fleet-finished", narrow ? "finished" : `finished ${this.showFinished ? "on" : "off"}`, `toggle finished terminals (f)${this.showFinished ? " · on" : " · off"}`, () => this.toggleShow("finished"), this.showFinished))
-      .child(this.actionControl(t, "fleet-home", "home", "reset view home (0)", () => this.resetHome()))
-      .child(this.actionControl(t, "fleet-mode", "mode", "toggle overview / one space (z)", () => this.toggleMode(), pinned))
-      .child(this.actionControl(t, "fleet-help", "help", "shortcut help (?)", () => { this.helpOpen = !this.helpOpen; }, this.helpOpen));
+    /** @type {{ id: string, text: string, ico: string | null, tip: string, on: boolean, disabled: boolean, commitEdit: boolean, fn: () => void }[]} */
+    const specs = [
+      {
+        id: "fleet-filter",
+        text: narrow ? "" : "filter",
+        ico: narrow ? "filter" : null,
+        tip: "filter fleet (/)",
+        on: this.filtering,
+        disabled: false,
+        commitEdit: false,
+        fn: () => { this.handle.focus(); if (this.filtering) this.filtering = false; else { this.filterPrev = this.filter; this.filtering = true; } },
+      },
+      {
+        id: "fleet-next",
+        text: "next",
+        ico: null,
+        tip: urgent ? "next blocked or errored (n)" : "no blocked or errored agents",
+        on: false,
+        disabled: !urgent,
+        commitEdit: true,
+        fn: () => this.nextUrgent(),
+      },
+      {
+        id: "fleet-shells",
+        text: narrow ? "shells" : `shells ${this.showShells ? "on" : "off"}`,
+        ico: null,
+        tip: `toggle shells (s)${this.showShells ? " · on" : " · off"}`,
+        on: this.showShells,
+        disabled: false,
+        commitEdit: true,
+        fn: () => this.toggleShow("shells"),
+      },
+      {
+        id: "fleet-finished",
+        text: narrow ? "finished" : `finished ${this.showFinished ? "on" : "off"}`,
+        ico: null,
+        tip: `toggle finished terminals (f)${this.showFinished ? " · on" : " · off"}`,
+        on: this.showFinished,
+        disabled: false,
+        commitEdit: true,
+        fn: () => this.toggleShow("finished"),
+      },
+      {
+        id: "fleet-home",
+        text: "home",
+        ico: null,
+        tip: "reset view home (0)",
+        on: false,
+        disabled: false,
+        commitEdit: true,
+        fn: () => this.resetHome(),
+      },
+      {
+        id: "fleet-mode",
+        text: "mode",
+        ico: null,
+        tip: "toggle overview / one space (z)",
+        on: pinned,
+        disabled: false,
+        commitEdit: true,
+        fn: () => this.toggleMode(),
+      },
+      {
+        id: "fleet-help",
+        text: "help",
+        ico: null,
+        tip: "shortcut help (?)",
+        on: this.helpOpen,
+        disabled: false,
+        commitEdit: true,
+        fn: () => { this.helpOpen = !this.helpOpen; },
+      },
+    ];
+    const specWidth = (/** @type {any} */ s) => controlWidth(s.text, s.ico);
+    const controlsWidthOf = (/** @type {any[]} */ list) => list.reduce((sum, s) => sum + specWidth(s), 0) + Math.max(0, list.length - 1) * wrapperGap;
+    const renderControl = (/** @type {any} */ s) => this.actionControl(t, s.id, s.text, s.tip, s.fn, s.on, s.ico, s.commitEdit, s.disabled);
     const view = `${this.scoped ? "space" : "overview"} · ${pinned ? "pinned" : "auto"}`;
-    const px = tight ? 2 : narrow ? 8 : 14;
-    const gap = tight ? 2 : narrow ? 6 : 10;
+    const viewStr = tiny ? view.toUpperCase() : track(view);
+    const viewW = monoTextW(viewStr, FS.micro);
+    if (this.filtering) {
+      const editHint = narrow ? "esc" : "esc restore";
+      const editPadX = narrow ? 3 : 4;
+      const editGap = narrow ? 3 : 6;
+      const keepW = controlWidth("keep", null);
+      const clearW = controlWidth("clear", null);
+      const cursorW = monoTextW("▏", FS.micro);
+      const editFixed = 11 + cursorW + monoTextW(editHint, FS.micro) + keepW + clearW;
+      const editMin = 2 + editPadX * 2 + editFixed + 5 * editGap;
+      const queryReserve = narrow ? 32 : 48;
+      const availForControls = width - px * 2 - gap * 2 - (editMin + queryReserve) - viewW - CHROME_SAFETY;
+      /** @type {any[]} */
+      const shownSpecs = [];
+      for (const s of specs) {
+        const next = [...shownSpecs, s];
+        if (!shownSpecs.length || controlsWidthOf(next) <= availForControls) shownSpecs.push(s);
+        else break;
+      }
+      const editTab = this.tabCursor++;
+      const edit = h_flex().id("fleet-filter-edit").flex_1().min_w(0).min_h(24).border(1).border_color(t.border).rounded(2).px(editPadX)
+        .items_center().gap(editGap).text_size(FS.micro).text_color(t.foreground)
+        .cursor_pointer().tooltip("filter fleet")
+        .focus((s) => s.border_color(t.foreground).bg(t.hover))
+        .tab_index(editTab).tab_stop(true)
+        .role("search_input").accessibility_label("filter fleet")
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.handle.focus(); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.handle.focus(); cx.notify(); })
+        .child(ic("filter", 11, t.foreground))
+        .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).tooltip(`filter: ${this.filter}`).child(`filter: ${this.filter}`))
+        .child(div().flex_none().font_family(term()).child("▏"))
+        .child(div().flex_none().font_family(FONT.mono).text_color(t.muted).child(editHint))
+        .child(this.actionControl(t, "fleet-filter-keep", "keep", "keep filter (enter)", () => { this.filtering = false; this.handle.focus(); }, true, null, false))
+        .child(this.actionControl(t, "fleet-filter-clear", "clear", "clear filter", () => { this.filter = ""; this.filtering = false; this.handle.focus(); }, false, null, false));
+      const controls = h_flex().flex_none().gap(wrapperGap).items_center().children(shownSpecs.map(renderControl));
+      return h_flex().id("fleet-footer").h(FOOTER).flex_none().px(px).items_center().gap(gap).border_t(1).border_color(t.hairline)
+        .child(edit)
+        .child(controls)
+        .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(pinned ? t.foreground : t.muted).child(viewStr));
+    }
+    const controlsW = controlsWidthOf(specs);
+    const showPill = Boolean(this.filter);
+    const pillText = `/ ${this.filter}`;
+    const pillNatural = 11 + 5 + monoTextW(pillText, FS.micro);
+    const gapCount = 2 + (showPill ? 1 : 0);
+    const fixedPad = px * 2 + gapCount * gap;
+    const availHintPill = width - fixedPad - controlsW - viewW;
+    const totalAvail = Math.max(0, availHintPill - CHROME_SAFETY);
+    const hintReserve = totalAvail > 140 ? Math.min(120, totalAvail * 0.4) : 0;
+    const pillMaxW = showPill ? Math.max(0, Math.min(pillNatural, totalAvail - hintReserve)) : 0;
+    const hintAvail = showPill ? Math.max(0, totalAvail - pillMaxW) : totalAvail;
+    const hintW = monoTextW(hintText, FS.micro);
+    const truncHint = tiny || hintW > hintAvail + 0.01;
+    const hint = div().id("fleet-hint").flex_1().min_w(0).whitespace_nowrap().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted)
+      .when(truncHint, (e) => e.truncate().tooltip(hintText)).child(hintText);
+    const pill = showPill
+      ? h_flex().id("fleet-filter-pill").flex_none().min_w(0).max_w(pillMaxW).overflow_hidden().gap(5).items_center().text_color(t.foreground)
+        .tooltip(pillText)
+        .child(ic("filter", 11, t.foreground))
+        .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).tooltip(pillText).child(pillText))
+      : null;
+    const controls = h_flex().flex_none().gap(wrapperGap).items_center().children(specs.map(renderControl));
     return h_flex().id("fleet-footer").h(FOOTER).flex_none().px(px).items_center().gap(gap).border_t(1).border_color(t.hairline)
       .child(hint)
-      .when(Boolean(this.filter) && !this.filtering, (e) => e.child(h_flex().flex_none().gap(5).items_center().text_color(t.foreground)
-        .child(ic("filter", 11, t.foreground))
-        .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).child(`/ ${this.filter}`))))
+      .when(Boolean(pill), (e) => e.child(pill))
       .child(controls)
-      .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(pinned ? t.foreground : t.muted).child(tiny ? view.toUpperCase() : track(view)));
+      .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(pinned ? t.foreground : t.muted).child(viewStr));
   }
 
   /** @param {Context} cx */
