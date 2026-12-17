@@ -212,6 +212,72 @@ test("layoutSpace: one space alone, with stubs for messages that leave it", () =
   assert.equal(layoutSpace(tree(), "nope", msgs, 1400).group, null);
 });
 
+test("layoutSpace: folded child cross-space message keeps a stub anchored on its parent", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 2, last: 20, text: "from kid" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t1"]) });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.ok(!at.t2, "the child is hidden under the folded parent");
+  assert.equal(g.stubs.length, 1, "the cross-space message still draws a stub");
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last, s.text], ["t1", "t6", "space:s2", "docs", true, 2, 20, "from kid"]);
+  assert.equal(s.x0, at.t1.x + at.t1.w, "stub starts at the visible parent's right edge");
+  assert.equal(s.y0, at.t1.y + at.t1.h / 2);
+});
+
+test("layoutSpace: a folded agent that is drawn anchors its own cross-space stub", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 1, last: 5, text: "folded self" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t2"]) });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.equal(at.t2.folded, true);
+  assert.ok(!at.t4, "its child is hidden");
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far], ["t2", "t6"]);
+  assert.equal(s.x0, at.t2.x + at.t2.w);
+});
+
+test("layoutSpace: parent and folded child messaging the same far endpoint share one stub", () => {
+  const msgs = [
+    { from: "t1", to: "t6", count: 1, last: 10, text: "parent" },
+    { from: "t2", to: "t6", count: 2, last: 30, text: "child" },
+  ];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t1"]) });
+  assert.equal(g.stubs.length, 1, "one stub per local+far pair");
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.out, s.count, s.last, s.text], ["t1", "t6", true, 3, 30, "child"]);
+  assert.equal(new Set(g.stubs.map((x) => `stub-${x.local}-${x.far}`)).size, 1, "stub ids are unique");
+});
+
+test("layoutSpace: non-folded cross-space stub keeps its local endpoint and coordinates", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 2, last: 20, text: "x" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800 });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last, s.text], ["t2", "t6", "space:s2", "docs", true, 2, 20, "x"]);
+  assert.equal(s.x0, at.t2.x + at.t2.w);
+  assert.equal(s.y0, at.t2.y + at.t2.h / 2);
+  assert.ok(s.x1 > Math.max(...g.nodes.map((n) => n.x + n.w)));
+});
+
+test("layoutSpace: folded far endpoint still names a stub through the full tree", () => {
+  const sp = [
+    { id: "s1", name: "web", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }] },
+    { id: "s2", name: "docs", machine: null, tabs: [{ id: "b1", name: "1", index: 1 }] },
+  ];
+  const ts = [
+    term("p", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("f", { labels: { "herdr.space": "s2", "herdr.tab": "b1" } }),
+    term("kid", { parent: "f", name: "hidden-far" }),
+  ];
+  const roots = buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
+  const msgs = [{ from: "p", to: "kid", count: 1, last: 9, text: "to kid" }];
+  const g = layoutSpace(roots, "space:s1", msgs, 1400, { height: 800, folded: new Set(["f"]) });
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last], ["p", "kid", "space:s2", "docs", true, 1, 9]);
+});
+
 test("layoutSpace fills rows to the width: two roots side by side, many wrap", () => {
   const two = buildTree({ terminals: [term("a", { labels: { "herdr.space": "s3" } }), term("b", { labels: { "herdr.space": "s3" } })], agents: [], spaces }).roots;
   const g = layoutSpace(two, "space:s3", [], 1400, { height: 800 });
