@@ -48,8 +48,8 @@ live app-state changes only and need hands-on confirmation:
 1. **Dossier open/capped scroll**: open a message/task-heavy card near the bottom at zoom 1.0 and 1.6;
    confirm the fixed header/action row, the middle scrollbar cue, wheel scrolling the body without
    panning the canvas, and Esc/header close.
-2. **Pointer affordances**: rail `◂ overview` click (returns to overview), overview space-label
-   hover/cursor/tooltip + double-click to scope, card hover/drag/pan, close `✕`, tag/rail tooltips.
+2. **Pointer affordances**: rail `overview` row click (chevron-left SVG icon; pins overview), overview space-label
+   hover/cursor/tooltip + double-click to scope (persists the chosen space), card hover/drag/pan, close `✕`, tag/rail tooltips.
 3. **Keyboard/focus**: arrows/hjkl, Tab/Shift-Tab, Enter, p, Shift-K, Space, n, `/` filter + no-match
    message, s/f toggles, z, `[`/`]`, r, 0, Esc ladder, focus visibility on the frameless window.
 4. **Persisted pan/mode/toggles** across reopen (`z overview` pins mode; `0` resets pan; `r` relayout).
@@ -62,8 +62,9 @@ live app-state changes only and need hands-on confirmation:
      controls stay visible.
    - Carried minors not promoted: `HEADLESS` is a subset of `LIVE` in the header row; Fleet shows
      core `done` where `herdr-app ls` says `idle`; the unknown-status pane (`t1hc`) shows Docker/app
-     mismatch vs `herdr-app ls`; scoped-mode filter counts only the shown space; unknown leading
-     sparkline buckets render blank; `win98` theme file is invalid/unapplicable for live testing.
+     mismatch vs `herdr-app ls`; unknown leading sparkline buckets render blank; `win98` theme file
+     is invalid/unapplicable for live testing. (The scoped-mode filter was later changed to search
+     the whole fleet and switch to a matching space.)
 6. **Design judgment calls**: cross-space children are split out of their parent (no cross-space
    parent edge; dossier parent link still works); compact footer threshold is 1500 logical px; rail
    overview row sets mode to pinned `overview`.
@@ -134,8 +135,9 @@ icons during the 200 ms fade-out).
 5. **Carried pre-existing minors (not regressions):** header left counts clip by design at high zoom;
    `fits` 10% tolerance can overlap the legend at extreme zoom; scoped compact footer truncates above
    ~2.0; HEADLESS is a subset of LIVE; `done` vs Herdr `idle` naming; unknown sparkline leading
-   buckets blank; `win98` theme unusable for live testing; area-label double-click does not persist
-   the space; final verifier's minor inactive action-icon gap during a prev-dossier fade-out.
+   buckets blank; `win98` theme unusable for live testing; final verifier's minor inactive
+   action-icon gap during a prev-dossier fade-out. (Area-label double-click was later fixed to
+   persist the chosen space via `showSpace` + `setMode("space")` across a cold reopen.)
 
 ## Rollback (cycles 6-9 + docs)
 

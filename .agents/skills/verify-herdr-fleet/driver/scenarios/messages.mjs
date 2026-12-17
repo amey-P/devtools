@@ -89,6 +89,11 @@ export async function messages(run) {
     const sel = run.fleet.sel;
     run.expect("second click selects the other endpoint", sel === "t1" || sel === "t2", sel);
     run.expect("the endpoint changed", sel !== first, { first, sel });
+    await run.key("m");
+    const mDelta = lastAction(run).delta;
+    run.expect("m jumps back to the other endpoint of the message edge with no host run or close",
+      run.fleet.sel === first && (run.isOpen("t1") || run.isOpen("t2")) && mDelta.runs.length === 0 && mDelta.closed.length === 0,
+      { before: sel, after: run.fleet.sel, open: run.openIds(), runs: mDelta.runs, closed: mDelta.closed });
     await run.key("escape");
   });
 
@@ -258,6 +263,16 @@ export async function messages(run) {
     let delta = lastAction(run).delta;
     run.expect("m on an agent with no messages is a safe no-op", run.fleet.sel === "t1" && run.isOpen("t1") && delta.runs.length === 0 && delta.closed.length === 0, { sel: run.fleet.sel, runs: delta.runs, closed: delta.closed });
 
+    await run.startFresh(messages());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t2");
+    run.expect("precondition: t2 dossier open with a message from t1", run.isOpen("t2"), run.view().ids);
+    await run.key("m");
+    delta = lastAction(run).delta;
+    run.expect("m from t2 jumps to the msgto/edge peer t1 with no host run or close",
+      run.isOpen("t1") && run.fleet.sel === "t1" && delta.runs.length === 0 && delta.closed.length === 0,
+      { sel: run.fleet.sel, open: run.openIds(), runs: delta.runs, closed: delta.closed });
+
     await run.startFresh(crossSpace());
     await run.resize(620, 320);
     await run.clickCard("card-t1");
@@ -318,6 +333,11 @@ export async function messages(run) {
     const rows = messageRows(run, "t2");
     const dossierText = norm(textOf(run.byId("card-dossier-t2")));
     const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
+    run.expect(
+      "ten-message dossier shows the latest 8 of 10 truncation label",
+      dossierText.includes("M E S S A G E S · 1 0") && dossierText.includes("latest 8 of 10"),
+      { dossierText },
+    );
     run.expect(
       "ten-message dossier shows documented truncation: newest 8 rows and no hidden-count indicator",
       rows.length === 8 && !dossierText.includes("Message number 0") && !dossierText.includes("Message number 1") && !hiddenIndicator,

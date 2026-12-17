@@ -497,6 +497,9 @@ export async function dossier(run) {
     run.expect("pinned action button says unpin ⇧p", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN⇧P", pinBtn ? textOf(pinBtn) : null);
     await run.click("act-pin-t1");
     expectExactRuns(run, "unpin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: false } }]);
+    await run.key("p", { shift: true });
+    expectExactRuns(run, "Shift-P unpin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: false } }]);
+    run.expect("Shift-P unpin keeps the dossier open", run.isOpen("t1"));
   });
 
   await run.step("fold writes storage and persists across a cold reopen", async () => {
@@ -570,6 +573,15 @@ export async function dossier(run) {
       && !run.byId("act-keep-t4")
       && !run.byId("act-pin-t4"),
       { focus: hasClickHandler(run, "act-focus-t4"), peek: hasClickHandler(run, "act-peek-t4"), keep: Boolean(run.byId("act-keep-t4")), pin: Boolean(run.byId("act-pin-t4")) });
+    run.expect("ended focus/peek controls expose disabled button semantics without tab stops",
+      ["act-focus-t4", "act-peek-t4"].every((id) => {
+        const b = run.byId(id);
+        const calls = b ? b.__node().calls : [];
+        return Boolean(b) && calls.some((c) => c[0] === "disabled" && c[1] === true)
+          && calls.some((c) => c[0] === "role" && c[1] === "button")
+          && calls.some((c) => c[0] === "accessibility_label") && !calls.some((c) => c[0] === "tab_stop");
+      }),
+      ["act-focus-t4", "act-peek-t4"].map((id) => ({ id, calls: run.byId(id)?.__node().calls ?? null })));
   });
 
   // Clear carried finished storage so this independent fresh-start step begins empty; startFresh clears again.
@@ -712,11 +724,14 @@ export async function dossier(run) {
     await run.clickCard("card-t1");
     const card = run.byId("card-t1");
     run.expect("selected card exposes aria_selected true with role/label/tab", hasCall(card, "role", "button") && hasCall(card, "accessibility_label") && hasCall(card, "aria_selected", true) && hasCall(card, "tab_stop", true), card ? card.__node().calls : null);
+    const siblingCard = run.byId("card-t2");
+    run.expect("unselected card exposes aria_selected false with role/label/tab", Boolean(siblingCard) && hasCall(siblingCard, "role", "button") && hasCall(siblingCard, "accessibility_label") && hasCall(siblingCard, "aria_selected", false) && hasCall(siblingCard, "tab_stop", true), siblingCard ? siblingCard.__node().calls : null);
     const go = run.byId("go-t1-t2");
     run.expect("dossier link has role/label/tab and min height 24", hasCall(go, "role", "button") && hasCall(go, "accessibility_label") && hasCall(go, "tab_stop", true) && nodeOf(go).styles.min_h >= 24, go ? { styles: nodeOf(go).styles, calls: go.__node().calls } : null);
     for (const id of ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"]) {
       const el = run.byId(id);
       run.expect(`${id} height is at least 24`, Boolean(el) && nodeOf(el).styles.h >= 24 && nodeOf(el).styles.min_h >= 24, el ? nodeOf(el).styles : null);
+      run.expect(`${id} exposes button role, accessible label and tab stop`, Boolean(el) && hasCall(el, "role", "button") && hasCall(el, "accessibility_label") && hasCall(el, "tab_stop", true), el ? el.__node().calls : null);
     }
 
     const longName = "Very Long Agent Name That Truncates Everywhere";
@@ -752,6 +767,7 @@ export async function dossier(run) {
     const to = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("msgto-t1-"));
     run.expect("absent message recipient link is rendered", Boolean(to), run.view().ids);
     run.expect("absent link has no click handler or pointer cursor", Boolean(to) && !findHandler(to, "click") && !to.__node().calls.some((c) => c[0] === "cursor_pointer"), to ? { handlers: to.__node().handlers, calls: to.__node().calls } : null);
+    run.expect("absent link is marked disabled with button role and label", Boolean(to) && to.__node().calls.some((c) => c[0] === "disabled" && c[1] === true) && to.__node().calls.some((c) => c[0] === "role" && c[1] === "button") && to.__node().calls.some((c) => c[0] === "accessibility_label"), to ? to.__node().calls : null);
     run.expect("absent link tooltip explains it is not in the fleet", Boolean(to) && String(to.__node().tooltip).includes("not in this fleet"), to ? to.__node().tooltip : null);
     let error = null;
     try { await run.click(to.__node().id); } catch (e) { error = String(e?.message ?? e); }
@@ -763,6 +779,12 @@ export async function dossier(run) {
     await run.clickCard("card-t2");
     const presentLink = find(run.root, (_e, n) => typeof n.id === "string" && n.id.startsWith("msgto-t2-"));
     run.expect("present recipient link keeps its click handler", Boolean(presentLink) && Boolean(findHandler(presentLink, "click")), presentLink ? presentLink.__node().handlers.map((h) => h.event) : run.view().ids);
+    run.expect("present recipient link has 24px target, button role, label and tab stop",
+      Boolean(presentLink) && nodeOf(presentLink).styles.min_h >= 24
+        && presentLink.__node().calls.some((c) => c[0] === "role" && c[1] === "button")
+        && presentLink.__node().calls.some((c) => c[0] === "accessibility_label")
+        && presentLink.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true),
+      presentLink ? { styles: nodeOf(presentLink).styles, calls: presentLink.__node().calls } : null);
   });
 
   run.storage.api.clear();
@@ -780,9 +802,20 @@ export async function dossier(run) {
       const dossier = dossierNode();
       run.expect(`at ${w}x${h} the dossier renders`, Boolean(card) && Boolean(dossier), run.view().ids);
       run.expect(`at ${w}x${h} the dossier width fits the scoped canvas with padding`, Boolean(dossier) && dossier.styles.w <= canvasW - 24 + 1e-6, { canvasW, dossier: dossier?.styles });
+      run.expect(`at ${w}x${h} the dossier uses the full available width capped at 460`, Boolean(dossier) && dossier.styles.w === Math.min(460, canvasW - 24), { canvasW, w: dossier?.styles.w });
       run.expect(`at ${w}x${h} the dossier screen bounds sit inside the canvas`, Boolean(card) && plane.styles.left + card.styles.left >= 0 && plane.styles.left + card.styles.left + card.styles.w <= canvasW + 1e-6, { plane: { x: plane.styles.left, y: plane.styles.top }, card: card?.styles, canvasW });
       run.expect(`at ${w}x${h} the dossier height is capped and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 38 - 26 - 16 + 1e-6, { max_h: dossier?.styles.max_h, h });
+      const body = run.byId("open-body-t1");
+      run.expect(`at ${w}x${h} the dossier body is the vertical scroll container and stops wheel propagation`,
+        Boolean(body) && nodeOf(body).calls.some((c) => c[0] === "overflow_y_scrollbar")
+          && nodeOf(body).handlers.some((h) => h.event === "scroll_wheel")
+          && Boolean(run.byId("open-close-t1")),
+        body ? { calls: nodeOf(body).calls, handlers: nodeOf(body).handlers.map((h) => h.event) } : null);
     }
+    await run.resize(520, 300);
+    await run.click("open-close-t1");
+    expectNoRunsOrClose(run, "scoped 520 close control");
+    run.expect("visible close control closes the dossier at 520x300 without closing Fleet", !run.isOpen("t1") && run.fleet.sel === null, { sel: run.fleet.sel, open: run.isOpen("t1") });
   });
 
   // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
