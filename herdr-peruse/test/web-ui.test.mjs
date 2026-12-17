@@ -243,7 +243,10 @@ test("editor save/cancel/remove restore focus and dirty drafts block silent edit
 });
 
 test("local markdown links render inert text; external links keep target/rel safety", () => {
-  assert.match(app, /Local links open in Herdr/);
+  assert.match(app, /Local link \(not followed in the browser; open in Herdr\)/);
+  assert.doesNotMatch(app, /Local links open in Herdr/);
+  assert.match(app, /local-link/);
+  assert.match(html, /\.content \.local-link\s*\{[^}]*text-decoration:\s*underline dotted/);
   assert.match(app, /const EXTERNAL_LINK = \/\^\(https\?:\|mailto:\|#\)\/i/);
   assert.match(app, /span\.append\(\.\.\.el\.childNodes\)/);
   assert.match(app, /el\.setAttribute\("target", "_blank"\)/);
@@ -270,4 +273,97 @@ test("unknown-review error is an alert with an All reviews recovery link", () =>
   assert.match(catchBlock, /role: "alert"/);
   assert.match(catchBlock, /href: "\/"/);
   assert.match(catchBlock, /All reviews/);
+});
+
+
+// ---- Cycle 3 Task 4 contracts ---------------------------------------------------------------------------
+
+test("table cells keep natural width and scroll inside the table; prose wrapping stays intact", () => {
+  const content = /(?:^|\n)\s*\.content\s*\{([^}]*)\}/.exec(html);
+  assert.ok(content && /overflow-wrap:\s*anywhere/.test(content[1]), "prose still wraps anywhere");
+  const tableRule = /\.content table\s*\{([^}]*)\}/.exec(html);
+  assert.ok(tableRule, "table rule present");
+  assert.match(tableRule[1], /overflow-x:\s*auto/);
+  assert.match(tableRule[1], /width:\s*max-content/);
+  assert.match(tableRule[1], /min-width:\s*100%/);
+  const cellRule = /\.content th,\s*\.content td\s*\{([^}]*)\}/.exec(html);
+  assert.ok(cellRule, "table cell rule present");
+  assert.match(cellRule[1], /overflow-wrap:\s*normal/);
+  assert.match(cellRule[1], /font-variant-numeric:\s*tabular-nums/);
+});
+
+test("error-banner links meet AA contrast on the error tint in both themes", () => {
+  const rule = /\.banner\.error a\s*\{([^}]*)\}/.exec(html);
+  assert.ok(rule, "error banner link rule present");
+  assert.match(rule[1], /color:\s*var\(--link-error\)/);
+  for (const [scheme, t] of schemes) {
+    assert.ok(t["link-error"], `${scheme}: --link-error token present`);
+    const tint = mix(t.remove, t.surface, 0.10);
+    const r = contrast(t["link-error"], tint);
+    assert.ok(r >= 4.5, `${scheme}: --link-error on error tint is ${r.toFixed(2)}:1 (need 4.5)`);
+  }
+});
+
+test("selected chip hover keeps a distinct selected treatment", () => {
+  const hover = /\.chip:hover:not\(:disabled\):not\(\.on\),\s*\.opt:hover:not\(\.on\)\s*\{([^}]*)\}/.exec(html);
+  assert.ok(hover, "unselected hover rule excludes .on");
+  const onHover = /\.chip\.on:hover:not\(:disabled\)\s*\{([^}]*)\}/.exec(html);
+  assert.ok(onHover, "selected chip hover variant present");
+  assert.match(onHover[1], /background:\s*color-mix\(in srgb, var\(--ok\) 16%, var\(--surface\)\)/);
+  // The base selected tint (10%) stays later/specific enough not to be wiped by plain hover.
+  assert.match(html, /\.chip\.on, \.opt\.on\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--ok\) 10%, var\(--surface\)\)/);
+});
+
+test("touch targets are at least 44px through 768px, including editor, general, chips and brand", () => {
+  const media = /@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n  \}/.exec(html);
+  assert.ok(media, "@media (max-width: 768px) block present");
+  const block = media[1];
+  for (const sel of [
+    ".actions button", ".actions a", ".tools button", ".note .head .small", ".choice .small",
+    ".editor .bar button", ".general .outline", ".chip", "header.top .brand",
+  ]) {
+    assert.ok(block.includes(sel), `768px touch rule includes ${sel}`);
+  }
+  assert.match(block, /min-height:\s*44px/);
+});
+
+test("heading levels step from H3 to H4", () => {
+  const h3Rule = /\.content h3\s*\{([^}]*)\}/.exec(html);
+  const h4Rule = /\.content h4\s*\{([^}]*font-size:[^}]*)\}/.exec(html);
+  assert.ok(h3Rule && h4Rule, "H3 and H4 rules present");
+  const h4Size = num(/font-size:\s*([\d.]+)em/.exec(h4Rule[1])?.[1] ?? "0");
+  const h4Weight = num(/font-weight:\s*(\d+)/.exec(h4Rule[1])?.[1] ?? "0");
+  assert.ok(h4Size > 0 && h4Size < 1, `H4 step below H3 is ${h4Size}em`);
+  assert.ok(h4Weight > 0 && h4Weight <= 600, `H4 weight is ${h4Weight}`);
+});
+
+test("editor save/cancel clear the block's explicit open state", () => {
+  const saveEdit = /function saveEdit\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  const cancelEdit = /function cancelEdit\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(saveEdit, /S\.open = null;/);
+  assert.match(cancelEdit, /S\.open = null;/);
+  assert.match(saveEdit, /focusAfterRender\(block\)/);
+  assert.match(cancelEdit, /focusAfterRender\(block\)/);
+});
+
+test("selected chip wraps label and description beside the tick for a shared left edge", () => {
+  assert.match(app, /class: "chip-body"/);
+  assert.match(html, /\.chip\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(html, /\.chip-body\s*\{[^}]*display:\s*block/);
+  assert.match(html, /\.chip\.on \.tick\s*\{[^}]*width:\s*1\.1em/);
+});
+
+test("sub metadata renders whole nowrap units with non-dangling separators", () => {
+  assert.match(html, /\.meta-item\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(app, /const metaUnits = \(parts\) =>/);
+  assert.match(app, /h\("div", \{ class: "sub" \}, metaUnits\(\[\.\.\.whoParts\(r\.parent\), r\.file && \{ text: r\.file \}, ago\(r\.created\), stateText\]\)\)/);
+  assert.match(html, /\.sub \.meta-item\.meta-path\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(app, /const whoParts = \(p\) => \[p\?\.name \|\| p\?\.app \|\| "agent", p\?\.space_name/);
+});
+
+test("main bottom clearance follows the measured action-bar height", () => {
+  const mainRule = /main\s*\{([^}]*)\}/.exec(html);
+  assert.ok(mainRule, "main rule present");
+  assert.match(mainRule[1], /padding:[^;]*calc\(var\(--actions-h,\s*\d+px\) \+ 2[0-9]px\)/);
+  assert.match(app, /new ResizeObserver\(syncActionsHeight\)\.observe\(\$actions\)/);
 });

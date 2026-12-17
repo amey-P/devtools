@@ -50,7 +50,14 @@ function ago(ms) {
   return `${Math.floor(s / 86400)} d ago`;
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const who = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && (/^tab\b/i.test(p.tab_name) ? p.tab_name : `tab ${p.tab_name}`)].filter(Boolean).join(" · ");
+const whoParts = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && (/^tab\b/i.test(p.tab_name) ? p.tab_name : `tab ${p.tab_name}`)].filter(Boolean);
+const who = (p) => whoParts(p).join(" · ");
+/** Metadata units stay whole when wrapping; the separator leads the next unit so it never dangles at line end. */
+const metaUnits = (parts) => parts.filter(Boolean).map((part, i) => {
+  const wrap = typeof part === "object";
+  const text = wrap ? part.text : String(part);
+  return h("span", { class: wrap ? "meta-item meta-path" : "meta-item" }, i ? ` · ${text}` : text);
+});
 
 // --- choice hydration helpers (pure; exercised by web-ui.test.mjs) ---
 /** Same clip as feedback.js: one line, ellipsis past n. */
@@ -126,11 +133,11 @@ function clean(node) {
     if (tag === "a") {
       const href = el.getAttribute("href");
       if (href == null || !EXTERNAL_LINK.test(href.trim())) {
-        // Local/relative links have no browser route; keep the words as inert text instead of a JSON 404 tab.
+        // Local/relative links have no browser route; keep the words as identified inert text instead of a JSON 404 tab.
         const span = document.createElement("span");
-        span.setAttribute("title", "Local links open in Herdr");
+        span.setAttribute("title", "Local link (not followed in the browser; open in Herdr)");
         const cls = el.getAttribute("class");
-        if (cls) span.setAttribute("class", cls);
+        span.setAttribute("class", cls ? `${cls} local-link` : "local-link");
         span.append(...el.childNodes);
         el.replaceWith(span);
         clean(span);
@@ -144,10 +151,20 @@ function clean(node) {
   return node;
 }
 
+function wrapTables(root) {
+  for (const table of [...root.querySelectorAll("table")]) {
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  return root;
+}
+
 function fragment(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
-  return clean(t.content);
+  return wrapTables(clean(t.content));
 }
 const md = (src) => fragment(marked.parse(src, { gfm: true, breaks: false }));
 
@@ -190,7 +207,7 @@ async function openInbox() {
       h("div", { class: "what" },
         h("div", { class: "kind" }, KIND[r.kind] ?? r.kind, r.version > 1 ? ` · v${r.version}` : ""),
         h("div", { class: "title" }, r.title || "Untitled"),
-        h("div", { class: "meta" }, who(r.parent), " · ", ago(r.at))),
+        h("div", { class: "meta" }, metaUnits([...whoParts(r.parent), ago(r.at)]))),
       h("span", { class: "tag" }, STATE[r.state] ?? r.state));
     const now = Date.now();
     const WEEK = 7 * 86400e3;
@@ -283,7 +300,7 @@ function render() {
   const head = [
     h("div", { class: "kind" }, KIND[r.kind] ?? r.kind, r.version > 1 ? ` · v${r.version}` : ""),
     h("h1", { class: "doc-title" }, r.title),
-    h("div", { class: "sub" }, who(r.parent), r.file ? ` · ${r.file}` : "", " · ", ago(r.created), " · ", stateText),
+    h("div", { class: "sub" }, metaUnits([...whoParts(r.parent), r.file && { text: r.file }, ago(r.created), stateText])),
   ];
   const banners = [
     S.error && h("div", { class: "banner error", role: "alert" }, S.error),
@@ -415,7 +432,7 @@ function choiceBlock(b, i, open) {
       return h("button", {
         class: on ? "chip on" : "chip", disabled: !open, "aria-pressed": on ? "true" : "false",
         onclick: () => pick(i, o.label),
-      }, choiceTick(), o.label, o.description ? h("span", { class: "d" }, o.description) : null);
+      }, choiceTick(), h("span", { class: "chip-body" }, o.label, o.description ? h("span", { class: "d" }, o.description) : null));
     })));
 }
 
@@ -510,6 +527,7 @@ function saveEdit() {
   if (e.ann) S.anns = S.anns.map((a) => (a.id === e.ann ? { ...a, text: e.text, quote: e.quote } : a));
   else S.anns.push({ id: `w${++S.seq}`, block: e.block, type: e.type, quote: e.quote, text: e.text, created: Date.now() });
   S.editing = null;
+  S.open = null;
   S.msg = null;
   save();
   render();
@@ -519,6 +537,7 @@ function cancelEdit() {
   if (!S.editing) return;
   const block = S.editing.block;
   S.editing = null;
+  S.open = null;
   render();
   focusAfterRender(block);
 }
@@ -723,4 +742,5 @@ function send() {
 }
 
 addEventListener("resize", syncActionsHeight);
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncActionsHeight).observe($actions);
 route();
