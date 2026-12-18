@@ -50,7 +50,57 @@ function ago(ms) {
   return `${Math.floor(s / 86400)} d ago`;
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const who = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && (/^tab\b/i.test(p.tab_name) ? p.tab_name : `tab ${p.tab_name}`)].filter(Boolean).join(" · ");
+const whoParts = (p) => [p?.name || p?.app || "agent", p?.space_name, p?.tab_name && (/^tab\b/i.test(p.tab_name) ? p.tab_name : `tab ${p.tab_name}`)].filter(Boolean);
+const who = (p) => whoParts(p).join(" · ");
+/** Metadata units stay whole when wrapping; the separator leads the next unit so it never dangles at line end. */
+const metaUnits = (parts) => parts.filter(Boolean).map((part, i) => {
+  const wrap = typeof part === "object";
+  const text = wrap ? part.text : String(part);
+  if (wrap) return h("span", { class: "meta-item meta-path" },
+    i ? h("span", { class: "meta-sep" }, " · ") : null,
+    h("span", { class: "meta-path-text" }, text));
+  return h("span", { class: "meta-item" }, i ? ` · ${text}` : text);
+});
+
+// --- choice hydration helpers (pure; exercised by web-ui.test.mjs) ---
+/** Same clip as feedback.js: one line, ellipsis past n. */
+function clipText(s, n = 70) {
+  const one = String(s ?? "").replace(/\s+/g, " ").trim();
+  return one.length > n ? one.slice(0, n - 1) + "…" : one;
+}
+
+/** Picked labels by choice question from stored feedback/sent markdown (`## N. Decision: "…"` + `**Picked:** …`). */
+function parseChoicePicks(md) {
+  const out = new Map();
+  if (typeof md !== "string" || !md) return out;
+  let question = null;
+  for (const line of md.split(/\r?\n/)) {
+    const h = /^##\s+\d+\.\s+Decision:\s+"(.*)"\s*$/.exec(line);
+    if (h) { question = h[1]; continue; }
+    if (question === null) continue;
+    const p = /^\*\*Picked:\*\*\s*(.+?)\s*$/.exec(line);
+    if (p) {
+      out.set(question, p[1].split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean));
+      question = null;
+    }
+  }
+  return out;
+}
+
+/** The recorded picks for `question` from stored markdown sources, in source order. */
+function choicePickFromMarkdown(question, sources) {
+  const norm = clipText(question, 100000);
+  const key = clipText(question, 90);
+  for (const source of sources ?? []) {
+    const map = parseChoicePicks(source);
+    if (!map.size) continue;
+    if (map.has(norm)) return [...map.get(norm)];
+    if (map.has(key)) return [...map.get(key)];
+    for (const [k, v] of map) if (k.endsWith("…") && key.startsWith(k.slice(0, -1))) return [...v];
+  }
+  return [];
+}
+// --- end choice hydration helpers ---
 
 // ---- untrusted content --------------------------------------------------------------------------------------
 // Agent text becomes HTML through marked, then only known-safe elements and attributes are kept. (The page's CSP
@@ -60,6 +110,7 @@ const TAGS = new Set(("a abbr b blockquote br caption code col colgroup dd del d
   + "hr i img input ins kbd li mark ol p pre q s samp small span strong sub summary sup table tbody td tfoot th thead tr u ul").split(" "));
 const DROP = new Set("script style iframe frame frameset object embed form textarea select button link meta base svg math template noscript".split(" "));
 const ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "align", "start", "type", "checked", "disabled", "open", "class"]);
+const EXTERNAL_LINK = /^(https?:|mailto:|#)/i;
 
 function safeUrl(v, img) {
   const s = v.trim();
@@ -82,16 +133,41 @@ function clean(node) {
       if (!ok) el.removeAttribute(a.name);
     }
     if (tag === "input") { if (el.getAttribute("type") !== "checkbox") { el.remove(); continue; } el.setAttribute("disabled", ""); }
-    if (tag === "a") { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); }
+    if (tag === "a") {
+      const href = el.getAttribute("href");
+      if (href == null || !EXTERNAL_LINK.test(href.trim())) {
+        // Local/relative links have no browser route; keep the words as identified inert text instead of a JSON 404 tab.
+        const span = document.createElement("span");
+        span.setAttribute("title", "Local link (not followed in the browser; open in Herdr)");
+        const cls = el.getAttribute("class");
+        span.setAttribute("class", cls ? `${cls} local-link` : "local-link");
+        span.append(...el.childNodes);
+        el.replaceWith(span);
+        clean(span);
+        continue;
+      }
+      el.setAttribute("target", "_blank");
+      el.setAttribute("rel", "noopener noreferrer");
+    }
     clean(el);
   }
   return node;
 }
 
+function wrapTables(root) {
+  for (const table of [...root.querySelectorAll("table")]) {
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  return root;
+}
+
 function fragment(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
-  return clean(t.content);
+  return wrapTables(clean(t.content));
 }
 const md = (src) => fragment(marked.parse(src, { gfm: true, breaks: false }));
 
@@ -114,6 +190,7 @@ function route() {
   timer = null;
   $actions.hidden = true;
   $actions.replaceChildren();
+  syncActionsHeight();
   const m = /^\/r\/([\w-]+)$/.exec(location.pathname);
   if (m) openReview(m[1]); else openInbox();
 }
@@ -127,19 +204,24 @@ async function openInbox() {
   const draw = async () => {
     let list;
     try { list = (await api("GET", "/api/reviews")).reviews; }
-    catch (e) { $app.replaceChildren(h("div", { class: "banner error" }, `Can't reach Peruse: ${e.message}`)); return; }
+    catch (e) { $app.replaceChildren(h("div", { class: "banner error", role: "alert" }, `Can't reach Peruse: ${e.message}`)); return; }
     if (view !== "inbox") return;
     const row = (r) => h("a", { class: `row st-${RAIL[r.state] ?? "closed"}`, href: `/r/${r.id}`, "data-nav": true },
       h("div", { class: "what" },
         h("div", { class: "kind" }, KIND[r.kind] ?? r.kind, r.version > 1 ? ` · v${r.version}` : ""),
         h("div", { class: "title" }, r.title || "Untitled"),
-        h("div", { class: "meta" }, who(r.parent), " · ", ago(r.at))),
+        h("div", { class: "meta" }, metaUnits([...whoParts(r.parent), ago(r.at)]))),
       h("span", { class: "tag" }, STATE[r.state] ?? r.state));
-    const needs = list.filter((r) => r.needsYou);
-    const rest = list.filter((r) => !r.needsYou).slice(0, 50);
+    const now = Date.now();
+    const WEEK = 7 * 86400e3;
+    const needs = list.filter((r) => r.needsYou)
+      .sort((a, b) => (a.state === "pending") === (b.state === "pending") ? (a.created ?? a.at) - (b.created ?? b.at) : a.state === "pending" ? -1 : 1);
+    const rest = list.filter((r) => !r.needsYou && now - r.at < WEEK).sort((a, b) => b.at - a.at).slice(0, 50);
     $app.replaceChildren(...[
       h("div", { class: "group" }, "Needs you"),
-      needs.length ? needs.map(row) : h("p", { class: "empty" }, "Nothing waiting on you."),
+      needs.length ? needs.map(row) : h("p", { class: "empty" },
+        h("span", { class: "empty-title" }, "Nothing waiting on you."),
+        h("span", { class: "empty-hint" }, "Plans, documents, and questions from your agents wait here.")),
       rest.length ? [h("div", { class: "group" }, "Resolved · last 7 days"), rest.map(row)] : null].flat(2).filter(Boolean));
   };
   await draw();
@@ -159,13 +241,23 @@ const store = {
 
 async function openReview(id) {
   view = `review:${id}`;
+  S = null;
   let data;
   try { data = await api("GET", `/api/reviews/${id}`); }
-  catch (e) { $app.replaceChildren(h("div", { class: "banner error" }, e.status === 404 ? "No such review: it may have been cleaned up." : e.message)); return; }
+  catch (e) {
+    const msg = e.status === 404 ? "No such review: it may have been cleaned up." : e.message;
+    document.title = "Peruse";
+    $crumb.textContent = "Reviews";
+    $app.className = "";
+    $app.replaceChildren(h("div", { class: "banner error", role: "alert" },
+      h("div", { class: "confirm" }, msg),
+      h("div", { class: "hint" }, h("a", { href: "/", "data-nav": true }, "All reviews"))));
+    return;
+  }
   const key = `peruse:${id}`;
   const saved = store.get(key);
   S = {
-    id, key, data, editing: null, open: null, busy: false, error: null, msg: null, mine: false,
+    id, key, data, editing: null, open: null, busy: false, error: null, msg: null, mine: false, revealResult: false,
     anns: Array.isArray(saved?.anns) ? saved.anns : Array.isArray(data.draft) ? data.draft : [],
     choice: null,
     seen: new Set(), // notes already drawn: only new ones play their entrance
@@ -205,19 +297,39 @@ const isOpen = () => {
 function render() {
   const r = req();
   const open = isOpen();
+  const unsent = open && r.mode === "send" && S.anns.length > 0;
+  const stateText = unsent ? STATE.draft : STATE[S.data.review.state] ?? S.data.review.state;
   $app.className = open ? "" : "readonly";
   const head = [
     h("div", { class: "kind" }, KIND[r.kind] ?? r.kind, r.version > 1 ? ` · v${r.version}` : ""),
     h("h1", { class: "doc-title" }, r.title),
-    h("div", { class: "sub" }, who(r.parent), r.file ? ` · ${r.file}` : "", " · ", ago(r.created), " · ", STATE[S.data.review.state] ?? S.data.review.state),
+    h("div", { class: "sub" }, metaUnits([...whoParts(r.parent), r.file && { text: r.file }, ago(r.created), stateText])),
   ];
   const banners = [
-    S.error && h("div", { class: "banner error" }, S.error),
-    S.msg && h("div", { class: "banner" }, S.msg),
+    S.error && h("div", { class: "banner error", role: "alert" }, S.error),
+    // The result card is the confirmation on a closed review; keep the transient message for open send-mode rounds.
+    open && S.msg && h("div", { class: "banner" }, S.msg),
     !open && resultCard(),
   ];
   $app.replaceChildren(...[...head, ...banners, ...(r.kind === "choice" ? renderChoice(open) : renderDoc(open))].filter(Boolean));
   renderActions(open);
+  if (S.revealResult) {
+    S.revealResult = false;
+    $app.querySelector('.banner[role="status"]')?.scrollIntoView({ block: "center" });
+  }
+}
+
+function confirmationText() {
+  const st = S.data.review.state;
+  return ({
+    approved: "Approved: the agent carries on.",
+    changes: "Sent back with your notes.",
+    answered: "Answers sent.",
+    read: "Marked as read.",
+    dismissed: "Dismissed.",
+    replaced: "A newer version of this review replaced it.",
+    interrupted: "The agent stopped waiting.",
+  })[st] ?? STATE[st] ?? "Closed";
 }
 
 function resultCard() {
@@ -228,10 +340,19 @@ function resultCard() {
     ? Object.entries(d.answers ?? {}).map(([q, a]) => `${q}\n→ ${a}${notes[q] ? `\nNote: ${notes[q]}` : ""}`).join("\n\n")
     : d?.feedback || d?.notes || (!d && sent?.md) || "";
   const st = RAIL[S.data.review.state];
-  return h("div", { class: st === "ok" ? "banner done" : "banner" }, STATE[S.data.review.state] ?? "Closed", text ? h("div", { class: "result" }, text) : null);
+  return h("div", { class: st === "ok" ? "banner done" : "banner", role: "status" },
+    h("div", { class: "confirm" }, confirmationText()),
+    text ? h("div", { class: "result" }, text) : null);
 }
 
 // ---- documents and plans --------------------------------------------------------------------------------------
+
+/** A short, plain quote of a block for accessible names (the block index stays the stable data handle). */
+function blkSnippet(src, max = 60) {
+  const t = String(src ?? "").replace(/\s+/g, " ").replace(/^[#>*\-\s]+/, "").trim();
+  if (!t) return "this block";
+  return t.length > max ? `${t.slice(0, max).trim()}…` : t;
+}
 
 function blockContent(b) {
   if (b.kind === "choice") return null;
@@ -244,7 +365,9 @@ function renderDoc(open) {
     const notes = S.anns.filter((a) => a.block === i && a.type !== "choice");
     // One colour per block, by what will happen to it: removed, rewritten, or talked about.
     const k = notes.some((a) => a.type === "delete") ? "k-delete" : notes.some((a) => a.type === "replace") ? "k-replace" : notes.length ? "k-comment" : "";
-    const el = h("div", {
+    const snip = blkSnippet(b.src);
+    const actionable = open && b.kind !== "choice";
+    const el = h("div", Object.assign({
       class: ["block", S.open === i && "open", notes.length && "noted", k, k === "k-delete" && "deleted",
         b.level ? `indent-${Math.min(b.level, 4)}` : ""].filter(Boolean).join(" "),
       onclick: (e) => {
@@ -252,12 +375,25 @@ function renderDoc(open) {
         S.open = S.open === i ? null : i;
         render();
       },
-    },
+    }, actionable ? {
+      tabindex: "0",
+      role: "group",
+      "aria-label": `Block ${i + 1}: ${snip}`,
+      onkeydown: (e) => {
+        if (!open || e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          S.open = S.open === i ? null : i;
+          render();
+          $app.querySelectorAll(".block")[i]?.focus();
+        }
+      },
+    } : {}),
     b.kind === "choice" ? choiceBlock(b, i, open) : h("div", { class: "content" }, blockContent(b)),
-    open && b.kind !== "choice" ? h("div", { class: "tools" },
-      h("button", { class: "t-comment", onclick: () => edit(i, "comment") }, "Comment"),
-      h("button", { class: "t-delete", onclick: () => edit(i, "delete") }, "Delete"),
-      h("button", { class: "t-replace", onclick: () => edit(i, "replace") }, "Replace")) : null,
+    open && b.kind !== "choice" ? h("div", { class: "tools", role: "toolbar", "aria-label": `Actions for: ${snip}` },
+      h("button", { class: "t-comment", "aria-label": `Comment on: ${snip}`, onclick: () => edit(i, "comment") }, "Comment"),
+      h("button", { class: "t-delete", "aria-label": `Delete: ${snip}`, onclick: () => edit(i, "delete") }, "Delete"),
+      h("button", { class: "t-replace", "aria-label": `Replace: ${snip}`, onclick: () => edit(i, "replace") }, "Replace")) : null,
     notes.map((a) => noteCard(a, open)),
     S.editing && S.editing.block === i ? editor() : null);
     return el;
@@ -271,18 +407,40 @@ function renderDoc(open) {
   return out;
 }
 
+function choiceTick() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "tick");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M3.5 8.5l3 3 6-7");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
 function choiceBlock(b, i, open) {
   const ann = S.anns.find((a) => a.type === "choice" && a.block === i);
-  const picked = new Set(ann?.picked ?? []);
+  const picked = new Set(ann ? ann.picked ?? [] : choicePickFromMarkdown(b.question, [S.data.decision?.feedback, S.data.decision?.notes, S.data.sent?.md]));
   return h("div", { class: picked.size ? "choice answered" : "choice" },
     h("div", { class: "q" }, b.question, h("span", { class: "kind" }, b.multi ? "  · pick any" : "  · pick one")),
-    h("div", { class: "chips" }, b.options.map((o) => h("button", {
-      class: picked.has(o.label) ? "chip on" : "chip", disabled: !open,
-      onclick: () => pick(i, o.label),
-    }, o.label, o.description ? h("span", { class: "d" }, o.description) : null))));
+    h("div", { class: "chips" }, b.options.map((o) => {
+      const on = picked.has(o.label);
+      return h("button", {
+        class: on ? "chip on" : "chip", disabled: !open, "aria-pressed": on ? "true" : "false",
+        onclick: () => pick(i, o.label),
+      }, choiceTick(), h("span", { class: "chip-body" }, o.label, o.description ? h("span", { class: "d" }, o.description) : null));
+    })));
 }
 
 function pick(i, label) {
+  S.msg = null;
   const b = S.data.blocks[i];
   const prev = S.anns.find((a) => a.type === "choice" && a.block === i);
   const had = new Set(prev?.picked ?? []);
@@ -306,39 +464,123 @@ function noteCard(a, open) {
     a.text?.trim() ? h("div", { class: "body" }, a.text) : null);
 }
 
+function editorDirty(e) {
+  if (!e) return false;
+  const text = String(e.text ?? "");
+  const original = String(e.original ?? "");
+  if (text === original) return false;
+  if (!text.trim() && !original.trim()) return false;
+  return true;
+}
+
+/** Opens the editor focused without scrolling it behind the fixed action bar. */
+function focusEditor() {
+  const ta = document.querySelector(".editor textarea");
+  ta?.focus({ preventScroll: true });
+  revealEditor(document.querySelector(".editor"));
+}
+
+function revealEditor(el) {
+  if (!el) return;
+  const actions = $actions.hidden ? null : $actions.getBoundingClientRect();
+  const limit = actions && actions.height > 0 ? actions.top - 8 : window.innerHeight - 8;
+  const rect = el.getBoundingClientRect();
+  const overlap = rect.bottom - limit;
+  if (overlap <= 0.5) return;
+  const step = Math.min(overlap, Math.max(0, rect.top));
+  if (step > 0) window.scrollBy(0, step);
+}
+
 function edit(block, type, ann = null) {
+  if (S.editing && editorDirty(S.editing)) {
+    S.editing.warn = "Save or cancel this note first.";
+    render();
+    focusEditor();
+    return;
+  }
   const b = block === null ? null : S.data.blocks[block];
-  S.editing = { block, type, ann: ann?.id ?? null, quote: ann?.quote ?? b?.src ?? "", text: ann?.text ?? (type === "replace" && b ? b.src : ""), fresh: true };
+  const text = ann?.text ?? (type === "replace" && b ? b.src : "");
+  S.editing = { block, type, ann: ann?.id ?? null, quote: ann?.quote ?? b?.src ?? "", text, original: text, fresh: true, warn: null };
   S.open = block;
   render();
-  document.querySelector(".editor textarea")?.focus();
+  focusEditor();
 }
 
 function editor() {
   const e = S.editing;
   const ph = e.type === "delete" ? "Why delete it? (optional)" : e.type === "replace" ? "What it should say instead"
     : e.type === "general" ? (req().kind === "plan" ? "Feedback on the plan as a whole" : "Your note") : "Your comment";
-  const ta = h("textarea", { placeholder: `${ph}…`, value: e.text, oninput: (ev) => { e.text = ev.target.value; },
-    onkeydown: (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); saveEdit(); } if (ev.key === "Escape") cancelEdit(); } });
+  const problem = () => {
+    if (e.type === "delete") return "";
+    if (!e.text.trim()) return e.type === "replace" ? "Write what the block should say instead." : e.type === "general" ? "Write a note to add it." : "Write a comment to add it.";
+    if (e.type === "replace" && e.text.trim() === e.quote.trim()) return "Change the text to replace the block.";
+    return "";
+  };
+  const hint = h("div", { class: "hint", role: "status", "aria-live": "polite" }, e.warn || problem());
+  const addBtn = h("button", { class: "primary", disabled: !!problem(), onclick: () => attempt() }, e.ann ? "Save" : "Add note");
+  function attempt() {
+    const p = problem();
+    if (p) { hint.textContent = p; hint.classList.add("error"); return; }
+    saveEdit();
+  }
+  const ta = h("textarea", { placeholder: `${ph}…`, value: e.text,
+    oninput: (ev) => { e.text = ev.target.value; e.warn = null; const p = problem(); addBtn.disabled = !!p; hint.textContent = p; hint.classList.remove("error"); },
+    onkeydown: (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); attempt(); } if (ev.key === "Escape") cancelEdit(); } });
   const cls = `editor k-${e.type}${e.fresh ? " enter" : ""}`;
   e.fresh = false; // the entrance plays once, not on every redraw
-  return h("div", { class: cls }, h("div", { class: "kind" }, e.ann ? `${TYPE[e.type]} · editing` : TYPE[e.type]), ta,
-    h("div", { class: "bar" }, h("button", { onclick: cancelEdit }, "Cancel"), h("button", { class: "primary", onclick: saveEdit }, e.ann ? "Save" : "Add note")));
+  return h("div", { class: cls }, h("div", { class: "kind" }, e.ann ? `${TYPE[e.type]} · editing` : TYPE[e.type]), ta, hint,
+    h("div", { class: "bar" }, h("button", { onclick: cancelEdit }, "Cancel"), addBtn));
+}
+
+// Track whether the last action came from a pointer so a mouse save/cancel does not leave a hover toolbar
+// behind on the reflowed block until the pointer moves again.
+let pointerModality = false;
+const clearPointerAction = () => document.documentElement.classList.remove("pointer-action");
+addEventListener("pointerdown", () => { pointerModality = true; clearPointerAction(); }, true);
+addEventListener("mousedown", () => { pointerModality = true; clearPointerAction(); }, true);
+addEventListener("pointermove", clearPointerAction, true);
+addEventListener("mousemove", clearPointerAction, true);
+addEventListener("keydown", () => { pointerModality = false; clearPointerAction(); }, true);
+
+function focusAfterRender(block) {
+  if (pointerModality) document.documentElement.classList.add("pointer-action");
+  const target = block === null || block === undefined
+    ? document.querySelector(".general .outline, .general .note .head button")
+    : $app.querySelectorAll(".block")[block];
+  target?.focus();
 }
 
 function saveEdit() {
   const e = S.editing;
   if (!e) return;
-  if (e.type !== "delete" && !e.text.trim()) { cancelEdit(); return; }
-  if (e.type === "replace" && e.text.trim() === e.quote.trim()) { cancelEdit(); return; }
+  if (e.type !== "delete" && !e.text.trim()) return;
+  if (e.type === "replace" && e.text.trim() === e.quote.trim()) return;
+  const block = e.block;
   if (e.ann) S.anns = S.anns.map((a) => (a.id === e.ann ? { ...a, text: e.text, quote: e.quote } : a));
   else S.anns.push({ id: `w${++S.seq}`, block: e.block, type: e.type, quote: e.quote, text: e.text, created: Date.now() });
   S.editing = null;
+  S.open = null;
+  S.msg = null;
   save();
   render();
+  focusAfterRender(block);
 }
-function cancelEdit() { S.editing = null; render(); }
-function remove(id) { S.anns = S.anns.filter((a) => a.id !== id); save(); render(); }
+function cancelEdit() {
+  if (!S.editing) return;
+  const block = S.editing.block;
+  S.editing = null;
+  S.open = null;
+  render();
+  focusAfterRender(block);
+}
+function remove(id) {
+  const ann = S.anns.find((a) => a.id === id);
+  S.anns = S.anns.filter((a) => a.id !== id);
+  S.msg = null;
+  save();
+  render();
+  focusAfterRender(ann?.block ?? null);
+}
 
 // ---- quick decisions (AskUserQuestion) --------------------------------------------------------------------------
 
@@ -358,41 +600,88 @@ function initChoice(qs, saved, draft) {
 const answerOf = (c, i) => [...c.qs[i].options.map((o) => o.label).filter((l) => c.picks[i].has(l)), ...(c.otherOn[i] && c.other[i].trim() ? [c.other[i].trim()] : [])];
 const answered = (c) => c.qs.filter((_, i) => answerOf(c, i).length).length;
 
+/** Closed quick decisions show only what was recorded in decision.json, never an editable-looking form. */
+function renderChoiceSummary() {
+  const qs = req().questions ?? [];
+  const d = S.data.decision;
+  const answers = d?.decision === "answer" && d.answers && typeof d.answers === "object" ? d.answers : {};
+  const notes = d?.decision === "answer" && d.notes && typeof d.notes === "object" ? d.notes : {};
+  return qs.map((q, i) => {
+    const ans = answers[q.question];
+    const note = notes[q.question];
+    const dismissed = S.data.review.state === "dismissed";
+    return h("div", { class: ans ? "choice answered" : "choice", role: "group", "aria-labelledby": `q-sum-${i}` },
+      h("div", { class: "kind" }, `Question ${i + 1} of ${qs.length}`, q.header ? ` · ${q.header}` : "", q.multiSelect ? " · pick any" : " · pick one"),
+      h("div", { class: "q", id: `q-sum-${i}` }, q.question),
+      ans ? h("div", { class: "choice-answer" }, `→ ${ans}`) : h("div", { class: "choice-answer muted" }, dismissed ? "Dismissed without an answer." : "No answer recorded."),
+      note ? h("div", { class: "note-line" }, `Note: ${note}`) : null);
+  });
+}
+
 function renderChoice(open) {
   const c = S.choice;
+  if (!open) return renderChoiceSummary();
   return c.qs.map((q, i) => {
     const multi = !!q.multiSelect;
-    const toggle = (label) => {
+    const qTitleId = `q-title-${i}`;
+    const focusAfter = (id) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+    const toggle = (label, focusId) => {
       if (!open) return;
       if (multi) { if (c.picks[i].has(label)) c.picks[i].delete(label); else c.picks[i].add(label); }
       else { const again = c.picks[i].has(label); c.picks[i].clear(); if (!again) c.picks[i].add(label); c.otherOn[i] = false; }
       save(); render();
+      if (focusId) focusAfter(focusId);
     };
-    const toggleOther = () => {
+    const toggleOther = (focusId) => {
       if (!open) return;
       c.otherOn[i] = !c.otherOn[i];
       if (!multi && c.otherOn[i]) c.picks[i].clear();
       save(); render();
       if (c.otherOn[i]) document.querySelector(`#other-${i}`)?.focus();
+      else if (focusId) focusAfter(focusId);
     };
-    return h("div", { class: answerOf(c, i).length ? "choice answered" : "choice" },
+    const options = [
+      ...q.options.map((o, oi) => {
+        const on = c.picks[i].has(o.label);
+        const inputId = `q${i}-opt-${oi}`;
+        return h("label", { class: on ? "opt on" : "opt", for: inputId },
+          h("input", { id: inputId, type: multi ? "checkbox" : "radio", name: `q-${i}`, checked: on,
+            onclick: (ev) => { if (!multi && on) { ev.preventDefault(); toggle(o.label, inputId); } },
+            onchange: () => toggle(o.label, inputId) }),
+          h("div", null, h("div", null, o.label), o.description ? h("div", { class: "d" }, o.description) : null, o.preview ? h("pre", null, o.preview) : null));
+      }),
+      (() => {
+        const otherId = `q${i}-other`;
+        return h("div", { class: c.otherOn[i] ? "opt on" : "opt", onclick: (e) => { if (!e.target.closest("input, textarea, button, a, label")) toggleOther(otherId); } },
+          h("label", { class: "opt-check", for: otherId },
+            h("input", { id: otherId, type: multi ? "checkbox" : "radio", name: `q-${i}`, checked: c.otherOn[i],
+              onclick: (ev) => { if (!multi && c.otherOn[i]) { ev.preventDefault(); toggleOther(otherId); } },
+              onchange: () => toggleOther(otherId) }),
+            h("span", null, "Other")),
+          h("div", { class: "grow" },
+            c.otherOn[i] ? h("input", { type: "text", id: `other-${i}`, value: c.other[i], placeholder: "Your answer…",
+              "aria-label": `Other answer for: ${q.question}`,
+              oninput: (e) => { c.other[i] = e.target.value; save(); renderActions(open); } })
+              : c.other[i] ? h("span", { class: "d" }, c.other[i]) : null));
+      })(),
+    ];
+    const noteId = `note-${i}`;
+    return h("div", { class: answerOf(c, i).length ? "choice answered" : "choice", role: "group", "aria-labelledby": qTitleId },
       h("div", { class: "kind" }, `Question ${i + 1} of ${c.qs.length}`, q.header ? ` · ${q.header}` : "", multi ? " · pick any" : " · pick one"),
-      h("div", { class: "q" }, q.question),
-      q.options.map((o) => h("div", { class: c.picks[i].has(o.label) ? "opt on" : "opt", onclick: () => toggle(o.label) },
-        h("input", { type: multi ? "checkbox" : "radio", checked: c.picks[i].has(o.label), disabled: !open, tabindex: "-1" }),
-        h("div", null, h("div", null, o.label), o.description ? h("div", { class: "d" }, o.description) : null, o.preview ? h("pre", null, o.preview) : null))),
-      h("div", { class: c.otherOn[i] ? "opt on" : "opt", onclick: (e) => { if (e.target.tagName !== "INPUT" || e.target.type !== "text") toggleOther(); } },
-        h("input", { type: multi ? "checkbox" : "radio", checked: c.otherOn[i], disabled: !open, tabindex: "-1" }),
-        h("div", { class: "grow" }, h("div", null, "Other"),
-          c.otherOn[i] ? h("input", { type: "text", id: `other-${i}`, value: c.other[i], disabled: !open, placeholder: "Your answer…",
-            oninput: (e) => { c.other[i] = e.target.value; save(); renderActions(open); } }) : null)),
-      c.noteOpen[i] || c.notes[i] ? h("textarea", { placeholder: "A note for the agent (optional)…", value: c.notes[i], disabled: !open,
-        oninput: (e) => { c.notes[i] = e.target.value; save(); } })
-        : open ? h("button", { class: "small", onclick: () => { c.noteOpen[i] = true; render(); } }, "+ Add a note") : null);
+      h("div", { class: "q", id: qTitleId }, q.question),
+      h("div", { role: multi ? "group" : "radiogroup", "aria-labelledby": qTitleId }, options),
+      c.noteOpen[i] || c.notes[i] ? h("textarea", { id: noteId, placeholder: "A note for the agent (optional)…", value: c.notes[i],
+        "aria-label": `Note for: ${q.question}`, oninput: (e) => { c.notes[i] = e.target.value; save(); } })
+        : h("button", { class: "small", "aria-label": `Add a note for: ${q.question}`, onclick: () => { c.noteOpen[i] = true; render(); document.getElementById(noteId)?.focus(); } }, "+ Add a note"));
   });
 }
 
 // ---- actions ------------------------------------------------------------------------------------------------
+
+function syncActionsHeight() {
+  const h = $actions.hidden ? 0 : $actions.getBoundingClientRect().height;
+  document.documentElement.style.setProperty("--actions-h", `${Math.round(h)}px`);
+}
 
 function renderActions(open) {
   $actions.hidden = false;
@@ -422,6 +711,7 @@ function renderActions(open) {
       btn("Send notes", "primary", send, !n)];
   }
   $actions.replaceChildren(...row.filter(Boolean));
+  syncActionsHeight();
 }
 
 async function act(fn) {
@@ -439,9 +729,12 @@ function decide(action) {
     S.mine = true;
     const res = await api("POST", `/api/reviews/${S.id}/decide`, { action, annotations: S.anns });
     store.del(S.key);
+    S.anns = [];
+    S.choice = null;
     await reload();
     S.msg = action === "read" ? "Marked as read." : res.decision.decision === "approve" ? "Approved: the agent carries on."
       : res.decision.decision === "deny" ? "Sent back with your notes." : res.decision.decision === "dismissed" ? "Dismissed." : "Done.";
+    S.revealResult = true;
   });
 }
 
@@ -462,8 +755,11 @@ function submitChoice() {
     S.mine = true;
     await api("POST", `/api/reviews/${S.id}/decide`, { action: "answer", answers, notes });
     store.del(S.key);
+    S.anns = [];
+    S.choice = null;
     await reload();
     S.msg = "Answers sent.";
+    S.revealResult = true;
   });
 }
 
@@ -477,4 +773,6 @@ function send() {
   });
 }
 
+addEventListener("resize", syncActionsHeight);
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncActionsHeight).observe($actions);
 route();

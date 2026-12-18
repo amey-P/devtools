@@ -17,6 +17,7 @@ import {
   Appear, SOFT, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS,
 } from "./ui.js";
 import { SETTINGS_WINDOW } from "./settings.js";
+import { reviewGroupKey } from "./review-key.js";
 
 /** @import { ReviewRecord, ReviewState, ReviewRequest, Theme } from "./types"
  *  @import { Color, Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
@@ -116,7 +117,7 @@ export class Inbox {
     /** @type {Map<string, ReviewRecord[]>} */
     const groups = new Map();
     for (const r of all) {
-      const k = groupKey(r.req);
+      const k = reviewGroupKey(r.req);
       const g = groups.get(k);
       if (!g) groups.set(k, [r]);
       else g.push(r);
@@ -162,12 +163,12 @@ export class Inbox {
   /** @param {ReviewRecord} r @param {Context} cx */
   async discard(r, cx) {
     // Every version of it.
-    const k = groupKey(r.req);
+    const k = reviewGroupKey(r.req);
     let ids = [r.id];
     try {
       const all = (await fs.readdir(spool())).filter(isReviewId);
       const reqs = await Promise.all(all.map((id) => readJson(`${spool()}/${id}/request.json`)));
-      ids = all.filter((_, i) => reqs[i] && groupKey(reqs[i]) === k);
+      ids = all.filter((_, i) => reqs[i] && reviewGroupKey(reqs[i]) === k);
     } catch {}
     try { await exec("rm", ["-rf", ...ids.map((id) => `${spool()}/${id}`)]); }
     catch (e) { notify({ title: "Review inbox", body: `Could not discard: ${e?.message ?? e}`, level: "error" }); }
@@ -301,7 +302,3 @@ export class Inbox {
   }
 }
 
-/** Requests of one agent and kind (and session, when it has one) are versions of each other; documents and files
- *  only when they're the same file (bin/bridge.mjs replaces them the same way).
- *  @param {ReviewRequest} req @returns {string} */
-const groupKey = (req) => `${req.terminal}|${req.kind ?? "plan"}|${req.session ?? ""}${req.kind === "doc" || req.kind === "file" ? `|${req.file ?? req.id}` : ""}`;
