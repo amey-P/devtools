@@ -83,26 +83,7 @@ Check with `pi mcp list` and `claude mcp list`.
 
 ## Roles
 
-```sh
-herdr-subagents-mcp init      # write missing templates to ~/.config/herdr-core/templates (never overwrites)
-herdr-subagents-mcp migrate   # rewrite templates from the old pi extension; shows a diff and skips files you edited
-                              # (--force ROLE to replace an edited one)
-```
-
-| Role | Model | Thinking | Tools |
-|---|---|---|---|
-| planner | opencode-go/deepseek-v4.1-flash | high | read, grep, find, ls, write |
-| worker | opencode-go/deepseek-v4.1-flash | medium | read, bash, edit, write, grep, find, ls |
-| reviewer | zai/glm-5.3-flash | high | read, grep, find, ls, bash |
-| scout | opencode-go/deepseek-v4.1-flash | low | read, grep, find, ls |
-
-The template command shape is:
-
-```
-HC_SUBAGENT_ROLE=<role> /opt/homebrew/bin/pi --model <provider/id> --thinking <lvl> --tools <list>,mcp__herdr__subagent_report
-```
-
-The env var puts the child's MCP server into child mode. Because `--tools` contains an `mcp__` entry, pi drops every other MCP tool, so children cannot spawn agents. You can edit templates freely, or add your own. A template counts as a role when its command contains `HC_SUBAGENT_ROLE=`.
+The role templates now live in the agentctl repo at `agents/herdr-templates/` and are installed with `./install.sh install links` (see the top-level README). They report with `hc send` and run with `--no-mcp`, so this server is not needed and is not registered. `herdr-subagents-mcp init`/`migrate` write the old `HC_SUBAGENT_ROLE` templates; don't run them unless you register this server again, and expect them to conflict with the repo's linked templates.
 
 ## Footguns (handled; keep them that way)
 

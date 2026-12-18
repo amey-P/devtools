@@ -11,7 +11,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 | `herdr-fleet/` | Fleet: every agent and sub-agent (headless ones too) as cards on one canvas, with arrows for who started whom and who messages whom, in a floating window on ctrl-shift-a (see below) | `mods/fleet` |
 | `herdr-peruse/` | Peruse mods: read and annotate any markdown (agent docs, plans, quick decisions), its inbox and settings | `mods/peruse`, `mods/peruse-inbox`, `mods/peruse-settings`, plus `mods/review` (a shim for the old name; see [its README](herdr-peruse/README.md)) |
 | `plugins/` → *plugins* (opt-in) | Coding-agent plugins, each installable into several agents. `plugins/peruse`: peruse's Claude Code plugin (hooks, skill) and pi extension, from one folder ([README](plugins/peruse/README.md)); `plugins/modes`: pi modes for tools, MCP servers, skills and prompt ([README](plugins/modes/README.md)) | Claude Code's `agentctl` marketplace, pi's settings |
-| `agents/` → *links* (opt-in) | The default instructions every session gets (`AGENTS.md`, symlinked as Claude's `CLAUDE.md` too), pi powerline statusline extension, Claude Code statusline, custom skills (`explainer`, `git`, `andragogy`), symlinked so edits apply at once | `~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.pi/agent/extensions/`, `~/.claude/statusline.sh`, `~/.agents/skills/` (`andragogy` also `~/.claude/skills/`) |
+| `agents/` → *links* (opt-in) | The default instructions every session gets (`AGENTS.md`, symlinked as Claude's `CLAUDE.md` too), pi powerline statusline extension, Claude Code statusline, custom skills (`explainer`, `git`, `andragogy`), hc role templates (`agents/herdr-templates/`: worker, coder, planner, orchestrator, judge, ideator), symlinked so edits apply at once | `~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.pi/agent/extensions/`, `~/.claude/statusline.sh`, `~/.agents/skills/` (`andragogy` also `~/.claude/skills/`), `~/.config/herdr-core/templates/` |
 | `herdr-subagents-mcp/` | Rust MCP server for spawning and steering herdr subagents (build with `cargo build --release`) | **not registered**; see [its README](herdr-subagents-mcp/README.md) to register it again |
 
 `HERDR_APP_HOME` defaults to `~/.config/herdr-app`.
@@ -39,6 +39,17 @@ git clone https://github.com/amey-P/devtools.git agentctl && cd agentctl
 Being installed is what counts as opted in, so there's no state file. A plugin that needs a Herdr mod (peruse needs the peruse mods) only warns when it's missing; install the mod with its own target. The old `agents` target still works and maps to `plugins`. The logic lives in `scripts/plugins.mjs`.
 
 **Agent configs are opt-in too.** `./install.sh install links` symlinks `agents/` into `~/.pi`, `~/.claude` and `~/.agents` (an existing real file is moved to `~/.local/state/agentctl/backup/`, not beside it, where pi or the skill loader would still pick it up); `status links` and `uninstall links` work the same way. Unlike Herdr mods these load fine through a symlink, so there's nothing to re-sync. The list lives in `scripts/links.mjs`.
+
+**hc role templates.** Each `agents/herdr-templates/<name>.md` (frontmatter `name` must equal the filename) is linked to `~/.config/herdr-core/templates/<name>.md`, so `hc run <name> "<task>"` uses the repo's copy. Editing one applies at once; adding, renaming or removing one needs `install links` again, which also removes links whose template is gone (`status links` shows them as `dangling`). Your own templates in that folder are left alone. Commands use absolute Homebrew paths (`/opt/homebrew/bin/{pi,claude,codex}`).
+
+| Template | Runs | When to choose it |
+|---|---|---|
+| `worker` | pi, `opencode-go/deepseek-v4.1-flash`, default thinking | Choose for a quick lookup, a command, or a small edit with no commit. |
+| `coder` | pi, `opencode-go/glm-5.3-flash`, default thinking | Choose for a code change that should be tested and committed. |
+| `planner` | Claude Opus, effort medium | Choose when a goal needs a written, verifiable plan before coding. |
+| `orchestrator` | Claude Sonnet, default effort | Choose to carry a multi-step plan to completion by delegating to other agents. |
+| `judge` | Codex `gpt-6.3-astra`, reasoning high, `workspace-write` | Choose for an independent review of code, tests or a plan, with an optional PASS/FAIL verdict. |
+| `ideator` | Codex `gpt-6.3-astra`, reasoning medium | Choose to compare approaches and get a recommendation before deciding. |
 
 You can also skip the clone:
 

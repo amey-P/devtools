@@ -14,8 +14,8 @@
 //              install plugins                      refresh the ones already installed
 //              uninstall plugins [name] [claude|pi] opt out;  status plugins [name]
 //              bump <name> patch|minor|major        after changing a plugin (Claude caches by version)
-//   links    symlinks agents/ (pi and Claude statuslines, custom skills) into ~/.pi, ~/.claude
-//            and ~/.agents (see scripts/links.mjs).
+//   links    symlinks agents/ (pi and Claude statuslines, custom skills, hc role templates) into
+//            ~/.pi, ~/.claude, ~/.agents and ~/.config/herdr-core/templates (see scripts/links.mjs).
 //   --force  reinstall a Claude plugin at the same version
 //
 // install.sh (macOS/Linux) and install.ps1 (Windows) bootstrap a clone and run this.
