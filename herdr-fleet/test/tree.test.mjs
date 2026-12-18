@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTree, flatten, census, agentsIn, normalize, taskOf, flagsOf, qualify } from "../fleet/tree.js";
-import { layoutCanvas } from "../fleet/graph.js";
+import { layoutCanvas, spacesOf } from "../fleet/graph.js";
 
 const claude = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, agent: true, shell: false };
 const shell = { key: "shell", name: "zsh", icon: "icons/shell.svg", tint: true, agent: false, shell: true };
@@ -86,6 +86,77 @@ test("remote machines group under machine nodes with qualified parents", () => {
   assert.equal(byAddress.get("pi/t6").term.parent, "pi/t5");
   assert.deepEqual(byAddress.get("pi/t5").children.map((c) => c.id), ["pi/t6"]);
   assert.equal(qualify("t5", "pi/t6"), "pi/t6".replace("t6", "t5"));
+});
+
+test("local-only fleets stay flat and unprefixed", () => {
+  const terminals = [term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } })];
+  const { roots } = buildTree({ terminals, agents: [], spaces });
+  assert.ok(roots.every((r) => r.kind === "space"), "no machine nodes for a local-only fleet");
+  assert.deepEqual(roots.map((r) => r.label), ["web", "docs", "empty"]);
+  const { groups, empty } = spacesOf(roots);
+  assert.deepEqual(groups.map((g) => g.label), ["web"]);
+  assert.deepEqual(empty.map((e) => e.label), ["docs", "empty"]);
+});
+
+test("a single remote space keeps its machine node and pi prefix", () => {
+  const remoteSpaces = [{ id: "pi/s9", name: "box", machine: "pi", branch: "remote-main", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const terminals = [term("pi/t5", { labels: { "herdr.space": "pi/s9", "herdr.tab": "pi/x1" } })];
+  const { roots } = buildTree({ terminals, agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "PI"]]);
+  assert.deepEqual(roots[0].children.map((c) => [c.kind, c.id]), [["space", "space:pi/s9"]]);
+  assert.deepEqual(spacesOf(roots).groups.map((g) => g.label), ["pi · box"]);
+});
+
+test("a single remote active machine still wraps when local empty spaces exist", () => {
+  const remoteSpaces = [...spaces, { id: "pi/s9", name: "box", machine: "pi", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const terminals = [term("pi/t5", { labels: { "herdr.space": "pi/s9", "herdr.tab": "pi/x1" } })];
+  const { roots } = buildTree({ terminals, agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "LOCAL"], ["machine", "PI"]]);
+  const { groups, empty } = spacesOf(roots);
+  assert.deepEqual(groups.map((g) => g.label), ["pi · box"]);
+  assert.deepEqual(empty.map((e) => e.label), ["web", "docs", "empty"]);
+});
+
+test("local active with a remote empty space wraps and prefixes the remote space", () => {
+  const remoteSpaces = [...spaces, { id: "pi/s9", name: "remote-empty", machine: "pi", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const terminals = [term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } })];
+  const { roots } = buildTree({ terminals, agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "LOCAL"], ["machine", "PI"]]);
+  const pi = roots[1];
+  assert.deepEqual(pi.children.map((c) => [c.kind, c.id, c.count]), [["space", "space:pi/s9", 0]]);
+  const { groups, empty } = spacesOf(roots);
+  assert.deepEqual(groups.map((g) => g.label), ["web"]);
+  assert.deepEqual(empty.map((e) => e.label), ["docs", "empty", "pi · remote-empty"]);
+});
+
+test("a remote-only empty space still wraps and carries the pi prefix", () => {
+  const remoteSpaces = [{ id: "pi/s9", name: "remote-empty", machine: "pi", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const { roots } = buildTree({ terminals: [], agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "PI"]]);
+  const { groups, empty } = spacesOf(roots);
+  assert.deepEqual(groups, []);
+  assert.deepEqual(empty.map((e) => e.label), ["pi · remote-empty"]);
+});
+
+test("a single remote unplaced group keeps its machine node and pi prefix", () => {
+  const terminals = [term("pi/t5")];
+  const { roots } = buildTree({ terminals, agents: [], spaces: [] });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "PI"]]);
+  assert.deepEqual(roots[0].children.map((c) => [c.kind, c.unplaced, c.id]), [["space", true, "space:?:pi"]]);
+  assert.deepEqual(spacesOf(roots).groups.map((g) => g.label), ["pi · unplaced"]);
+});
+
+test("local and remote active machines both stay wrapped and qualified", () => {
+  const remoteSpaces = [...spaces, { id: "pi/s9", name: "box", machine: "pi", tabs: [{ id: "pi/x1", name: "1", index: 1 }] }];
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("pi/t5", { labels: { "herdr.space": "pi/s9", "herdr.tab": "pi/x1" } }),
+  ];
+  const { roots } = buildTree({ terminals, agents: [], spaces: remoteSpaces });
+  assert.deepEqual(roots.map((r) => [r.kind, r.label]), [["machine", "LOCAL"], ["machine", "PI"]]);
+  const { groups, empty } = spacesOf(roots);
+  assert.deepEqual(groups.map((g) => g.label), ["web", "pi · box"]);
+  assert.deepEqual(empty.map((e) => e.label), ["docs", "empty"]);
 });
 
 test("finished sub-agents show briefly after ending, or all with showFinished", () => {

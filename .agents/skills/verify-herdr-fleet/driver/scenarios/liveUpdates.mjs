@@ -55,6 +55,16 @@ export async function liveUpdates(run) {
     );
     run.expect("failed poll leaves no finished extras", run.fleet.extra.length === 0, run.fleet.extra);
     run.expect("older finished card is hidden by default", !run.byId("card-t8"));
+    run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    const statusNodes = [];
+    const walkLegend = (e) => {
+      const n = nodeOf(e);
+      if (n.calls.some((c) => c[0] === "role" && c[1] === "status")) statusNodes.push({ text: norm(textOf(e)), label: n.calls.find((c) => c[0] === "accessibility_label")?.[1] ?? null });
+      for (const c of n.children) if (typeof c !== "string") walkLegend(c);
+    };
+    walkLegend(run.byId("fleet-legend"));
+    run.expect("capture status row exposes role=status and an accessibility label with its full text",
+      statusNodes.some((s) => s.text.includes("poll failed · retrying") && String(s.label).includes("poll failed · retrying")), statusNodes);
 
     host.clearHcHook("ls");
     let fired = 0;
@@ -71,7 +81,24 @@ export async function liveUpdates(run) {
     );
     run.expect("timer poll notifies the view", poll.notify >= 1, { notify: poll.notify });
     run.expect("recovered poll brings finished t8 into extra", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
+    run.expect("recovered poll clears the poll failed status", !run.hasText("poll failed · retrying"), run.textNorm().slice(-240));
     run.expect("older card still hidden until f", !run.byId("card-t8"));
+
+    host.setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
+    await run.act("fireTimer", { ms: 10000 }, async () => {
+      fired = await host.fireTimers(10000);
+      await run.render();
+    });
+    run.expect("failed poll after success fires one 10s timer", fired === 1, fired);
+    run.expect("failed poll after a success retains last-known finished extras", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
+    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("older card still hidden while poll is degraded", !run.byId("card-t8"));
+    host.clearHcHook("ls");
+    await run.act("fireTimer", { ms: 10000 }, async () => {
+      fired = await host.fireTimers(10000);
+      await run.render();
+    });
+    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("poll failed · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
 
     await run.key("f");
     const toggle = run.current.actions.at(-1);
@@ -142,6 +169,9 @@ export async function liveUpdates(run) {
       const b = run.byId(id);
       run.expect(`${id} exists on the ended dossier`, Boolean(b));
       run.expect(`${id} has no click handler`, b ? clickHandlers(b).length === 0 : false, b ? clickHandlers(b).map((h) => h.event) : null);
+      run.expect(`${id} explains the disabled ended state with a tooltip and drops active shortcut glyphs`,
+        Boolean(b) && nodeOf(b).tooltip === "agent ended (not live)" && !/[↵␣⇧]/.test(norm(textOf(b))),
+        b ? { tip: nodeOf(b).tooltip, text: norm(textOf(b)) } : null);
       let error = null;
       try { await run.click(id); } catch (e) { error = String(e?.message ?? e); }
       run.expect(`${id} click is refused as disabled`, Boolean(error && /no click handler/.test(error)), error);
@@ -201,6 +231,7 @@ export async function liveUpdates(run) {
     run.expect("all reads remain pending before resolution", pending.length === 3, pending.map((p) => p.address));
     run.expect("no message edge before the delayed response", !run.byId("edge-t2-t1") && !run.byId("edge-t1-t2"));
     run.expect("no stored message log before the delayed response", run.storageData.log === undefined, run.storageData.log);
+    run.expect("pending delayed read shows a scanning cue instead of the neutral empty legend", run.hasText("scanning messages") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
 
     await run.act("resolveRead", { address: "t1" }, async () => {
       const idx = pending.findIndex((p) => p.address === "t1");
@@ -227,6 +258,46 @@ export async function liveUpdates(run) {
 
     for (const p of pending.splice(0)) p.resolve({ code: 0, stdout: "", stderr: "" });
     await run.render();
+    run.expect("draining pending reads clears the scanning cue", !run.hasText("scanning messages") && !run.hasText("message capture failed · retrying"), run.textNorm().slice(-240));
+    host.clearHcHook();
+  });
+
+  run.storage.api.clear();
+  await run.step("failed read reports degraded status, retries with bounded backoff and recovers the same turn", async () => {
+    host.clearHcHook();
+    host.clock.set(BASE_TIME + 2_500_000);
+    const f = fixtures.overview();
+    f.screens = { t2: '\n<hc from="t1 Claude Code">Retry hello</hc>\n' };
+    f.terminals = f.terminals.map((t) => (t.address === "t2" ? { ...t, turn: 2 } : t));
+    let t2Attempts = 0;
+    host.setHcHook("read", (args) => {
+      if (args[1] === "t2") {
+        t2Attempts++;
+        if (t2Attempts <= 2) return { code: 1, stdout: "", stderr: "busy" };
+      }
+      return { code: 0, stdout: f.screens[args[1]] ?? "", stderr: "" };
+    });
+    await run.startFresh(f);
+    await run.resize(1100, 700);
+    run.expect("failed read reports message capture failed and not the neutral empty legend", run.hasText("message capture failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed read did not draw the message edge", !run.byId("edge-t1-t2") && !run.byId("edge-t2-t1"), run.view().ids);
+    const countT2 = () => host.state.hcCalls.filter((a) => a[0] === "read" && a[1] === "t2").length;
+    run.expect("first t2 read failed once", countT2() === 1, host.state.hcCalls.filter((a) => a[0] === "read"));
+    await run.act("renderBeforeBackoff", {}, async () => { await run.render(); });
+    run.expect("a render before the backoff does not hammer hc read", countT2() === 1, countT2());
+    host.clock.advance(1000);
+    await run.act("fireRetryTimer1", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
+    run.expect("first bounded-backoff retry issues the second t2 read and fails", countT2() === 2 && t2Attempts === 2, { count: countT2(), t2Attempts });
+    run.expect("still degraded after the second failure", run.hasText("message capture failed · retrying"), run.textNorm().slice(-240));
+    host.clock.advance(1000);
+    await run.act("fireRetryTimer2", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
+    run.expect("second failure backs off instead of retrying every second", countT2() === 2, { count: countT2(), t2Attempts });
+    host.clock.advance(1000);
+    await run.act("fireRetryTimer3", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
+    run.expect("third timer retry succeeds without a turn advance", countT2() === 3 && t2Attempts === 3, { count: countT2(), t2Attempts });
+    run.expect("recovered read draws the message edge and stores the log", Boolean(run.byId("edge-t1-t2") || run.byId("edge-t2-t1")) && String(run.storageData.log ?? "").includes("Retry hello"), { ids: run.view().ids, log: run.storageData.log });
+    run.expect("recovered read clears the failure status", !run.hasText("message capture failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("the failed read recovered on the same turn value", run.fleet.turns.t2 === 2, run.fleet.turns);
     host.clearHcHook();
   });
 

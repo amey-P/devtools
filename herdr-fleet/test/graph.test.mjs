@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTree } from "../fleet/tree.js";
-import { layoutCanvas, layoutSpace, skyline, elbow, parentCurve, messageCurve, arrowhead, heat, nearest, CARD_W, CARD_H, MAX_FAN, MARGIN } from "../fleet/graph.js";
+import { layoutCanvas, layoutSpace, skyline, elbow, parentCurve, messageCurve, arrowhead, heat, nearest, CARD_W, CARD_H, MAX_FAN, MARGIN, STUB_CHIP_GAP, STUB_CHIP_H, STUB_MAX_W, STUB_MIN_W } from "../fleet/graph.js";
 
 const claude = { key: "claude", name: "Claude Code", icon: null, tint: false, agent: true, shell: false };
 const term = (/** @type {string} */ address, o = {}) => ({ address, state: "live", argv: [], labels: {}, status: "idle", program: claude, reported: true, ...o });
@@ -197,6 +197,41 @@ test("fits: true for a small fleet, false once it outgrows the view", () => {
   assert.equal(layoutCanvas(roots, [], 1600, { height: 900 }).fits, false);
 });
 
+test("fits is strict: no 110% tolerance, dense fan at 870x546 scopes, small overview at 1100x700 fits", () => {
+  // denseFan fixture shape: parent p with nine children in web.
+  const denseSpaces = [{ id: "s1", name: "web", machine: null, tabs: [{ id: "tab1", name: "1", index: 1 }] }];
+  const denseTerms = [
+    term("p", { labels: { "herdr.space": "s1", "herdr.tab": "tab1" } }),
+    ...Array.from({ length: 9 }, (_, i) => term(`k${i}`, { parent: "p", name: `kid ${i}` })),
+  ];
+  const dense = buildTree({ terminals: denseTerms, agents: [], spaces: denseSpaces }).roots;
+  const denseLayout = layoutCanvas(dense, [], 870, { height: 546 });
+  assert.equal(denseLayout.fits, false, "denseFan at 870x546 must not stay in unscoped auto overview");
+  assert.ok(denseLayout.areas.some((a) => a.x + a.w + MARGIN > 870 || a.y + a.h + MARGIN > 546), "closed areas exceed the view");
+
+  // Small overview fixture shape: t1 with child t2 in web, t3 in docs.
+  const overviewSpaces = [
+    { id: "s1", name: "web", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }] },
+    { id: "s2", name: "docs", machine: null, tabs: [{ id: "b1", name: "1", index: 1 }] },
+  ];
+  const overviewTerms = [
+    term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("t2", { parent: "t1", name: "kid-a" }),
+    term("t3", { labels: { "herdr.space": "s2", "herdr.tab": "b1" } }),
+  ];
+  const overviewRoots = buildTree({ terminals: overviewTerms, agents: [], spaces: overviewSpaces }).roots;
+  const small = layoutCanvas(overviewRoots, [], 1100, { height: 700 });
+  assert.equal(small.fits, true, "small overview at 1100x700 stays unscoped");
+  for (const a of small.areas) assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= 1100 && a.y + a.h <= 700, `${a.id} inside view`);
+  for (const n of small.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1100 && n.y + n.h <= 700, `${n.id} inside view`);
+
+  // Strict both ways: one pixel past the closed content size fails.
+  const justFits = layoutCanvas(tree(), [], 1600, { height: 518 });
+  assert.equal(justFits.fits, true);
+  assert.equal(layoutCanvas(tree(), [], 1600, { height: 517 }).fits, false);
+  for (const n of justFits.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 518, `${n.id} inside view`);
+});
+
 test("layoutSpace: one space alone, with stubs for messages that leave it", () => {
   const msgs = [{ from: "t6", to: "t1", count: 3, last: 5, text: "hi" }, { from: "t2", to: "t3", count: 1, last: 1, text: "x" }];
   const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800 });
@@ -212,6 +247,72 @@ test("layoutSpace: one space alone, with stubs for messages that leave it", () =
   assert.equal(layoutSpace(tree(), "nope", msgs, 1400).group, null);
 });
 
+test("layoutSpace: folded child cross-space message keeps a stub anchored on its parent", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 2, last: 20, text: "from kid" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t1"]) });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.ok(!at.t2, "the child is hidden under the folded parent");
+  assert.equal(g.stubs.length, 1, "the cross-space message still draws a stub");
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last, s.text], ["t1", "t6", "space:s2", "docs", true, 2, 20, "from kid"]);
+  assert.equal(s.x0, at.t1.x + at.t1.w, "stub starts at the visible parent's right edge");
+  assert.equal(s.y0, at.t1.y + at.t1.h / 2);
+});
+
+test("layoutSpace: a folded agent that is drawn anchors its own cross-space stub", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 1, last: 5, text: "folded self" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t2"]) });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.equal(at.t2.folded, true);
+  assert.ok(!at.t4, "its child is hidden");
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far], ["t2", "t6"]);
+  assert.equal(s.x0, at.t2.x + at.t2.w);
+});
+
+test("layoutSpace: parent and folded child messaging the same far endpoint share one stub", () => {
+  const msgs = [
+    { from: "t1", to: "t6", count: 1, last: 10, text: "parent" },
+    { from: "t2", to: "t6", count: 2, last: 30, text: "child" },
+  ];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800, folded: new Set(["t1"]) });
+  assert.equal(g.stubs.length, 1, "one stub per local+far pair");
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.out, s.count, s.last, s.text], ["t1", "t6", true, 3, 30, "child"]);
+  assert.equal(new Set(g.stubs.map((x) => `stub-${x.local}-${x.far}`)).size, 1, "stub ids are unique");
+});
+
+test("layoutSpace: non-folded cross-space stub keeps its local endpoint and coordinates", () => {
+  const msgs = [{ from: "t2", to: "t6", count: 2, last: 20, text: "x" }];
+  const g = layoutSpace(tree(), "space:s1", msgs, 1400, { height: 800 });
+  const at = Object.fromEntries(g.nodes.map((n) => [n.id, n]));
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last, s.text], ["t2", "t6", "space:s2", "docs", true, 2, 20, "x"]);
+  assert.equal(s.x0, at.t2.x + at.t2.w);
+  assert.equal(s.y0, at.t2.y + at.t2.h / 2);
+  assert.ok(s.x1 > Math.max(...g.nodes.map((n) => n.x + n.w)));
+});
+
+test("layoutSpace: folded far endpoint still names a stub through the full tree", () => {
+  const sp = [
+    { id: "s1", name: "web", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }] },
+    { id: "s2", name: "docs", machine: null, tabs: [{ id: "b1", name: "1", index: 1 }] },
+  ];
+  const ts = [
+    term("p", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("f", { labels: { "herdr.space": "s2", "herdr.tab": "b1" } }),
+    term("kid", { parent: "f", name: "hidden-far" }),
+  ];
+  const roots = buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
+  const msgs = [{ from: "p", to: "kid", count: 1, last: 9, text: "to kid" }];
+  const g = layoutSpace(roots, "space:s1", msgs, 1400, { height: 800, folded: new Set(["f"]) });
+  assert.equal(g.stubs.length, 1);
+  const s = g.stubs[0];
+  assert.deepEqual([s.local, s.far, s.space, s.spaceLabel, s.out, s.count, s.last], ["p", "kid", "space:s2", "docs", true, 1, 9]);
+});
+
 test("layoutSpace fills rows to the width: two roots side by side, many wrap", () => {
   const two = buildTree({ terminals: [term("a", { labels: { "herdr.space": "s3" } }), term("b", { labels: { "herdr.space": "s3" } })], agents: [], spaces }).roots;
   const g = layoutSpace(two, "space:s3", [], 1400, { height: 800 });
@@ -221,6 +322,50 @@ test("layoutSpace fills rows to the width: two roots side by side, many wrap", (
   assert.equal(m.stubs.length, 0);
   assert.ok(Math.max(...m.nodes.map((n) => n.x + n.w)) <= 1400 - MARGIN, "within the full available width when stub-free");
   assert.ok(new Set(m.nodes.map((n) => n.y)).size > 1);
+});
+
+// denseFan fixture shape: parent p with nine children in web (more than MAX_FAN).
+function denseFanTree() {
+  const sp = [{ id: "s1", name: "web", machine: null, tabs: [{ id: "tab1", name: "1", index: 1 }] }];
+  const ts = [
+    term("p", { labels: { "herdr.space": "s1", "herdr.tab": "tab1" } }),
+    ...Array.from({ length: 9 }, (_, i) => term(`k${i}`, { parent: "p", name: `kid ${i}` })),
+  ];
+  return buildTree({ terminals: ts, agents: [], spaces: sp }).roots;
+}
+
+test("layoutSpace: dense fan fits scoped canvas widths 686, 436 and 336 with no overlap and valid parent links", () => {
+  const roots = denseFanTree();
+  const ids = ["p", ...Array.from({ length: 9 }, (_, i) => `k${i}`)];
+  /** @type {Map<number, number>} */
+  const childColumns = new Map();
+  for (const width of [686, 436, 336]) {
+    const g = layoutSpace(roots, "space:s1", [], width, { height: 610 });
+    assert.deepEqual(g.nodes.map((n) => n.id).sort(), [...ids].sort(), `${width}: every agent placed`);
+    assert.equal(g.stubs.length, 0);
+    for (const n of g.nodes) {
+      assert.ok(n.x >= 0 && n.y >= 0, `${width}: ${n.id} starts inside the canvas`);
+      assert.ok(n.x + n.w <= width, `${width}: ${n.id} right ${n.x + n.w} <= ${width}`);
+      assert.equal(n.w, CARD_W, `${width}: ${n.id} keeps card width`);
+      assert.equal(n.h, CARD_H, `${width}: ${n.id} keeps card height`);
+    }
+    for (const a of g.nodes) for (const b of g.nodes) if (a !== b) assert.ok(!overlap(a, b), `${width}: ${a.id} overlaps ${b.id}`);
+    const parentEdges = g.edges.filter((e) => e.kind === "parent");
+    assert.equal(parentEdges.length, 9, `${width}: nine parent links`);
+    for (const k of ids.slice(1)) {
+      const e = parentEdges.find((x) => x.to === k);
+      assert.ok(e && e.from === "p", `${width}: ${k} links from p`);
+      assert.equal(typeof e.trunk, "number", `${width}: ${k} hangs off a trunk`);
+      const child = g.nodes.find((n) => n.id === k);
+      assert.ok(e.trunk >= 0 && e.trunk < child.x, `${width}: ${k} trunk ${e.trunk} left of child ${child.x}`);
+    }
+    childColumns.set(width, new Set(g.nodes.filter((n) => n.id !== "p").map((n) => n.x)).size);
+    assert.ok(g.bounds.w >= width, `${width}: bounds keep the view width`);
+    assert.ok(g.bounds.h >= Math.max(...g.nodes.map((n) => n.y + n.h)), `${width}: bounds include every card`);
+  }
+  assert.equal(childColumns.get(686), 2, "686 wraps the nine children into two columns");
+  assert.equal(childColumns.get(436), 1, "436 wraps to a single column");
+  assert.equal(childColumns.get(336), 1, "336 wraps to a single column");
 });
 
 test("layoutSpace: stub-free equal roots stay on one row at width 900", () => {
@@ -275,4 +420,84 @@ test("height-aware fill: a second leaf packs beside the chain instead of below i
   assert.equal(Math.max(...g.nodes.map((n) => n.y + n.h)), chainBottom, "the chain sets the layout height");
   for (const a of g.nodes) for (const b of g.nodes) if (a !== b) assert.ok(!overlap(a, b), `${a.id} overlaps ${b.id}`);
   for (const n of g.nodes) assert.ok(n.x >= MARGIN && n.x + n.w <= 620 - MARGIN && n.y >= MARGIN, `${n.id} inside bounds`);
+});
+
+/** crossSpace fixture shape: t1 (with child t2) in s1, t3/t4 in s2, message t1 -> t4. */
+function crossSpaceTree({ long = false } = {}) {
+  const spaces = [
+    { id: "s1", name: long ? "web-engineering-and-release-space-with-a-very-long-name" : "web", machine: null, tabs: [{ id: "a1", name: "1", index: 1 }] },
+    { id: "s2", name: long ? "documentation-and-release-engineering-space-with-a-very-long-name" : "docs", machine: null, tabs: [{ id: "b1", name: "1", index: 1 }] },
+  ];
+  const terminals = [
+    term("t1", { labels: { "herdr.space": "s1", "herdr.tab": "a1" } }),
+    term("t2", { parent: "t1", name: "kid-a" }),
+    term("t3", { labels: { "herdr.space": "s2", "herdr.tab": "b1" } }),
+    term("t4", { labels: { "herdr.space": "s2", "herdr.tab": "b1" }, name: long ? "Remote-Review-Checker-With-A-Very-Long-Agent-Name" : "Checker" }),
+  ];
+  return buildTree({ terminals, agents: [], spaces }).roots;
+}
+
+/** @param {import("../fleet/types").Stub} s @param {number} width */
+function assertChipInViewport(s, width) {
+  const left = s.x1 + STUB_CHIP_GAP;
+  const top = s.y1 - STUB_CHIP_H / 2;
+  const right = left + (s.maxW ?? 0);
+  assert.ok((s.maxW ?? 0) > 0 && (s.maxW ?? 0) <= STUB_MAX_W, `chip maxW bounded: ${s.maxW}`);
+  assert.ok(left >= MARGIN - 1e-9, `chip left ${left} inside margin`);
+  assert.ok(right <= width - MARGIN + 1e-9, `chip right ${right} <= viewport width ${width} minus margin`);
+  assert.ok(top >= 0, `chip top ${top} not above origin`);
+}
+
+test("layoutSpace: 436-wide viewport keeps cross-space stub chips in view for s1/s2, normal and long names", () => {
+  const msgs = [{ from: "t1", to: "t4", count: 12, last: 5, text: "cross-space" }];
+  for (const long of [false, true]) {
+    const roots = crossSpaceTree({ long });
+    for (const space of ["space:s1", "space:s2"]) {
+      const g = layoutSpace(roots, space, msgs, 436, { height: 256 });
+      assert.equal(g.stubs.length, 1, `${space}: one cross-space stub`);
+      const s = g.stubs[0];
+      assertChipInViewport(s, 436);
+      const maxCardRight = Math.max(...g.nodes.map((n) => n.x + n.w));
+      assert.ok(s.x1 > maxCardRight, `${space}: chip stands right of every card in the 436 lane`);
+      assert.equal(s.maxW, 116, `${space}: right lane maximizes bounded chip width`);
+      assert.ok((s.maxW ?? 0) >= STUB_MIN_W, "chip width keeps room for far id and count");
+      const chip = { x: s.x1 + STUB_CHIP_GAP, y: s.y1 - STUB_CHIP_H / 2, w: s.maxW ?? 0, h: STUB_CHIP_H };
+      for (const n of g.nodes) assert.ok(!overlap(chip, n), `${space}: chip rect does not overlap ${n.id}`);
+    }
+  }
+});
+
+test("layoutSpace: 336-wide viewport moves cross-space stub chips below cards inside the viewport width", () => {
+  const msgs = [{ from: "t1", to: "t4", count: 12, last: 5, text: "cross-space" }];
+  for (const long of [false, true]) {
+    const roots = crossSpaceTree({ long });
+    for (const space of ["space:s1", "space:s2"]) {
+      const g = layoutSpace(roots, space, msgs, 336, { height: 236 });
+      assert.equal(g.stubs.length, 1, `${space}: one cross-space stub`);
+      const s = g.stubs[0];
+      assertChipInViewport(s, 336);
+      const maxCardBottom = Math.max(...g.nodes.map((n) => n.y + n.h));
+      assert.ok(s.y1 - STUB_CHIP_H / 2 >= maxCardBottom, `${space}: chip sits below the card lane`);
+      assert.ok(g.bounds.h >= s.y1 + STUB_CHIP_H / 2, `${space}: bounds height includes the chip`);
+      assert.ok(g.bounds.w >= s.x1 + STUB_CHIP_GAP + (s.maxW ?? 0), `${space}: bounds width includes the chip`);
+      const chip = { x: s.x1 + STUB_CHIP_GAP, y: s.y1 - STUB_CHIP_H / 2, w: s.maxW ?? 0, h: STUB_CHIP_H };
+      for (const n of g.nodes) assert.ok(!overlap(chip, n), `${space}: chip rect does not overlap ${n.id}`);
+    }
+  }
+});
+
+test("layoutSpace: stub maxW reserves the xN count, padding/gaps and a minimum far-label width", () => {
+  const msgs = [{ from: "t1", to: "t4", count: 12, last: 5, text: "many" }];
+  const roots = crossSpaceTree({ long: true });
+  // Rendered chip: px 6 each side, gap 5 between 3 children, 1px border each side, 11px mono.
+  const chrome = 6 * 2 + 5 * 2 + 1 * 2;
+  const countWidth = Math.ceil("×12".length * 0.6 * 11);
+  const minFarWidth = 24;
+  for (const width of [436, 336, 1400]) {
+    const g = layoutSpace(roots, "space:s1", msgs, width, { height: 300 });
+    const s = g.stubs[0];
+    assert.ok(s.maxW != null, `${width}: maxW returned`);
+    assert.ok(s.maxW - chrome - countWidth >= minFarWidth, `${width}: maxW ${s.maxW} leaves room for x12 and far label after ${chrome}px chrome`);
+    assertChipInViewport(s, width);
+  }
 });

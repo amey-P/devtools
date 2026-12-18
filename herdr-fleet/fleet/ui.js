@@ -5,12 +5,15 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings } from "herdr";
 import { buckets, glyph as cell } from "./activity.js";
+import { palette } from "./palette.js";
+
+export { palette } from "./palette.js";
 
 /** @typedef {import("./types").Theme} Theme */
 /** @typedef {import("gpui-kit").Element} Element */
 
-/** Fleet's type scale: nothing is drawn smaller than micro. */
-export const FS = { micro: 10, small: 11, body: 12, title: 13, big: 15 };
+/** Fleet's type scale: body/instruction/metadata stay comfortably readable, micro floor 11. */
+export const FS = { micro: 11, small: 12, body: 13, title: 14, big: 16 };
 
 /** Shipped UI and HUD families; the terminal family stays for braille/box/fixed columns. */
 export const FONT = { ui: "Geist", mono: "Geist Mono" };
@@ -45,12 +48,14 @@ export const track = (s) => [...s.toUpperCase()].join("\u200a");
 /** A tiny tracked label. @param {Theme} t @param {string} s */
 export const label = (t, s) => div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).whitespace_nowrap().child(track(s));
 
-/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string }} [o] */
+/** A hairline-boxed tag: HEADLESS, a role, a blocked kind (plain caps: tracking would crowd the card out). @param {Theme} t @param {string} s @param {boolean} [hot] @param {{ shrink?: boolean, tip?: string, dim?: boolean, maxW?: number }} [o] */
 export const tag = (t, s, hot = false, o = {}) => div()
   .when(o.shrink, (e) => e.min_w(0).flex_shrink(1).overflow_hidden())
   .when(!o.shrink, (e) => e.flex_none())
+  .when(Number.isFinite(o.maxW), (e) => e.max_w(o.maxW))
   .px(5).h(16).flex().items_center().border(1).rounded(2)
-  .border_color(hot ? t.blocked : alpha(t.muted, 0.45)).font_family(FONT.mono).text_size(FS.micro).text_color(hot ? t.blocked : t.muted).whitespace_nowrap()
+  .border_color(o.dim ? (t.hairline ?? alpha(t.muted, 0.35)) : hot ? t.blocked : (t.border ?? alpha(t.muted, 0.45)))
+  .font_family(FONT.mono).text_size(FS.micro).text_color(o.dim ? t.muted : hot ? t.blocked : t.muted).whitespace_nowrap()
   .tooltip(o.tip ?? s)
   .child(o.shrink ? div().min_w(0).truncate().child(s.toUpperCase()) : s.toUpperCase());
 
@@ -77,10 +82,12 @@ export function clock(ms) {
 // What an agent puts before its title: a status glyph or spinner and its separator (from the shipped agents mod).
 export const clean = (/** @type {string | null | undefined} */ s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]️?(?=\s)|(?!(?:\p{Emoji}️|[#*]⃣))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-/** The program's icon: a one-color glyph or a picture. @param {any} p @param {number} size @param {import("gpui-kit").Color} color */
-export function icon(p, size, color) {
+/** The program's icon: a one-color glyph or a picture; unmatched-card pictures dim by opacity. @param {any} p @param {number} size @param {import("gpui-kit").Color} color @param {boolean} [dim] */
+export function icon(p, size, color, dim = false) {
   if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+  return p.tint
+    ? svg(p.icon).size(size).flex_none().text_color(color)
+    : image(p.icon).w(size).h(size).flex_none().when(dim, (e) => e.opacity(0.45));
 }
 
 /** The color a state draws in: monochrome brightness, blocked and error in the blocked color. @param {Theme} t @param {string | null | undefined} s */
@@ -94,18 +101,19 @@ export function ink(t, s) {
 /**
  * A state glyph from the Fleet icon set: a spinning arc while working, blocked/error shapes
  * with a restrained opacity pulse, done/idle/unknown shapes, and ended for non-live terminals.
- * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size]
+ * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size] @param {boolean} [dim]
  * @returns {Element}
  */
-export function glyph(t, s, live = true, size = 12) {
+export function glyph(t, s, live = true, size = 12, dim = false) {
   const box = () => h_flex().w(size + 3).h(size + 3).flex_none().items_center().justify_center();
+  const color = () => (dim ? t.dim : ink(t, s));
   if (!live || s === "ended") return box().child(ic("status-ended", size, t.dim));
-  if (s === "working") return box().child(ic("status-working", size, ink(t, s)).spin(900));
+  if (s === "working") return box().child(ic("status-working", size, color()).spin(900));
   if (s === "blocked" || s === "error") {
-    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, ink(t, s)).loop("opacity", PULSE));
+    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, color()).loop("opacity", PULSE));
   }
   const name = s === "done" ? "status-done" : s === "idle" ? "status-idle" : "status-unknown";
-  return box().child(ic(name, size, ink(t, s)));
+  return box().child(ic(name, size, color()));
 }
 
 /** A braille progress meter, `cells` wide. @param {number} pct 0..100 @param {number} [cells] */
@@ -114,16 +122,25 @@ export function meter(pct, cells = 12) {
   return "⣿".repeat(filled) + "⣀".repeat(cells - filled);
 }
 
-/** A HUD button: hairline box, mono caps, optional leading icon; it stops the press so the window doesn't drag. @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico] */
+/**
+ * A HUD button: hairline box, mono caps, optional leading icon; it stops the press so the window doesn't drag.
+ * Shared semantics: button role, accessible label, tab stop when enabled, disabled state and no click
+ * handler when off, 26px target, and palette borders that stay visible on dark and light themes.
+ * @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico]
+ */
 export function button(t, id, text, act, on = true, ico = null) {
   const color = on ? t.foreground : t.dim;
-  return div().id(id).flex_none().px(8).h(22).flex().items_center().gap(5).border(1).rounded(2).border_color(alpha(t.muted, 0.5))
+  return div().id(id).flex_none().px(8).h(26).min_h(26).flex().items_center().gap(5).border(1).rounded(2)
+    .border_color(on ? (t.border ?? alpha(t.muted, 0.5)) : (t.hairline ?? alpha(t.muted, 0.4)))
     .font_family(FONT.mono).text_size(FS.micro).text_color(color).whitespace_nowrap()
+    .role("button").accessibility_label(text).disabled(!on)
     .when(Boolean(ico), (e) => e.child(ic(ico, 11, color)))
     .child(track(text))
-    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
+    .when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.foreground))
       .active((s) => s.bg(t.hover).border_color(t.foreground).opacity(0.85))
+      .focus((s) => s.border_color(t.foreground).bg(t.hover))
       .transition("opacity", FAST)
+      .tab_stop(true)
       .on_click((_e, cx) => { cx.stop_propagation(); act(); }))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 }
@@ -136,11 +153,11 @@ export const tilde = (p, home) => (p && home && p.startsWith(home) ? `~${p.slice
  * blocked time in the blocked color. Runs of one color make one span each.
  * @param {Theme} t @param {[number, string][] | undefined} list @param {number} now @param {number} cols
  */
-export function spark(t, list, now, cols) {
+export function spark(t, list, now, cols, dim = false) {
   /** @type {{ color: import("gpui-kit").Color, text: string }[]} */
   const runs = [];
   for (const x of buckets(list, now, cols, 3600000 / cols)) {
-    const color = x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
+    const color = dim ? t.dim : x.blocked ? t.blocked : x.busy > 0 ? t.foreground : t.dim;
     const ch = cell(x);
     if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
     else runs.push({ color, text: ch });

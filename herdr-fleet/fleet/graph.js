@@ -34,6 +34,15 @@ export const TRUNK = 18;
 export const OPEN_W = 460;
 export const OPEN_MIN_H = 360;
 export const OPEN_PAD = 8;
+/** Stub chips: main.js draws one at left = x1 + STUB_CHIP_GAP, top = y1 - STUB_CHIP_H / 2, height STUB_CHIP_H, max width maxW. */
+export const STUB_CHIP_H = 24;
+export const STUB_CHIP_GAP = 4;
+export const STUB_MAX_W = 190;
+/** Narrowest chip to keep in the right-hand lane; below this the chip goes below the cards. */
+export const STUB_MIN_W = 96;
+export const STUB_LINK = 56;
+export const STUB_MIN_LINK = 24;
+export const STUB_BELOW_GAP = 12;
 
 /** @typedef {{ id: string, label: string, branch: string | null, roots: { node: Node, tab: string | null }[] }} Group */
 
@@ -113,44 +122,15 @@ const shift = (b, dx, dy) => ({
 });
 
 /**
- * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
- * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
- * `open` reserves an expanded dossier footprint for the matching agent card.
- * @param {Node} n @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} [open] @returns {Block}
+ * Wrapped child columns under a root card: each column is a stack hung off a trunk on its left.
+ * @param {Node} n @param {number} cardW @param {number} cardH @param {Block[][]} columns @param {number[]} colW @param {number} total @returns {Block}
  */
-export function block(n, kids, open = null) {
-  const ks = kids(n);
-  const own = open && open.id === n.id ? open : null;
-  const cardW = own ? own.w : CARD_W;
-  const cardH = own ? own.h : CARD_H;
+function wrappedColumns(n, cardW, cardH, columns, colW, total) {
+  const w = Math.max(cardW, total);
   /** @type {Block} */
-  const out = { w: cardW, h: cardH, items: [{ node: n, x: 0, y: 0 }], links: [] };
-  if (!ks.length) return out;
-  const bs = ks.map((k) => block(k, kids, open));
-  if (ks.length <= MAX_FAN) {
-    const total = bs.reduce((s, b) => s + b.w, 0) + HGAP * (bs.length - 1);
-    out.w = Math.max(cardW, total);
-    out.items[0].x = (out.w - cardW) / 2;
-    let cx = (out.w - total) / 2;
-    for (const b of bs) {
-      const p = shift(b, cx, cardH + VGAP);
-      out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
-      out.h = Math.max(out.h, cardH + VGAP + b.h);
-      cx += b.w + HGAP;
-    }
-    return out;
-  }
-  const cols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(bs.length)));
-  const per = Math.ceil(bs.length / cols);
-  /** @type {Block[][]} */
-  const columns = [];
-  for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
-  const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
-  const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
-  out.w = Math.max(cardW, total);
-  out.items[0].x = (out.w - cardW) / 2;
+  const out = { w, h: cardH, items: [{ node: n, x: (w - cardW) / 2, y: 0 }], links: [] };
   const top = cardH + VGAP * 0.75;
-  let cx = (out.w - total) / 2;
+  let cx = (w - total) / 2;
   columns.forEach((col, ci) => {
     let cy = top;
     for (const b of col) {
@@ -162,6 +142,78 @@ export function block(n, kids, open = null) {
     cx += colW[ci] + HGAP;
   });
   return out;
+}
+
+/**
+ * Packs children into as many columns as fit maxW (from startCols down to a single column).
+ * @param {Node} n @param {Node[]} ks @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} open @param {number} cardW @param {number} cardH @param {number} maxW @param {number} startCols @returns {Block}
+ */
+function wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols) {
+  const maxCols = Math.max(1, Math.min(startCols, ks.length));
+  for (let cols = maxCols; cols >= 1; cols--) {
+    const childMaxW = Math.max(0, (maxW - HGAP * (cols - 1)) / cols - TRUNK);
+    const bs = ks.map((k) => block(k, kids, open, childMaxW));
+    const per = Math.ceil(bs.length / cols);
+    /** @type {Block[][]} */
+    const columns = [];
+    for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
+    const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
+    const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
+    if (cols === 1 || total <= maxW + 1e-9) return wrappedColumns(n, cardW, cardH, columns, colW, total);
+  }
+  return wrappedColumns(n, cardW, cardH, [], [], 0);
+}
+
+/**
+ * An agent and its visible sub-agents. Up to MAX_FAN children sit side by side under it; more
+ * wrap into columns (about √n of them), each a stack hung off a trunk on its left.
+ * `open` reserves an expanded dossier footprint for the matching agent card.
+ * `maxW`, when finite, caps the block's width: rows that would exceed it wrap into trunked
+ * columns, and dense fans use fewer columns (down to one) so a space-scoped view never clips.
+ * @param {Node} n @param {(n: Node) => Node[]} kids @param {{ id: string, w: number, h: number } | null} [open] @param {number} [maxW] @returns {Block}
+ */
+export function block(n, kids, open = null, maxW = Infinity) {
+  const ks = kids(n);
+  const own = open && open.id === n.id ? open : null;
+  const cardW = own ? own.w : CARD_W;
+  const cardH = own ? own.h : CARD_H;
+  /** @type {Block} */
+  const out = { w: cardW, h: cardH, items: [{ node: n, x: 0, y: 0 }], links: [] };
+  if (!ks.length) return out;
+  const finiteMax = Number.isFinite(maxW);
+  if (ks.length <= MAX_FAN) {
+    const gapTotal = HGAP * (ks.length - 1);
+    const perChild = finiteMax ? Math.max(0, (maxW - gapTotal) / ks.length) : Infinity;
+    const bs = ks.map((k) => block(k, kids, open, perChild));
+    const total = bs.reduce((s, b) => s + b.w, 0) + gapTotal;
+    if (!finiteMax || total <= maxW + 1e-9) {
+      out.w = Math.max(cardW, total);
+      out.items[0].x = (out.w - cardW) / 2;
+      let cx = (out.w - total) / 2;
+      for (const b of bs) {
+        const p = shift(b, cx, cardH + VGAP);
+        out.items.push(...p.items); out.links.push({ from: n.id, to: b.items[0].node.id, trunk: null }, ...p.links);
+        out.h = Math.max(out.h, cardH + VGAP + b.h);
+        cx += b.w + HGAP;
+      }
+      return out;
+    }
+    const startCols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(ks.length)));
+    return wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols);
+  }
+  if (!finiteMax) {
+    const bs = ks.map((k) => block(k, kids, open));
+    const cols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(bs.length)));
+    const per = Math.ceil(bs.length / cols);
+    /** @type {Block[][]} */
+    const columns = [];
+    for (let i = 0; i < bs.length; i += per) columns.push(bs.slice(i, i + per));
+    const colW = columns.map((c) => TRUNK + Math.max(...c.map((b) => b.w)));
+    const total = colW.reduce((s, w) => s + w, 0) + HGAP * (columns.length - 1);
+    return wrappedColumns(n, cardW, cardH, columns, colW, total);
+  }
+  const startCols = Math.min(MAX_FAN, Math.ceil(Math.sqrt(ks.length)));
+  return wrapChildren(n, ks, kids, open, cardW, cardH, maxW, startCols);
 }
 
 /**
@@ -333,8 +385,10 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
   const { nodes, edges } = realize(groups.map((g, i) => ({
     block: inner[i], x: areas[i].x + PAD, y: areas[i].y + PAD + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])),
   })), messages, opts, resolved);
-  const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN));
-  const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN));
+  const cw = Math.max(0, ...areas.map((a) => a.x + a.w + MARGIN), ...nodes.map((n) => n.x + n.w + MARGIN));
+  const ch = Math.max(0, ...areas.map((a) => a.y + a.h + MARGIN), ...nodes.map((n) => n.y + n.h + MARGIN));
+  const insideTopLeft = Math.min(0, ...areas.map((a) => a.x), ...nodes.map((n) => n.x)) >= 0
+    && Math.min(0, ...areas.map((a) => a.y), ...nodes.map((n) => n.y)) >= 0;
   let right = Math.max(width, cw, ...nodes.map((n) => n.x + n.w + MARGIN));
   let bottom = Math.max(MARGIN * 2, ch, ...nodes.map((n) => n.y + n.h + MARGIN));
   /** @type {OpenRect | null} */
@@ -355,13 +409,16 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
       }
     }
   }
-  const fits = resolved ? closedFits : cw <= width * 1.1 && ch <= height * 1.1;
+  const fits = resolved ? closedFits : insideTopLeft && cw <= width && ch <= height;
   return { nodes, areas, edges, empty, bounds: { w: right, h: bottom }, fits, open };
 }
 
 /**
  * One space alone, for the space-scoped mode: its agents at full size and, for messages to or
- * from agents elsewhere, stubs that end in a chip naming the other side, stacked at the right.
+ * from agents elsewhere, stubs that end in a chip naming the other side. Chips sit right of the
+ * cards when the lane fits STUB_MIN_W, otherwise stacked below the card lane; each stub carries
+ * `maxW` so the chip rect ([x1 + STUB_CHIP_GAP, y1 - STUB_CHIP_H / 2], width maxW) stays inside
+ * the viewport width.
  * @param {Node[]} roots @param {string} spaceId @param {MessageEdge[]} messages @param {number} width
  * @param {LayoutOpts & { height?: number }} [opts]
  * @returns {{ nodes: CanvasNode[], edges: GraphEdge[], stubs: Stub[], bounds: { w: number, h: number }, group: Group | null, open: OpenRect | null }}
@@ -374,52 +431,102 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
   const { groups } = spacesOf(roots);
   const g = groups.find((x) => x.id === spaceId) ?? null;
   if (!g) return { nodes: [], edges: [], stubs: [], bounds: { w: width, h: height }, group: null, open: null };
-  // Where every visible agent lives, to name the far end of a stub.
+  // Where every agent lives in the full tree, even when folded: names the far end of a stub and
+  // supplies the parent chain that anchors a folded descendant on its visible ancestor.
   /** @type {Map<string, Group>} */
   const home = new Map();
-  /** @param {Node} n @param {Group} grp */
-  const mark = (n, grp) => { home.set(n.id, grp); kids(n).forEach((k) => mark(k, grp)); };
-  groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp)));
-  // Visible ids in the shown space; reserve the stub column only when a message will draw a stub.
-  /** @type {Set<string>} */
-  const inSpace = new Set();
-  /** @param {Node} n */
-  const markSpace = (n) => { inSpace.add(n.id); kids(n).forEach(markSpace); };
-  g.roots.forEach((r) => markSpace(r.node));
-  const hasStub = messages.some((m) => {
-    const inFrom = inSpace.has(m.from), inTo = inSpace.has(m.to);
-    if (inFrom === inTo) return false;
-    return home.has(inFrom ? m.to : m.from);
-  });
-  const stubW = hasStub ? 190 : 0;
-  const b = interior(g.roots.map((r) => block(r.node, kids, resolved)), width - MARGIN * 2 - stubW, 1, "fill");
+  /** @type {Map<string, string | null>} */
+  const parents = new Map();
+  /** @param {Node} n @param {Group} grp @param {string | null} parent */
+  const mark = (n, grp, parent) => {
+    if (n.kind !== "agent") { n.children.forEach((c) => mark(c, grp, parent)); return; }
+    home.set(n.id, grp);
+    parents.set(n.id, parent);
+    n.children.forEach((c) => mark(c, grp, n.id));
+  };
+  groups.forEach((grp) => grp.roots.forEach((r) => mark(r.node, grp, null)));
+  // A message is a stub when exactly one endpoint belongs to the shown space and the other has a
+  // known space. Space membership comes from the full tree, so folding never drops a stub.
+  /** @param {MessageEdge} m @returns {{ local: string, far: string, out: boolean, grp: Group } | null} */
+  const crossOf = (m) => {
+    const fromGrp = home.get(m.from), toGrp = home.get(m.to);
+    const inFrom = fromGrp?.id === g.id, inTo = toGrp?.id === g.id;
+    if (inFrom === inTo) return null;
+    const local = inFrom ? m.from : m.to, far = inFrom ? m.to : m.from;
+    const grp = inFrom ? toGrp : fromGrp;
+    return grp ? { local, far, out: inFrom, grp } : null;
+  };
+  const hasStub = messages.some((m) => crossOf(m) !== null);
+  const stubW = hasStub ? STUB_MAX_W : 0;
+  const avail = Math.max(0, width - MARGIN * 2);
+  const b = interior(g.roots.map((r) => block(r.node, kids, resolved, avail)), Math.max(0, avail - stubW), 1, "fill");
   const { nodes, edges } = realize([{ block: b, x: MARGIN, y: MARGIN + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])) }], messages, opts, resolved);
   const at = new Map(nodes.map((n) => [n.id, n]));
-  const chipX = MARGIN + b.w + 56;
   const selected = resolved ? at.get(resolved.id) ?? null : null;
-  let right0 = Math.max(width, MARGIN + b.w + (hasStub ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
+  let right0 = Math.max(width, MARGIN + b.w + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
   /** @type {OpenRect | null} */
   let open = null;
   if (selected && openOpt) {
     open = openRectFor(selected, openOpt, right0);
     if (open) { selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h; }
   }
+  /** @type {Map<string, { local: string, far: string, space: string, spaceLabel: string, out: boolean, count: number, last: number, text: string }>} */
+  const byPair = new Map();
+  for (const m of messages) {
+    const cr = crossOf(m);
+    if (!cr) continue;
+    // A folded descendant borrows the nearest visible ancestor that still draws it; a folded
+    // agent that is drawn itself anchors its own stub.
+    let local = cr.local;
+    /** @type {Set<string>} */
+    const seen = new Set();
+    while (local && !at.has(local) && !seen.has(local)) {
+      seen.add(local);
+      local = parents.get(local) ?? "";
+    }
+    if (!local || !at.has(local)) continue;
+    const key = `${local}\u0000${cr.far}`;
+    const prev = byPair.get(key);
+    if (prev) {
+      prev.count += m.count;
+      if (m.last >= prev.last) { prev.last = m.last; prev.text = m.text; prev.out = cr.out; }
+    } else {
+      byPair.set(key, { local, far: cr.far, space: cr.grp.id, spaceLabel: cr.grp.label, out: cr.out, count: m.count, last: m.last, text: m.text });
+    }
+  }
+  // Place chips inside the viewport width: right of every card when a useful lane fits, else
+  // stacked in a lane below all cards and the plane grows down to include them.
+  const cardRight = Math.max(0, ...nodes.map((n) => n.x + n.w));
+  const cardsBottom = Math.max(0, ...nodes.map((n) => n.y + n.h));
+  const rightLimit = width - MARGIN;
+  const lane = rightLimit - cardRight;
+  const horizontal = lane >= STUB_MIN_W + STUB_MIN_LINK + STUB_CHIP_GAP;
+  const gap = horizontal && lane - STUB_CHIP_GAP - STUB_MIN_W >= STUB_LINK ? STUB_LINK : STUB_MIN_LINK;
+  const chipX1 = horizontal ? cardRight + gap : MARGIN + STUB_CHIP_GAP;
+  const chipMaxW = Math.max(0, Math.min(STUB_MAX_W, rightLimit - (chipX1 + STUB_CHIP_GAP)));
+  const belowY1 = cardsBottom + STUB_BELOW_GAP + STUB_CHIP_H / 2;
   /** @type {Stub[]} */
   const stubs = [];
-  for (const m of messages) {
-    const inFrom = at.has(m.from), inTo = at.has(m.to);
-    if (inFrom === inTo) continue;
-    const local = inFrom ? m.from : m.to, far = inFrom ? m.to : m.from;
-    const grp = home.get(far);
-    if (!grp) continue;
-    const c = at.get(local);
-    stubs.push({ local, far, space: grp.id, spaceLabel: grp.label, out: inFrom, count: m.count, last: m.last, text: m.text, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX, y1: c.y + c.h / 2 });
+  for (const s of byPair.values()) {
+    const c = at.get(s.local);
+    if (!c) continue;
+    stubs.push({ ...s, x0: c.x + c.w, y0: c.y + c.h / 2, x1: chipX1, y1: horizontal ? c.y + c.h / 2 : belowY1, maxW: chipMaxW });
   }
   // Stack chips so they don't collide.
   stubs.sort((a, b) => a.y1 - b.y1);
-  for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + 24);
-  let right = Math.max(width, MARGIN + b.w + (stubs.length ? 56 + stubW : 0) + MARGIN, ...nodes.map((n) => n.x + n.w + MARGIN));
-  let bottom = Math.max(height, MARGIN + LABEL + b.h + MARGIN, ...stubs.map((s) => s.y1 + 24));
+  for (let i = 1; i < stubs.length; i++) stubs[i].y1 = Math.max(stubs[i].y1, stubs[i - 1].y1 + STUB_CHIP_H);
+  let right = Math.max(
+    width,
+    MARGIN + b.w + MARGIN,
+    ...nodes.map((n) => n.x + n.w + MARGIN),
+    ...stubs.map((s) => s.x1 + STUB_CHIP_GAP + (s.maxW ?? STUB_MAX_W) + MARGIN),
+  );
+  let bottom = Math.max(
+    height,
+    MARGIN + LABEL + b.h + MARGIN,
+    ...nodes.map((n) => n.y + n.h + MARGIN),
+    ...stubs.map((s) => s.y1 + STUB_CHIP_H / 2 + MARGIN),
+  );
   if (open) {
     right = Math.max(right, open.x + open.w + MARGIN);
     bottom = Math.max(bottom, open.y + open.h + MARGIN);

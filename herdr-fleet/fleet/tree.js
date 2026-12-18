@@ -323,10 +323,13 @@ export function buildTree(input) {
 
   const machineKeys = [...perMachine.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
   const machines = machineKeys.map((k) => (k === "" ? null : k));
-  const withAgents = machineKeys.filter((k) => perMachine.get(k).some((s) => s.count > 0));
+  // Any remote machine with a space or unplaced group (even an empty space with no agents) gets
+  // machine nodes so its groups carry the `pi · ` prefix in spacesOf/rail/headings/a11y labels.
+  // Local-only fleets stay flat.
+  const hasRemote = machineKeys.some((k) => k !== "");
   /** @type {Node[]} */
   let rootsOut;
-  if (withAgents.length > 1) {
+  if (hasRemote) {
     rootsOut = machineKeys.map((k) => {
       const children = perMachine.get(k);
       return { kind: "machine", id: `machine:${k}`, label: k === "" ? "LOCAL" : k.toUpperCase(), rollup: top(children.map((c) => c.rollup)), count: sum(children), depth: 0, children };

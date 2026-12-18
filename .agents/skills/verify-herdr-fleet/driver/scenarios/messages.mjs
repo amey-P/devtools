@@ -6,6 +6,12 @@ const NOTE_TEXT = "t2 pi is blocked (permission). See: hc read t2";
 const NEW_MESSAGE_TEXT = "Follow-up on the login flow";
 const MESSAGE_TOOLTIP = "t1 → t2 · 1 message · last: Please check the login flow";
 const NEW_MESSAGE_TOOLTIP = "t2 → t1 · 2 messages · last: Follow-up on the login flow";
+function lastAction(run) {
+  const entry = run.actions[run.actions.length - 1];
+  if (!entry || !entry.delta) throw new Error("no action delta recorded for assertion");
+  return entry;
+}
+
 const T2_DOSSIER_ROWS = [
   { id: "msg-t2-734d3739", arrowId: "msgto-t2-734d3739", arrow: "arrow-left t1 Claude Code", body: MESSAGE_TEXT },
   { id: "msg-t2-0e3c09cc", arrowId: "msgto-t2-0e3c09cc", arrow: "note t1 Claude Code", body: NOTE_TEXT },
@@ -30,7 +36,7 @@ const TEN_MESSAGE_CAP_ROWS = [
 ];
 
 export async function messages(run) {
-  const { messages, overview } = await import("../fixtures.mjs");
+  const { messages, overview, crossSpace } = await import("../fixtures.mjs");
   const fixture = messages();
   const screens = { ...fixture.screens };
 
@@ -58,6 +64,7 @@ export async function messages(run) {
     run.expect("message edge label present", Boolean(edge));
     run.expect("edge count x1", run.hasText("×1"));
     const en = edge.__node();
+    run.expect("edge badge has a 24x24 target and button semantics", en.styles.w >= 24 && en.styles.h >= 24 && en.calls.some((c) => c[0] === "role" && c[1] === "button") && en.calls.some((c) => c[0] === "accessibility_label") && en.calls.some((c) => c[0] === "tab_stop" && c[1] === true), { styles: en.styles, calls: en.calls });
     run.expect("edge tooltip names both agents and last text", en.tooltip.includes(MESSAGE_TEXT) && en.tooltip.includes("t1") && en.tooltip.includes("t2"), en.tooltip);
     const resize = run.current.actions.at(-1);
     const paint = resize?.delta?.paint;
@@ -82,6 +89,11 @@ export async function messages(run) {
     const sel = run.fleet.sel;
     run.expect("second click selects the other endpoint", sel === "t1" || sel === "t2", sel);
     run.expect("the endpoint changed", sel !== first, { first, sel });
+    await run.key("m");
+    const mDelta = lastAction(run).delta;
+    run.expect("m jumps back to the other endpoint of the message edge with no host run or close",
+      run.fleet.sel === first && (run.isOpen("t1") || run.isOpen("t2")) && mDelta.runs.length === 0 && mDelta.closed.length === 0,
+      { before: sel, after: run.fleet.sel, open: run.openIds(), runs: mDelta.runs, closed: mDelta.closed });
     await run.key("escape");
   });
 
@@ -92,6 +104,7 @@ export async function messages(run) {
     expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "dossier");
     const link = findMsgTo(run);
     run.expect("recipient link exists", Boolean(link));
+    run.expect("recipient link has a 24px hit height, role, label, tab stop and full tooltip", link.__node().styles.min_h >= 24 && link.__node().calls.some((c) => c[0] === "role" && c[1] === "button") && link.__node().calls.some((c) => c[0] === "accessibility_label") && link.__node().calls.some((c) => c[0] === "tab_stop" && c[1] === true) && String(link.__node().tooltip).includes("t1"), { styles: link.__node().styles, calls: link.__node().calls, tip: link.__node().tooltip });
     await run.click(link.__node().id);
     run.expect("recipient link selected the other agent", run.isOpen("t1"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS, "dossier");
@@ -241,6 +254,61 @@ export async function messages(run) {
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
 
+  run.storage.api.clear();
+  await run.step("m jumps to message peers, switches space and unfolds, and is a no-op without messages", async () => {
+    await run.startFresh(overview());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    let delta = lastAction(run).delta;
+    run.expect("m on an agent with no messages is a safe no-op", run.fleet.sel === "t1" && run.isOpen("t1") && delta.runs.length === 0 && delta.closed.length === 0, { sel: run.fleet.sel, runs: delta.runs, closed: delta.closed });
+
+    await run.startFresh(messages());
+    await run.resize(1100, 700);
+    await run.clickCard("card-t2");
+    run.expect("precondition: t2 dossier open with a message from t1", run.isOpen("t2"), run.view().ids);
+    await run.key("m");
+    delta = lastAction(run).delta;
+    run.expect("m from t2 jumps to the msgto/edge peer t1 with no host run or close",
+      run.isOpen("t1") && run.fleet.sel === "t1" && delta.runs.length === 0 && delta.closed.length === 0,
+      { sel: run.fleet.sel, open: run.openIds(), runs: delta.runs, closed: delta.closed });
+
+    await run.startFresh(crossSpace());
+    await run.resize(620, 320);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    delta = lastAction(run).delta;
+    run.expect("m from t1 jumps to t4 across spaces and persists the shown space", run.isOpen("t4") && run.fleet.sel === "t4" && run.storageData.space === JSON.stringify("space:s2"), { sel: run.fleet.sel, open: run.openIds(), space: run.storageData.space });
+    run.expect("m jump dispatches no host run or close", delta.runs.length === 0 && delta.closed.length === 0, { runs: delta.runs, closed: delta.closed });
+    await run.key("m");
+    run.expect("m from t4 returns to t1 in web", run.isOpen("t1") && run.fleet.sel === "t1" && run.storageData.space === JSON.stringify("space:s1"), { sel: run.fleet.sel, space: run.storageData.space });
+
+    const foldedPeer = overview();
+    foldedPeer.screens = { t2: '\n<hc from="t1 Claude Code">Ping child</hc>\n' };
+    await run.startFresh(foldedPeer);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("space");
+    run.expect("precondition: folding t1 hides child t2", !run.byId("card-t2") && String(run.storageData.folded ?? "").includes("t1"), run.storageData.folded);
+    await run.key("m");
+    run.expect("m to a folded peer unfolds its ancestor and renders the dossier", run.isOpen("t2") && run.fleet.sel === "t2" && Boolean(run.byId("card-t2")) && !String(run.storageData.folded ?? "").includes("t1"), { sel: run.fleet.sel, folded: run.storageData.folded, ids: run.view().ids });
+
+    const multi = overview();
+    multi.screens = {
+      t2: '\n<hc from="t1 Claude Code">Older peer</hc>\n',
+      t3: '\n<hc from="t1 Claude Code">Newer peer</hc>\n',
+    };
+    await run.startFresh(multi);
+    await run.resize(1100, 700);
+    await run.clickCard("card-t1");
+    await run.key("m");
+    const firstPeer = run.fleet.sel;
+    run.expect("first m jumps to one of t1's peers", firstPeer === "t2" || firstPeer === "t3", firstPeer);
+    await run.key("m");
+    const secondPeer = run.fleet.sel;
+    run.expect("repeated m cycles through t1's peers", (firstPeer === "t2" && secondPeer === "t3") || (firstPeer === "t3" && secondPeer === "t2"), { firstPeer, secondPeer });
+  });
+
   // Clear leftover chain storage so this independent ten-message group starts with an empty effectsBefore;
   // startFresh below clears again and starts the overview fixture with ten messages on t2.
   run.storage.api.clear();
@@ -266,10 +334,48 @@ export async function messages(run) {
     const dossierText = norm(textOf(run.byId("card-dossier-t2")));
     const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
     run.expect(
+      "ten-message dossier shows the latest 8 of 10 truncation label",
+      dossierText.includes("M E S S A G E S · 1 0") && dossierText.includes("latest 8 of 10"),
+      { dossierText },
+    );
+    run.expect(
       "ten-message dossier shows documented truncation: newest 8 rows and no hidden-count indicator",
       rows.length === 8 && !dossierText.includes("Message number 0") && !dossierText.includes("Message number 1") && !hiddenIndicator,
       { rowCount: rows.length, rowIds: rows.map((row) => row.id), hiddenIndicator: hiddenIndicator?.[0] ?? null },
     );
+  });
+
+  run.storage.api.clear();
+  await run.step("stacked narrow message time column fits 1d HH:MM without misaligning recipients", async () => {
+    const { overview } = await import("../fixtures.mjs");
+    const now = Date.now();
+    await run.startFresh(overview());
+    run.storage.api.setItem("log", JSON.stringify([
+      { id: "m_today", from: "t1", fromName: "Claude Code", to: "t2", text: "Today message", kind: "message", reach: null, about: null, at: now - 600000 },
+      { id: "m_yesterday", from: "t1", fromName: "Claude Code", to: "t2", text: "Yesterday message", kind: "message", reach: null, about: null, at: now - 24 * 3600000 },
+    ]));
+    await run.startWith(overview());
+    await run.resize(400, 300);
+    await run.clickCard("card-t2");
+    const rows = ["m_yesterday", "m_today"].map((mid) => {
+      const row = run.byId(`msg-t2-${mid}`);
+      const top = row ? nodeOf(row).children.find((c) => typeof c !== "string") : null;
+      const topKids = top ? top.__node().children.filter((c) => typeof c !== "string") : [];
+      const timeEl = topKids[0], toEl = topKids[1];
+      const time = timeEl ? nodeOf(timeEl) : null, to = toEl ? nodeOf(toEl) : null;
+      return {
+        mid, timeText: timeEl ? norm(textOf(timeEl)) : "", timeW: time?.styles.w ?? null,
+        timeTruncate: Boolean(time && (time.calls ?? []).some((c) => c[0] === "truncate")),
+        timeTooltip: time?.tooltip ?? null, topKids: topKids.length, toMinH: to?.styles.min_h ?? null,
+      };
+    });
+    const yest = rows.find((r) => r.mid === "m_yesterday");
+    run.expect("yesterday message stamp renders `1d HH:MM` in the stacked narrow time column and fits (or truncates with tooltip)",
+      Boolean(yest) && /^\d+d \d\d:\d\d$/.test(yest.timeText) && ((typeof yest.timeW === "number" && yest.timeW >= 8 * 0.62 * 12) || (yest.timeTruncate && Boolean(yest.timeTooltip))),
+      rows);
+    run.expect("stacked narrow message rows share the time column width so recipients stay aligned with 24px targets",
+      rows.every((r) => r.topKids === 2 && r.timeW === yest?.timeW && typeof r.toMinH === "number" && r.toMinH >= 24),
+      rows);
   });
 }
 
