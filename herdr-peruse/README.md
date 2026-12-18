@@ -158,15 +158,37 @@ inbox if you set **When a review arrives → Wait in the inbox**. Publishing the
 Some questions need a pick, not an annotation. A **decision** opens like a review (the same window, pill, inbox and
 Dismiss/later rules) and shows one card per question: options to click (radio, or checkboxes for *pick any*), an
 **Other…** row for your own words, and *Add a note*. An option's preview (code, a mockup) shows beside the options while
-it's hovered. Keys: `1–9` pick, `0` Other, ↑↓ move, space/↵ pick, tab next question, ⌘↵ submit.
+it's hovered. Keys: `1–9` pick, `0` Other, ↑↓ move, space/↵ pick, `c` compare, tab next question, ⌘↵ submit, `?`
+Explain first.
+
+**Not sure what the options mean?** Each question helps you read it:
+
+- A *context* line under the question, and a **Recommended** badge on the agent's pick. It comes from pi's
+  `recommended`, or from a "(Recommended)" suffix on a Claude label. The badge replaces the suffix on screen, and the
+  answer keeps the label.
+- **Compare options** lists every option's description and preview at once.
+- **What's unclear?** lets you write down your doubt, then **Explain first** (`?`) sends the questions back without an
+  answer. The agent is told that nothing was answered or rejected. It gets your doubts and any picks you leaned towards,
+  and writes a peruse document covering:
+  - what the decision is about;
+  - each option's cost, risk, reversibility and what it rules out;
+  - a trade-off table and a worked example;
+  - a conditional recommendation;
+  - answers to your doubts;
+  - the same questions as `choice` blocks.
+
+  You pick there, and the agent takes those picks as your answers. The text it gets is *Agent text → Explain first* in
+  ⚙ Settings (`prompts.clarify`).
 
 They come from:
 
 - **Claude Code**: its `AskUserQuestion` tool. The plugin's PermissionRequest hook opens the questions in Herdr and
-  hands the answers back as the tool's `answers`. Dismiss falls back to Claude's own dialog. If your Claude version
-  ignores hook answers, set `HERDR_PERUSE_ASK=deny` to deliver them as a message instead.
-- **pi**: the `ask_user` tool.
-- **Anything else**: `mod/bin/ask.mjs` waits and prints the answers as JSON (exit 2 dismissed, 3 not in Herdr):
+  hands the answers back as the tool's `answers`. Dismiss falls back to Claude's own dialog. Explain first denies the
+  tool with the explain request. If your Claude version ignores hook answers, set `HERDR_PERUSE_ASK=deny` to deliver
+  them as a message instead.
+- **pi**: the `ask_user` tool, which also takes a per-question `context` and a per-option `recommended`.
+- **Anything else**: `mod/bin/ask.mjs` waits and prints the answers as JSON. Exit codes: 2 dismissed, 3 not in Herdr,
+  4 Explain first, with the explain request on stdout:
 
   ```sh
   node mod/bin/ask.mjs "Which database?" -o Postgres -o "SQLite:zero setup" [--multi] [--header DB] [--text]

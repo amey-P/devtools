@@ -30,7 +30,7 @@ export const isReviewId = (id) => /^(rv|pr)-[a-z0-9]+-[a-z0-9]+$/.test(id);
 
 // ---- state ------------------------------------------------------------------------------------------------
 
-/** @typedef {"pending" | "draft" | "open" | "approved" | "changes" | "answered" | "sent" | "read" | "dismissed" | "replaced" | "interrupted"} State */
+/** @typedef {"pending" | "draft" | "open" | "approved" | "changes" | "answered" | "clarify" | "sent" | "read" | "dismissed" | "replaced" | "interrupted"} State */
 /** @typedef {{ id: string; dir: string; req: ReviewRequest; state: State; decision: Decision | null; sent: RawTree | null;
  *    draft: any; at: number; needsYou: boolean }} Review */
 
@@ -51,6 +51,7 @@ export function readReview(id) {
   let state;
   if (decision?.decision === "approve") state = "approved";
   else if (decision?.decision === "answer") state = "answered";
+  else if (decision?.decision === "clarify") state = "clarify";
   else if (decision?.decision === "read") state = "read";
   else if (decision?.decision === "deny") state = req.mode === "send" ? "sent" : "changes";
   else if (decision?.decision === "dismissed") state = "dismissed";
@@ -121,7 +122,7 @@ export function cleanAnnotations(list) {
 }
 
 /** The decision.json for `action` on review `r`, as the view would write it. Throws Refused when it can't be made.
- *  @param {Review} r @param {RawTree} body {action, annotations?, answers?, notes?}
+ *  @param {Review} r @param {RawTree} body {action, annotations?, answers?, notes?, asks?}
  *  @param {ReviewConfig["prompts"]} prompts @returns {Decision} */
 export function buildDecision(r, body, prompts) {
   const { req } = r;
@@ -163,6 +164,26 @@ export function buildDecision(r, body, prompts) {
         if (typeof n === "string" && n.trim()) notes[q.question] = n.trim();
       }
       return Object.keys(notes).length ? { decision: "answer", answers, notes, at } : { decision: "answer", answers, at };
+    }
+    case "clarify": {
+      if (req.kind !== "choice") throw new Refused(400, "Only a decision can be sent back for explanation.");
+      const qs = req.questions ?? [];
+      const askIn = body?.asks && typeof body.asks === "object" ? body.asks : {};
+      const given = body?.answers && typeof body.answers === "object" ? body.answers : {};
+      /** @type {Record<string, string>} */
+      const asks = {};
+      /** @type {Record<string, string>} */
+      const picks = {};
+      // Nothing has to be answered: the picks so far go along as what the person leans towards.
+      for (const q of qs) {
+        const k = askIn[q.question];
+        if (typeof k === "string" && k.trim()) asks[q.question] = k.trim();
+        const a = given[q.question];
+        const labels = Array.isArray(a?.picked) ? q.options.map((o) => o.label).filter((l) => a.picked.includes(l)) : [];
+        if (typeof a?.other === "string" && a.other.trim()) labels.push(a.other.trim());
+        if (labels.length) picks[q.question] = labels.join(", ");
+      }
+      return { decision: "clarify", ...(Object.keys(asks).length ? { asks } : {}), ...(Object.keys(picks).length ? { picks } : {}), at };
     }
     case "read": {
       if (req.mode !== "send") throw new Refused(400, "This review needs a decision.");

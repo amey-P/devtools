@@ -53,6 +53,7 @@ const DESC = {
   prompts: "What the agent is told. Text may be a string or an array of lines; {placeholders} are filled in.",
   "prompts.deny": "Before your feedback when a plan is sent back.",
   "prompts.approvedWithNotes": "Before your notes when a plan is approved with notes.",
+  "prompts.clarify": "What the agent is told when you press Explain first on a decision. {tool}: the tool that asked (AskUserQuestion, ask_user).",
   "prompts.feedback": "The feedback markdown.",
   "prompts.feedback.intro": "{subject}: what was reviewed · {count}: e.g. \"3 pieces\".",
   "prompts.feedback.plan": "For a plan.", "prompts.feedback.reply": "For an agent's last reply.",

@@ -15,7 +15,7 @@
 //   GET  /api/reviews                      every review, newest first (web.mjs summary)
 //   GET  /api/reviews/<id>                 {review, request, blocks, html, decision, sent, draft}
 //   GET  /api/reviews/<id>/state           {state, at}: the page polls it
-//   POST /api/reviews/<id>/decide          {action: approve | approve-notes | deny | answer | dismiss | read, annotations?, answers?, notes?}
+//   POST /api/reviews/<id>/decide          {action: approve | approve-notes | deny | answer | clarify | dismiss | read, annotations?, answers?, notes?, asks?}
 //   POST /api/reviews/<id>/send            {annotations}: send mode, types the notes into the agent
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";

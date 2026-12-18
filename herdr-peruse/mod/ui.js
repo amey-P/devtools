@@ -392,7 +392,7 @@ export async function openReviewPlaced(id, req, cfg, { target = "origin", gentle
 
 /** Where review `id` stands, from its spool files (see bin/bridge.mjs):
  *  pending (an agent waits for a decision) · draft (send mode, unsent notes) · open (send mode, nothing unsent)
- *  · approved · changes · answered (a choice) · sent · read (Done reading) · dismissed · replaced · interrupted. Null when it has no request.
+ *  · approved · changes · answered (a choice) · clarify (a choice sent back: Explain first) · sent · read (Done reading) · dismissed · replaced · interrupted. Null when it has no request.
  *  @param {string} id @returns {Promise<ReviewRecord | null>} */
 export async function readReview(id) {
   const dir = `${spool()}/${id}`;
@@ -406,6 +406,7 @@ export async function readReview(id) {
   let state;
   if (decision?.decision === "approve") state = "approved";
   else if (decision?.decision === "answer") state = "answered";
+  else if (decision?.decision === "clarify") state = "clarify";
   else if (decision?.decision === "read") state = "read";
   else if (decision?.decision === "deny") state = req.mode === "send" ? "sent" : "changes";
   else if (decision?.decision === "dismissed") state = "dismissed";

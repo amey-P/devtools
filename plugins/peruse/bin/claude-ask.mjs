@@ -2,6 +2,8 @@
 // (options to click, Other, notes), and the answers go back to Claude as the tool's `answers`.
 // Prints nothing (Claude's own question dialog shows) when not inside herdr-app, when the bridge is too old to know
 // choices, or when the person dismisses it. Closing the window (✕, Esc) only puts it off: the hook keeps waiting.
+// Explain first (a "clarify" decision) denies the tool with bridge.clarifyText(): Claude explains the options in a
+// peruse document and takes the answers from there.
 //
 // HERDR_PERUSE_ASK=deny (or the old HERDR_REVIEW_ASK): hand the answers back as a denial message instead (for Claude versions that don't take
 // `answers` from a hook's updatedInput). The model reads them either way.
@@ -38,13 +40,21 @@ let result = null;
 try {
   result = await bridge.askChoice({ questions, agent: "claude", cwd: hook.cwd, session: hook.session_id, handleSignals: true });
 } catch { process.exit(0); }
-if (!result || result.decision !== "answer") process.exit(0);
-
-const answers = result.answers ?? {};
 /** @param {HookOut} decision */
 const out = (decision) => process.stdout.write(JSON.stringify({
   hookSpecificOutput: { hookEventName: "PermissionRequest", decision },
 }));
+
+// Explain first: no answer. The denial's message asks Claude to explain the options in a peruse document and take
+// the picks from there (bridges older than clarifyText() never write this decision).
+if (result?.decision === "clarify" && typeof bridge.clarifyText === "function") {
+  out({ behavior: "deny", message: bridge.clarifyText(bridge.normalizeQuestions(questions), result.asks, result.picks,
+    { tool: "AskUserQuestion" }) });
+  process.exit(0);
+}
+if (!result || result.decision !== "answer") process.exit(0);
+
+const answers = result.answers ?? {};
 
 if ((process.env.HERDR_PERUSE_ASK ?? process.env.HERDR_REVIEW_ASK) === "deny") {
   out({ behavior: "deny", message: "The user answered in the Herdr app (no need to ask again):\n"

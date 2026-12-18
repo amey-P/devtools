@@ -83,6 +83,21 @@ test("answers have the choice form's shape", () => {
   assert.throws(() => web.buildDecision(r, { action: "answer", answers: { "Which db?": { picked: ["SQLite"] } } }, DEFAULTS.prompts), /every question/);
 });
 
+test("clarify (Explain first) needs no answer and carries what's unclear and the picks so far", () => {
+  const questions = [
+    { question: "Which db?", multiSelect: false, options: [{ label: "Postgres" }, { label: "SQLite" }] },
+    { question: "Which extras?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+  ];
+  const r = web.readReview(review({ kind: "choice", questions }));
+  // Nothing picked, nothing asked: still a clarify decision.
+  assert.deepEqual({ ...web.buildDecision(r, { action: "clarify" }, DEFAULTS.prompts), at: 0 }, { decision: "clarify", at: 0 });
+  const d = web.buildDecision(r, { action: "clarify", answers: { "Which db?": { picked: ["SQLite"] }, "Which extras?": { picked: [] } },
+    asks: { "Which db?": " what is durable? ", "Which extras?": "  ", "Not a question": "x" } }, DEFAULTS.prompts);
+  assert.deepEqual({ ...d, at: 0 }, { decision: "clarify", asks: { "Which db?": "what is durable?" }, picks: { "Which db?": "SQLite" }, at: 0 });
+  assert.throws(() => web.buildDecision(web.readReview(review({})), { action: "clarify" }, DEFAULTS.prompts), /Only a decision/);
+  assert.equal(web.readReview(review({ kind: "choice", questions }, { "decision.json": { decision: "clarify", at: 1 } }))?.state, "clarify");
+});
+
 test("read is for send mode, and only with no notes", () => {
   const s = web.readReview(review({ mode: "send", kind: "doc" }));
   assert.equal(web.buildDecision(s, { action: "read" }, DEFAULTS.prompts).decision, "read");

@@ -12,12 +12,14 @@
 // The person can always answer "Other" with their own text, and add a note to any question.
 // Prints the answers as JSON, {"<question>": "<label>" | "A, B" | "<their text>"}, plus "notes" when they wrote any;
 // --text prints them as a markdown list instead.
-// Exit: 0 answered · 1 usage / bad spec · 2 dismissed (or interrupted) · 3 not inside the Herdr app.
+// A question may also carry "context" (shown under it), and an option "recommended": true.
+// Exit: 0 answered · 1 usage / bad spec · 2 dismissed (or interrupted) · 3 not inside the Herdr app ·
+//       4 the person pressed Explain first: stdout is what they want explained (explain, then ask again).
 // Closing the window only puts the question off (it waits in the inbox, ctrl-shift-i): this keeps waiting.
 /** @import { Place } from "../types.js" */
 
 import { readFileSync } from "node:fs";
-import { askChoice, answersText, normalizeQuestions } from "./bridge.mjs";
+import { askChoice, answersText, clarifyText, normalizeQuestions } from "./bridge.mjs";
 import { PLACES } from "./config.mjs";
 
 const USAGE = "usage: ask.mjs \"question\" -o A -o B [--multi] [--header H] | ask.mjs <spec.json | ->   [--title T] [--place float|right|down|tab] [--text]\n";
@@ -68,6 +70,7 @@ if (!qs.length) fail("nothing to ask: each question needs text and at least one 
 
 const r = await askChoice({ questions: qs, title, place, handleSignals: true });
 if (!r) { process.stderr.write("ask: not inside a Herdr app terminal; ask in chat instead.\n"); process.exit(3); }
+if (r.decision === "clarify") { process.stdout.write(clarifyText(qs, r.asks, r.picks, { tool: "ask.mjs" }) + "\n"); process.exit(4); }
 if (r.decision !== "answer") { process.stdout.write("dismissed\n"); process.exit(2); }
 if (asText) process.stdout.write(answersText(qs, r.answers, r.notes) + "\n");
 else process.stdout.write(JSON.stringify(r.notes ? { ...r.answers, notes: r.notes } : r.answers) + "\n");

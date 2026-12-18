@@ -84,6 +84,21 @@ same text as a `choice` fence:
 - SQLite: zero setup</pre>
 ```
 
+## Asking quick questions (AskUserQuestion)
+
+Inside Herdr, AskUserQuestion opens as a decision window, and the user often reads it cold. Write each question so they
+can choose without scrolling back:
+
+- Give every option a description: what changes if it's picked, what it costs, and what it rules out. Use plain words;
+  never use ids or labels you made up.
+- Put your recommendation first and end its label with "(Recommended)". The window shows it as a badge. Say why in its
+  description.
+- Use `preview` for anything longer: a trade-off list, a snippet, a before/after.
+
+If the user presses **Explain first**, the tool is denied with a message that says they have NOT answered. Follow that
+message: write the explanation as a peruse document with the questions as `choice` blocks, open it with `--wait`, and
+take the picks from there. Don't ask the same questions with AskUserQuestion again.
+
 ## Other entry points
 
 - Text without a file: pipe it on stdin with `-` (`… peruse.mjs - --title "Draft reply"`).

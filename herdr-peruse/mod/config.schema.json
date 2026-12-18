@@ -213,6 +213,36 @@
             ""
           ]
         },
+        "clarify": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "What the agent is told when you press Explain first on a decision. {tool}: the tool that asked (AskUserQuestion, ask_user).",
+          "default": [
+            "THE USER HAS NOT ANSWERED YET, and has not rejected anything: they need this decision explained before they can choose.",
+            "",
+            "Explain it as richly as you can, in a peruse document: write .peruse/<YYYY-MM-DD>-<slug>.md in the working directory, then open it and wait for the user (pi: the peruse tool with wait; otherwise run node \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/peruse/bin/peruse.mjs\" <file> --title \"<title>\" --wait with a 600000 ms timeout). The document holds:",
+            "1. What the decision is about, in plain words a senior developer can follow cold. No ids or jargon you made up.",
+            "2. For each option: what changes, what it costs, the risk, how hard it is to undo, and what it rules out.",
+            "3. A trade-off table: options as rows; cost, risk, reversibility, what it rules out as columns.",
+            "4. One concrete worked example, the same scenario played through each option.",
+            "5. Your recommendation, conditional: \"pick X if …, pick Y if …\", and which you'd pick here and why.",
+            "6. An answer to each of the user's own questions below.",
+            "7. The same questions again as ```choice blocks (```choice multi when several can be picked), right after their explanation, with your recommendation named in the option text.",
+            "",
+            "The picks and notes that come back from that document are the user's answers. Do not ask these questions again with {tool}.",
+            "",
+            ""
+          ]
+        },
         "feedback": {
           "type": "object",
           "additionalProperties": false,

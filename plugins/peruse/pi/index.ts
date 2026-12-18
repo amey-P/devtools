@@ -210,16 +210,20 @@ export default function (pi) {
     description:
       "Ask the user one or more quick questions with options to pick, in the Herdr app (a decision between approaches, " +
       "a choice of library, which items to include). Blocks until they answer. They can always answer in their own words " +
-      "(Other) and add a note. Use it instead of asking in prose when you have concrete options; keep options short and distinct.",
+      "(Other) and add a note, or press Explain first: then you get their doubts back and must explain the options in a document. " +
+      "Use it instead of asking in prose when you have concrete options; keep options short and distinct, give each its consequences, " +
+      "and mark your recommendation.",
     parameters: Type.Object({
       questions: Type.Array(Type.Object({
         question: Type.String({ description: "The full question, ending with a question mark." }),
         header: Type.Optional(Type.String({ description: "A very short label for it (max 12 chars), e.g. \"Database\"." })),
+        context: Type.Optional(Type.String({ description: "What this decision is about and why it matters, in 1-2 plain sentences (shown under the question)." })),
         multiSelect: Type.Optional(Type.Boolean({ description: "Allow several options (default false)." })),
         options: Type.Array(Type.Object({
           label: Type.String({ description: "The option, 1-5 words." }),
-          description: Type.Optional(Type.String({ description: "What picking it means, trade-offs." })),
-          preview: Type.Optional(Type.String({ description: "Markdown shown beside the options while this one is focused (code, a mockup)." })),
+          description: Type.Optional(Type.String({ description: "What changes if picked, what it costs, and what it rules out. Plain words, no ids." })),
+          preview: Type.Optional(Type.String({ description: "Markdown shown beside the options while this one is focused: trade-off detail, code, a mockup." })),
+          recommended: Type.Optional(Type.Boolean({ description: "Your pick (at most one per question); say why in its description." })),
         }), { minItems: 2, maxItems: 9 }),
       }), { minItems: 1, maxItems: 4 }),
     }),
@@ -238,6 +242,8 @@ export default function (pi) {
         throw e;
       }
       if (!r) return text("Not running inside the Herdr app (or no valid questions). Ask the user in chat.");
+      if (r.decision === "clarify" && typeof bridge.clarifyText === "function")
+        return text(bridge.clarifyText(bridge.normalizeQuestions(params?.questions), r.asks, r.picks, { tool: "ask_user" }));
       if (r.decision !== "answer") return text("The user dismissed the question without answering. Ask them in chat how to proceed.");
       return text(`The user answered:\n\n${bridge.answersText(bridge.normalizeQuestions(params?.questions), r.answers, r.notes)}`);
     },

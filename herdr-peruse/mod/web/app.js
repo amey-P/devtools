@@ -10,10 +10,10 @@ const $crumb = document.getElementById("crumb");
 
 const KIND = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 /** A state's rail: it waits on you, it's settled, changes went back, or it's closed (the pane's inbox does the same). */
-const RAIL = { pending: "needs", draft: "needs", open: "needs", approved: "ok", answered: "ok", sent: "ok", read: "ok", changes: "changes" };
+const RAIL = { pending: "needs", draft: "needs", open: "needs", approved: "ok", answered: "ok", sent: "ok", read: "ok", changes: "changes", clarify: "changes" };
 const STATE = {
   pending: "Needs a decision", draft: "Unsent notes", open: "To read", approved: "Approved", changes: "Changes requested",
-  answered: "Answered", sent: "Notes sent", read: "Read", dismissed: "Dismissed", replaced: "Replaced by a newer version",
+  answered: "Answered", clarify: "Sent back to explain", sent: "Notes sent", read: "Read", dismissed: "Dismissed", replaced: "Replaced by a newer version",
   interrupted: "The agent stopped waiting",
 };
 const TYPE = { comment: "Comment", delete: "Delete", replace: "Replace", general: "General", choice: "Decision" };
@@ -271,7 +271,7 @@ async function openReview(id) {
   timer = setInterval(poll, 2000);
 }
 
-const save = () => store.set(S.key, { anns: S.anns, choice: S.choice && { picks: S.choice.picks.map((p) => [...p]), other: S.choice.other, otherOn: S.choice.otherOn, notes: S.choice.notes } });
+const save = () => store.set(S.key, { anns: S.anns, choice: S.choice && { picks: S.choice.picks.map((p) => [...p]), other: S.choice.other, otherOn: S.choice.otherOn, notes: S.choice.notes, unclear: S.choice.unclear } });
 
 async function poll() {
   if (!S || document.hidden || S.busy) return;
@@ -325,6 +325,7 @@ function confirmationText() {
     approved: "Approved: the agent carries on.",
     changes: "Sent back with your notes.",
     answered: "Answers sent.",
+    clarify: "Sent back: the agent explains the options in a document, and you pick there.",
     read: "Marked as read.",
     dismissed: "Dismissed.",
     replaced: "A newer version of this review replaced it.",
@@ -336,8 +337,10 @@ function resultCard() {
   const d = S.data.decision;
   const sent = S.data.sent;
   const notes = d?.notes && typeof d.notes === "object" ? d.notes : {};
+  const asks = d?.decision === "clarify" && d.asks && typeof d.asks === "object" ? d.asks : null;
   const text = d?.decision === "answer"
     ? Object.entries(d.answers ?? {}).map(([q, a]) => `${q}\n→ ${a}${notes[q] ? `\nNote: ${notes[q]}` : ""}`).join("\n\n")
+    : asks ? Object.entries(asks).map(([q, a]) => `${q}\n? ${a}`).join("\n\n")
     : d?.feedback || d?.notes || (!d && sent?.md) || "";
   const st = RAIL[S.data.review.state];
   return h("div", { class: st === "ok" ? "banner done" : "banner", role: "status" },
@@ -585,20 +588,25 @@ function remove(id) {
 // ---- quick decisions (AskUserQuestion) --------------------------------------------------------------------------
 
 function initChoice(qs, saved, draft) {
-  const c = { qs, picks: qs.map(() => new Set()), other: qs.map(() => ""), otherOn: qs.map(() => false), notes: qs.map(() => ""), noteOpen: qs.map(() => false) };
+  const c = { qs, picks: qs.map(() => new Set()), other: qs.map(() => ""), otherOn: qs.map(() => false), notes: qs.map(() => ""), noteOpen: qs.map(() => false),
+    unclear: qs.map(() => ""), unclearOpen: qs.map(() => false) };
   if (saved?.picks) {
     saved.picks.forEach((p, i) => { if (c.picks[i]) c.picks[i] = new Set(p); });
-    ["other", "otherOn", "notes"].forEach((k) => saved[k]?.forEach((v, i) => { if (i < qs.length) c[k][i] = v; }));
+    ["other", "otherOn", "notes", "unclear"].forEach((k) => saved[k]?.forEach((v, i) => { if (i < qs.length) c[k][i] = v; }));
   } else if (draft?.picks) {
     // The pane's draft holds option indices.
     draft.picks.forEach((p, i) => { if (qs[i]) c.picks[i] = new Set(p.map((oi) => qs[i].options[oi]?.label).filter(Boolean)); });
-    ["other", "otherOn", "notes"].forEach((k) => draft[k]?.forEach((v, i) => { if (i < qs.length) c[k][i] = v; }));
+    ["other", "otherOn", "notes", "unclear"].forEach((k) => draft[k]?.forEach((v, i) => { if (i < qs.length) c[k][i] = v; }));
   }
   return c;
 }
 
 const answerOf = (c, i) => [...c.qs[i].options.map((o) => o.label).filter((l) => c.picks[i].has(l)), ...(c.otherOn[i] && c.other[i].trim() ? [c.other[i].trim()] : [])];
 const answered = (c) => c.qs.filter((_, i) => answerOf(c, i).length).length;
+// The asking agent's pick: `recommended`, or Claude's "(Recommended)" label suffix (shown as a badge; the answer keeps the label).
+const RECOMMENDED = /\s*\((?:recommended|recommend)\)\s*$/i;
+const isRecommended = (o) => o.recommended === true || RECOMMENDED.test(o.label);
+const shownLabel = (o) => o.label.replace(RECOMMENDED, "") || o.label;
 
 /** Closed quick decisions show only what was recorded in decision.json, never an editable-looking form. */
 function renderChoiceSummary() {
@@ -606,8 +614,15 @@ function renderChoiceSummary() {
   const d = S.data.decision;
   const answers = d?.decision === "answer" && d.answers && typeof d.answers === "object" ? d.answers : {};
   const notes = d?.decision === "answer" && d.notes && typeof d.notes === "object" ? d.notes : {};
+  const asks = d?.decision === "clarify" && d.asks && typeof d.asks === "object" ? d.asks : {};
   return qs.map((q, i) => {
     const ans = answers[q.question];
+    if (d?.decision === "clarify") {
+      return h("div", { class: "choice", role: "group", "aria-labelledby": `q-sum-${i}` },
+        h("div", { class: "kind" }, `Question ${i + 1} of ${qs.length}`, q.header ? ` · ${q.header}` : ""),
+        h("div", { class: "q", id: `q-sum-${i}` }, q.question),
+        h("div", { class: "choice-answer muted" }, asks[q.question] ? `Asked: ${asks[q.question]}` : "Sent back to explain."));
+    }
     const note = notes[q.question];
     const dismissed = S.data.review.state === "dismissed";
     return h("div", { class: ans ? "choice answered" : "choice", role: "group", "aria-labelledby": `q-sum-${i}` },
@@ -648,7 +663,7 @@ function renderChoice(open) {
           h("input", { id: inputId, type: multi ? "checkbox" : "radio", name: `q-${i}`, checked: on,
             onclick: (ev) => { if (!multi && on) { ev.preventDefault(); toggle(o.label, inputId); } },
             onchange: () => toggle(o.label, inputId) }),
-          h("div", null, h("div", null, o.label), o.description ? h("div", { class: "d" }, o.description) : null, o.preview ? h("pre", null, o.preview) : null));
+          h("div", null, h("div", null, shownLabel(o), isRecommended(o) ? h("span", { class: "badge" }, "Recommended") : null), o.description ? h("div", { class: "d" }, o.description) : null, o.preview ? h("pre", null, o.preview) : null));
       }),
       (() => {
         const otherId = `q${i}-other`;
@@ -669,10 +684,15 @@ function renderChoice(open) {
     return h("div", { class: answerOf(c, i).length ? "choice answered" : "choice", role: "group", "aria-labelledby": qTitleId },
       h("div", { class: "kind" }, `Question ${i + 1} of ${c.qs.length}`, q.header ? ` · ${q.header}` : "", multi ? " · pick any" : " · pick one"),
       h("div", { class: "q", id: qTitleId }, q.question),
+      q.context ? h("div", { class: "context" }, q.context) : null,
       h("div", { role: multi ? "group" : "radiogroup", "aria-labelledby": qTitleId }, options),
       c.noteOpen[i] || c.notes[i] ? h("textarea", { id: noteId, placeholder: "A note for the agent (optional)…", value: c.notes[i],
         "aria-label": `Note for: ${q.question}`, oninput: (e) => { c.notes[i] = e.target.value; save(); } })
-        : h("button", { class: "small", "aria-label": `Add a note for: ${q.question}`, onclick: () => { c.noteOpen[i] = true; render(); document.getElementById(noteId)?.focus(); } }, "+ Add a note"));
+        : h("button", { class: "small", "aria-label": `Add a note for: ${q.question}`, onclick: () => { c.noteOpen[i] = true; render(); document.getElementById(noteId)?.focus(); } }, "+ Add a note"),
+      c.unclearOpen[i] || c.unclear[i] ? h("textarea", { id: `unclear-${i}`, class: "unclear", placeholder: "What's unclear? e.g. what breaks if we change this later (sent with Explain first)…",
+        value: c.unclear[i], "aria-label": `What's unclear about: ${q.question}`, oninput: (e) => { c.unclear[i] = e.target.value; save(); } })
+        : h("button", { class: "small", "aria-label": `What's unclear about: ${q.question}`,
+          onclick: () => { c.unclearOpen[i] = true; render(); document.getElementById(`unclear-${i}`)?.focus(); } }, "? What's unclear"));
   });
 }
 
@@ -695,6 +715,7 @@ function renderActions(open) {
     const total = S.choice.qs.length;
     row = [h("span", { class: "count" }, `${done} of ${total} answered`),
       btn("Dismiss", "", dismiss),
+      btn("Explain first", "", clarifyChoice),
       btn("Submit answers", "primary", submitChoice, done < total)];
   } else if (r.mode === "decision") {
     row = [h("span", { class: "count" }, n ? plural(n, "note") : "No notes"),
@@ -759,6 +780,26 @@ function submitChoice() {
     S.choice = null;
     await reload();
     S.msg = "Answers sent.";
+    S.revealResult = true;
+  });
+}
+
+/** Explain first: no answer; the agent explains the options in a document (bridge.mjs clarifyText). */
+function clarifyChoice() {
+  const c = S.choice;
+  const answers = {};
+  const asks = {};
+  c.qs.forEach((q, i) => {
+    answers[q.question] = { picked: [...c.picks[i]], other: c.otherOn[i] ? c.other[i] : "" };
+    if (c.unclear[i].trim()) asks[q.question] = c.unclear[i];
+  });
+  return act(async () => {
+    S.mine = true;
+    await api("POST", `/api/reviews/${S.id}/decide`, { action: "clarify", answers, asks });
+    store.del(S.key);
+    S.choice = null;
+    await reload();
+    S.msg = "Sent back to explain.";
     S.revealResult = true;
   });
 }

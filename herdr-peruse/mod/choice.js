@@ -6,23 +6,33 @@
 //
 // Keys (Review.onKey hands them here first, unless a text field has the keyboard):
 //   1–9   pick that option of the focused question (single choice moves on to the next unanswered question)
-//   0     Other…             ↑↓  move between options      space / ↵  pick the focused option
+//   0     Other…             ↑↓  move between options      space / ↵  pick the focused option     c  Compare
 //   tab / shift-tab  next / previous question                      ⌘↵ (the review)  submit
+//   ?     Explain first (main.js): send the questions back to the agent to explain, with what's unclear (per question)
 // The answer to a question is its picked labels in option order, joined with ", ", then the Other text, as Claude's
-// AskUserQuestion reports them. Submitting needs every question answered.
+// AskUserQuestion reports them. Submitting needs every question answered; Explain first needs nothing.
+//
+// Helping the person understand: a question's `context` shows under it, the agent's pick wears a Recommended badge
+// (an option's `recommended`, or a "(Recommended)" suffix on Claude's label: shown as a badge, kept in the answer),
+// its preview shows by default, and Compare lists every option's description and preview at once.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
 import { tint, icon, kbd, stopPress, pressable, roles, TYPE, RADIUS, FILL, QUICK } from "./ui.js";
+import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
  *  whether each Other row / note is on. */
-/** @typedef {{ picks?: number[][]; other?: string[]; otherOn?: boolean[]; notes?: string[] }} ChoiceDraft */
+/** @typedef {{ picks?: number[][]; other?: string[]; otherOn?: boolean[]; notes?: string[]; unclear?: string[] }} ChoiceDraft */
+
 
 /** The per-question render options the review passes down: still taking an answer, the review's text scaler
  *  (ui.js scaler), and previews stacked under the options when the window is narrow. */
 /** @typedef {{ open: boolean; sz: (n: number) => number; narrow?: boolean }} RenderOpts */
+
+const PLACEHOLDER = { other: "Your answer…", note: "A note for the agent (optional)…",
+  unclear: "What's unclear? e.g. what breaks if we change this later (sent with Explain first)…" };
 
 export class ChoiceForm {
   /** `saved`: a draft (toDraft()). `onChange`: called after every change (the review saves the draft). `refocus`: give
@@ -39,6 +49,11 @@ export class ChoiceForm {
     this.otherOn = arr(saved?.otherOn, () => false);
     this.notes = arr(saved?.notes, () => "");
     this.noteOn = this.notes.map((x) => !!x);
+    this.unclear = arr(saved?.unclear, () => "");
+    this.unclearOn = this.unclear.map((x) => !!x);
+    /** @type {(InputState | null)[]} */
+    this.unclearState = new Array(n).fill(null);
+    this.compare = new Array(n).fill(false);  // Compare: every option's description and preview at once
     /** @type {(InputState | null)[]} */
     this.otherState = new Array(n).fill(null);  // InputState, made on first use (never in render)
     /** @type {(InputState | null)[]} */
@@ -51,13 +66,13 @@ export class ChoiceForm {
   }
 
   release() {
-    for (const s of [...this.otherState, ...this.noteState]) s?.release();
+    for (const s of [...this.otherState, ...this.noteState, ...this.unclearState]) s?.release();
   }
 
   /** The draft the review saves (the constructor's `saved`).
    *  @returns {ChoiceDraft} */
   toDraft() {
-    return { picks: this.picks.map((p) => [...p].sort((a, b) => a - b)), other: this.other, otherOn: this.otherOn, notes: this.notes };
+    return { picks: this.picks.map((p) => [...p].sort((a, b) => a - b)), other: this.other, otherOn: this.otherOn, notes: this.notes, unclear: this.unclear };
   }
 
   /** The answer to question `i` ("" when none).
@@ -85,6 +100,22 @@ export class ChoiceForm {
       if (this.notes[i].trim()) notes[q.question] = this.notes[i].trim();
     });
     return Object.keys(notes).length ? { answers, notes } : { answers };
+  }
+
+  /** What Explain first sends (decision "clarify"): what's unclear per question, and the answers so far (not final).
+   *  Needs nothing answered.
+   *  @returns {{ asks?: Record<string, string>; picks?: Record<string, string> }} */
+  clarifyResult() {
+    /** @type {Record<string, string>} */
+    const asks = {};
+    /** @type {Record<string, string>} */
+    const picks = {};
+    this.qs.forEach((q, i) => {
+      if (this.unclear[i].trim()) asks[q.question] = this.unclear[i].trim();
+      const a = this.answerOf(i);
+      if (a) picks[q.question] = a;
+    });
+    return { ...(Object.keys(asks).length ? { asks } : {}), ...(Object.keys(picks).length ? { picks } : {}) };
   }
 
   /** One line for toasts and the result card.
@@ -137,6 +168,16 @@ export class ChoiceForm {
     this.onChange();
   }
 
+  /** "What's unclear?": a question for the agent, sent only by Explain first. @param {number} qi @param {Context} cx */
+  toggleUnclear(qi, cx) {
+    this.unclearOn[qi] = !this.unclearOn[qi];
+    if (this.unclearOn[qi]) this.focusField("unclear", qi, cx);
+    else { this.unclear[qi] = ""; this.unclearState[qi]?.set_value(""); this.refocus(); this.onChange(); }
+  }
+
+  /** @param {number} qi */
+  toggleCompare(qi) { this.compare[qi] = !this.compare[qi]; }
+
   /** @param {number} qi @param {Context} cx */
   toggleNote(qi, cx) {
     this.noteOn[qi] = !this.noteOn[qi];
@@ -145,12 +186,12 @@ export class ChoiceForm {
   }
 
   /** The text field (made now if it's new: this runs in a handler, not in render) and the keyboard on it.
-   *  @param {"other" | "note"} which @param {number} qi @param {Context | undefined} [cx] */
+   *  @param {"other" | "note" | "unclear"} which @param {number} qi @param {Context | undefined} [cx] */
   focusField(which, qi, cx) {
-    const states = which === "other" ? this.otherState : this.noteState;
-    const values = which === "other" ? this.other : this.notes;
+    const states = which === "other" ? this.otherState : which === "unclear" ? this.unclearState : this.noteState;
+    const values = which === "other" ? this.other : which === "unclear" ? this.unclear : this.notes;
     if (!states[qi]) {
-      const s = InputState.new({ placeholder: which === "other" ? "Your answer…" : "A note for the agent (optional)…", value: values[qi] ?? "" });
+      const s = InputState.new({ placeholder: PLACEHOLDER[which], value: values[qi] ?? "" });
       s.on("change", () => { values[qi] = s.value(); this.onChange(); });
       s.on("focus", (_e, cx) => { this.typing = true; this.fq = qi; cx.notify(); });
       s.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
@@ -178,6 +219,7 @@ export class ChoiceForm {
     else if (k === "down" || k === "j") this.fo = (this.fo + 1) % rows;
     else if (k === "up" || k === "k") this.fo = (this.fo - 1 + rows) % rows;
     else if (k === "space" || k === "enter") this.pick(this.fq, this.fo, cx);
+    else if (k === "c") this.toggleCompare(this.fq);
     else if (k === "tab") { this.fq = (this.fq + 1) % this.qs.length; this.fo = 0; }
     else if (k === "shift-tab") { this.fq = (this.fq - 1 + this.qs.length) % this.qs.length; this.fo = 0; }
     else return false;
@@ -199,12 +241,14 @@ export class ChoiceForm {
     const answer = this.answerOf(qi);
     const hasPreview = q.options.some((o) => o.preview);
     const shownPreview = hasPreview ? (q.options[qi === this.fq ? this.fo : -1]?.preview
-      ?? q.options.find((_, oi) => this.picks[qi].has(oi))?.preview ?? q.options.find((o) => o.preview)?.preview) : null;
+      ?? q.options.find((_, oi) => this.picks[qi].has(oi))?.preview ?? q.options.find((o) => o.preview && isRecommended(o))?.preview
+      ?? q.options.find((o) => o.preview)?.preview) : null;
+    const comparing = this.compare[qi];
 
     const options = v_flex().flex_1().min_w(0).gap(6)
       .children(q.options.map((o, oi) => this.renderOption(q, qi, o, oi, t, { open, sz })))
       .child(this.renderOther(q, qi, t, { open, sz }));
-    const preview = shownPreview && div().flex_1().min_w(0).p(12).rounded(RADIUS.card).bg(r.sunken)
+    const preview = !comparing && shownPreview && div().flex_1().min_w(0).p(12).rounded(RADIUS.card).bg(r.sunken)
       .text_size(sz(TYPE.sm)).child(TextView.markdown(`chp-${qi}`, shownPreview).selectable(true));
 
     // The question in focus gets the primary rail; an answered one, a quiet check.
@@ -220,10 +264,19 @@ export class ChoiceForm {
         .when(!!answer, (el) => el.child(h_flex().flex_none().gap(4).items_center().text_color(r.ok)
           .child(icon("check", 11)).child("Answered"))))
       .child(div().text_size(sz(TYPE.read)).font_semibold().text_color(r.ink).whitespace_normal().child(q.question))
+      .when(!!q.context, (el) => el.child(div().text_size(sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(q.context ?? "")))
       .child(narrow || !preview
         ? v_flex().w_full().gap(10).child(options).when(!!preview, (el) => el.child(preview))
         : h_flex().w_full().gap(12).items_start().child(options).child(preview))
-      .child(this.renderNote(qi, t, { open, sz }));
+      .when(comparing, (el) => el.child(this.renderCompare(q, qi, t, sz)))
+      // The quiet links (a note goes with the answer; What's unclear? goes with Explain first), then their fields.
+      .when(open, (el) => el.child(h_flex().w_full().gap(4).flex_wrap().items_center()
+        .when(!this.noteOn[qi], (el) => el.child(this.toolLink(`chn-${qi}`, "Add a note", "comment", t, sz, (cx) => { this.toggleNote(qi, cx); cx.notify(); })))
+        .when(!this.unclearOn[qi], (el) => el.child(this.toolLink(`chu-${qi}`, "What's unclear?", "help", t, sz, (cx) => { this.toggleUnclear(qi, cx); cx.notify(); })))
+        .when(q.options.length > 1, (el) => el.child(this.toolLink(`chc-${qi}`, comparing ? "Hide comparison" : "Compare options",
+          "columns", t, sz, (cx) => { this.toggleCompare(qi); cx.notify(); }, comparing)))))
+      .when(this.noteOn[qi], (el) => el.child(this.renderNote(qi, t, { open, sz })))
+      .when(this.unclearOn[qi], (el) => el.child(this.renderUnclear(qi, t, { open, sz })));
   }
 
   /** @param {Question} q @param {number} qi @param {Question["options"][number]} o @param {number} oi
@@ -239,7 +292,10 @@ export class ChoiceForm {
         .on_click((_e, cx) => { this.pick(qi, oi, cx); this.refocus(); cx.notify(); })))
       .child(div().pt(2).child(this.mark(q.multiSelect, picked, t)))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().text_size(sz(TYPE.md)).font_medium().text_color(r.ink).whitespace_normal().child(o.label))
+        .child(h_flex().gap(6).items_center().flex_wrap()
+          .child(div().text_size(sz(TYPE.md)).font_medium().text_color(r.ink).whitespace_normal().child(shownLabel(o)))
+          .when(isRecommended(o), (el) => el.child(div().flex_none().h(18).px(6).flex().items_center().rounded(RADIUS.control)
+            .text_size(sz(TYPE.xs)).font_medium().text_color(r.primary).bg(tint(r.primary, FILL)).child("Recommended"))))
         .when(!!o.description, (el) => el.child(div().text_size(sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(o.description))))
       .when(open && oi < 9, (el) => el.child(div().pt(1).child(kbd(String(oi + 1), r.ink3))));
   }
@@ -275,12 +331,7 @@ export class ChoiceForm {
     const r = roles(t);
     const on = this.noteOn[qi];
     const s = this.noteState[qi];
-    if (!on) {
-      return open ? h_flex().child(pressable(div().id(`chn-${qi}`).flex_none().h(24).px(6).gap(5).flex().items_center().rounded(RADIUS.control).text_size(sz(TYPE.xs))
-        .text_color(r.ink3).cursor_pointer().hover((st) => st.bg(r.sunken).text_color(r.ink))
-        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); }))
-        .child(icon("comment", 11)).child("Add a note")) : div();
-    }
+    if (!on) return div();  // its link is in renderQuestion's row
     const box = open && s
       ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(RADIUS.control).border_1()
         .border_color(r.line).bg(r.sunken).text_size(sz(TYPE.sm)))
@@ -294,6 +345,54 @@ export class ChoiceForm {
       .when(open, (el) => el.child(pressable(div().id(`chn-${qi}-rm`).flex_none().w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
         .text_color(r.ink3).cursor_pointer().tooltip("Remove the note").hover((st) => st.bg(tint(r.remove, FILL)).text_color(r.remove))
         .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); })).child(icon("trash", 12))));
+  }
+
+  /** A quiet text link under a question (Add a note, What's unclear?, Compare options).
+   *  @param {string} id @param {string} label @param {string} ic @param {Theme} t @param {(n: number) => number} sz
+   *  @param {(cx: Context) => void} onClick @param {boolean} [active] @returns {Element} */
+  toolLink(id, label, ic, t, sz, onClick, active = false) {
+    const r = roles(t);
+    return pressable(div().id(id).flex_none().h(24).px(6).gap(5).flex().items_center().rounded(RADIUS.control).text_size(sz(TYPE.xs))
+      .text_color(active ? r.ink : r.ink3).when(active, (el) => el.bg(r.sunken)).cursor_pointer().hover((st) => st.bg(r.sunken).text_color(r.ink))
+      .on_click((_e, cx) => onClick(cx)))
+      .child(icon(ic, 11)).child(label);
+  }
+
+  /** "What's unclear?": a link, then a field whose text goes to the agent with Explain first (never with an answer).
+   *  @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
+  renderUnclear(qi, t, { open, sz }) {
+    const r = roles(t);
+    const s = this.unclearState[qi];
+    const box = open && s
+      ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(RADIUS.control).border_1()
+        .border_color(r.line).bg(r.sunken).text_size(sz(TYPE.sm)))
+      : div().id(`chu-${qi}-text`).flex_1().min_h(30).px(10).py(6).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken)
+        .text_size(sz(TYPE.sm)).whitespace_normal().text_color(this.unclear[qi] ? r.ink : r.ink3)
+        .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("unclear", qi, cx); cx.notify(); }))
+        .child(this.unclear[qi] || PLACEHOLDER.unclear);
+    return h_flex().w_full().gap(6).items_center()
+      .child(div().flex_none().text_color(r.primary).child(icon("help", 12)))
+      .child(box)
+      .when(open, (el) => el.child(pressable(div().id(`chu-${qi}-rm`).flex_none().w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
+        .text_color(r.ink3).cursor_pointer().tooltip("Remove the question").hover((st) => st.bg(tint(r.remove, FILL)).text_color(r.remove))
+        .on_click((_e, cx) => { this.toggleUnclear(qi, cx); cx.notify(); })).child(icon("trash", 12))));
+  }
+
+  /** Compare: every option with its description and full preview, stacked under headings (nothing is picked here).
+   *  @param {Question} q @param {number} qi @param {Theme} t @param {(n: number) => number} sz @returns {Element} */
+  renderCompare(q, qi, t, sz) {
+    const r = roles(t);
+    return v_flex().id(`chcmp-${qi}`).w_full().gap(10).p(12).rounded(RADIUS.card).bg(r.sunken)
+      .children(q.options.map((o, oi) => v_flex().w_full().gap(4).when(oi > 0, (el) => el.pt(10).border_t_1().border_color(r.line))
+        .child(h_flex().gap(6).items_center()
+          .child(div().flex_none().text_size(sz(TYPE.xs)).text_color(r.ink3).child(String(oi + 1)))
+          .child(div().text_size(sz(TYPE.md)).font_semibold().text_color(r.ink).whitespace_normal().child(shownLabel(o)))
+          .when(isRecommended(o), (el) => el.child(div().flex_none().text_size(sz(TYPE.xs)).font_medium().text_color(r.primary).child("Recommended"))))
+        .child(o.description || o.preview
+          ? v_flex().gap(6)
+            .when(!!o.description, (el) => el.child(div().text_size(sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(o.description ?? "")))
+            .when(!!o.preview, (el) => el.child(div().text_size(sz(TYPE.sm)).child(TextView.markdown(`chcmp-${qi}-${oi}`, o.preview ?? "").selectable(true))))
+          : div().text_size(sz(TYPE.sm)).text_color(r.ink3).child("No details from the agent. Use What's unclear? and Explain first."))));
   }
 
   /** A radio dot or a checkbox. `multi`: the question's multiSelect (undefined: single choice).

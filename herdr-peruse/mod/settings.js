@@ -26,6 +26,9 @@ const PROMPTS = [
     ["prompts.deny", "Plan sent back", "Goes before your feedback when you request changes on a plan."],
     ["prompts.approvedWithNotes", "Plan approved, with notes", "Goes before your notes when you approve a plan that has notes."],
   ]],
+  ["Decisions", [
+    ["prompts.clarify", "Explain first", "Sent when you press Explain first on a decision: the agent explains the options, then asks again in a document. {tool}: the tool that asked"],
+  ]],
   ["Feedback", [
     ["prompts.feedback.intro", "Intro", "{subject}: what was reviewed · {count}: e.g. “3 pieces”"],
     ["prompts.feedback.plan.heading", "Heading for a plan", ""],
@@ -219,7 +222,7 @@ export class Settings {
 
   /** @param {string} path @returns {TextareaState} */
   textState(path) {
-    const multi = path === "prompts.pi.planMode" || path === "prompts.deny" || path === "prompts.approvedWithNotes";
+    const multi = path === "prompts.pi.planMode" || path === "prompts.deny" || path === "prompts.approvedWithNotes" || path === "prompts.clarify";
     const s = TextareaState.new({ rows: multi ? 3 : 1 });
     s.set_auto_grow(multi ? 3 : 1, 12);
     s.on("change", (_e, cx) => { if (this.filling || !this.loaded) return; this.setValue(path, s.value()); cx.notify(); });

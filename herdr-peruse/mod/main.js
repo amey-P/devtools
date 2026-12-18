@@ -851,8 +851,9 @@ export default class Review extends View {
 
   /** Writes decision.json and starts the floating window's goodbye. Callers: the decision buttons,
  *  the choice form and the dismiss command.
- *  @param {"approve" | "deny" | "dismissed" | "answer" | "read"} decision @param {import("gpui-kit").Context} cx
- *  @param {{ feedback?: string; notes?: string } | { answers: Record<string, string>; notes?: Record<string, string> }} [extra] */
+ *  @param {"approve" | "deny" | "dismissed" | "answer" | "clarify" | "read"} decision @param {import("gpui-kit").Context} cx
+ *  @param {{ feedback?: string; notes?: string } | { answers: Record<string, string>; notes?: Record<string, string> }
+ *    | { asks?: Record<string, string>; picks?: Record<string, string> }} [extra] */
   async decide(decision, cx, extra = {}) {
     if (this.status !== "open") return;
     if (!(await fs.exists(`${this.dir}`))) return;
@@ -963,6 +964,14 @@ export default class Review extends View {
     cx.spawn(async (cx) => this.decide("answer", cx, r));
   }
 
+  /** Explain first: no answer; the questions go back to the agent with what's unclear, and it explains them in a
+   *  document (bridge.mjs clarifyText). Needs nothing answered. @param {import("gpui-kit").Context} cx */
+  clarify(cx) {
+    if (this.status !== "open" || !this.choice) return;
+    const r = this.choice.clarifyResult();
+    cx.spawn(async (cx) => this.decide("clarify", cx, r));
+  }
+
   /** The Approve decision. `mode`: "notes" approves with the notes, "discard" drops them; a bare Approve
  *  with notes opens the menu. @param {import("gpui-kit").Context} cx @param {"notes" | "discard" | null} [mode] */
   approve(cx, mode = null) {
@@ -1053,6 +1062,9 @@ export default class Review extends View {
     if (this.settings) return; // the settings screen has its own keys
     const k = e.keystroke.replace(/^ctrl-/, "cmd-");
     if (this.choice && this.status === "open" && this.choice.onKey(k, cx)) { cx.stop_propagation(); cx.notify(); return; }
+    if (this.choice && this.status === "open" && !this.choice.typing && (k === "?" || k === "shift-?" || k === "shift-/")) {
+      this.clarify(cx); cx.stop_propagation(); return;
+    }
     if (k === "escape") {
       if (this.editing) this.cancelEdit(cx);
       else if (this.approveMenu) { this.approveMenu = false; cx.notify(); }
@@ -1130,7 +1142,7 @@ export default class Review extends View {
           : this.lastSent ? [r.ok, `${this.lastSent.savedTo ? "Saved" : "Sent"} ${ago(this.lastSent.at)}${ago(this.lastSent.at) === "just now" ? "" : " ago"}`]
           : [r.ink3, this.target ? "Annotate, then send" : this.file ? "Annotate, then save" : "Annotate, then copy"])
         : [r.primary, this.req?.created && ago(this.req.created) !== "just now" ? `Waiting ${ago(this.req.created)}` : this.choice ? "Waiting for your answer" : "Awaiting your review"])
-      : d === "approve" ? [r.ok, "Approved"] : d === "answer" ? [r.ok, "Answered"] : d === "read" ? [r.ok, "Read"] : d === "deny" ? [r.comment, plan ? "Changes requested" : "Feedback sent"] : [r.ink3, "Closed"]);
+      : d === "approve" ? [r.ok, "Approved"] : d === "answer" ? [r.ok, "Answered"] : d === "clarify" ? [r.comment, "Sent back to explain"] : d === "read" ? [r.ok, "Read"] : d === "deny" ? [r.comment, plan ? "Changes requested" : "Feedback sent"] : [r.ink3, "Closed"]);
     const tabAgents = sendMode && (!this.id || this.openToTab) ? this.tabAgents : [];
     const counts = ["comment", "delete", "replace", "general"].map((k) => [k, this.anns.filter((a) => a.type === k).length]).filter(([, c]) => c);
     const sep = () => div().flex_none().text_color(r.ink3).child("·");
@@ -1138,6 +1150,9 @@ export default class Review extends View {
     // The primary group: what finishes this review.
     /** @type {import("gpui-kit").Element[]} */
     const primary = [];
+    if (open && this.choice) primary.push(btn("pr-clarify", t, { ic: "help", label: compact ? null : "Explain first",
+      kbd: compact ? null : "?", tooltip: `Not sure? Send it back: ${this.agentName} explains the options and trade-offs in a document, then you pick there`,
+      onClick: (cx) => this.clarify(cx) }));
     if (open && this.choice) primary.push(btn("pr-submit", t, { ic: "send", label: compact ? "Submit" : "Submit answer",
       variant: "solid", kbd: compact ? null : "⌘↵", disabled: !this.choice.complete,
       tooltip: this.choice.complete ? `Send your answer to ${this.agentName}` : "Answer every question first",
@@ -1394,6 +1409,8 @@ export default class Review extends View {
     /** Every branch pairs a colour with three strings; the destructured names keep those types. */
     const [color, ic, title, body] = /** @type {[import("gpui-kit").Color, string, string, string]} */ (d.decision === "answer"
       ? [r.ok, "check", "Answered", `${who} has your answer${this.choice?.summary() ? `: ${clip(this.choice.summary(), 120)}` : "."}`]
+      : d.decision === "clarify"
+      ? [r.comment, "help", "Sent back to explain", `${who} will explain the options and their trade-offs in a document, and you pick there.`]
       : d.decision === "approve"
       ? [r.ok, "check", d.notes ? "Approved with notes" : plan ? "Plan approved" : "Approved",
         d.notes ? `${who} will follow your notes${plan ? " while implementing" : ""}.` : plan ? `${who} can start.` : `${who} can continue.`]

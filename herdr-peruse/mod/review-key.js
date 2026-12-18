@@ -3,7 +3,7 @@
 // QuickJS inbox mod (inbox.js) can use it.
 
 /** A question as callers hand it in (AskUserQuestion's shape, raw or normalized). */
-/** @typedef {{ question?: string; header?: string; multiSelect?: boolean; options?: ({ label?: string; description?: string; preview?: string } | string)[] }} QuestionLike */
+/** @typedef {{ question?: string; header?: string; multiSelect?: boolean; context?: string; options?: ({ label?: string; description?: string; preview?: string; recommended?: boolean } | string)[] }} QuestionLike */
 
 /** The fields reviewGroupKey() reads from a request.json. */
 /** @typedef {{ terminal?: string | null; kind?: string | null; session?: string | null; file?: string | null; id?: string; questions?: QuestionLike[] }} GroupableRequest */
@@ -11,22 +11,25 @@
 /** @param {unknown} v @returns {string} */
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 
-/** The question's canonical form: only what defines it as the same question (text, header, multi, options).
- *  @param {QuestionLike} q @returns {{ question: string; header?: string; multiSelect: boolean; options: { label: string; description?: string; preview?: string }[] }} */
+/** The question's canonical form: only what defines it as the same question (text, header, multi, context, options).
+ *  @param {QuestionLike} q @returns {{ question: string; header?: string; multiSelect: boolean; context?: string; options: { label: string; description?: string; preview?: string; recommended?: boolean }[] }} */
 function canonicalQuestion(q) {
   const options = (Array.isArray(q?.options) ? q.options : [])
     .map((o) => (typeof o === "string" ? { label: o.trim() } : {
       label: str(o?.label),
       ...(str(o?.description) ? { description: str(o?.description) } : {}),
       ...(str(o?.preview) ? { preview: str(o?.preview) } : {}),
+      ...(o?.recommended === true ? { recommended: true } : {}),
     }))
     .filter((o) => o.label)
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const header = str(q?.header);
+  const context = str(q?.context);
   return {
     question: str(q?.question),
     ...(header ? { header } : {}),
     multiSelect: !!q?.multiSelect,
+    ...(context ? { context } : {}),
     options,
   };
 }
@@ -56,3 +59,12 @@ export function reviewGroupKey(req) {
   if (kind === "doc" || kind === "file") return `${base}|${req?.file ?? req?.id ?? ""}`;
   return base;
 }
+
+const RECOMMENDED = /\s*\((?:recommended|recommend)\)\s*$/i;
+/** Whether the asking agent recommends this option: pi's `recommended`, or Claude's "(Recommended)" label suffix.
+ *  (web/app.js keeps its own copy: the page loads no modules.)
+ *  @param {{ label: string; recommended?: boolean }} o @returns {boolean} */
+export const isRecommended = (o) => o.recommended === true || RECOMMENDED.test(o.label);
+/** The label as shown: without the "(Recommended)" suffix, which the badge says instead (the answer keeps the label).
+ *  @param {{ label: string }} o @returns {string} */
+export const shownLabel = (o) => o.label.replace(RECOMMENDED, "") || o.label;

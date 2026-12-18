@@ -39,6 +39,7 @@ const STATE = {
   orphaned: { label: "Agent gone", color: (t) => roles(t).ink3 },
   approved: { label: "Approved", color: (t) => roles(t).ok },
   answered: { label: "Answered", color: (t) => roles(t).ok },
+  clarify: { label: "Sent back to explain", color: (t) => roles(t).comment },
   changes: { label: "Changes requested", color: (t) => roles(t).comment },
   sent: { label: "Sent", color: (t) => roles(t).ok },
   read: { label: "Read", color: (t) => roles(t).ok },

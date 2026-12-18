@@ -75,6 +75,7 @@ export interface FeedbackKindText { heading: Text; subject: Text }
 export interface Prompts {
   deny: Text;
   approvedWithNotes: Text;
+  clarify: Text;
   feedback: {
     intro: Text;
     plan: FeedbackKindText;
@@ -109,7 +110,10 @@ export interface Question {
   question: string;
   header?: string;
   multiSelect?: boolean;
-  options: { label: string; description?: string; preview?: string }[];
+  /** What the decision is about, in a sentence or two (pi's ask_user; shown under the question). */
+  context?: string;
+  /** `recommended`: the asking agent's pick (pi's ask_user; Claude's "(Recommended)" label suffix is read in choice.js). */
+  options: { label: string; description?: string; preview?: string; recommended?: boolean }[];
 }
 
 /** request.json, written by bin/bridge.mjs openReview(). */
@@ -147,7 +151,9 @@ export type Decision =
   | { decision: "approve" | "deny" | "dismissed"; feedback?: string; notes?: string; at: number }
   /** A document marked as read (Done reading): nothing to send. */
   | { decision: "read"; at: number }
-  | { decision: "answer"; answers: Record<string, string>; notes?: Record<string, string>; at: number };
+  | { decision: "answer"; answers: Record<string, string>; notes?: Record<string, string>; at: number }
+  /** Explain first on a choice: no answer; `asks` what's unclear per question, `picks` the draft answers so far (not final). */
+  | { decision: "clarify"; asks?: Record<string, string>; picks?: Record<string, string>; at: number };
 
 /** seen.json: when the person opened the review / put it off. */
 export interface Seen { opened_at?: number; deferred_at?: number }
@@ -157,7 +163,7 @@ export interface SentRecord { at: number; md: string; to: string | null; count?:
 
 /** readReview()'s states. "orphaned" is set by the inbox when a pending review's agent is gone. */
 export type ReviewState =
-  | "pending" | "orphaned" | "draft" | "open" | "approved" | "changes" | "answered" | "sent" | "read" | "dismissed" | "replaced" | "interrupted";
+  | "pending" | "orphaned" | "draft" | "open" | "approved" | "changes" | "answered" | "clarify" | "sent" | "read" | "dismissed" | "replaced" | "interrupted";
 
 /** One review as ui.js readReview() returns it. The inbox adds `live` and `versions` afterwards. */
 export interface ReviewRecord {

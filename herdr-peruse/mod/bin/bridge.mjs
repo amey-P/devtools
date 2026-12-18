@@ -28,11 +28,12 @@
 //   decision.json  {decision: "approve" | "deny" | "dismissed", feedback, notes, at}   (the mod writes it)
 //                  doc / file (send mode): {decision: "read", at}  the person marked it read (Done reading)
 //                  choice: {decision: "answer", answers: {[question]: "Label" | "A, B" | "free text"}, notes?: {[question]: text}, at}
+//                          {decision: "clarify", asks?: {[question]: text}, picks?: {[question]: answer so far}, at}  (Explain first)
 //   cancelled      the caller stopped waiting (interrupted, or a newer request replaced this one)
 // Replies: <herdr-app home>/data/peruse/replies/<terminal>.json  {agent, text, at}  (agent hooks write it)
 //
 // States (mod/ui.js readReview; the review inbox lists them): pending (decision mode, no decision.json, no cancelled),
-// draft / open (send mode, with / without unsent notes), approved, changes, answered, sent, dismissed, replaced, interrupted.
+// draft / open (send mode, with / without unsent notes), approved, changes, answered, clarify, sent, dismissed, replaced, interrupted.
 // Closing an undecided review (✕, Esc) is "later": nothing is written but seen.json, and the caller keeps waiting.
 // Only Dismiss (decision.json "dismissed") lets the caller fall back to its own prompt.
 //
@@ -253,7 +254,7 @@ const TAB_NAMES = { plan: "Plan review", ask: "Peruse", doc: "Peruse", choice: "
 
 /** A question as callers hand it in (their JSON, e.g. Claude's AskUserQuestion), before normalizeQuestions()
  *  trims and checks it. */
-/** @typedef {{ question?: string; header?: string; multiSelect?: boolean; options?: ({ label?: string; description?: string; preview?: string } | string)[] }} RawQuestion */
+/** @typedef {{ question?: string; header?: string; multiSelect?: boolean; context?: string; options?: ({ label?: string; description?: string; preview?: string; recommended?: boolean } | string)[] }} RawQuestion */
 
 /** Keeps the questions the review can show (AskUserQuestion's shape): each needs text and at least one option.
  *  @param {RawQuestion[] | undefined} questions @returns {Question[]} */
@@ -265,8 +266,10 @@ export function normalizeQuestions(questions) {
     question: str(q?.question),
     header: str(q?.header),
     multiSelect: !!q?.multiSelect,
+    ...(str(q?.context) ? { context: str(q?.context) } : {}),
     options: (Array.isArray(q?.options) ? q.options : [])
-      .map((o) => (typeof o === "string" ? { label: o.trim() } : { label: str(o?.label), description: str(o?.description) || undefined, preview: str(o?.preview) || undefined }))
+      .map((o) => (typeof o === "string" ? { label: o.trim() } : { label: str(o?.label), description: str(o?.description) || undefined,
+        preview: str(o?.preview) || undefined, ...(o?.recommended === true ? { recommended: true } : {}) }))
       .filter((o) => o.label),
   })).filter((q) => q.question && q.options.length);
 }
@@ -276,7 +279,8 @@ export function normalizeQuestions(questions) {
 export function questionsMarkdown(questions) {
   return questions.map((q) => [
     `## ${q.header ? `${q.header}: ` : ""}${q.question}`, "",
-    ...q.options.map((o) => `- ${q.multiSelect ? "[ ] " : ""}**${o.label}**${o.description ? `: ${o.description}` : ""}`),
+    ...(q.context ? [q.context, ""] : []),
+    ...q.options.map((o) => `- ${q.multiSelect ? "[ ] " : ""}**${o.label}**${o.recommended ? " (recommended)" : ""}${o.description ? `: ${o.description}` : ""}`),
   ].join("\n")).join("\n\n");
 }
 
@@ -289,6 +293,26 @@ export function answersText(questions, answers, notes) {
     const n = notes?.[q.question];
     return [`- ${q.question}`, `  → ${a?.trim() ? a.trim() : "(no answer)"}`, ...(n?.trim() ? [`  Note: ${n.trim().replace(/\n/g, "\n  ")}`] : [])].join("\n");
   }).join("\n");
+}
+
+/** What the agent is told when the person pressed Explain first (a "clarify" decision): prompts.clarify, then each
+ *  question with its options, the person's own doubts, and the picks they leaned towards (not final).
+ *  `tool`: the asking tool's name, for the prompt's {tool}.
+ *  @param {Question[]} questions @param {Record<string, string> | undefined} [asks]
+ *  @param {Record<string, string> | undefined} [picks] @param {{ tool?: string }} [opts] @returns {string} */
+export function clarifyText(questions, asks, picks, { tool = "AskUserQuestion" } = {}) {
+  const body = questions.map((q) => {
+    const ask = asks?.[q.question]?.trim();
+    const pick = picks?.[q.question]?.trim();
+    return [
+      `## ${q.header ? `${q.header}: ` : ""}${q.question}${q.multiSelect ? " (pick any)" : ""}`,
+      ...(q.context ? [q.context] : []),
+      ...q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ""}`),
+      ask ? `The user asks: ${ask.replace(/\n/g, "\n  ")}` : "The user asks: nothing specific; explain the options and their trade-offs.",
+      ...(pick ? [`Leaning towards (not final): ${pick}`] : []),
+    ].join("\n");
+  }).join("\n\n");
+  return prompts({ tool }).clarify + body;
 }
 
 /** What askChoice() takes: the questions (ask.mjs spec / an AskUserQuestion hook's), who asked, and where it opens.
@@ -304,7 +328,8 @@ export function answersText(questions, answers, notes) {
  *  @property {boolean} [handleSignals]
  */
 
-/** Asks the person to choose (kind "choice"): waits for {decision: "answer", answers, notes} or "dismissed"; null when
+/** Asks the person to choose (kind "choice"): waits for {decision: "answer", answers, notes}, {decision: "clarify",
+ *  asks, picks} (Explain first: hand clarifyText() to the agent) or "dismissed"; null when
  *  this isn't a Herdr app terminal or there's nothing to ask.
  *  @param {AskOpts} o @returns {Promise<ReviewResult | null>} */
 export function askChoice({ questions, agent = null, title, cwd, session, place, signal, handleSignals = false }) {
@@ -458,10 +483,10 @@ export function sendLater(terminal, text, delayMs = 1500) {
  *  applies to the next decision. `deny` goes before the feedback when a plan is sent back; `approvedWithNotes` before
  *  the notes on an approved plan; `planMode` / `planOff` frame pi's plan mode (`tool`: its submit tool's name).
  *  @param {{ tool?: string }} [opts]
- *  @returns {{ deny: string; approvedWithNotes: string; planMode: string; planOff: string }} */
+ *  @returns {{ deny: string; approvedWithNotes: string; clarify: string; planMode: string; planOff: string }} */
 export function prompts({ tool = "submit_plan" } = {}) {
   const p = loadConfig().prompts;
-  return { deny: text(p.deny), approvedWithNotes: text(p.approvedWithNotes),
+  return { deny: text(p.deny), approvedWithNotes: text(p.approvedWithNotes), clarify: text(p.clarify ?? "", { tool }),
     planMode: text(p.pi.planMode, { tool }), planOff: text(p.pi.planOff, { tool }) };
 }
 /** The permission mode Claude leaves plan mode into once its plan is approved (config.json `plan.claudeMode`, default
