@@ -6,7 +6,7 @@ export type Theme = Record<string, import("gpui-kit").Color>;
 
 // ---- services.json and config.json (config.js) ---------------------------------------------------------------
 
-/** One entry of services.json (or DEFAULT_SERVICES). */
+/** One entry of services.json. */
 export interface Service {
   key: string;
   label: string;
@@ -15,11 +15,9 @@ export interface Service {
   brand: import("gpui-kit").Color;
   enabled?: boolean;
   /** The CLI it runs as. */
-  program: string;
+  program?: string;
   /** Agent app names (Herdr's terminal `app`) that count as this service. */
-  apps: string[];
-  /** Usage is server-side (fetched with an API key), not read from local logs. */
-  api?: boolean;
+  apps?: string[];
 }
 
 /** The scan cadence, whole minutes. */
@@ -72,6 +70,9 @@ export interface Limits {
   state: "ok" | "signed-out" | "stale" | "error";
   plan?: string | null;
   windows?: LimitWindow[];
+  balance?: { amount: number; currency: string; low?: boolean };
+  source?: "api" | "logs";
+  as_of?: string;
   error?: string;
 }
 
@@ -80,12 +81,11 @@ export interface ProviderMeta {
   label: string;
   icon: string | null;
   brand: import("gpui-kit").Color | null;
-  api: boolean;
-  program: string | null;
-  apps: string[];
+  program?: string | null;
+  apps?: string[];
 }
 
-/** One service in the scan. Log services have the usage fields; api services have limits only; a failure has error. */
+/** One service in the scan. Usage and limits are independent. */
 export interface ProviderUsage {
   meta: ProviderMeta;
   today?: Totals;
@@ -97,7 +97,7 @@ export interface ProviderUsage {
   /** Cost is computed from list prices, not reported. */
   estimated?: boolean;
   limits?: Limits;
-  /** ISO time the api limits were fetched. */
+  /** ISO time the limits were observed. */
   limits_at?: string;
   error?: string;
 }

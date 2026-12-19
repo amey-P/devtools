@@ -10,22 +10,13 @@
 
 /** @type {ScanSettings & Record<string, number>} */
 export const SCAN_DEFAULTS = { everyMinutes: 1, limitsEveryMinutes: 5 };
-// limitsEveryMinutes ≥ 5: plan limits come from rate-limited server APIs (Claude, OpenCode Go).
+// limitsEveryMinutes ≥ 5: plan limits come from rate-limited server APIs.
 /** @type {Record<keyof ScanSettings, [number, number]> & Record<string, [number, number]>} */
 export const RANGES = { everyMinutes: [1, 60], limitsEveryMinutes: [5, 60] };
 
 // What a services.<key> override may set; everything else about a service is services.json's.
 export const SERVICE_FIELDS = ["enabled", "hidden"];
 export const SCHEMA_REF = "../../mods/agent-usage/config.schema.json";
-
-// Used when services.json can't be read (keep in step with it).
-/** @type {Service[]} */
-export const DEFAULT_SERVICES = [
-  { key: "claude", label: "Claude", icon: "icons/claude.svg", brand: "#d97757", enabled: true, program: "claude", apps: ["claude"] },
-  { key: "codex", label: "Codex", icon: "icons/codex.svg", brand: "#7c8cf8", enabled: true, program: "codex", apps: ["codex"] },
-  { key: "pi", label: "pi", icon: "icons/pi.svg", brand: "#4fb8b2", enabled: true, program: "pi", apps: ["pi"] },
-  { key: "opencode-go", label: "Go", icon: "mods/agent-usage/icons/opencode.svg", brand: "#a78bfa", enabled: true, program: "opencode", apps: ["opencode"], api: true },
-];
 
 /** @param {unknown} v @returns {boolean} */
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -51,19 +42,16 @@ export function parseRaw(text) {
   } catch (e) { return { error: String(e?.message || e) }; }
 }
 
-/** services.json text → its service list (DEFAULT_SERVICES when unreadable).
+/** services.json text → its service list (empty when unreadable).
  *  @param {string | null} text
  *  @returns {Service[]}
  */
 export function parseServices(text) {
   try {
     const list = JSON.parse(text ?? "null")?.services;
-    if (Array.isArray(list)) {
-      const ok = list.filter((s) => isObj(s) && typeof s.key === "string" && s.key);
-      if (ok.length) return ok;
-    }
+    if (Array.isArray(list) && list.every((s) => isObj(s) && typeof s.key === "string" && s.key)) return list;
   } catch {}
-  return DEFAULT_SERVICES;
+  return [];
 }
 
 /** The scan cadence from a raw config: whole minutes in range, anything else → the default.
