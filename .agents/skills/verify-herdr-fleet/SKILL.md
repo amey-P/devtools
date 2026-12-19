@@ -196,3 +196,5 @@ node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --all
 Additional scenarios `navigation` and `preference` cover suspension (fleet-restore and fleet-filter-clear) and scoped persistence. See filter-and-navigation.md and space-scope.md.
 
 `accuracy`, `unknown` and `authorship` cover split counts, live shell state and folded chip authorship (overview.md and space-scope.md).
+
+`search` and `helpKeys` cover fleet-matches, committed Clear and shortcut precedence (filter-and-navigation.md).

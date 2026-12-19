@@ -343,7 +343,7 @@ export function buildTree(input) {
  * @param {Node} n
  */
 const haystack = (n) => n.kind === "agent"
-  ? [n.label, n.id, n.term.title, n.term.template, n.term.app, n.term.report?.msg, taskOf(n.term)].filter(Boolean).join(" ").toLowerCase()
+  ? [n.label, n.id, n.term.title, n.term.template, n.term.app, n.term.report?.msg, displayedState(n), n.term.report?.kind, taskOf(n.term)].filter(Boolean).join(" ").toLowerCase()
   : (n.label ?? "").toLowerCase();
 
 /** Whether an agent node matches a filter (name, address, title, role, app, what it says, task). @param {Node} n @param {string} q */

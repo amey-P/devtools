@@ -76,3 +76,6 @@ Preconditions:
 
 ### Explicit navigation
 Run `navigation` for fresh docs queries, Next via click and n, repeated jumps, rail, stub and zero matches. A mismatch shows Filter suspended. `fleet-restore` returns to the original query, view and preference (including absent storage). `fleet-filter-clear` drops the query at the destination.
+
+### Search and Help
+Run `search` for status and reason queries, global fleet-matches, committed fleet-filter-clear, match-only Tab in both directions and dispatch. Next still follows global urgency. Run `helpKeys` for Shift+/, slash with a question-mark character and literal ?. Help commits an edit, Filter closes Help, and ? in an edit enters text. filterAndNavigation measures the header both with and without an active query.

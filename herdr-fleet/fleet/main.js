@@ -435,6 +435,7 @@ export default class Fleet extends View {
     if (!this.filtering) return;
     this.filtering = false;
     this.filter = this.filter.trim();
+    this.lastQuery = "";
   }
 
   /** r and the footer relayout control: reset dragged card offsets. */
@@ -829,15 +830,16 @@ export default class Fleet extends View {
   onKey(e, cx) {
     const k = e.key;
     const shift = Boolean(e.modifiers?.shift);
+    const help = k === "?" || (k === "/" && (shift || e.key_char === "?"));
     if (this.helpOpen) {
-      if (k === "escape" || k === "?" || (k === "/" && shift)) this.helpOpen = false;
+      if (k === "escape" || help) this.helpOpen = false;
       cx.stop_propagation(); cx.notify(); return;
     }
     if (this.filtering) {
       if (k === "escape") { this.filtering = false; this.filter = this.filterPrev; }
       else if (k === "enter") this.commitFilterEdit();
       else if (k === "backspace") this.filter = this.filter.slice(0, -1);
-      else if (e.key_char && !e.modifiers?.control && !e.modifiers?.platform) this.filter += e.key_char;
+      else if (e.key_char && !e.modifiers?.control && !e.modifiers?.platform) this.filter += help ? "?" : e.key_char;
       else return;
       cx.stop_propagation(); cx.notify(); return;
     }
@@ -850,7 +852,7 @@ export default class Fleet extends View {
       const next = this.sel && this.renderedIds.has(this.sel) ? nearest(this.cards, this.sel, dirs[k]) : this.cards[0]?.id ?? null;
       if (next) this.select(next);
     } else if (k === "tab") {
-      const o = this.order;
+      const o = this.filter.trim() ? this.order.filter(id => this.matchIds.has(id)) : this.order;
       if (o.length) {
         const i = this.sel ? o.indexOf(this.sel) : -1;
         const next = i < 0 ? (shift ? o.length - 1 : 0) : (i + (shift ? -1 : 1) + o.length) % o.length;
@@ -861,7 +863,12 @@ export default class Fleet extends View {
     else if (k === "p") this.peek(cur);
     else if (k === "m") this.jumpMessage();
     else if (k === "n") this.nextUrgent();
-    else if (k === "/") { this.filterPrev = this.filter; this.filtering = true; }
+    else if (help) this.helpOpen = true;
+    else if (k === "/") {
+      if (this.suspended) this.restoreOrigin();
+      this.filterPrev = this.filter;
+      this.filtering = true;
+    }
     else if (k === "s") this.toggleShow("shells");
     else if (k === "f") this.toggleShow("finished");
     else if (k === "r") this.resetMoved();
@@ -869,7 +876,6 @@ export default class Fleet extends View {
     else if (k === "z") this.toggleMode();
     else if (k === "[") this.stepSpace(-1);
     else if (k === "]") this.stepSpace(1);
-    else if (k === "?" || (k === "/" && shift)) this.helpOpen = !this.helpOpen;
     else if (k === "escape") {
       if (this.filter) this.filter = "";
       else if (this.sel) this.select(null);
@@ -1912,11 +1918,17 @@ export default class Fleet extends View {
     const brandW = monoTextW(track("fleet"), FS.title);
     const attention = urgencyLabel(c.blocked, c.error);
     const attentionText = tight || (narrow && this.filter.trim()) ? `${c.blocked} input · ${c.error} err` : attention;
+    const active = Boolean(this.filter.trim());
+    const matchesLabel = `${this.matchIds.size} match${this.matchIds.size === 1 ? "" : "es"}`;
+    const matchText = tight ? String(this.matchIds.size) : matchesLabel;
+    const clear = active && !this.filtering;
+    const clearText = tight ? "×" : "Clear";
+    const clearW = Math.max(24, monoTextW(clearText, FS.micro) + (width < 700 ? 6 : 12));
     const primarySpecs = [
       { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
       { text: attentionText, color: c.blocked + c.error ? t.blocked : t.muted },
       { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
-    ].map((b) => ({ ...b, w: bitW(b.text) }));
+    ].filter((_, i) => !active || width >= 520 || i !== 2).map((b) => ({ ...b, w: bitW(b.text) }));
     const itemCount = 2 + primarySpecs.length;
     const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
     const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
@@ -1936,6 +1948,8 @@ export default class Fleet extends View {
       const moreW = moreN > 0 ? bitW(`+${moreN}`) : 0;
       /** @type {number[]} */
       const rightWidths = [...machineWidths];
+      if (active) rightWidths.push(bitW(matchText));
+      if (clear) rightWidths.push(clearW);
       if (moreN > 0) rightWidths.push(moreW);
       rightWidths.push(1);
       if (showClock) rightWidths.push(clockW);
@@ -1985,6 +1999,8 @@ export default class Fleet extends View {
     };
     const moreMachinesTip = `${moreMachines.length} more machine${moreMachines.length === 1 ? "" : "s"}: ${moreMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")} · ${allMachineTip}`;
     const right = h_flex().flex_none().gap(headGap).items_center()
+      .when(active, e => e.child(makeBit(matchText, t.foreground).id("fleet-matches").role("status").tooltip(matchesLabel).accessibility_label(matchesLabel)))
+      .when(clear, e => e.child(this.actionControl(t, "fleet-filter-clear", clearText, "Clear filter", () => { this.filter = ""; }).w(clearW)))
       .children(shownList.map(machineBit))
       .when(moreMachines.length > 0, (e) => e.child(h_flex().id("header-machines-more").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
         .role("status").accessibility_label(moreMachinesTip).tooltip(moreMachinesTip).child(`+${moreMachines.length}`)))
@@ -2032,7 +2048,7 @@ export default class Fleet extends View {
         on: this.filtering || showPill,
         disabled: false,
         commitEdit: false,
-        fn: () => { this.handle.focus(); if (this.filtering) this.commitFilterEdit(); else { this.filterPrev = this.filter; this.filtering = true; } },
+        fn: () => { this.helpOpen = false; this.handle.focus(); if (this.filtering) this.commitFilterEdit(); else { this.filterPrev = this.filter; this.filtering = true; } },
       },
       {
         id: "fleet-next",

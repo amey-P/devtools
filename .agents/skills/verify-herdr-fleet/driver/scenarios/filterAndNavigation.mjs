@@ -99,7 +99,7 @@ function headerFitCheck(run) {
   const rightItems = childrenOf(rightEl).map((k) => {
     const n = nodeOf(k);
     const t = textOf(k).trim();
-    if (n.id === "fleet-close") return 24;
+    if (n.styles.w) return n.styles.w;
     if (n.id && n.id.startsWith("machine-")) {
       const ck = childrenOf(k);
       const svg = ck.find((c) => nodeOf(c).tag === "svg");
@@ -1104,6 +1104,12 @@ export async function filterAndNavigation(run) {
           run.expect(`${fxName} at ${w}: visible machine bit truncates with max_w/truncate and full label`, Boolean(nameEl) && Number.isFinite(nodeOf(nameEl).styles.max_w) && (nodeOf(nameEl).calls ?? []).some((c) => c[0] === "truncate") && /^machine .+ · (ready|loading|offline)$/.test(String(me.__node().tooltip ?? "")), { id: me.__node().id, nameStyles: nameEl ? nodeOf(nameEl).styles : null });
         }
         if (w < 440) run.expect(`${fxName} at ${w}: tiny header hides the clock and keeps close`, !/\d\d:\d\d:\d\d/.test(textOf(run.byId("fleet-header"))) && Boolean(run.byId("fleet-close")), textOf(run.byId("fleet-header")));
+        await run.key("/");
+        await run.type("t");
+        await run.key("enter");
+        const filtered = headerFitCheck(run);
+        run.expect(`${fxName} at ${w}: matches and clear fit`, run.byId("fleet-matches") && run.byId("fleet-filter-clear")
+          && filtered.totalW <= w + 0.01 && filtered.leftW <= filtered.leftAvail + 0.01, filtered);
       }
     }
 
