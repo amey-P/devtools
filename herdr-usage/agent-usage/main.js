@@ -1,7 +1,7 @@
 // Agent usage: a small strip at the bottom of the sidebar. One row per tracked
-// service (Claude, Codex, pi, OpenCode Go — see services.json): its icon, a thin
+// service (see services.json): its icon, a thin
 // bar of the limit in use (5h window; ticks mark the other windows), the percent
-// (or today's cost when the service reports no limits) and a live dot for its
+// (or the balance or today's cost) and a live dot for its
 // agents in Herdr. Each service can be hidden from the card's switch; enabled /
 // in-strip and the scan cadence are the settings screen (ctrl-shift-u, ⚙ in the
 // card). Both write <app home>/data/agent-usage/config.json through
@@ -19,7 +19,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import * as fs from "fs/promises";
 import {
-  agents, run, theme, exec, appHome, nextCommand, settings, readTextFile, writeTextFile, watchFolder, openOverlay,
+  agents, checking, run, theme, exec, appHome, nextCommand, settings, readTextFile, writeTextFile, watchFolder, openOverlay,
   props, setShared, window, layoutOptions,
 } from "herdr";
 import { createGate } from "./visible.js";
@@ -27,11 +27,11 @@ import { usageShown } from "./show.js";
 import { Settings } from "./settings.js";
 import * as cfg from "./config.js";
 
-/** @import {LimitWindow, ProviderMeta, ProviderUsage, RawConfig, Theme, Totals} from "./types" */
+/** @import {LimitWindow, ProviderMeta, ProviderUsage, RawConfig, Service, Theme, Totals} from "./types" */
 
 /** One `rows()` entry: the effective service (key/label/icon/brand/matchers from services.json or
  *  the scan's meta, merged with the person's config) plus what scan.mjs reported for it. */
-/** @typedef {{ key: string, label: string, icon?: string | null, brand?: import("gpui-kit").Color | null, program?: string | null, apps?: string[], api: boolean, enabled: boolean, hidden: boolean, d: ProviderUsage | null, agents: import("herdr").AgentInfo[], windows: LimitWindow[], primary: LimitWindow | null, weekly: LimitWindow | null, status: import("herdr").Status | null }} Row */
+/** @typedef {{ key: string, label: string, icon?: string | null, brand?: import("gpui-kit").Color | null, program?: string | null, apps?: string[], enabled: boolean, hidden: boolean, d: ProviderUsage | null, agents: import("herdr").AgentInfo[], windows: LimitWindow[], primary: LimitWindow | null, status: import("herdr").Status | null }} Row */
 
 const BLOCK = "usage";            // the layout block this mod lives in
 const NARROW = 160;
@@ -44,10 +44,6 @@ const CHECK_MS = 30_000;          // how often the cadence timer checks what's d
 const EXPAND = { duration: 160, easing: "ease-out" };
 /** @type {import("gpui-shell").TransitionPolicy} */
 const GLIDE = { duration: 420, easing: "ease-out" };
-
-// Row metadata (label/icon/brand and the live-agent matchers) comes from
-// services.json, read here (config.parseServices; config.DEFAULT_SERVICES when
-// it can't be read). Edit that file to swap services in or out.
 
 // A live agent belongs to a service when its program key or app name matches.
 /** @param {import("herdr").AgentInfo} a @param {{ program?: string | null, apps?: string[] }} m @returns {boolean} */
@@ -82,6 +78,11 @@ function fmtCost(c) {
   if (c < 0.01) return "<$0.01";
   if (c < 100) return `$${c.toFixed(2)}`;
   return `$${Math.round(c).toLocaleString("en-US")}`;
+}
+/** @param {{amount: number, currency: string}} balance */
+function fmtBalance({ amount, currency }) {
+  const unit = currency === "USD" ? "$" : currency === "CNY" ? "¥" : currency + " ";
+  return unit + amount.toFixed(2);
 }
 /** ISO time → time left ("3h 20m"), "" once the window has reset.
  *  @param {string | null} iso @returns {string}
@@ -136,7 +137,8 @@ export default class AgentUsage extends View {
     this.io = { readTextFile, writeTextFile, mkdir: fs.mkdir };
     this.cfgError = null;
     this.writeError = null;
-    this.services = cfg.DEFAULT_SERVICES;
+    /** @type {Service[]} */
+    this.services = [];
     /** @type {RawConfig} */
     this.raw = {};                // last config.json that parsed
     try { this.data = JSON.parse(localStorage.getItem("data") ?? "null"); } catch {}
@@ -152,10 +154,10 @@ export default class AgentUsage extends View {
     this.cfg = this.computeCfg();
     this.lastScanAt = 0;
     this.lastLimitsAt = 0;
+    if (checking()) return;
     // The first scan waits for the config, so disabled services are never scanned.
     cx.spawn(async (cx) => {
       await this.reloadConfig();
-      await this.migrateHidden();
       this.refresh(cx, true);
       cx.notify();
     });
@@ -171,7 +173,10 @@ export default class AgentUsage extends View {
       const due = (last, min) => now - last >= min * 60_000 - CHECK_MS / 2;
       const scan = due(this.lastScanAt, this.cfg.scan.everyMinutes);
       const limits = due(this.lastLimitsAt, this.cfg.scan.limitsEveryMinutes);
-      if (scan || limits) this.refresh(cx, limits);
+      if (!scan && !limits) return;
+      if (!this.services.length || this.error || this.cfgError) {
+        cx.spawn(async (cx) => { await this.reloadConfig(); this.refresh(cx, limits); cx.notify(); });
+      } else this.refresh(cx, limits);
     };
     cx.timer.every(CHECK_MS, (cx) => { if (!this.gate.paused) checkDue(cx); });
     cx.timer.every(2000, (cx) => { if (this.gate.step(window()?.visible ?? false) === "resume") checkDue(cx); });
@@ -216,14 +221,17 @@ export default class AgentUsage extends View {
         readTextFile(`${appHome()}/mods/agent-usage/services.json`),
         readTextFile(this.cfgPath),
       ]);
-      this.services = cfg.parseServices(svcText);
+      const services = cfg.parseServices(svcText);
+      if (!services.length) throw new Error("Could not load services.json");
+      this.services = services;
       const parsed = cfg.parseRaw(rawText);
-      this.cfgError = parsed.error ?? null;
+      this.cfgError = parsed.error ? `config.json: ${parsed.error}` : null;
       if (!parsed.error) this.raw = parsed.value;
     } catch (e) {
       this.cfgError = String(e?.message ?? e);
     }
     this.cfg = this.computeCfg();
+    if (this.services.length && !this.cfgError) await this.migrateHidden();
   }
 
   /** Writes config.json through config.updateConfig, then reloads. Errors show on the card.
@@ -246,7 +254,7 @@ export default class AgentUsage extends View {
   /** One-time: the localStorage hidden list becomes services.<key>.hidden in config.json. A service
    *  that already has a hidden flag in the file keeps it. localStorage is cleared only once written. */
   async migrateHidden() {
-    if (!this.legacyHidden.length || this.cfgError) return;
+    if (!this.legacyHidden.length) return;
     const ok = await this.writeConfig((raw) => {
       for (const k of this.legacyHidden) {
         if (!this.services.some((s) => s.key === k)) continue;
@@ -279,6 +287,7 @@ export default class AgentUsage extends View {
    *  @param {boolean} limits
    */
   refresh(cx, limits) {
+    if (!this.services.length) return;
     if (this.busy) {
       // Asked for while a scan runs (a settings save, the ↻): run once more when it ends.
       this.pending = { limits: !!limits || !!this.pending?.limits };
@@ -293,17 +302,14 @@ export default class AgentUsage extends View {
         if (limits) args.push("--limits");
         const r = await exec("node", args, { timeout: 60_000 });
         const next = JSON.parse(r.stdout);
-        // Keep the last known limits between limit checks.
-        for (const [k, p] of Object.entries(next.providers ?? {})) {
-          if (!("limits" in p) && this.data?.providers?.[k]?.limits) p.limits = this.data.providers[k].limits;
+        this.error = next.error ?? null;
+        if (!this.error) {
+          this.data = next;
+          try { localStorage.setItem("data", JSON.stringify(next)); } catch {}
+          setShared("agent-usage.lastScan", next.at ?? new Date().toISOString());
         }
-        this.data = next;
-        this.error = null;
-        try { localStorage.setItem("data", JSON.stringify(next)); } catch {}
-        setShared("agent-usage.lastScan", next.at ?? new Date().toISOString()); // the settings page shows it
       } catch (e) {
         this.error = /not found|No such file|ENOENT|spawn/i.test(String(e)) ? "needs Node" : "scan failed";
-        console.log(`agent-usage: ${e}`);
       }
       this.busy = false;
       const again = this.pending;
@@ -372,8 +378,7 @@ export default class AgentUsage extends View {
       if (!used && mine.length === 0) continue;
       const windows = d?.limits?.state === "ok" ? d.limits.windows ?? [] : [];
       const status = mine.reduce(/** @type {(s: import("herdr").Status | null, a: import("herdr").AgentInfo) => import("herdr").Status | null} */ ((s, a) => ((URGENCY[a.status] ?? 0) > (URGENCY[s] ?? 0) ? a.status : s)), null);
-      out.push({ ...m, api: !!m.api, d, agents: mine, windows, primary: windows[0] ?? null,
-        weekly: windows.find((w) => w.label === "week") ?? null, status });
+      out.push({ ...m, d, agents: mine, windows, primary: windows[0] ?? null, status });
     }
     return out;
   }
@@ -440,15 +445,17 @@ export default class AgentUsage extends View {
 
   /** @param {Row} r @param {Theme} t @returns {import("gpui-kit").Element} */
   compactRow(r, t) {
-    const value = r.primary ? `${Math.round(r.primary.pct)}%` : r.api ? "—" : fmtCost(r.d?.today?.cost ?? 0);
-    const valueColor = r.primary ? level(r.primary.pct, t) : t.muted;
+    const balance = r.d?.limits?.balance;
+    const today = r.d?.week?.msgs ? r.d.today : null;
+    const value = r.primary ? `${Math.round(r.primary.pct)}%` : balance ? fmtBalance(balance) : today ? fmtCost(today.cost) : "—";
+    const valueColor = r.primary ? level(r.primary.pct, t) : balance?.low ? t.ansi1 : t.muted;
     return h_flex().id(`row-${r.key}`).h(ROW).flex_none().mx(6).px(6).gap(8).items_center().rounded(6)
       .child(this.glyph(r, 18, t))
-      .child(div().flex_none().w(44).truncate().text_size(12).text_color(t.muted).child(r.label))
+      .child(div().w(58).min_w(0).truncate().text_size(12).text_color(t.muted).child(r.label))
       .child(r.primary
         ? this.bar(`bar-${r.key}`, r.primary.pct, t, 4, r.windows.slice(1, 3).map((w) => w.pct))
         : div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
-          .child(`${fmtTokens(this.total(r.d?.today))} today`))
+          .child(today ? `${fmtTokens(this.total(today))} today` : ""))
       .child(h_flex().flex_none().min_w(34).justify_end().text_size(11.5).text_color(valueColor).child(value))
       .child(div().flex_none().w(6).child(r.status && r.status !== "idle" ? this.statusDot(r.status, t) : div()));
   }
@@ -518,12 +525,14 @@ export default class AgentUsage extends View {
    *  @returns {import("gpui-kit").Element | null}
    */
   limitNote(r, t) {
-    const s = r.d?.limits?.state;
-    const text = s === "stale" ? `${r.label}: session expired — reconnect to refresh limits`
-      : s === "signed-out" ? (r.api ? "Not connected: add a Go API key (env, pi or opencode auth)" : "Not signed in: no plan limits")
-      : s === "error" ? `Limits unavailable (${r.d.limits.error ?? "error"})`
-      : null;
-    return text ? div().text_size(11).text_color(t.dim).child(text) : null;
+    const limits = r.d?.limits;
+    if (!limits || (limits.state === "ok" && limits.source !== "logs")) return null;
+    const reason = limits.source === "logs" ? limits.error : limits.state;
+    const hint = reason === "stale" ? "Reconnect to refresh"
+      : reason === "signed-out" ? "Not connected"
+      : reason ? `Limits unavailable (${limits.error ?? "error"})` : "";
+    const text = limits.source === "logs" ? [`From logs · ${fmtAgo(limits.as_of)}`, hint].filter(Boolean).join(" · ") : hint;
+    return div().text_size(11).text_color(t.dim).whitespace_normal().child(text);
   }
 
   // Show/hide this service in the strip (persisted; see toggleHidden). Drawn on
@@ -547,6 +556,8 @@ export default class AgentUsage extends View {
   section(r, t) {
     const plan = r.d?.limits?.plan;
     const note = this.limitNote(r, t);
+    const balance = r.d?.limits?.balance;
+    const hasUsage = !!r.d?.week?.msgs;
     return v_flex().gap(8)
       .child(h_flex().gap(8).items_center()
         .child(this.glyph(r, 18, t))
@@ -559,10 +570,12 @@ export default class AgentUsage extends View {
           .children(r.agents.slice(0, 8).map((a) => this.agentDot(a, t))))))
       .children(r.windows.map((w, i) => this.windowLine(r, w, i, t)))
       .when(Boolean(note), (el) => el.child(note))
-      .when(!r.api, (el) => el.child(h_flex().gap(10)
+      .when(!!balance, (el) => el.child(div().text_size(12).text_color(balance?.low ? t.ansi1 : t.foreground)
+        .child(`Balance ${fmtBalance(balance)}${balance.low ? " · insufficient funds" : ""}`)))
+      .when(hasUsage, (el) => el.child(h_flex().gap(10)
         .child(this.stat("Today", r.d?.today, r.d?.estimated, t))
         .child(this.stat("7 days", r.d?.week, r.d?.estimated, t))))
-      .when(!r.api && (r.d?.daily ?? []).length > 0, (el) => el.child(this.spark(r, t)));
+      .when(hasUsage && !!r.d?.daily?.length, (el) => el.child(this.spark(r, t)));
   }
 
   /** The card's scrollable body: every service's detail, a status/error line and the ⚙/refresh/
@@ -573,7 +586,7 @@ export default class AgentUsage extends View {
    *  @returns {import("gpui-kit").Element}
    */
   detail(list, t, idPrefix) {
-    return v_flex().gap(12)
+    return v_flex().flex_none().gap(12)
       .children(list.flatMap((r, i) => {
         const s = this.section(r, t);
         return i === 0 ? [s] : [div().h(1).w_full().bg(t.border), s];
@@ -583,9 +596,7 @@ export default class AgentUsage extends View {
           ? this.error
           : this.writeError
           ? `Could not save: ${this.writeError}`
-          : this.cfgError
-          ? `config.json: ${this.cfgError} (using the last good settings)`
-          : `${list.some((r) => r.d?.estimated) ? "~ estimated at API prices · " : ""}${fmtAgo(this.data?.at)}`))
+          : this.cfgError ?? `${list.some((r) => r.d?.estimated) ? "~ estimated at API prices · " : ""}${fmtAgo(this.data?.at)}`))
         .when(this.hiddenKeys().length > 0, (el) => el.child(div().id(`${idPrefix}-show`).px(4).rounded(4).cursor_pointer()
           .hover((s) => s.text_color(t.foreground).bg(t.hover))
           .tooltip("Show hidden services")
@@ -614,7 +625,7 @@ export default class AgentUsage extends View {
    *  @returns {import("gpui-kit").Element}
    */
   card(list, t, id) {
-    return v_flex().w(260).p(12).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+    return v_flex().id(`${id}-scroll`).w(260).max_h(540).overflow_y_scrollbar().p(12).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_lg()
       .child(this.detail(list, t, id));
   }
 
@@ -648,12 +659,12 @@ export default class AgentUsage extends View {
       .on_click((_e, cx) => this.togglePin(cx))
       .children(list.length ? list.map((r) => this.compactRow(r, t))
         : [h_flex().h(ROW).px(12).text_size(11.5).text_color(t.dim)
-          .child(this.error ?? (this.data ? "No agent usage yet" : "Reading usage…"))]);
+          .child(this.error ?? this.cfgError ?? (this.data ? "No agent usage yet" : "Reading usage…"))]);
 
     const inline = div().id("inline").flex_none().overflow_hidden()
       .h(open ? this.detailH : 0).opacity(open ? 1 : 0)
       .transition("height", EXPAND).transition("opacity", EXPAND)
-      .child(v_flex().id("inline-body").flex_none().px(12).pb(8)
+      .child(v_flex().id("inline-body").flex_none().max_h(440).overflow_y_scrollbar().px(12).pb(8)
         .on_size_change((size, cx) => {
           // Sizes are reported zoomed; .h() and layout.resize take zoom-1 px.
           const h = Math.ceil(size.height / (Number(settings().zoom) || 1));

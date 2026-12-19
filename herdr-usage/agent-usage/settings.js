@@ -24,7 +24,7 @@ const CACHE_NOTE = "~/.cache/herdr-agent-usage (or $XDG_CACHE_HOME/herdr-agent-u
 const stopPress = (_e, cx) => cx.stop_propagation(); // a press the window must not take as a drag
 const SCAN_ROWS = [
   ["everyMinutes", "Rescan every", "How often the widget re-reads session logs for tokens and cost."],
-  ["limitsEveryMinutes", "Limits every", "How often plan limits are fetched (Claude and OpenCode Go are rate-limited server-side; Codex limits come from its logs)."],
+  ["limitsEveryMinutes", "Limits every", "How often to request plan limits and balances from connected services."],
 ];
 
 /** Fades a hex color: keeps the #rrggbb and appends a new alpha byte.
@@ -63,7 +63,8 @@ export class Settings {
     this.closing = false;
     this.saving = false;
     this.clearing = false;
-    this.services = cfg.DEFAULT_SERVICES;
+    /** @type {Service[]} */
+    this.services = [];
     /** @type {Record<string, string>} */
     this.errors = {};       // path → what's wrong with the typed value
     this.nodeVersion = null;
@@ -101,7 +102,9 @@ export class Settings {
         readTextFile(this.configFile),
       ]);
       if (this.closing) return;
-      this.services = cfg.parseServices(svcText);
+      const services = cfg.parseServices(svcText);
+      if (!services.length) throw new Error("Could not load services.json");
+      this.services = services;
       const parsed = cfg.parseRaw(rawText);
       this.parseError = parsed.error ?? null;
       this.saved = cfg.effective(this.services, parsed.value ?? {});
@@ -381,7 +384,7 @@ export class Settings {
 
   // ---- sections ----------------------------------------------------------
 
-  /** One service's row: badge, label, API chip and the two switches. A service absent from the
+  /** One service's row: badge, label and the two switches. A service absent from the
    *  draft (not in services.json) draws empty — main.js's strip is the source of truth there.
    *  @param {Service} svc
    *  @param {Theme} t
@@ -399,8 +402,6 @@ export class Settings {
       .child(this.glyphEl(svc, t))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .child(div().text_size(13).font_medium().truncate().child(svc.label ?? svc.key))
-        .when(Boolean(svc.api), (el) => el.child(div().px(5).rounded(4).text_size(10).flex_none()
-          .bg(alpha(svc.brand, 0.16)).text_color(svc.brand ?? t.muted).child("API")))
         .when(marks.length > 0, (el) => el.child(marks[0])))
       .child(labeled("in strip", `${kp}.hidden`, { invert: true }))
       .child(labeled("enabled", `${kp}.enabled`));
@@ -409,14 +410,14 @@ export class Settings {
   /** @param {Theme} t @returns {import("gpui-kit").Element} */
   renderServices(t) {
     return v_flex().gap(1)
-      .child(this.section(t, "Services", "Enabled off stops scanning a service. In strip off keeps scanning it but leaves it out of the widget (the card's switch does the same). Labels, colors and matchers live in services.json."))
+      .child(this.section(t, "Services", "Disable a service to stop checking its account. Other enabled rows may still read shared session logs. Turn off In strip to hide a row while keeping it up to date."))
       .children(this.services.map((svc) => this.serviceRow(svc, t)));
   }
 
   /** @param {Theme} t @returns {import("gpui-kit").Element} */
   renderScan(t) {
     return v_flex().gap(1)
-      .child(this.section(t, "Scanning", "The scanner reads the agents' session logs and — less often — the plan-limit APIs. It keeps 7 days of history."))
+      .child(this.section(t, "Scanning", "The scanner reads seven days of local session logs. It checks plan limits and balances online on a separate schedule."))
       .children(SCAN_ROWS.map(([f, label, hint]) =>
         this.row(t, `scan.${f}`, label, `${hint} ${cfg.RANGES[f][0]}–${cfg.RANGES[f][1]} min.`, this.number(`scan.${f}`, "min", t))));
   }
@@ -437,7 +438,7 @@ export class Settings {
   /** @param {Theme} t @returns {import("gpui-kit").Element} */
   renderFiles(t) {
     return v_flex().gap(1)
-      .child(this.section(t, "Files", "Your settings are saved next to the widget's defaults. Prices and API endpoints are code, not settings — they live in scan.mjs."))
+      .child(this.section(t, "Files", "The catalog sets the defaults. Your settings file stores only your changes."))
       .child(v_flex().gap(4).py(8)
         .child(div().text_size(11.5).text_color(t.muted).child(`Defaults  mods/agent-usage/services.json`))
         .child(div().text_size(11.5).text_color(t.muted).child(`Yours     ${this.configFile}`))
@@ -462,6 +463,7 @@ export class Settings {
       .child(div().id("settings-body").flex_1().min_h(0).overflow_y_scrollbar()
         .on_mouse_down("left", (_e, cx) => { this.h.focus(); cx.stop_propagation(); })
         .child(v_flex().id("settings-page").w_full().max_w(640).mx_auto().px(24).pb(16)
+          .when(!!this.loadError, (el) => el.child(div().text_color(t.blocked).child(this.loadError)))
           .when(!!this.parseError, (el) => el.child(div().mt(12).p(10).rounded(8).border_1().border_color(t.blocked)
             .text_size(12).text_color(t.blocked).whitespace_normal()
             .child(`config.json isn't valid JSON (${this.parseError}). Fix or delete it to save from here; the widget uses the defaults until then.`)))

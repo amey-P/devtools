@@ -7,6 +7,8 @@
     { "key": "pi", "label": "pi", "icon": "icons/pi.svg", "brand": "#4fb8b2",
       "enabled": true, "program": "pi", "apps": ["pi"] },
     { "key": "opencode-go", "label": "Go", "icon": "mods/agent-usage/icons/opencode.svg", "brand": "#a78bfa",
-      "enabled": true, "program": "opencode", "apps": ["opencode"], "api": true }
+      "enabled": true, "program": "opencode", "apps": ["opencode"] },
+    { "key": "deepseek", "label": "DeepSeek", "icon": "mods/agent-usage/icons/deepseek.svg", "brand": "#4d6bfe", "enabled": true },
+    { "key": "minimax", "label": "MiniMax", "icon": "mods/agent-usage/icons/minimax.svg", "brand": "#f23f5d", "enabled": true }
   ]
 }
