@@ -75,15 +75,22 @@ test("placeholder and dimmed/disabled states keep text legible", () => {
     assert.ok(r >= 4.5, `${scheme}: placeholder ink3 on sunken is ${r.toFixed(2)}:1`);
   }
 
-  // Deleted/replaced block content is dimmed but not below AA: composite ink at the CSS opacity over paper.
+  // Deleted/replaced block text is dimmed with a muted ink token (no subtree opacity) and stays >= AA on paper and tints.
   const dimRule = /\.block\.deleted\s+\.content,\s*\.block\.k-replace\s+\.content\s*\{([^}]*)\}/.exec(html);
   assert.ok(dimRule, "deleted/replaced content rule present");
-  const dimOpacity = num(/opacity:\s*([.\d]+)/.exec(dimRule[1])?.[1] ?? "0");
-  assert.ok(dimOpacity > 0, "deleted/replaced text opacity is visible");
+  assert.doesNotMatch(dimRule[1], /opacity\s*:/, "deleted/replaced dimming does not apply subtree opacity");
+  assert.match(dimRule[1], /color:\s*var\(--ink2\)/);
   for (const [scheme, t] of schemes) {
-    const fg = over(t.ink, dimOpacity, t.paper);
-    const r = contrast(fg, t.paper);
-    assert.ok(r >= 4.5, `${scheme}: deleted/replaced ink at ${dimOpacity} over paper is ${r.toFixed(2)}:1`);
+    const backgrounds = [
+      ["paper", t.paper],
+      ["comment 10% tint", mix(t.comment, t.paper, 0.10)],
+      ["remove 9% tint", mix(t.remove, t.paper, 0.09)],
+      ["replace 9% tint", mix(t.replace, t.paper, 0.09)],
+    ];
+    for (const [name, bg] of backgrounds) {
+      const r = contrast(t.ink2, bg);
+      assert.ok(r >= 4.5, `${scheme}: deleted/replaced --ink2 on ${name} is ${r.toFixed(2)}:1`);
+    }
   }
 
   // Closed inbox rows keep full contrast (no row opacity dimming).
@@ -414,4 +421,116 @@ test("toolbar reveal is gated on keyboard focus-visible, not plain focus-within"
   assert.match(app, /addEventListener\("mousemove", clearPointerAction, true\)/);
   const narrow = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)\n  \}/.exec(html)?.[1] ?? "";
   assert.match(narrow, /\.block:hover \.tools,\s*\.block:focus-visible \.tools,\s*\.block:has\(:focus-visible\) \.tools,\s*\.block\.open \.tools/);
+});
+
+// ---- Cycle 5 Task 6 contracts ---------------------------------------------------------------------------
+
+test("long option descriptions shrink and wrap inside choice cards", () => {
+  const chip = /\.chip\s*\{([^}]*)\}/.exec(html);
+  assert.ok(chip, ".chip rule present");
+  assert.match(chip[1], /max-width:\s*100%/);
+  assert.match(chip[1], /min-width:\s*0/);
+  const chipBody = /\.chip-body\s*\{([^}]*)\}/.exec(html);
+  assert.ok(chipBody, ".chip-body rule present");
+  assert.match(chipBody[1], /min-width:\s*0/);
+  assert.match(chipBody[1], /overflow-wrap:\s*anywhere/);
+  const chipD = /\.chip \.d\s*\{([^}]*)\}/.exec(html);
+  assert.ok(chipD, ".chip .d rule present");
+  assert.match(chipD[1], /overflow-wrap:\s*anywhere/);
+  const opt = /(?:^|\n)\s*\.opt\s*\{([^}]*)\}/.exec(html);
+  assert.ok(opt, ".opt rule present");
+  assert.match(opt[1], /max-width:\s*100%/);
+  assert.match(opt[1], /min-width:\s*0/);
+  const optChild = /\.opt > div\s*\{([^}]*)\}/.exec(html);
+  assert.ok(optChild, ".opt > div rule present");
+  assert.match(optChild[1], /min-width:\s*0/);
+  const optD = /\.opt \.d\s*\{([^}]*)\}/.exec(html);
+  assert.ok(optD, ".opt .d rule present");
+  assert.match(optD[1], /overflow-wrap:\s*anywhere/);
+});
+
+test("filled button hover uses explicit hover tokens without opacity", () => {
+  for (const sel of ["primary", "ok"]) {
+    const rule = new RegExp(`button\\.${sel}:hover:not\\(:disabled\\)\\s*\\{([^}]*)\\}`).exec(html);
+    assert.ok(rule, `button.${sel} hover rule present`);
+    assert.doesNotMatch(rule[1], /opacity\s*:/, `button.${sel} hover does not dim with opacity`);
+    assert.match(rule[1], new RegExp(`background:\\s*var\\(--${sel}-hover\\)`));
+  }
+  for (const [scheme, t] of schemes) {
+    for (const role of ["primary", "ok"]) {
+      assert.ok(t[`${role}-hover`], `${scheme}: --${role}-hover token present`);
+      assert.notDeepEqual(t[`${role}-hover`], t[role], `${scheme}: --${role}-hover differs from base`);
+      const r = contrast(t["on-primary"], t[`${role}-hover`]);
+      assert.ok(r >= 4.5, `${scheme}: --on-primary on --${role}-hover is ${r.toFixed(2)}:1 (need 4.5)`);
+    }
+  }
+});
+
+test("links in commented, deleted and replaced blocks meet AA on all tinted backgrounds", () => {
+  const linkRule = /\.block\.noted > \.content a,[\s\S]*?\{([^}]*)\}/.exec(html);
+  assert.ok(linkRule, "annotated-block anchor rule present");
+  assert.match(linkRule[1], /color:\s*var\(--link-on-tint\)/);
+  assert.match(html, /\.block\.noted > \.content \.local-link,[\s\S]*?\{[^}]*color:\s*var\(--ink2\)/);
+  for (const [scheme, t] of schemes) {
+    assert.ok(t["link-on-tint"], `${scheme}: --link-on-tint token present`);
+    const tints = [
+      ["comment 10%", mix(t.comment, t.paper, 0.10)],
+      ["remove 9%", mix(t.remove, t.paper, 0.09)],
+      ["replace 9%", mix(t.replace, t.paper, 0.09)],
+    ];
+    for (const [name, bg] of tints) {
+      const link = contrast(t["link-on-tint"], bg);
+      assert.ok(link >= 4.5, `${scheme}: --link-on-tint on ${name} is ${link.toFixed(2)}:1 (need 4.5)`);
+      const local = contrast(t.ink2, bg);
+      assert.ok(local >= 4.5, `${scheme}: local-link --ink2 on ${name} is ${local.toFixed(2)}:1 (need 4.5)`);
+    }
+  }
+  const dimRule = /\.block\.deleted\s+\.content,\s*\.block\.k-replace\s+\.content\s*\{([^}]*)\}/.exec(html);
+  assert.ok(dimRule && !/opacity\s*:/.test(dimRule[1]), "deleted/replaced content does not apply subtree opacity to links");
+});
+
+test("selected chip hover description meets AA in both themes", () => {
+  const rule = /\.chip\.on:hover:not\(:disabled\) \.d\s*\{([^}]*)\}/.exec(html);
+  assert.ok(rule, "selected chip hover description rule present");
+  assert.match(rule[1], /color:\s*var\(--ink2\)/);
+  for (const [scheme, t] of schemes) {
+    const hoverTint = mix(t.ok, t.surface, 0.16);
+    const r = contrast(t.ink2, hoverTint);
+    assert.ok(r >= 4.5, `${scheme}: selected chip hover --ink2 on 16% ok tint is ${r.toFixed(2)}:1 (need 4.5)`);
+  }
+});
+
+test("narrow inbox rows wrap long state tags without crushing the title column", () => {
+  const blocks = [...html.matchAll(/@media\s*\(max-width:\s*640px\)\s*\{([\s\S]*?)\n  \}/g)].map((m) => m[1]);
+  const rowNarrow = blocks.find((b) => /\.row\s*\{/.test(b));
+  assert.ok(rowNarrow, "narrow inbox row media rule present");
+  assert.match(rowNarrow, /\.row\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(rowNarrow, /\.row \.what\s*\{[^}]*flex:\s*1 1 /);
+  assert.match(rowNarrow, /\.row \.tag\s*\{[^}]*white-space:\s*normal/);
+  assert.match(rowNarrow, /\.row \.tag\s*\{[^}]*max-width:\s*100%/);
+  assert.match(html, /\.tag\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap/);
+});
+
+test("general-note save/cancel restores visible focus to the outline button", () => {
+  const fn = /function focusAfterRender\(block\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  assert.match(fn, /document\.querySelector\("\.general \.outline"\)/);
+  const outline = fn.indexOf('".general .outline"');
+  const noteHead = fn.indexOf('".general .note .head button"');
+  assert.ok(outline >= 0 && noteHead > outline, "outline button is preferred over the hover-hidden note Edit button");
+  assert.match(fn, /\$app\.querySelectorAll\("\.block"\)\[block\]/);
+});
+
+test("dirty-draft guard clears a rejected block's open state before rendering", () => {
+  const editFn = /function edit\(block, type, ann = null\) \{([\s\S]*?)\n\}/.exec(app)?.[1] ?? "";
+  const dirty = /if \(S\.editing && editorDirty\(S\.editing\)\) \{([\s\S]*?)\n  \}/.exec(editFn)?.[1] ?? "";
+  assert.match(dirty, /S\.editing\.warn = "Save or cancel this note first\."/);
+  assert.match(dirty, /S\.open = S\.editing\.block;/);
+  assert.match(dirty, /render\(\);\s*focusEditor\(\);/);
+});
+
+test("banner recovery links meet the 44px touch target through 1024px", () => {
+  const media = /@media\s*\(max-width:\s*1024px\)\s*\{([\s\S]*?)\n  \}/.exec(html);
+  assert.ok(media, "@media (max-width: 1024px) block present");
+  assert.ok(media[1].includes(".banner a") || media[1].includes(".banner.error a"), "1024px touch rule includes banner links");
+  assert.match(media[1], /min-height:\s*44px/);
 });

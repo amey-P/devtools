@@ -497,6 +497,7 @@ function revealEditor(el) {
 function edit(block, type, ann = null) {
   if (S.editing && editorDirty(S.editing)) {
     S.editing.warn = "Save or cancel this note first.";
+    S.open = S.editing.block;
     render();
     focusEditor();
     return;
@@ -548,7 +549,7 @@ addEventListener("keydown", () => { pointerModality = false; clearPointerAction(
 function focusAfterRender(block) {
   if (pointerModality) document.documentElement.classList.add("pointer-action");
   const target = block === null || block === undefined
-    ? document.querySelector(".general .outline, .general .note .head button")
+    ? (document.querySelector(".general .outline") ?? document.querySelector(".general .note .head button"))
     : $app.querySelectorAll(".block")[block];
   target?.focus();
 }
