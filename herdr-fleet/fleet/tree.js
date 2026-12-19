@@ -396,15 +396,18 @@ export function agentsIn(roots) {
   return out;
 }
 
+/** @param {Node} n */
+export const displayedState = n => n.term.live ? n.status ?? "unknown" : "ended";
+
 /** Counts by shown state over agent nodes. @param {Node[]} roots */
 export function census(roots) {
-  const c = { live: 0, blocked: 0, working: 0, done: 0, idle: 0, unknown: 0, headless: 0, finished: 0 };
+  const c = { live: 0, blocked: 0, error: 0, working: 0, done: 0, idle: 0, unknown: 0, headless: 0, finished: 0 };
   for (const n of agentsIn(roots)) {
     if (!n.term.live) { c.finished++; continue; }
     c.live++;
     if (n.headless) c.headless++;
-    const s = n.status === "error" ? "blocked" : n.status;
-    if (s === "blocked" || s === "working" || s === "done" || s === "idle") c[s]++;
+    const s = displayedState(n);
+    if (s === "blocked" || s === "error" || s === "working" || s === "done" || s === "idle") c[s]++;
     else c.unknown++;
   }
   return c;

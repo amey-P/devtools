@@ -45,7 +45,7 @@ export async function overview(run) {
     );
     run.expect("header says FLEET", run.hasText("F L E E T"));
     run.expect("header live count 03", run.hasText("03 L I V E") || run.hasText("0 3 L I V E"), run.textNorm().slice(0, 200));
-    run.expect("header blocked count 01", run.hasText("01 B L O C K E D"));
+    run.expect("header splits input and errors", run.hasText("1 needs input · 0 errors") && !run.hasText("01 B L O C K E D"));
     run.expect("header headless count 01", run.hasText("01 H E A D L E S S"));
     run.expect("headless tag on child", run.hasText("HEADLESS"));
     run.expect("model tag", run.hasText("OPUS"));

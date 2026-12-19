@@ -15,7 +15,7 @@
 /** @typedef {import("./types").Stub} Stub */
 /** @typedef {import("./types").OpenFootprint} OpenFootprint */
 /** @typedef {import("./types").OpenRect} OpenRect */
-/** @typedef {{ from: string, to: string, count: number, last: number, text: string }} MessageEdge */
+/** @typedef {import("./types").MessageEdge} MessageEdge */
 /** @typedef {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string>, open?: OpenFootprint }} LayoutOpts */
 
 export const CARD_W = 252;
@@ -75,8 +75,8 @@ export function spacesOf(roots) {
   return { groups, empty };
 }
 
-/** Blocked or errored agents in a subtree. @param {Node} n @returns {number} */
-const countBlocked = (n) => (n.status === "blocked" || n.status === "error" ? 1 : 0) + n.children.reduce((s, c) => s + countBlocked(c), 0);
+/** Blocked or errored agents in a subtree. @param {Node} n @param {string} state @returns {number} */
+const countState = (n, state) => (n.status === state ? 1 : 0) + n.children.reduce((s, c) => s + countState(c, state), 0);
 
 /**
  * A laid-out piece, in its own coordinates: its cards (the first is its root) and its parent links
@@ -380,7 +380,9 @@ export function layoutCanvas(roots, messages, width, opts = {}) {
   /** @type {CanvasArea[]} */
   const areas = groups.map((g, i) => ({
     id: g.id, label: g.label, branch: g.branch, x: MARGIN + spots[i].x, y: MARGIN + spots[i].y, w: boxes[i].w, h: boxes[i].h,
-    count: g.roots.reduce((s, r) => s + r.node.count, 0), blocked: g.roots.reduce((s, r) => s + countBlocked(r.node), 0),
+    count: g.roots.reduce((s, r) => s + r.node.count, 0),
+    blocked: g.roots.reduce((s, r) => s + countState(r.node, "blocked"), 0),
+    error: g.roots.reduce((s, r) => s + countState(r.node, "error"), 0),
   }));
   const { nodes, edges } = realize(groups.map((g, i) => ({
     block: inner[i], x: areas[i].x + PAD, y: areas[i].y + PAD + LABEL, area: g.id, tabs: new Map(g.roots.map((r) => [r.node.id, r.tab])),
@@ -470,7 +472,7 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
     open = openRectFor(selected, openOpt, right0);
     if (open) { selected.x = open.x; selected.y = open.y; selected.w = open.w; selected.h = open.h; }
   }
-  /** @type {Map<string, { local: string, far: string, space: string, spaceLabel: string, out: boolean, count: number, last: number, text: string }>} */
+  /** @type {Map<string, { grouped: boolean, local: string, far: string, space: string, spaceLabel: string, out: boolean, count: number, last: number, text: string, latest: import("./types").Message, position: number }>} */
   const byPair = new Map();
   for (const m of messages) {
     const cr = crossOf(m);
@@ -488,10 +490,17 @@ export function layoutSpace(roots, spaceId, messages, width, opts = {}) {
     const key = `${local}\u0000${cr.far}`;
     const prev = byPair.get(key);
     if (prev) {
+      prev.grouped = true;
       prev.count += m.count;
-      if (m.last >= prev.last) { prev.last = m.last; prev.text = m.text; prev.out = cr.out; }
+      if (m.last > prev.last || (m.last === prev.last && m.position > prev.position)) {
+        prev.last = m.last;
+        prev.text = m.text;
+        prev.out = cr.out;
+        prev.latest = m.latest;
+        prev.position = m.position;
+      }
     } else {
-      byPair.set(key, { local, far: cr.far, space: cr.grp.id, spaceLabel: cr.grp.label, out: cr.out, count: m.count, last: m.last, text: m.text });
+      byPair.set(key, { grouped: local !== cr.local || m.latest?.kind === "note", local, far: cr.far, space: cr.grp.id, spaceLabel: cr.grp.label, out: cr.out, count: m.count, last: m.last, text: m.text, latest: m.latest, position: m.position });
     }
   }
   // Place chips inside the viewport width: right of every card when a useful lane fits, else

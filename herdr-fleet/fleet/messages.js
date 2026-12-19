@@ -106,18 +106,18 @@ export function merge(log, found, cap = 500) {
  * Message edges: one per (from, to) pair, with how many and the latest.
  * A note about a sub-agent counts as that sub-agent reaching its parent.
  * @param {Message[]} log
- * @returns {{ from: string, to: string, count: number, last: number, text: string }[]}
+ * @returns {import("./types").MessageEdge[]}
  */
 export function edges(log) {
-  /** @type {Map<string, { from: string, to: string, count: number, last: number, text: string }>} */
+  /** @type {Map<string, import("./types").MessageEdge>} */
   const map = new Map();
-  for (const m of log) {
+  for (const [position, m] of log.entries()) {
     const from = m.from ?? m.about;
     if (!from || from === m.to) continue;
     const k = `${from}\u0000${m.to}`;
-    const e = map.get(k) ?? { from, to: m.to, count: 0, last: 0, text: "" };
+    const e = map.get(k) ?? { from, to: m.to, count: 0, last: m.at, text: m.text, latest: m, position };
     e.count++;
-    if (m.at >= e.last) { e.last = m.at; e.text = m.text; }
+    if (m.at >= e.last) { e.last = m.at; e.text = m.text; e.latest = m; e.position = position; }
     map.set(k, e);
   }
   return [...map.values()];

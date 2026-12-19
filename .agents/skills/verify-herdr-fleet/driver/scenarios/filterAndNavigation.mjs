@@ -94,7 +94,7 @@ function headerFitCheck(run) {
     const n = nodeOf(k);
     const t = textOf(k).trim();
     if (n.styles.w === 1 && !t) return { id: n.id ?? "divider", w: 1 };
-    return { id: n.id ?? null, w: estMonoW(t, n.styles.text_size ?? 12) };
+    return { id: n.id ?? null, w: n.styles.w ?? estMonoW(t, n.styles.text_size ?? 12) + 2 * (n.styles.px ?? 0) };
   });
   const rightItems = childrenOf(rightEl).map((k) => {
     const n = nodeOf(k);
@@ -314,7 +314,7 @@ function expectStoredJson(run, key, expected, label) {
 }
 
 /** Overview with t3 as an error, so the tree has both a blocked (t2) and an error (t3) agent. */
-function urgentFixture(overview) {
+export function urgentFixture(overview) {
   const f = overview();
   f.terminals = f.terminals.map((t) => (t.address === "t3"
     ? { ...t, status: "error", report: { ...t.report, state: "error", msg: "Tool failed", kind: "error" } }
@@ -969,7 +969,7 @@ export async function filterAndNavigation(run) {
     await run.resize(620, 320);
     const headerText = run.textNorm().slice(0, 220);
     const overflow = run.byId("header-overflow");
-    run.expect("header at 620 keeps FLEET, LIVE, BLOCKED, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("B L O C K E D") && headerText.includes("W O R K I N G") && headerText.includes("local") && Boolean(run.byId("fleet-close")), headerText);
+    run.expect("header at 620 keeps FLEET, LIVE, input and errors, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("input") && headerText.includes("W O R K I N G") && headerText.includes("local") && Boolean(run.byId("fleet-close")), headerText);
     run.expect("header at 620 collapses secondary counters into a labelled +N status with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S") && overflow.__node().calls.some((c) => c[0] === "role" && c[1] === "status") && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("HEADLESS")), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip, calls: overflow.__node().calls } : null);
     run.expect("header overflow tooltip and accessibility label list every secondary counter", Boolean(overflow) && ["DONE", "IDLE", "UNKNOWN", "HEADLESS", "MSGS", "ENDED"].every((k) => overflow.__node().tooltip.includes(k) && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(k))), overflow ? overflow.__node().tooltip : null);
     const footer620 = run.textNorm().slice(-260);
@@ -992,7 +992,7 @@ export async function filterAndNavigation(run) {
     run.expect("? closes the help overlay at 620 without closing Fleet", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")));
     await run.resize(520, 300);
     const header520 = run.textNorm().slice(0, 220);
-    run.expect("header at 520 still keeps FLEET, primary counts, machine and close", header520.includes("F L E E T") && header520.includes("L I V E") && header520.includes("B L O C K E D") && header520.includes("W O R K I N G") && header520.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
+    run.expect("header at 520 still keeps FLEET, primary counts, machine and close", header520.includes("F L E E T") && header520.includes("L I V E") && header520.includes("input") && header520.includes("W O R K I N G") && header520.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
     for (const [w, h] of [[420, 300], [400, 300]]) {
       await run.resize(w, h);
       const htext = run.textNorm().slice(0, 220);
@@ -1005,7 +1005,7 @@ export async function filterAndNavigation(run) {
         : Boolean(machineMore && String(machineMore.__node().tooltip ?? "").includes("local ready")
           && machineMore.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("local ready")));
       run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, accessible machine status (visible bit or +M-only) and close while hiding the clock`,
-        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("B L O C K E D") && htext.includes("W O R K I N G")
+        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("input") && htext.includes("W O R K I N G")
           && machineStatus && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
         { htext, machine: machineLocal ? "local" : machineMore ? machineMore.__node().tooltip : null });
       run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
@@ -1093,7 +1093,7 @@ export async function filterAndNavigation(run) {
         await run.startFresh(fx());
         await run.resize(w, w < 500 ? 300 : 420);
         const hb = headerFitCheck(run);
-        const primaries = ["F L E E T", "L I V E", "B L O C K E D", "W O R K I N G"].every((s) => hb.leftText.includes(s));
+        const primaries = ["F L E E T", "L I V E", "input", "W O R K I N G"].every((s) => hb.leftText.includes(s));
         run.expect(`${fxName} at ${w}: primary header counts stay visible and estimated header fits without clipping`, primaries && hb.totalW <= w + 0.01 && hb.leftW <= hb.leftAvail + 0.01, { width: w, ...hb });
         const hasOverflow = Boolean(run.byId("header-overflow"));
         if (w < 760) run.expect(`${fxName} at ${w}: narrow header shows the labelled header-overflow cue`, hasOverflow && /^\+\d+$/.test(run.byId("header-overflow").__node().texts.join("")) && Boolean(run.byId("header-overflow").__node().tooltip), { text: hasOverflow ? run.byId("header-overflow").__node().texts.join("") : null });
@@ -1302,8 +1302,8 @@ export async function filterAndNavigation(run) {
       const more = run.byId("header-machines-more");
       const local = run.byId("machine-local");
       const headerText = normTextOf(run.byId("fleet-header"));
-      run.expect(`at ${w}x${h} header left keeps FLEET, LIVE, BLOCKED, WORKING and overflow cue`,
-        leftText.includes("F L E E T") && leftText.includes("L I V E") && leftText.includes("B L O C K E D") && leftText.includes("W O R K I N G") && Boolean(run.byId("header-overflow")),
+      run.expect(`at ${w}x${h} header left keeps FLEET, LIVE, input and errors, WORKING and overflow cue`,
+        leftText.includes("F L E E T") && leftText.includes("L I V E") && leftText.includes("input") && leftText.includes("W O R K I N G") && Boolean(run.byId("header-overflow")),
         leftText);
       run.expect(`at ${w}x${h} machines cap to local + +M summary with full state tooltip/accessibility label`,
         Boolean(more) && more.__node().texts.join("") === "+4" && Boolean(local) && !run.byId("machine-pi") && !run.byId("machine-gpu-rig")

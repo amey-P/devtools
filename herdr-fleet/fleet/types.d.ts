@@ -68,6 +68,8 @@ export interface Row {
   lines: string[];
 }
 
+export interface MessageEdge { from: string; to: string; count: number; last: number; text: string; latest: Message; position: number }
+
 /** One `<hc>` block seen on a receiver's screen (messages.js). */
 export interface Message {
   id: string;
@@ -91,14 +93,14 @@ export type History = Record<string, [number, string][]>;
 /** A card on the canvas (graph.js layoutCanvas). */
 export interface CanvasNode { id: string; x: number; y: number; w: number; h: number; area: string; tab: string | null; folded: boolean; hidden: number }
 /** A space's faint area. */
-export interface CanvasArea { id: string; label: string; branch: string | null; x: number; y: number; w: number; h: number; count: number; blocked: number }
+export interface CanvasArea { id: string; label: string; branch: string | null; x: number; y: number; w: number; h: number; count: number; blocked: number; error: number }
 export interface GraphEdge { from: string; to: string; kind: "parent" | "message"; count: number; last: number; text: string | null; /** Wrapped children: the x of the trunk they hang off. */ trunk?: number | null }
 /**
  * A message to or from an agent in another space (space-scoped mode): card side → a chip at x1,y1.
  * The chip rect is left = x1 + 4, top = y1 - 12, height 24, width up to maxW (default 190), kept
  * inside the viewport width; when the right-hand lane is too narrow the chip sits below the cards.
  */
-export interface Stub { local: string; far: string; space: string; spaceLabel: string; out: boolean; count: number; last: number; text: string; x0: number; y0: number; x1: number; y1: number; maxW?: number }
+export interface Stub { grouped: boolean; latest: Message; position: number; local: string; far: string; space: string; spaceLabel: string; out: boolean; count: number; last: number; text: string; x0: number; y0: number; x1: number; y1: number; maxW?: number }
 
 /** The expanded dossier footprint requested for one open agent card (graph.js). */
 export interface OpenFootprint { id: string; w?: number; h?: number; minH?: number; maxH?: number }

@@ -5,7 +5,7 @@
 // Honest by construction: absent facts are omitted (no fabricated turn 0, progress or reason),
 // and long text carries its full normalized value as a tooltip.
 
-import { taskOf, flagsOf, nameOf } from "./tree.js";
+import { displayedState, taskOf, flagsOf, nameOf } from "./tree.js";
 import { involving } from "./messages.js";
 
 /** @typedef {import("./types").Node} Node */
@@ -107,9 +107,9 @@ export function dossier(n, ctx) {
   const terms = ctx.terms;
   const now = ctx.now;
   const live = Boolean(term.live);
-  const status = n.status ?? null;
+  const status = displayedState(n);
   const hot = status === "blocked" || status === "error";
-  const state = { word: live ? (n.status ?? "unknown") : "ended", hot };
+  const state = { word: status, hot };
 
   /** @type {Metric[]} */
   const metrics = [];

@@ -926,7 +926,7 @@ export async function spaceScope(run) {
     const heading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === "pi · web");
     run.expect("remote-only scoped heading/rail keep pi · web prefix and pluralize 1 agent",
       Boolean(rail) && norm(textOf(rail)).startsWith("pi · web") && rail.__node().tooltip === "pi · web / remote-main"
-        && rail.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · web, 1 agent, 1 blocked")
+        && rail.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · web, 1 agent, 1 needs input · 0 errors")
         && Boolean(heading) && norm(textOf(heading)).includes("P I · W E B"),
       { rail: rail ? { text: norm(textOf(rail)), tip: rail.__node().tooltip, calls: rail.__node().calls } : null, heading: heading ? norm(textOf(heading)) : null });
 
@@ -969,7 +969,9 @@ export async function spaceScope(run) {
       { ids: run.view().ids });
     run.expect("parent and folded child messages to t4 dedupe into one x2 chip with the latest text",
       Boolean(merged) && norm(textOf(merged)).includes("t4") && norm(textOf(merged)).includes("×2")
-        && String(merged.__node().tooltip).startsWith("t1 → t4 · 2 · last:") && String(merged.__node().tooltip).includes("Child status?"),
+        && norm(textOf(merged)).includes("t2 →") && !norm(textOf(merged)).includes("t1 →")
+        && merged.__node().calls.some(c => c[0] === "accessibility_label" && c[1].includes("last from t2:") && !c[1].includes("last from t1:"))
+        && String(merged.__node().tooltip).startsWith("t1 group ↔ t4 · 2, last from t2:") && String(merged.__node().tooltip).includes("Child status?"),
       merged ? { text: norm(textOf(merged)), tip: merged.__node().tooltip } : null);
   });
 }

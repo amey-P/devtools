@@ -13,7 +13,7 @@
 import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand, settings, checking } from "herdr";
-import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
+import { buildTree, displayedState, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { dossier as dossierModel } from "./dossier.js";
 import { FS, FONT, term, FAST, SOFT, SETTLE, alpha, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, spark, ic, palette } from "./ui.js";
 import { parseHc, merge, edges as messageEdges } from "./messages.js";
@@ -111,8 +111,8 @@ function spaceNodes(roots) {
   return out;
 }
 
-/** Blocked or errored agents in a subtree. @param {Node} n @returns {number} */
-const countHot = (n) => (n.kind === "agent" && (n.status === "blocked" || n.status === "error") ? 1 : 0) + n.children.reduce((s, c) => s + countHot(c), 0);
+/** @param {number} blocked @param {number} error */
+const urgencyLabel = (blocked, error) => `${blocked} needs input · ${error} error${error === 1 ? "" : "s"}`;
 
 /** Read one stored JSON value; malformed JSON returns undefined. @param {string} key */
 function readStored(key) {
@@ -1073,7 +1073,7 @@ export default class Fleet extends View {
     const pic = icon(term.program, 13, dim ? t.dim : live ? t.foreground : t.dim, dim);
     const line = term.report?.msg || clean(term.title) || taskOf(term) || "";
     const since = term.statusAt ?? term.created;
-    const statusText = live && since ? `${n.status ?? "unknown"} ${duration(now - since)}`.trim() : "";
+    const statusText = since && live ? `${displayedState(n)} ${duration(now - since)}`.trim() : displayedState(n);
     const addrShown = fitMono(n.id, CARD_ADDR_MAX_W, FS.small);
     // Two layers: the canvas color underneath so arrows and washes don't show through, then a
     // faint lift so the card reads as an object on its space. Filter non-matches keep readable
@@ -1422,15 +1422,7 @@ export default class Fleet extends View {
     this.lastQuery = qq;
     const vh = this.scoped ? this.scopeViewH() : overVh;
     const cap = Math.max(0, vh - 16);
-    /** @type {Set<string> | null} */
-    let matchedIds = null;
-    if (activeQ) {
-      matchedIds = new Set();
-      for (const cn of overBase.nodes) {
-        const node = byAddress.get(cn.id);
-        if (node && matches(node, qq)) matchedIds.add(cn.id);
-      }
-    }
+    const matchedIds = activeQ ? this.matchIds : null;
     if (!activeQ && this.filterAutoFrom != null) {
       this.restoreRevealPan();
       this.space = this.filterAutoFrom;
@@ -1564,19 +1556,24 @@ export default class Fleet extends View {
       h.b = h.b.add_polygon(st.out ? arrowhead(c) : arrowhead({ ...c, x1: c.x0, y1: c.y0, c2x: c.c1x, c2y: c.c1y }), true);
       const far = terms.get(st.far);
       const farFull = `${st.far}${far ? ` ${nameOf(far)}` : ""}`;
+      const sender = st.latest.kind === "note" ? `hc about ${st.latest.about}` : st.latest.from;
+      const peer = st.out ? st.far : st.latest.to;
+      const detail = st.grouped
+        ? `${st.local} group ↔ ${st.far} · ${st.count}, last from ${sender}: ${st.text.slice(0, 200)}`
+        : `${sender} → ${st.latest.to} · ${st.count} · last: ${st.text.slice(0, 200)}`;
       const chip = h_flex().id(`stub-${st.local}-${st.far}`).absolute().left(st.x1 + 4).top(st.y1 - 12)
         .spring("left", SETTLE).spring("top", SETTLE).transition("opacity", SOFT).opacity(1)
         .h(24).min_h(24).max_w(st.maxW ?? 190).min_w(0).px(6).gap(5).items_center().rounded(12)
         .bg(t.background).border(1).border_color(color).cursor_pointer()
         .hover((s) => s.bg(t.hover).border_color(t.foreground))
         .active((s) => s.bg(t.hover).border_color(t.foreground))
-        .tooltip(`${st.out ? `${st.local} → ${st.far}` : `${st.far} → ${st.local}`} · ${st.count} · last: ${(st.text ?? "").slice(0, 200)}`)
+        .tooltip(detail)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.select(st.far); cx.notify(); })
-        .child(div().flex_shrink(1).min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(st.spaceLabel).child(track(st.spaceLabel)))
-        .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.small).text_color(dim ? t.muted : lit || heat(st.last, now) === 2 ? t.foreground : t.muted).tooltip(farFull).child(farFull))
+        .child(div().flex_shrink(1).min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(detail).child(st.grouped ? `${sender} →` : track(st.spaceLabel)))
+        .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.small).text_color(dim ? t.muted : lit || heat(st.last, now) === 2 ? t.foreground : t.muted).tooltip(`${st.spaceLabel} · ${farFull}`).child(st.grouped ? peer : farFull))
         .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(`×${st.count}`));
-      counts.push(this.a11y(chip, `${st.out ? `messages from ${st.local} to ${st.far}` : `messages from ${st.far} to ${st.local}`}, ${st.count} in ${st.spaceLabel}`, { selected: lit }));
+      counts.push(this.a11y(chip, detail, { selected: lit }));
     }
     const paths = [...pens.values()].map((s) => window.paint_path(s.b.build(), s.color).absolute().top(0).left(0).size_full());
 
@@ -1604,7 +1601,8 @@ export default class Fleet extends View {
     const heading = scope?.group ? this.areaLabel(t, {
       id: scope.group.id, label: scope.group.label, branch: scope.group.branch, x: 0, y: 0, w: 0, h: 0,
       count: over.areas.find((a) => a.id === scope.group.id)?.count ?? g.nodes.length, blocked: over.areas.find((a) => a.id === scope.group.id)?.blocked ?? 0,
-    }).absolute().left(20).top(12).max_w(Math.max(0, canvasW - 40)).tooltip(scope.group.label) : null;
+      error: over.areas.find((a) => a.id === scope.group.id)?.error ?? 0,
+    }).id("space-heading").absolute().left(20).top(12).max_w(Math.max(0, canvasW - 40)).tooltip(scope.group.label) : null;
     /** The card's own space context: overview area by id, else the scoped space's group. @param {CanvasNode} c @returns {{ label: string, branch: string | null } | null} */
     const areaOf = (c) => {
       if (this.scoped && scope?.group && c.area === scope.group.id) return { label: scope.group.label, branch: scope.group.branch ?? null };
@@ -1633,7 +1631,7 @@ export default class Fleet extends View {
         .when(isSel, (e) => e.on_scroll_wheel((_e, cx) => cx.stop_propagation()))
         .child(this.card(t, n, c, now, !isSel, dim))
         .when(isOpen, (e) => e.child(this.openCard(t, n, now, cap, isSel, model, isOpen, dossierW)));
-      return tile.role(isSel ? "group" : "button").accessibility_label(`agent ${n.label} ${n.id} ${n.status ?? "ended"}`)
+      return tile.role(isSel ? "group" : "button").accessibility_label(`agent ${n.label} ${n.id} ${displayedState(n)}`)
         .aria_selected(isSel)
         .focus((s) => s.border_color(t.foreground).bg(alpha(t.foreground, 0.06)))
         .tab_index(tileTab).tab_stop(true);
@@ -1772,7 +1770,7 @@ export default class Fleet extends View {
    */
   firstSpace(roots, areas) {
     if (this.sel && this.homeOf.has(this.sel)) return this.homeOf.get(this.sel);
-    const blocked = areas.find((a) => a.blocked > 0);
+    const blocked = areas.find((a) => a.blocked + a.error > 0);
     if (blocked) return blocked.id;
     const active = spaceNodes(roots).find((n) => n.active && areas.some((a) => a.id === n.id));
     return active?.id ?? areas[0]?.id ?? null;
@@ -1808,7 +1806,7 @@ export default class Fleet extends View {
       .child(div().mx(14).mb(4).h(1).bg(t.hairline))
       .children(live.map((n) => {
         const on = n.id === this.space;
-        const blocked = countHot(n);
+        const { blocked, error } = census([n]);
         const row = v_flex().id(`rail-${n.id}`).mx(6).px(8).min_h(24).py(5).gap(1).rounded(4).cursor_pointer()
           .tooltip(n.branch ? `${name(n)} / ${n.branch}` : name(n))
           .when(on, (e) => e.bg(alpha(t.foreground, 0.07)))
@@ -1824,11 +1822,14 @@ export default class Fleet extends View {
             .child(div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted).child(String(n.count)))
             .when(blocked > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center()
               .child(ic("status-blocked", 10, t.blocked))
-              .child(div().font_family(FONT.mono).text_size(FS.small).text_color(t.blocked).child(String(blocked))))))
+              .child(div().font_family(FONT.mono).text_size(FS.small).text_color(t.blocked).child(String(blocked)))))
+            .when(error > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center()
+              .child(ic("status-error", 10, t.blocked))
+              .child(div().font_family(FONT.mono).text_size(FS.small).text_color(t.blocked).child(String(error))))))
           .when(Boolean(n.branch), (e) => e.child(h_flex().pl(28).gap(4).items_center()
             .child(ic("branch", 10, t.muted))
             .child(div().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(n.branch).child(n.branch))));
-        return this.a11y(row, `space ${name(n)}, ${n.count} agent${n.count === 1 ? "" : "s"}${blocked > 0 ? `, ${blocked} blocked` : ""}`, { selected: on });
+        return this.a11y(row, `space ${name(n)}, ${n.count} agent${n.count === 1 ? "" : "s"}${blocked + error ? ", " + urgencyLabel(blocked, error) : ""}`, { selected: on });
       }))
       .when(idle.length > 0, (e) => e.child(div().px(14).pt(12).pb(4).child(label(t, "empty")))
         .children(idle.map((n) => div().px(28).py(2).truncate().text_size(FS.small).text_color(t.dim).tooltip(name(n)).child(name(n)))));
@@ -1837,11 +1838,15 @@ export default class Fleet extends View {
   /** A space's label: tracked truncating name, agent count, blocked count in color, truncating branch. @param {Theme} t @param {import("./types").CanvasArea} a */
   areaLabel(t, a) {
     return h_flex().gap(8).items_center().overflow_hidden().whitespace_nowrap()
+      .accessibility_label(`${a.label}, ${a.count} agents, ${urgencyLabel(a.blocked, a.error)}`)
       .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).font_weight(700).text_color(t.foreground).opacity(0.85).tooltip(a.label).child(track(a.label)))
       .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(String(a.count)))
       .when(a.blocked > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center()
         .child(ic("status-blocked", 10, t.blocked))
         .child(div().font_family(FONT.mono).text_size(FS.micro).text_color(t.blocked).child(String(a.blocked)))))
+      .when(a.error > 0, (e) => e.child(h_flex().flex_none().gap(3).items_center()
+        .child(ic("status-error", 10, t.blocked))
+        .child(div().font_family(FONT.mono).text_size(FS.micro).text_color(t.blocked).child(String(a.error)))))
       .when(Boolean(a.branch), (e) => e.child(h_flex().min_w(0).flex_shrink(1).gap(4).items_center()
         .child(ic("branch", 10, t.muted))
         .child(div().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(a.branch).child(a.branch))));
@@ -1905,15 +1910,18 @@ export default class Fleet extends View {
     const overflowText = `+${secondarySpecs.length}`;
     const overflowW = bitW(overflowText);
     const brandW = monoTextW(track("fleet"), FS.title);
+    const attention = urgencyLabel(c.blocked, c.error);
+    const attentionText = tight || (narrow && this.filter.trim()) ? `${c.blocked} input · ${c.error} err` : attention;
     const primarySpecs = [
       { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
-      { text: `${pad2(c.blocked)} ${track("blocked")}`, color: c.blocked ? t.blocked : t.muted },
+      { text: attentionText, color: c.blocked + c.error ? t.blocked : t.muted },
       { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
     ].map((b) => ({ ...b, w: bitW(b.text) }));
+    const itemCount = 2 + primarySpecs.length;
     const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
     const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
-    const allSecondaryW = baseSum + secondarySum + (5 + secondarySpecs.length - 1) * headGap;
-    const primaryOverflowW = baseSum + overflowW + 5 * headGap;
+    const allSecondaryW = baseSum + secondarySum + (itemCount + secondarySpecs.length - 1) * headGap;
+    const primaryOverflowW = baseSum + overflowW + itemCount * headGap;
     const allMachines = machines();
     const machineState = (/** @type {any} */ m) => m.layout === "ready" ? "ready" : m.layout === "loading" ? "loading" : "offline";
     const machineName = (/** @type {any} */ m) => m.name ?? "local";
@@ -1952,7 +1960,7 @@ export default class Fleet extends View {
     const left = h_flex().id("fleet-header-left").flex_1().min_w(0).overflow_hidden().gap(headGap).items_center()
       .child(div().flex_none().font_family(FONT.mono).text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .children(primarySpecs.map((b) => makeBit(b.text, b.color)))
+      .children(primarySpecs.map((b) => b.text === attentionText ? makeBit(b.text, b.color).tooltip(attention).accessibility_label(attention) : makeBit(b.text, b.color)))
       .when(plan.showSecondary, (e) => e.children(secondarySpecs.map((b) => makeBit(b.text, b.color))))
       .when(!plan.showSecondary, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
         .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(overflowText)));
@@ -2228,6 +2236,7 @@ export default class Fleet extends View {
     this.tokens = t;
     const probeVh = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(false) - (spacesOf(roots).empty.length > 0 ? EMPTY_TRAY_LANE : 0));
     const scopeProbe = layoutCanvas(roots, messageEdges(this.log), Math.max(0, this.width), { moved: this.moved, folded: this.effectiveFolded(roots, this.filter), height: probeVh });
+    this.matchIds = new Set(agentList.filter(n => matches(n, this.filter)).map(n => n.id));
     const scopedPre = scopeProbe.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !scopeProbe.fits));
     // Tab indices follow visual reading order: header, rail (when scoped), canvas, footer.
     this.tabCursor = 0;

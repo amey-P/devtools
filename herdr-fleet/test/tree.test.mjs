@@ -194,6 +194,7 @@ test("census counts done, idle, unknown and headless agents", () => {
     term("t1", { status: "done" }),
     term("t2", { parent: "t1", status: "done" }),
     term("t3", { status: "idle" }),
+    term("t5", { status: "error", labels: { "herdr.space": "s1" } }),
     term("t4", { status: null, report: null }),
   ];
   const agents = [
@@ -203,12 +204,13 @@ test("census counts done, idle, unknown and headless agents", () => {
   ];
   const { roots } = buildTree({ terminals, agents, spaces });
   const c = census(roots);
-  assert.equal(c.live, 4);
+  assert.equal(c.live, 5);
+  assert.equal(c.error, 1);
   assert.equal(c.done, 1);
   assert.equal(c.idle, 2, "a headless sub-agent's done reads idle");
   assert.equal(c.unknown, 1, "a pane terminal with no reported status is unknown");
-  assert.equal(c.headless, 1);
-  assert.equal(c.blocked + c.working + c.done + c.idle + c.unknown, c.live);
+  assert.equal(c.headless, 2);
+  assert.equal(c.blocked + c.error + c.working + c.done + c.idle + c.unknown, c.live);
 });
 
 test("a pane terminal absent from agents() is placed by its pane and is not headless", () => {

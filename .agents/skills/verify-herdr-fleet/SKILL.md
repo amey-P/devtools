@@ -194,3 +194,5 @@ node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --all
 - `features/` — maintained feature map; start at `features/README.md`.
 
 Additional scenarios `navigation` and `preference` cover suspension (fleet-restore and fleet-filter-clear) and scoped persistence. See filter-and-navigation.md and space-scope.md.
+
+`accuracy`, `unknown` and `authorship` cover split counts, live shell state and folded chip authorship (overview.md and space-scope.md).

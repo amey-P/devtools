@@ -8,5 +8,7 @@ import { liveUpdates } from "./liveUpdates.mjs";
 
 import { navigation, preference } from "./navigation.mjs";
 
+import { accuracy, authorship, unknown } from "./accuracy.mjs";
+
 /** @type {Record<string, (run: import("../driver.mjs").Run) => Promise<void>>} */
-export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference };
+export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference, accuracy, authorship, unknown };

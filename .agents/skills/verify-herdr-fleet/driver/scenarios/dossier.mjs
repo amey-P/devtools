@@ -751,7 +751,7 @@ export async function dossier(run) {
     expectVisibleCards(run, ["card-pi/t5", "card-pi/t7", "card-pi/t8", "card-t1", "card-t3", "card-t5"], "remote/unplaced overview");
     run.expect("header counts six live, one blocked, two working, three headless",
       run.hasText("06 L I V E")
-      && run.hasText("01 B L O C K E D")
+      && run.hasText("1 needs input · 0 errors") && !run.hasText("01 B L O C K E D")
       && run.hasText("02 W O R K I N G")
       && run.hasText("03 H E A D L E S S"),
       run.textNorm().slice(0, 260));
@@ -763,13 +763,13 @@ export async function dossier(run) {
 
     await run.resize(640, 360);
     run.expect("small window scopes and shows the rail", Boolean(run.byId("fleet-rail")) && !run.byId("area-space:s1"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "auto scope chooses blocked remote box");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 needs input · 0 errors" }, "auto scope chooses blocked remote box");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "auto scope remote box membership");
 
     await run.click("rail-space:s1");
     expectNoRunsOrClose(run, "rail click web");
     expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "space web, 1 agent" }, "web rail selection");
-    expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "web rail selection (remote box unselected)");
+    expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 needs input · 0 errors" }, "web rail selection (remote box unselected)");
     expectVisibleCards(run, ["card-t1"], "web membership");
     const outStub = run.byId("stub-t1-t3");
     const inStub = run.byId("stub-t1-pi/t7");
@@ -799,7 +799,7 @@ export async function dossier(run) {
     run.expect("local unplaced space has no stubs", idsWithPrefix(run, "stub-").length === 0 && strokeSubpaths(currentPaint(run, "local unplaced")).every((sp) => sp.dash === null), idsWithPrefix(run, "stub-"));
 
     await run.click("rail-space:pi/s9");
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "remote box rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 needs input · 0 errors" }, "remote box rail selection");
     run.expect("rail row text orders name -> total count -> blocked -> branch", normText(run.byId("rail-space:pi/s9")) === "pi · box 2 1 remote-main", normText(run.byId("rail-space:pi/s9")));
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
     const remoteIn = run.byId("stub-pi/t7-pi/t5");
@@ -843,7 +843,7 @@ export async function dossier(run) {
     await run.click("stub-t1-pi/t7");
     expectNoRunsOrClose(run, "remote stub chip jump");
     run.expect("remote stub jump selects qualified far agent pi/t7", run.isOpen("pi/t7"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "after remote stub jump");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 needs input · 0 errors" }, "after remote stub jump");
     expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
   });
@@ -1255,7 +1255,7 @@ export async function dossier(run) {
     expectVisibleCards(run, ["card-k0", "card-k1", "card-k2", "card-k3", "card-k4", "card-k5", "card-k6", "card-k7", "card-k8", "card-p"], "dense fan overview");
     run.expect("dense fan header counts ten live, three blocked, one working, nine headless",
       run.hasText("10 L I V E")
-      && run.hasText("03 B L O C K E D")
+      && run.hasText("3 needs input · 0 errors") && !run.hasText("03 B L O C K E D")
       && run.hasText("01 W O R K I N G")
       && run.hasText("09 H E A D L E S S"),
       run.textNorm().slice(0, 260));
