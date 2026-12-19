@@ -27,7 +27,7 @@
 // Floating copies get props {float: true, overlay}: drag them by the header; ✕ or Esc closes.
 // Send mode types the feedback into the agent's terminal (hc send) and stays open for another round.
 //
-// Hover a block: a toolbar offers Comment · Delete · Replace. Select part of a block, ⌘C, then
+// Hover a block: a toolbar at its top-right offers Comment · Delete · Replace. Select part of a block, ⌘C, then
 // "Use copied text" in the note narrows the quote to that span.
 // A ```choice block (blocks.js) shows its options as chips: a click picks (a "choice" annotation, sent like the others,
 // with Request changes or Approve with notes).
@@ -155,12 +155,7 @@ export default class Review extends View {
     this.sent = null;          // the decision this pane wrote or found
     this.editing = null;       // {ann: id | null, block, type, quote, state}
     /** @type {number} */
-    this.hovered = -1;
-    this.blockHover = -1;      // the block under the pointer
-    this.toolHover = -1;       // the block whose toolbar is under the pointer
-    this.linger = -1;          // a block just left: its toolbar stays 150 ms (hoverBlock)
-    /** @type {object | null} */
-    this.lingerTok = null;
+    this.hovered = -1;         // the block under the pointer (hoverBlock); its toolbar sits inside it
     this.selected = null;      // annotation id picked in the sidebar
     this.approveMenu = false;  // the Approve ▾ menu (approve with notes / discard them) is open
     this.editSeq = 0;          // each editor that opens is new (it fades in)
@@ -1457,8 +1452,10 @@ export default class Review extends View {
     const struck = !!(del || rep);
     const heading = b.kind === "heading";
 
-    // The toolbar floats just above the block's start, near where you read; it shows at once (opacity only, under
-    // 100 ms) and lingers briefly after you leave (hoverLeave), so a move towards it doesn't lose it.
+    // The toolbar sits at the block's top-right, inside the block's own box: GPUI hover is geometric (a child that
+    // overflows its parent is not part of the parent's hover) and an element that stops rendering never reports its
+    // exit, so a toolbar outside the block would need hover state of its own, which goes stale. Inside, the block's
+    // on_hover is the only hover fact. It fades in at once (opacity only, under 100 ms).
     const tbKey = `tb-${i}`;
     const tbShown = hover && !editingHere ? this.appear.is(tbKey) : (this.appear.forget(tbKey), false);
     const tool = (/** @type {"comment" | "delete" | "replace"} */ k) => {
@@ -1469,10 +1466,9 @@ export default class Review extends View {
         .on_click((_e, cx) => this.startEdit(i, k, cx)))
         .child(icon(KINDS[k].icon, 13));
     };
-    const toolbar = h_flex().id(`tb-${i}`).absolute().top(-26).left(-2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
+    const toolbar = h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
       .opacity(tbShown ? 1 : 0).transition("opacity", INSTANT)
       .bg(r.popover).border_1().border_color(r.line).shadow_sm()
-      .on_hover((h, cx) => this.hoverToolbar(h ? i : -1, cx))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(tool("comment")).child(tool("delete")).child(tool("replace"));
 
@@ -1487,7 +1483,7 @@ export default class Review extends View {
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(b.kind === "choice" && !hop ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${page}-${i}`, b.html ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)) : this.quoteTint(TextView.markdown(`b-${page}-${i}`, b.markdown ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)), b, i, notes, t)))
-      .when(open && !editingHere && (hover || tbShown), (el) => el.child(toolbar));
+      .when(open && !editingHere && hover, (el) => el.child(toolbar));
 
     // Left gutter: the annotation's rail and count, or a quiet rail while you point at the block.
     const railColor = accent ?? (notes.length ? kindColor(notes[0].type, t) : hover ? r.lineStrong : null);
@@ -1510,28 +1506,10 @@ export default class Review extends View {
         .when(editingHere, (el) => el.child(div().pl(10).py(6).child(this.renderEditor(t)))));
   }
 
-  /** The pointer entered (`h`) or left block `i`. Leaving lingers 150 ms, so a diagonal move reaches the toolbar.
-   *  @param {number} i @param {boolean} h @param {import("gpui-kit").Context} cx */
+  /** The pointer entered (`h`) or left block `i`. A leave only clears its own block: the next block's enter may
+   *  arrive first. @param {number} i @param {boolean} h @param {import("gpui-kit").Context} cx */
   hoverBlock(i, h, cx) {
-    // Entering another block doesn't cut the linger short: the toolbar sits over the block above, so the way to it
-    // crosses that block. Only its own timer (or coming back) ends it.
-    if (h) { this.blockHover = i; if (this.linger === i) { this.lingerTok = null; this.linger = -1; } }
-    else if (this.blockHover === i) {
-      this.blockHover = -1;
-      this.linger = i;
-      const tok = this.lingerTok = {};
-      cx.timer.after(150, (cx) => { if (this.lingerTok !== tok) return; this.linger = -1; this.syncHover(cx); });
-    }
-    this.syncHover(cx);
-  }
-
-  /** @param {number} i the block whose toolbar the pointer is on, or -1 @param {import("gpui-kit").Context} cx */
-  hoverToolbar(i, cx) { this.toolHover = i; this.syncHover(cx); }
-
-  /** hovered = the toolbar under the pointer, else a block just left (lingering), else the block under the pointer.
-   *  @param {import("gpui-kit").Context} cx */
-  syncHover(cx) {
-    const v = this.toolHover >= 0 ? this.toolHover : this.linger >= 0 ? this.linger : this.blockHover;
+    const v = h ? i : this.hovered === i ? -1 : this.hovered;
     if (v !== this.hovered) { this.hovered = v; cx.notify(); }
   }
 

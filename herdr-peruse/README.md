@@ -91,7 +91,7 @@ note is being written, both buttons wait until you save or cancel it.
 Chrome and text stay grey. Colour appears only where it means something: amber for comments, red for deletions,
 green for replacements and approvals, and the theme accent for the one main button. Each colour shows as a thin rail
 beside what it marks, sometimes with a light tint. Point at a block and a small toolbar (Comment, Delete, Replace)
-floats just above its start. It stays a moment after the pointer leaves, so moving onto it doesn't lose it. Buttons,
+appears at its top-right corner, inside the block, so moving onto it never leaves the block. Buttons,
 chips and rows dip a pixel when you press them. The web page (`peruse web`) draws from the same roles, in light and
 dark, and honours *reduce motion*.
 
