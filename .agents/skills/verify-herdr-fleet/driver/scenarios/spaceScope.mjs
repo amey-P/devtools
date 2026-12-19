@@ -249,7 +249,7 @@ function cardScreenBoxes(run, ids) {
   const out = [];
   for (const id of ids) {
     const b = cardBox(run, id);
-    if (!b) continue;
+    if (!b) throw new Error("Missing card " + id);
     out.push({ id, left: plane.x + b.left, top: plane.y + b.top, right: plane.x + b.left + b.w, bottom: plane.y + b.top + b.h });
   }
   return out;
@@ -265,7 +265,7 @@ function expectedHomePlane(run, ids, viewport, label) {
   for (const id of ids) {
     const b = cardBox(run, id);
     run.expect(`${label}: ${id} exists for home-plane geometry`, Boolean(b), { id, view: run.view().ids });
-    if (!b) continue;
+    if (!b) throw new Error("Missing card " + id);
     minX = Math.min(minX, b.left);
     maxX = Math.max(maxX, b.left + b.w);
     minY = Math.min(minY, b.top);
@@ -788,7 +788,7 @@ export async function spaceScope(run) {
           edgeItems.length >= 2 && edgeItems.every((i) => Boolean(i.tooltip) && i.role === "image" && i.label === i.tooltip) && Boolean(structure) && structure.box.right <= w + 1e-6,
           { edgeItems, structure });
         const plane = planePos(run);
-        const ids = run.fleet.cards.map((id) => `card-${id}`);
+        const ids = run.fleet.cards.map(c => `card-${c.id}`);
         const cards = cardScreenBoxes(run, ids);
         const canvasH = canvasHeight(run, h);
         const visibleOverlaps = structure ? cards.filter((card) => {
@@ -796,10 +796,10 @@ export async function spaceScope(run) {
           const clippedBottom = Math.min(canvasH, card.bottom);
           if (clippedBottom <= clippedTop) return false;
           return card.left < structure.box.right && card.right > structure.box.left
-            && card.top < structure.box.bottom - HEADER && card.bottom > structure.box.top - HEADER;
+            && clippedTop < structure.box.bottom - HEADER && clippedBottom > structure.box.top - HEADER;
         }) : [];
         run.expect(`${label}: flow legend row below the canvas overlaps no home card or dossier`,
-          visibleOverlaps.length === 0 && cards.every((card) => card.left >= 0 && card.right <= (w - RAIL_W) + 1e-6),
+          cards.length === 2 && nodeOf(run.byId("fleet-canvas")).calls.some(c => c[0] === "overflow_hidden") && visibleOverlaps.length === 0 && cards.every((card) => card.left >= 0 && card.right <= (run.byId("fleet-rail") ? w - RAIL_W : w) + 1e-6),
           { structure, visibleOverlaps, cards, plane, canvasH });
       }
     }

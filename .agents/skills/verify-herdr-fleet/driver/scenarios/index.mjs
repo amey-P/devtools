@@ -12,5 +12,7 @@ import { accuracy, authorship, unknown } from "./accuracy.mjs";
 
 import { search, helpKeys } from "./search.mjs";
 
+import { narrow, recovery, badges } from "./narrow.mjs";
+
 /** @type {Record<string, (run: import("../driver.mjs").Run) => Promise<void>>} */
-export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference, accuracy, authorship, unknown, search, helpKeys };
+export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference, accuracy, authorship, unknown, search, helpKeys, narrow, recovery, badges };

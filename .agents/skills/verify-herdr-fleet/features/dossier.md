@@ -60,3 +60,5 @@ Preconditions:
 - Geometry assertions read the current frame's full path ops from the action delta (`delta.paint.paths`), not cumulative totals. Fleet calls gpui-kit `cubic_bezier_to(end x, end y, ctrl1 x, ctrl1 y, ctrl2 x, ctrl2 y)`, so recorded cubic ops carry the endpoint first; arrowheads are fill polygons whose first point is the tip. Stub chips sit at `left: st.x1 + 4`, `top: st.y1 - 12`, `h: 24`.
 - Rail and area labels use SVG icons (`status-*`, `branch`, `chevron-*`, `close`) instead of text glyph markers; assert normalized text without `⎇`, `▲`, `○`, `▸` or `◂`.
 - Live-window rendering and header/window dragging are unverified.
+
+Below 476px the scoped dossier now uses the full canvas less 24px padding. Compact header and actions apply at dossier width ≤320 or height cap below 200. Stacked message rows are exercised at window width 260.

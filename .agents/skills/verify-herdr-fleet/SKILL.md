@@ -198,3 +198,5 @@ Additional scenarios `navigation` and `preference` cover suspension (fleet-resto
 `accuracy`, `unknown` and `authorship` cover split counts, live shell state and folded chip authorship (overview.md and space-scope.md).
 
 `search` and `helpKeys` cover fleet-matches, committed Clear and shortcut precedence (filter-and-navigation.md).
+
+`narrow`, `recovery` and `badges` cover fleet-picker, fleet-picker-menu, fleet-show-agents, offscreen dispatch and directional badge spacing (space-scope.md and messages.md).

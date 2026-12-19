@@ -1058,7 +1058,7 @@ export async function filterAndNavigation(run) {
       await run.resize(w, h);
       await run.click("fleet-help");
       const ov = run.byId("fleet-help-overlay");
-      const canvasW = w - 184;
+      const canvasW = run.byId("fleet-rail") ? w - 184 : w;
       run.expect(`help at ${w}x${h} stays inside the scoped canvas width`, Boolean(ov) && ov.__node().styles.left >= 0 && ov.__node().styles.left + ov.__node().styles.w <= canvasW + 1e-6 && ov.__node().styles.w === Math.min(420, canvasW - 32), ov ? { styles: ov.__node().styles, canvasW } : null);
       const legendH = run.byId("fleet-legend")?.__node()?.styles.h ?? 24;
       run.expect(`help at ${w}x${h} declares vertical scroll with wheel stop, bounded max_h above the legend flow row and all 18 rows reachable`,
@@ -1155,7 +1155,7 @@ export async function filterAndNavigation(run) {
         const scoped = footerFitCheck(run);
         const pill = scoped.pill;
         run.expect(`scoped committed ${label} at ${w}: pill is wider than icon+gap with visible query chars, full tooltip, hint hidden and fixed controls/view fit`,
-          Boolean(run.byId("fleet-rail")) && scoped.fixedTotal <= w + 0.01 && Boolean(pill) && Number.isFinite(pill.cap) && pill.cap > pill.iconW + pill.gap
+          Boolean(run.byId(w < 476 ? "fleet-picker" : "fleet-rail")) && scoped.fixedTotal <= w + 0.01 && Boolean(pill) && Number.isFinite(pill.cap) && pill.cap > pill.iconW + pill.gap
             && (label === "docs" ? pill.cap >= pill.natural - 0.01 : pill.textAvail >= 6 * 0.62 * 11 - 0.01)
             && pill.truncate && pill.overflowHidden && Boolean(pill.tooltip && pill.innerTooltip && pill.tooltip === pill.innerTooltip)
             && !run.byId("fleet-hint") && nodeOf(run.byId("fleet-filter")).styles.bg !== undefined,

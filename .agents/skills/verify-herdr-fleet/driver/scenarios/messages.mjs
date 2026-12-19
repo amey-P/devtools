@@ -355,7 +355,7 @@ export async function messages(run) {
       { id: "m_yesterday", from: "t1", fromName: "Claude Code", to: "t2", text: "Yesterday message", kind: "message", reach: null, about: null, at: now - 24 * 3600000 },
     ]));
     await run.startWith(overview());
-    await run.resize(400, 300);
+    await run.resize(260, 300);
     await run.clickCard("card-t2");
     const rows = ["m_yesterday", "m_today"].map((mid) => {
       const row = run.byId(`msg-t2-${mid}`);

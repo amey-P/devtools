@@ -956,7 +956,7 @@ export async function dossier(run) {
     run.expect("normal viewport keeps a 460px dossier", dossierNode()?.styles.w === 460, dossierNode()?.styles);
     for (const [w, h] of [[620, 320], [520, 300], [420, 300], [400, 300]]) {
       await run.resize(w, h);
-      const canvasW = w - 184;
+      const canvasW = run.byId("fleet-rail") ? w - 184 : w;
       const plane = run.byId("fleet-canvas").__node().children.find((c) => typeof c !== "string").__node();
       const card = run.byId("card-t1")?.__node();
       const dossier = dossierNode();
@@ -986,7 +986,7 @@ export async function dossier(run) {
           && Boolean(dossierScreen) && dossierScreen.bottom <= canvasH + 1e-6
           && ["act-focus-t1", "act-peek-t1", "act-pin-t1", "act-fold-t1"].every((id) => Boolean(run.byId(id))),
         { canvasH, dossierScreen, max_h: dossier?.styles.max_h, legendH });
-      if (w <= 420) {
+      if (dossier.styles.w <= 320 || dossier.styles.max_h < 200) {
         const head = run.byId("open-head-t1");
         const headNode = head?.__node();
         const innerW = (dossier?.styles.w ?? 0) - 28;
@@ -1037,7 +1037,7 @@ export async function dossier(run) {
       row420 ? { calls: row420.calls.map((c) => String(c[0])), styles: row420.styles } : null);
 
     await run.startFresh(messages());
-    for (const [w, h] of [[520, 300], [420, 300], [400, 300]]) {
+    for (const [w, h] of [[520, 300], [420, 300], [400, 300], [260, 300]]) {
       await run.resize(w, h);
       await run.clickCard("card-t2");
       const dossier = nodeOf(run.byId("card-dossier-t2"));

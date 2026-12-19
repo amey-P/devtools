@@ -17,7 +17,7 @@ import { buildTree, displayedState, census, taskOf, flagsOf, nameOf, agentsIn, m
 import { dossier as dossierModel } from "./dossier.js";
 import { FS, FONT, term, FAST, SOFT, SETTLE, alpha, track, label, tag, pad2, duration, clock, clean, icon, ink, glyph, meter, button, spark, ic, palette } from "./ui.js";
 import { parseHc, merge, edges as messageEdges } from "./messages.js";
-import { layoutCanvas, layoutSpace, spacesOf, parentCurve, messageCurve, arrowhead, elbow, heat, nearest, OPEN_W, CARD_W, CARD_H, STUB_CHIP_GAP, STUB_CHIP_H, STUB_MAX_W } from "./graph.js";
+import { layoutCanvas, layoutSpace, spacesOf, parentCurve, messageCurve, arrowhead, elbow, heat, nearest, MARGIN, OPEN_W, CARD_W, CARD_H, STUB_CHIP_GAP, STUB_CHIP_H, STUB_MAX_W } from "./graph.js";
 import { record } from "./activity.js";
 
 /** @typedef {import("./types").Theme} Theme */
@@ -222,6 +222,7 @@ export default class Fleet extends View {
     /** @type {Set<string> | null} */
     this.lastLive = null;
     this.home = home();
+    /** @type {number} */
     this.width = 1000;
     this.height = 700;
     /** Window px from on_size_change; logical layout sizes are these over the current zoom. */
@@ -266,6 +267,9 @@ export default class Fleet extends View {
     this.spacePans = loadSpacePans(readStored("spacePans"));
     /** Showing one space (decided each render). */
     this.scoped = false;
+    this.pickerOpen = false;
+    this.picker = false;
+    this.canvasWidth = this.width;
     /** Which space each agent is in. @type {Map<string, string>} */
     this.homeOf = new Map();
     /** Spaces with agents, in tree order. @type {string[]} */
@@ -554,7 +558,7 @@ export default class Fleet extends View {
     const cards = this.homeCards.length ? this.homeCards : this.cards;
     const stubs = this.homeCards.length ? this.homeStubs : this.stubs;
     if (!cards.length) return { x: 0, y: 0 };
-    const vw = Math.max(0, this.width - RAIL_W), vh = this.scopeViewH();
+    const vw = this.canvasWidth, vh = this.scopeViewH();
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const c of cards) {
       minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x + c.w);
@@ -695,6 +699,7 @@ export default class Fleet extends View {
     }
     this.filterAutoFrom = null;
     if (dest) {
+      this.pickerOpen = false;
       if (this.space !== dest) this.restoreRevealPan();
       this.space = this.preferredSpace = dest;
       localStorage.setItem("space", JSON.stringify(dest));
@@ -725,12 +730,36 @@ export default class Fleet extends View {
     this.showSpace(o[((this.space ? o.indexOf(this.space) : -1) + d + o.length) % o.length]);
   }
 
+  /** Choose the navigation surface before reserving header and canvas space.
+   * @param {boolean} scoped */
+  setViewport(scoped) {
+    this.scoped = scoped;
+    this.picker = scoped && this.width < RAIL_W + CARD_W + 2 * MARGIN;
+    if (!this.picker) this.pickerOpen = false;
+    this.canvasWidth = this.width - (scoped && !this.picker ? RAIL_W : 0);
+  }
+
+  /** @param {CanvasNode} c */
+  intersects(c) {
+    const pan = this.getPan();
+    const x = c.x + pan.x, y = c.y + pan.y;
+    return x < this.canvasWidth && y < this.viewportH() && x + c.w > 0 && y + c.h > 0;
+  }
+
+  showAgents() {
+    this.resetHome();
+    if (!this.cards.some(c => this.intersects(c))) {
+      this.reveal(this.sel ?? this.cards[0]?.id);
+      this.setPan(this.getPan());
+    }
+  }
+
   /** Pans just enough to keep a card, or its shared open rect, in view with 12px padding. @param {string | null} id */
   reveal(id) {
     const c = this.cards.find((n) => n.id === id);
     if (!c) return;
     const r = this.openRect && this.openRect.id === id ? this.openRect : c;
-    const vw = this.width - (this.scoped ? RAIL_W : 0), vh = this.viewportH();
+    const vw = this.canvasWidth, vh = this.viewportH();
     const p = this.getPan();
     let { x, y } = p;
     if (r.x + x < 12) x = 12 - r.x;
@@ -831,6 +860,10 @@ export default class Fleet extends View {
     const k = e.key;
     const shift = Boolean(e.modifiers?.shift);
     const help = k === "?" || (k === "/" && (shift || e.key_char === "?"));
+    if (this.pickerOpen && k === "escape") {
+      this.pickerOpen = false;
+      cx.stop_propagation(); cx.notify(); return;
+    }
     if (this.helpOpen) {
       if (k === "escape" || help) this.helpOpen = false;
       cx.stop_propagation(); cx.notify(); return;
@@ -846,7 +879,10 @@ export default class Fleet extends View {
     const cur = this.sel && this.renderedIds.has(this.sel) ? this.byAddress?.get(this.sel) : undefined;
     /** @type {Record<string, "left" | "right" | "up" | "down">} */
     const dirs = { left: "left", h: "left", right: "right", l: "right", up: "up", k: "up", down: "down", j: "down" };
-    if (k === "k" && shift) this.keep(cur);
+    const card = cur && this.cards.find(c => c.id === cur.id);
+    if (card && (k === "enter" || (k === "p" && !shift)) && !this.intersects(card)) {
+      this.reveal(card.id);
+    } else if (k === "k" && shift) this.keep(cur);
     else if (k === "p" && shift) this.pin(cur);
     else if (dirs[k]) {
       const next = this.sel && this.renderedIds.has(this.sel) ? nearest(this.cards, this.sel, dirs[k]) : this.cards[0]?.id ?? null;
@@ -1161,7 +1197,7 @@ export default class Fleet extends View {
     const restFields = model.task.fields.filter((f) => f.label !== "now");
     const parent = model.system.parent;
     const children = model.system.children;
-    const compactDossier = w <= COMPACT_DOSSIER_W;
+    const compactDossier = w <= COMPACT_DOSSIER_W || cap < 200;
     const compactHead = compactDossier;
     const headGap = compactHead ? 4 : 8;
     const dossierPad = compactDossier ? 10 : 14;
@@ -1400,9 +1436,9 @@ export default class Fleet extends View {
   /**
    * Lays out the overview, or (when it doesn't fit, or z pinned it) one space, and draws it: space
    * areas, then the arrows, the cards, the edge counts and stubs, and the open card on top.
-   * @param {Theme} t @param {Node[]} roots @param {Map<string, Node>} byAddress @param {Map<string, Term>} terms @param {number} now
+   * @param {Theme} t @param {Node[]} roots @param {Map<string, Node>} byAddress @param {Map<string, Term>} terms @param {number} now @param {boolean} wasScoped @param {ReturnType<typeof layoutCanvas>} probe
    */
-  canvas(t, roots, byAddress, terms, now) {
+  canvas(t, roots, byAddress, terms, now, wasScoped, probe) {
     const msgs = messageEdges(this.log);
     const q = this.filter;
     const qq = q.trim();
@@ -1412,18 +1448,15 @@ export default class Fleet extends View {
     const fullW = Math.max(0, this.width);
     const hasEmptyTray = spacesOf(roots).empty.length > 0;
     const overVh = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(false) - (hasEmptyTray ? EMPTY_TRAY_LANE : 0));
-    const overBase = layoutCanvas(roots, msgs, fullW, { ...opts, height: overVh });
-    this.homeOf = new Map(overBase.nodes.map((n) => [n.id, n.area]));
-    this.spaceOrder = overBase.areas.map((a) => a.id);
-    const wasScoped = this.scoped;
-    this.scoped = overBase.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !overBase.fits));
+    this.homeOf = new Map(probe.nodes.map((n) => [n.id, n.area]));
+    this.spaceOrder = probe.areas.map((a) => a.id);
     const entering = this.scoped && !wasScoped;
     const selectedSpace = this.sel && this.spaceOf.get(this.sel);
     if (entering) {
       this.space = selectedSpace || this.preferredSpace;
       this.filterAutoFrom = null;
     }
-    if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, overBase.areas);
+    if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, probe.areas);
     const changedQuery = this.lastQuery !== qq;
     this.lastQuery = qq;
     const vh = this.scoped ? this.scopeViewH() : overVh;
@@ -1435,9 +1468,9 @@ export default class Fleet extends View {
       this.filterAutoFrom = null;
     }
     if ((changedQuery || (entering && !selectedSpace)) && this.scoped && activeQ && matchedIds && matchedIds.size > 0) {
-      const hasInSpace = overBase.nodes.some((n) => n.area === this.space && matchedIds.has(n.id));
+      const hasInSpace = probe.nodes.some((n) => n.area === this.space && matchedIds.has(n.id));
       if (!hasInSpace) {
-        const targetArea = overBase.areas.find((a) => overBase.nodes.some((n) => n.area === a.id && matchedIds.has(n.id)));
+        const targetArea = probe.areas.find((a) => probe.nodes.some((n) => n.area === a.id && matchedIds.has(n.id)));
         if (targetArea && targetArea.id !== this.space) {
           if (this.filterAutoFrom == null) this.filterAutoFrom = this.space;
           this.restoreRevealPan();
@@ -1447,7 +1480,7 @@ export default class Fleet extends View {
     }
     const revealView = this.revealPan ? (this.revealPan.scoped ? this.revealPan.space : null) : null;
     if (this.revealPan && revealView !== (this.scoped ? this.space ?? "" : null)) this.restoreRevealPan();
-    const canvasW = this.scoped ? Math.max(0, this.width - RAIL_W) : this.width;
+    const canvasW = this.canvasWidth;
     const dossierW = Math.min(OPEN_W, Math.max(0, canvasW - 24));
     if (this.openH.id !== this.sel) this.openH = { id: this.sel, h: this.sel ? this.dossierH.get(this.sel) ?? 0 : 0 };
     const openOpt = this.sel ? { id: this.sel, w: dossierW, h: this.openH.id === this.sel ? this.openH.h : 0, maxH: cap } : undefined;
@@ -1456,7 +1489,7 @@ export default class Fleet extends View {
     this.spaceOrder = over.areas.map((a) => a.id);
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, over.areas);
 
-    const scopeW = Math.max(0, this.width - RAIL_W);
+    const scopeW = this.canvasWidth;
     const scopeH = this.scopeViewH();
     const scopeClosed = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, scopeW, { ...opts, height: scopeH, open: undefined }) : null;
     const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, scopeW, { ...opts, height: scopeH, open: openOpt }) : null;
@@ -1507,6 +1540,8 @@ export default class Fleet extends View {
     const counts = [];
     /** @type {Map<string, number>} */
     const lanes = new Map();
+    /** @type {{x: number, y: number}[]} */
+    const badges = [];
     for (const e of g.edges) {
       const a = at.get(e.from), b = at.get(e.to);
       const lit = sel != null && (e.from === sel || e.to === sel);
@@ -1538,7 +1573,11 @@ export default class Fleet extends View {
       p.b = p.b.move_to(c.x0, c.y0).cubic_bezier_to(c.x1, c.y1, c.c1x, c.c1y, c.c2x, c.c2y);
       const h = pen("msg", color, "fill");
       h.b = h.b.add_polygon(arrowhead(c), true);
-      const edgeEl = div().id(`edge-${e.from}-${e.to}`).absolute().left(c.mx - 12).top(c.my - 12)
+      // Keep each directed target in its lane, advancing past *all* earlier pairs.
+      const badge = { x: c.mx - 12, y: c.my - 12 };
+      while (badges.some(b => Math.abs(b.x - badge.x) < 28 && Math.abs(b.y - badge.y) < 28)) badge.y += 28;
+      badges.push(badge);
+      const edgeEl = div().id(`edge-${e.from}-${e.to}`).absolute().left(badge.x).top(badge.y)
         .spring("left", SETTLE).spring("top", SETTLE).transition("opacity", SOFT).opacity(1)
         .w(24).h(24).min_w(24).min_h(24).flex().items_center().justify_center().rounded(3).cursor_pointer()
         .bg(t.background).border(1).border_color(color).font_family(FONT.mono).text_size(FS.micro).text_color(dim ? t.muted : lit || hh === 2 ? t.foreground : t.muted)
@@ -1656,6 +1695,9 @@ export default class Fleet extends View {
       .on_window_mouse_up("left", (_e, cx) => this.release(cx))
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(plane)
+      .when(!noMatch && this.cards.length > 0 && !this.cards.some(c => this.intersects(c)), e =>
+        e.child(this.actionControl(t, "fleet-show-agents", "Show agents", "Return to agents", () => this.showAgents()).absolute().left(16).top(16)))
+      .when(this.pickerOpen, e => e.child(this.rail(t, roots)))
       .when(noMatch || g.nodes.length === 0, (e) => e.child(this.emptyState(t, q, noMatch, g.nodes.length, hiddenShells, hiddenFinished, canvasW)))
       // Fixed corner: empty spaces bottom left (the rail lists them when scoped); the legend lives in its own flow row below the canvas.
       .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().id("empty-spaces").absolute().left(14).bottom(8).gap(8).items_center()
@@ -1715,7 +1757,7 @@ export default class Fleet extends View {
 
   /** The shortcut help overlay surface. @param {Theme} t */
   helpOverlay(t) {
-    const canvasW = this.scoped ? Math.max(0, this.width - RAIL_W) : this.width;
+    const canvasW = this.canvasWidth;
     const w = Math.max(0, Math.min(420, canvasW - 32));
     const compactHelp = this.width < 520 || w <= COMPACT_HELP_W;
     const helpPad = compactHelp ? 6 : 12;
@@ -1796,7 +1838,8 @@ export default class Fleet extends View {
     for (const g of groups) names.set(g.id, g.label);
     for (const s of empty) names.set(s.id, s.label);
     const name = (/** @type {Node} */ n) => names.get(n.id) ?? (n.unplaced ? "unplaced" : n.label);
-    return v_flex().id("fleet-rail").w(RAIL_W).flex_none().min_h(0).overflow_y_scroll().py(10).gap(2)
+    return v_flex().id(this.picker ? "fleet-picker-menu" : "fleet-rail").w(RAIL_W)
+      .when(this.picker, e => e.absolute().right(4).top(0).max_h(this.viewportH()).bg(t.background).shadow_lg()).flex_none().min_h(0).overflow_y_scroll().py(10).gap(2)
       .border_r(1).border_color(t.hairline).transition("opacity", SOFT).opacity(1)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(div().px(14).pb(6).child(label(t, `spaces · ${live.length}`)))
@@ -1948,6 +1991,7 @@ export default class Fleet extends View {
       const moreW = moreN > 0 ? bitW(`+${moreN}`) : 0;
       /** @type {number[]} */
       const rightWidths = [...machineWidths];
+      if (this.picker) rightWidths.push(24);
       if (active) rightWidths.push(bitW(matchText));
       if (clear) rightWidths.push(clearW);
       if (moreN > 0) rightWidths.push(moreW);
@@ -2001,6 +2045,9 @@ export default class Fleet extends View {
     const right = h_flex().flex_none().gap(headGap).items_center()
       .when(active, e => e.child(makeBit(matchText, t.foreground).id("fleet-matches").role("status").tooltip(matchesLabel).accessibility_label(matchesLabel)))
       .when(clear, e => e.child(this.actionControl(t, "fleet-filter-clear", clearText, "Clear filter", () => { this.filter = ""; }).w(clearW)))
+      .when(this.picker, e => e.child(this.actionControl(t, "fleet-picker", "▾", "Choose space ([ / ])", () => {
+        this.pickerOpen = !this.pickerOpen;
+      }, this.pickerOpen).w(24)))
       .children(shownList.map(machineBit))
       .when(moreMachines.length > 0, (e) => e.child(h_flex().id("header-machines-more").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
         .role("status").accessibility_label(moreMachinesTip).tooltip(moreMachinesTip).child(`+${moreMachines.length}`)))
@@ -2254,18 +2301,20 @@ export default class Fleet extends View {
     const scopeProbe = layoutCanvas(roots, messageEdges(this.log), Math.max(0, this.width), { moved: this.moved, folded: this.effectiveFolded(roots, this.filter), height: probeVh });
     this.matchIds = new Set(agentList.filter(n => matches(n, this.filter)).map(n => n.id));
     const scopedPre = scopeProbe.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !scopeProbe.fits));
+    const wasScoped = this.scoped;
+    this.setViewport(scopedPre);
     // Tab indices follow visual reading order: header, rail (when scoped), canvas, footer.
     this.tabCursor = 0;
     const header = this.header(t, census(roots), now);
     /** @type {number} */
     const railBase = this.tabCursor;
-    const railTabs = scopedPre ? this.railTabCount(roots) : 0;
+    const railTabs = scopedPre && !this.picker ? this.railTabCount(roots) : 0;
     this.tabCursor = railBase + railTabs;
-    const canvas = this.canvas(t, roots, byAddress, terms, now);
+    const canvas = this.canvas(t, roots, byAddress, terms, now, wasScoped, scopeProbe);
     /** @type {number} */
     const afterCanvas = this.tabCursor;
     this.tabCursor = railBase;
-    const rail = this.scoped ? this.rail(t, roots) : null;
+    const rail = this.scoped && !this.picker ? this.rail(t, roots) : null;
     this.tabCursor = afterCanvas;
     const legend = this.legend(t);
     const footer = this.footer(t);
@@ -2276,7 +2325,7 @@ export default class Fleet extends View {
         this.winWidth = size.width; this.winHeight = size.height;
         const z = zoom();
         const w = size.width / z, h = size.height / z;
-        if (Math.abs(w - this.width) < 4 && Math.abs(h - this.height) < 4) return;
+        if (w === this.width && h === this.height) return;
         this.width = w; this.height = h;
         if (this.sel) this.pendingReveal = this.sel;
         cx.notify();
