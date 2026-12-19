@@ -62,3 +62,6 @@ Preconditions:
 - Live-window rendering and header/window dragging are unverified.
 
 Below 476px the scoped dossier now uses the full canvas less 24px padding. Compact header and actions apply at dossier width ≤320 or height cap below 200. Stacked message rows are exercised at window width 260.
+
+### Attention inspector
+Run `inspector`. Summary, Next and n open an inspector, keeping ordinary clicks in place. The closed map stays mounted when it has room for a panel of at least 320px with a 12px gap. Otherwise full-width detail replaces the map. Check lead reason and elapsed state, Peek and Focus, exchange, relationship links, activity and progress. System starts collapsed and persists independently. Back or Escape restores the first origin across repeated jumps, including folds, editing, storage and pan. A disappeared agent leaves no selection.

@@ -200,3 +200,5 @@ Additional scenarios `navigation` and `preference` cover suspension (fleet-resto
 `search` and `helpKeys` cover fleet-matches, committed Clear and shortcut precedence (filter-and-navigation.md).
 
 `narrow`, `recovery` and `badges` cover fleet-picker, fleet-picker-menu, fleet-show-agents, offscreen dispatch and directional badge spacing (space-scope.md and messages.md).
+
+Run `inspector` for fleet-attention, fleet-panel, fleet-detail, fleet-back, attention-lead and fleet-system (dossier.md). Next and Filter are header controls. The recovery scenario uses an ordinary card for offscreen dispatch.

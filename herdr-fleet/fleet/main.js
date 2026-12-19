@@ -261,6 +261,9 @@ export default class Fleet extends View {
     this.preferredSpace = this.space;
     this.lastQuery = "";
     this.suspended = false;
+    this.inspecting = false;
+    this.systemOpen = readStored("inspectorSystem") === true;
+    this.panelWidth = 0;
     /** @type {ReturnType<Fleet["snapshotOrigin"]> | null} */
     this.origin = null;
     /** Each space's pan, while scoped. @type {Record<string, { x: number, y: number }>} */
@@ -673,8 +676,10 @@ export default class Fleet extends View {
     this.suspended = false;
     this.select(null);
     Object.assign(this, state);
+    this.prevSel = null;
     this.lastQuery = this.filter.trim();
     if (this.sel && !this.byAddress?.has(this.sel)) this.sel = null;
+    if (this.sel) this.dossierShown.add(this.sel);
     for (const { key, value } of stored) {
       if (value == null) localStorage.removeItem(key);
       else localStorage.setItem(key, value);
@@ -682,9 +687,13 @@ export default class Fleet extends View {
   }
 
   /** Resolve and persist a destination once, before unfolding or changing selection.
-   * @param {string | null} id @param {string | null} [area] */
-  jump(id, area = null) {
+   * @param {string | null} id @param {string | null} [area] @param {boolean} [attention] */
+  jump(id, area = null, attention = false) {
     const origin = this.origin ?? this.snapshotOrigin();
+    if (attention) {
+      this.origin = origin;
+      this.filtering = false;
+    }
     const dest = area ?? (id && this.scoped ? this.spaceOf.get(id) ?? this.homeOf.get(id) : null);
     const q = this.filter.trim();
     const matchesQuery = (/** @type {string} */ addr) => {
@@ -759,7 +768,7 @@ export default class Fleet extends View {
     const c = this.cards.find((n) => n.id === id);
     if (!c) return;
     const r = this.openRect && this.openRect.id === id ? this.openRect : c;
-    const vw = this.canvasWidth, vh = this.viewportH();
+    const vw = this.canvasWidth - this.panelWidth, vh = this.viewportH();
     const p = this.getPan();
     let { x, y } = p;
     if (r.x + x < 12) x = 12 - r.x;
@@ -769,10 +778,12 @@ export default class Fleet extends View {
     if (Math.round(x) !== Math.round(p.x) || Math.round(y) !== Math.round(p.y)) this.applyRevealPan({ x, y });
   }
 
-  /** Opens a card (or closes with null); when scoped, on the space it lives in. @param {string | null} id */
-  select(id) {
+  /** Opens a card (or closes with null); when scoped, on the space it lives in. @param {string | null} id @param {boolean} [attention] */
+  select(id, attention = false) {
     if (id !== this.sel && !this.inJump) this.msgJump = null;
-    if (id) { this.jump(id); this.unfoldFor(id); }
+    if (id) { this.jump(id, null, attention); this.unfoldFor(id); }
+    if (this.inspecting && !attention && !this.suspended) this.origin = null;
+    this.inspecting = attention;
     if (id !== this.sel) {
       const reopening = Boolean(id && id === this.prevSel && this.dossierH.has(id));
       if (this.sel) this.dossierShown.delete(this.sel);
@@ -831,7 +842,7 @@ export default class Fleet extends View {
       const target = active.peers[index];
       this.msgJump = { origin: active.origin, peers: active.peers, index, target };
       this.inJump = true;
-      this.select(target);
+      this.select(target, this.inspecting);
       this.inJump = false;
       return;
     }
@@ -851,7 +862,7 @@ export default class Fleet extends View {
     const target = peers[0];
     this.msgJump = { origin: id, peers, index: 0, target };
     this.inJump = true;
-    this.select(target);
+    this.select(target, this.inspecting);
     this.inJump = false;
   }
 
@@ -880,7 +891,7 @@ export default class Fleet extends View {
     /** @type {Record<string, "left" | "right" | "up" | "down">} */
     const dirs = { left: "left", h: "left", right: "right", l: "right", up: "up", k: "up", down: "down", j: "down" };
     const card = cur && this.cards.find(c => c.id === cur.id);
-    if (card && (k === "enter" || (k === "p" && !shift)) && !this.intersects(card)) {
+    if (!this.inspecting && card && (k === "enter" || (k === "p" && !shift)) && !this.intersects(card)) {
       this.reveal(card.id);
     } else if (k === "k" && shift) this.keep(cur);
     else if (k === "p" && shift) this.pin(cur);
@@ -913,7 +924,8 @@ export default class Fleet extends View {
     else if (k === "[") this.stepSpace(-1);
     else if (k === "]") this.stepSpace(1);
     else if (k === "escape") {
-      if (this.filter) this.filter = "";
+      if (this.inspecting) this.restoreOrigin();
+      else if (this.filter) this.filter = "";
       else if (this.sel) this.select(null);
       else { this.close(); return; }
     } else return;
@@ -927,7 +939,7 @@ export default class Fleet extends View {
     const i = this.sel ? o.indexOf(this.sel) : -1;
     for (let d = 1; d <= o.length; d++) {
       const n = this.byAddress?.get(o[(i + d + o.length) % o.length]);
-      if (n && (n.status === "blocked" || n.status === "error")) { this.select(n.id); return; }
+      if (n && (n.status === "blocked" || n.status === "error")) { this.select(n.id, true); return; }
     }
   }
 
@@ -1206,8 +1218,9 @@ export default class Fleet extends View {
     const activityGap = compactDossier ? 6 : 8;
     const activityCols = Math.max(6, Math.min(48, Math.floor((contentW - monoTextW(track("last hour"), FS.micro) - activityGap) / (0.62 * FS.small))));
     // Reserve header tab indices first so tab order follows visual order: head, close, body links, actions.
-    const headTab = active ? this.tabCursor++ : null;
-    const closeTab = active ? this.tabCursor++ : null;
+    const headTab = active && !this.inspecting ? this.tabCursor++ : null;
+    const closeTab = active && !this.inspecting ? this.tabCursor++ : null;
+    const back = this.inspecting ? this.actionControl(t, "fleet-back", "Back", "Back to previous view (esc)", () => this.restoreOrigin(), false, null, false) : null;
     const link = (/** @type {string} */ addr, /** @type {string} */ text) => {
       const known = Boolean(this.byAddress?.has(addr));
       const el = div().id(`go-${n.id}-${addr}`).flex().items_center().min_h(24).font_family(FONT.mono).text_size(FS.body).text_color(known ? t.foreground : t.dim)
@@ -1217,7 +1230,7 @@ export default class Fleet extends View {
       if (!known) return el.disabled(true).role("button").accessibility_label(`${text} is not available`);
       return this.a11y(el.cursor_pointer().hover((s) => s.text_color(t.muted))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.select(addr); cx.notify(); }), `open ${text}`);
+        .on_click((_e, cx) => { cx.stop_propagation(); this.select(addr, this.inspecting); cx.notify(); }), `open ${text}`);
     };
     const act = (/** @type {string} */ id, /** @type {string} */ text, /** @type {() => void} */ fn, /** @type {boolean} */ on = true, /** @type {string | null} */ ico = null, /** @type {string | null} */ disabledTip = null, /** @type {string | null} */ shortText = null) => {
       const shown = compactDossier && shortText ? shortText : text;
@@ -1281,6 +1294,10 @@ export default class Fleet extends View {
           .child(div().font_family(term()).text_size(FS.body).text_color(t.foreground).child(meter(progress.pct, progressCells)))
           .child(div().font_family(FONT.mono).text_size(FS.body).text_color(t.muted).child(progress.value)))]
       : [];
+    const actions = this.inspecting ? h_flex().gap(6).flex_wrap()
+      .child(act(`act-peek-${n.id}`, "Peek", () => this.peek(n), tr.live, "peek"))
+      .child(act(`act-focus-${n.id}`, "Focus", () => this.focusAgent(n), tr.live, "focus")) : null;
+    const exchange = this.inspecting ? this.messageLog(t, n, model, true, true, w) : [];
     const parentStatus = parent ? (parent.live ? (parent.status ?? "") : "ended") : "";
     const parentText = parent ? (parent.label && parent.label !== parent.address ? `${parent.address} ${parent.label}` : parent.address) : "";
     /** @type {Element[]} */
@@ -1302,6 +1319,33 @@ export default class Fleet extends View {
         return tag(t, shown, false, { shrink: true, tip: f, maxW: contentW });
       })))
       : [];
+    if (this.inspecting) {
+      const reason = tr.report?.msg?.trim() || model.reason || state.word;
+      const elapsed = metrics.find(m => m.label === "state")?.value;
+      return v_flex().id(`card-dossier-${n.id}`).w(w).h(cap).p(12).gap(8).opacity(1)
+        .bg(t.background).border_l(1).border_color(t.border)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(h_flex().gap(8).items_center().child(back)
+          .child(div().flex_1().truncate().font_weight(700).child(`${n.id} · ${n.label}`))
+          .child(label(t, state.word)))
+        .child(v_flex().id(`open-body-${n.id}`).flex_1().min_h(0).gap(8)
+          .overflow_y_scrollbar().on_scroll_wheel((_e, cx) => cx.stop_propagation())
+          .child(div().id("attention-lead").text_size(FS.big).font_weight(700).whitespace_normal()
+            .child(elapsed ? `${reason} · ${elapsed}` : reason))
+          .child(actions)
+          .children(exchange)
+          .children(parentRow).children(childRow)
+          .child(v_flex().id(`open-activity-${n.id}`).gap(4)
+            .child(label(t, "last hour")).child(spark(t, model.activity.history, now, activityCols)))
+          .children(progressRow)
+          .children(restFields.flatMap(f => this.fieldRow(t, f, { icons })))
+          .child(this.actionControl(t, "fleet-system", this.systemOpen ? "System ▴" : "System ▾", "Toggle System", () => {
+            this.systemOpen = !this.systemOpen;
+            localStorage.setItem("inspectorSystem", JSON.stringify(this.systemOpen));
+          }, this.systemOpen))
+          .when(this.systemOpen, el => el.child(v_flex().id(`open-system-${n.id}`).gap(3)
+            .children(model.system.fields.flatMap(f => this.fieldRow(t, f, { icons }))).children(flagsRow))));
+    }
     const closeBtn = (() => {
       const close = div().id(`open-close-${n.id}`).flex_none().w(24).h(24).min_w(24).min_h(24).flex().items_center().justify_center().rounded(2).border(1)
         .border_color(t.border).text_color(t.muted).tooltip("close dossier (esc)")
@@ -1411,7 +1455,7 @@ export default class Fleet extends View {
         const toEl = active && known
           ? this.a11y(toBase.cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); this.select(other); cx.notify(); }), `open ${who}`)
+            .on_click((_e, cx) => { cx.stop_propagation(); this.select(other, this.inspecting); cx.notify(); }), `open ${who}`)
           : active ? toBase.disabled(true).role("button").accessibility_label(`${who} is not available`) : toBase.disabled(true);
         const time = div().w(timeW).flex_none().min_w(0).truncate().font_family(term()).text_size(FS.small).text_color(t.muted).tooltip(m.time).child(m.time);
         const body = div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
@@ -1483,7 +1527,7 @@ export default class Fleet extends View {
     const canvasW = this.canvasWidth;
     const dossierW = Math.min(OPEN_W, Math.max(0, canvasW - 24));
     if (this.openH.id !== this.sel) this.openH = { id: this.sel, h: this.sel ? this.dossierH.get(this.sel) ?? 0 : 0 };
-    const openOpt = this.sel ? { id: this.sel, w: dossierW, h: this.openH.id === this.sel ? this.openH.h : 0, maxH: cap } : undefined;
+    const openOpt = this.sel && !this.inspecting ? { id: this.sel, w: dossierW, h: this.openH.id === this.sel ? this.openH.h : 0, maxH: cap } : undefined;
     const over = layoutCanvas(roots, msgs, fullW, { ...opts, height: vh, open: openOpt });
     this.homeOf = new Map(over.nodes.map((n) => [n.id, n.area]));
     this.spaceOrder = over.areas.map((a) => a.id);
@@ -1518,6 +1562,19 @@ export default class Fleet extends View {
     const noMatch = activeQ && (matchedIds ? matchedIds.size === 0 : matched === 0);
     if (noMatch && this.sel) this.select(null);
     if (this.sel && !noMatch && !at.has(this.sel)) this.select(null);
+    // Reserve a side panel only when the closed map fits alongside it. Keep
+    // the map at its current pan if the right margin already has enough room.
+    const right = Math.max(0, ...g.nodes.map(c => c.x + c.w), ...g.areas.map(a => a.x + a.w),
+      ...g.stubs.map(s => s.x1 + STUB_CHIP_GAP + (s.maxW ?? STUB_MAX_W)));
+    const room = canvasW - right - 12;
+    this.panelWidth = this.inspecting && room >= 320
+      ? Math.min(OPEN_W, Math.max(320, room - Math.max(0, this.getPan().x))) : 0;
+    const detail = this.inspecting && !this.panelWidth;
+    // Full detail does not mount any closed-map controls.
+    const mapTabStart = this.tabCursor;
+    if (this.pendingReveal && this.panelWidth && right + this.getPan().x > canvasW - this.panelWidth - 12) {
+      this.applyRevealPan({ x: room - this.panelWidth, y: this.getPan().y });
+    }
     if (this.pendingReveal && g.nodes.some((n) => n.id === this.pendingReveal)) { this.reveal(this.pendingReveal); this.pendingReveal = null; }
     const sel = this.sel && at.has(this.sel) && !noMatch ? this.sel : null;
     this.renderedIds = noMatch ? new Set() : new Set(g.nodes.map((n) => n.id));
@@ -1585,7 +1642,7 @@ export default class Fleet extends View {
         .active((s) => s.bg(t.hover).border_color(t.foreground))
         .tooltip(`${e.from} → ${e.to} · ${e.count} message${e.count === 1 ? "" : "s"} · last: ${(e.text ?? "").slice(0, 200)}`)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.select(e.from === sel ? e.to : e.from); cx.notify(); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.select(e.from === sel ? e.to : e.from, this.inspecting); cx.notify(); })
         .child(`×${e.count}`);
       counts.push(this.a11y(edgeEl, `messages ${e.from} to ${e.to}, ${e.count}`, { selected: lit }));
     }
@@ -1614,7 +1671,7 @@ export default class Fleet extends View {
         .active((s) => s.bg(t.hover).border_color(t.foreground))
         .tooltip(detail)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.select(st.far); cx.notify(); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.select(st.far, this.inspecting); cx.notify(); })
         .child(div().flex_shrink(1).min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(detail).child(st.grouped ? `${sender} →` : track(st.spaceLabel)))
         .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.small).text_color(dim ? t.muted : lit || heat(st.last, now) === 2 ? t.foreground : t.muted).tooltip(`${st.spaceLabel} · ${farFull}`).child(st.grouped ? peer : farFull))
         .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(`×${st.count}`));
@@ -1654,10 +1711,10 @@ export default class Fleet extends View {
       const a = g.areas.find((x) => x.id === c.area);
       return a ? { label: a.label, branch: a.branch ?? null } : null;
     };
-    const tiles = noMatch ? [] : g.nodes.map((c) => {
+    const tiles = noMatch || detail ? [] : g.nodes.map((c) => {
       const n = byAddress.get(c.id);
-      const isSel = sel === c.id;
-      const isPrev = this.prevSel === c.id && !isSel;
+      const isSel = !this.inspecting && sel === c.id;
+      const isPrev = !this.inspecting && this.prevSel === c.id && !isSel;
       const isOpen = isSel || isPrev;
       const target = isSel && g.open ? g.open : c;
       const dim = activeQ && !matches(n, qq) && !isSel;
@@ -1689,21 +1746,34 @@ export default class Fleet extends View {
       .children(noMatch ? [] : areas).when(!noMatch && Boolean(heading), (e) => e.child(heading))
       .children(noMatch ? [] : paths).children(noMatch ? [] : counts).children(tiles);
 
+    if (detail) this.tabCursor = mapTabStart;
+    const inspected = this.inspecting && sel ? at.get(sel) : null;
+    const inspector = inspected ? (() => {
+      const n = byAddress.get(inspected.id);
+      const model = dossierModel(n, {
+        terms, messages: this.log, history: this.history, now, area: areaOf(inspected), tab: inspected.tab ?? null, home: this.home,
+      });
+      const w = this.panelWidth || this.width;
+      return div().id(detail ? "fleet-detail" : "fleet-panel").absolute().right(0).top(0).w(w).h(vh)
+        .child(this.openCard(t, n, now, vh, true, model, true, w));
+    })() : null;
+
     return div().id("fleet-canvas").relative().flex_1().min_w(0).min_h(0).overflow_hidden()
       .on_mouse_down("left", (e, cx) => this.pressCanvas(e, cx))
       .on_mouse_move((e, cx) => this.movePointer(e, cx))
       .on_window_mouse_up("left", (_e, cx) => this.release(cx))
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
-      .child(plane)
-      .when(!noMatch && this.cards.length > 0 && !this.cards.some(c => this.intersects(c)), e =>
+      .when(!detail, e => e.child(plane))
+      .when(!detail && !noMatch && this.cards.length > 0 && !this.cards.some(c => this.intersects(c)), e =>
         e.child(this.actionControl(t, "fleet-show-agents", "Show agents", "Return to agents", () => this.showAgents()).absolute().left(16).top(16)))
-      .when(this.pickerOpen, e => e.child(this.rail(t, roots)))
       .when(noMatch || g.nodes.length === 0, (e) => e.child(this.emptyState(t, q, noMatch, g.nodes.length, hiddenShells, hiddenFinished, canvasW)))
       // Fixed corner: empty spaces bottom left (the rail lists them when scoped); the legend lives in its own flow row below the canvas.
-      .when(!this.scoped && over.empty.length > 0, (e) => e.child(h_flex().id("empty-spaces").absolute().left(14).bottom(8).gap(8).items_center()
+      .when(!detail && !this.scoped && over.empty.length > 0, (e) => e.child(h_flex().id("empty-spaces").absolute().left(14).bottom(8).gap(8).items_center()
         .transition("opacity", SOFT).opacity(1)
         .child(label(t, "empty"))
         .children(over.empty.map((s) => div().id(`empty-space:${s.id}`).px(7).h(18).flex().items_center().rounded(9).bg(alpha(t.foreground, 0.05)).border(1).border_color(t.border).text_size(FS.small).text_color(t.muted).child(s.label)))))
+      .when(Boolean(inspector), e => e.child(inspector))
+      .when(this.pickerOpen, e => e.child(this.rail(t, roots)))
       .when(this.helpOpen, (e) => e.child(this.helpOverlay(t)));
   }
 
@@ -1955,23 +2025,29 @@ export default class Fleet extends View {
     if (c.headless > 0) secondarySpecs.push({ text: `${pad2(c.headless)} ${track("headless")}`, color: t.muted });
     secondarySpecs.push({ text: `${pad2(recent)} ${track("msgs")} 30m`, color: recent ? t.foreground : t.muted });
     if (c.finished > 0) secondarySpecs.push({ text: `${pad2(c.finished)} ${track("ended")}`, color: t.muted });
-    const overflowTip = `DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} · ENDED ${pad2(c.finished)}`;
-    const overflowText = `+${secondarySpecs.length}`;
+    const overflowTip = `WORKING ${pad2(c.working)} · DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} · ENDED ${pad2(c.finished)}`;
+    const overflowText = `+${secondarySpecs.length + Number(width < 520)}`;
     const overflowW = bitW(overflowText);
     const brandW = monoTextW(track("fleet"), FS.title);
     const attention = urgencyLabel(c.blocked, c.error);
-    const attentionText = tight || (narrow && this.filter.trim()) ? `${c.blocked} input · ${c.error} err` : attention;
+    const attentionText = width < 700 || (narrow && this.filter.trim()) ? `${c.blocked} input · ${c.error} err` : attention;
     const active = Boolean(this.filter.trim());
     const matchesLabel = `${this.matchIds.size} match${this.matchIds.size === 1 ? "" : "es"}`;
-    const matchText = tight ? String(this.matchIds.size) : matchesLabel;
+    const matchText = width < 900 ? String(this.matchIds.size) : matchesLabel;
     const clear = active && !this.filtering;
-    const clearText = tight ? "×" : "Clear";
+    const clearText = width < 900 ? "×" : "Clear";
     const clearW = Math.max(24, monoTextW(clearText, FS.micro) + (width < 700 ? 6 : 12));
+    const actionable = c.blocked + c.error > 0;
+    const summaryW = Math.max(24, bitW(attentionText) + (width < 700 ? 4 : 12));
+    const nextText = width < 900 ? "n" : "Next";
+    const filterText = width < 900 ? "" : "Filter";
+    const nextW = Math.max(24, monoTextW(nextText, FS.micro) + 12);
+    const filterW = filterText ? monoTextW(filterText, FS.micro) + 12 : 24;
     const primarySpecs = [
       { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
       { text: attentionText, color: c.blocked + c.error ? t.blocked : t.muted },
       { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
-    ].filter((_, i) => !active || width >= 520 || i !== 2).map((b) => ({ ...b, w: bitW(b.text) }));
+    ].filter((_, i) => width >= 520 || i !== 2).map((b) => ({ ...b, w: actionable && b.text === attentionText ? summaryW : bitW(b.text) }));
     const itemCount = 2 + primarySpecs.length;
     const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
     const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
@@ -1990,7 +2066,7 @@ export default class Fleet extends View {
       const moreN = allMachines.length - count;
       const moreW = moreN > 0 ? bitW(`+${moreN}`) : 0;
       /** @type {number[]} */
-      const rightWidths = [...machineWidths];
+      const rightWidths = [nextW, filterW, ...machineWidths];
       if (this.picker) rightWidths.push(24);
       if (active) rightWidths.push(bitW(matchText));
       if (clear) rightWidths.push(clearW);
@@ -2018,7 +2094,16 @@ export default class Fleet extends View {
     const left = h_flex().id("fleet-header-left").flex_1().min_w(0).overflow_hidden().gap(headGap).items_center()
       .child(div().flex_none().font_family(FONT.mono).text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .children(primarySpecs.map((b) => b.text === attentionText ? makeBit(b.text, b.color).tooltip(attention).accessibility_label(attention) : makeBit(b.text, b.color)))
+      .children(primarySpecs.map(b => {
+        const bit = makeBit(b.text, b.color);
+        if (b.text !== attentionText) return bit;
+        if (!actionable) return bit.tooltip(attention).accessibility_label(attention);
+        const tip = `${attention} · next agent (n)`;
+        return this.a11y(bit.id("fleet-attention").w(summaryW).min_w(24).min_h(24).flex().items_center().justify_center()
+          .border(1).border_color(t.blocked).rounded(3).cursor_pointer().tooltip(tip)
+          .hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.nextUrgent(); cx.notify(); }), tip);
+      }))
       .when(plan.showSecondary, (e) => e.children(secondarySpecs.map((b) => makeBit(b.text, b.color))))
       .when(!plan.showSecondary, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
         .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(overflowText)));
@@ -2043,6 +2128,15 @@ export default class Fleet extends View {
     };
     const moreMachinesTip = `${moreMachines.length} more machine${moreMachines.length === 1 ? "" : "s"}: ${moreMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")} · ${allMachineTip}`;
     const right = h_flex().flex_none().gap(headGap).items_center()
+      .child(this.actionControl(t, "fleet-next", nextText, actionable ? "next blocked or errored (n)" : "no blocked or errored agents",
+        () => this.nextUrgent(), false, null, false, !actionable).w(nextW))
+      .child(this.actionControl(t, "fleet-filter", filterText, "filter fleet (/)", () => {
+        this.helpOpen = false;
+        this.handle.focus();
+        if (this.suspended) this.restoreOrigin();
+        if (this.filtering) this.commitFilterEdit();
+        else { this.filterPrev = this.filter; this.filtering = true; }
+      }, this.filtering || active, filterText ? null : "filter", false).w(filterW))
       .when(active, e => e.child(makeBit(matchText, t.foreground).id("fleet-matches").role("status").tooltip(matchesLabel).accessibility_label(matchesLabel)))
       .when(clear, e => e.child(this.actionControl(t, "fleet-filter-clear", clearText, "Clear filter", () => { this.filter = ""; }).w(clearW)))
       .when(this.picker, e => e.child(this.actionControl(t, "fleet-picker", "▾", "Choose space ([ / ])", () => {
@@ -2080,33 +2174,9 @@ export default class Fleet extends View {
       const inner = cpx * 2 + 2 + (ico ? 11 : 0) + (text && ico ? cg : 0) + (text ? monoTextW(text, FS.micro) : 0);
       return Math.max(24, inner);
     };
-    const urgent = this.order.some((id) => {
-      const n = this.byAddress?.get(id);
-      return Boolean(n && (n.status === "blocked" || n.status === "error"));
-    });
     const pinned = this.mode !== "auto" && this.spaceOrder.length > 0;
     /** @type {{ id: string, text: string, ico: string | null, tip: string, on: boolean, disabled: boolean, commitEdit: boolean, fn: () => void }[]} */
     const specs = [
-      {
-        id: "fleet-filter",
-        text: narrow ? "" : "filter",
-        ico: narrow ? "filter" : null,
-        tip: "filter fleet (/)",
-        on: this.filtering || showPill,
-        disabled: false,
-        commitEdit: false,
-        fn: () => { this.helpOpen = false; this.handle.focus(); if (this.filtering) this.commitFilterEdit(); else { this.filterPrev = this.filter; this.filtering = true; } },
-      },
-      {
-        id: "fleet-next",
-        text: shortControls ? "n" : "next",
-        ico: null,
-        tip: urgent ? "next blocked or errored (n)" : "no blocked or errored agents",
-        on: false,
-        disabled: !urgent,
-        commitEdit: false,
-        fn: () => this.nextUrgent(),
-      },
       {
         id: "fleet-shells",
         text: shortControls ? "s" : narrow ? "shells" : `shells ${this.showShells ? "on" : "off"}`,
@@ -2180,7 +2250,7 @@ export default class Fleet extends View {
         .child(div().id("fleet-filter-pill").child("Filter suspended ·"))
         .child(this.actionControl(t, "fleet-restore", "Restore", "Restore filter and view", () => this.restoreOrigin()))
         .child(this.actionControl(t, "fleet-filter-clear", "Clear", "Clear suspended filter", () => {
-          this.origin = null;
+          if (!this.inspecting) this.origin = null;
           this.suspended = false;
         }));
     }
@@ -2289,7 +2359,10 @@ export default class Fleet extends View {
     for (const r of roots) walkTree(r, null, null);
     const agentList = agentsIn(roots);
     this.order = agentList.map((n) => n.id);
-    if (this.sel && !byAddress.has(this.sel)) this.select(null);
+    if (this.sel && !byAddress.has(this.sel)) {
+      if (this.inspecting) this.restoreOrigin();
+      else this.select(null);
+    }
     this.watchTurns(terms, cx);
     // When an agent's state began: its status_ms, else what Herdr saw (agents().since, panes only).
     const since = new Map(paneAgents.map((a) => [a.address, a.since]));
@@ -2314,7 +2387,7 @@ export default class Fleet extends View {
     /** @type {number} */
     const afterCanvas = this.tabCursor;
     this.tabCursor = railBase;
-    const rail = this.scoped && !this.picker ? this.rail(t, roots) : null;
+    const rail = this.scoped && !this.picker && !(this.inspecting && !this.panelWidth) ? this.rail(t, roots) : null;
     this.tabCursor = afterCanvas;
     const legend = this.legend(t);
     const footer = this.footer(t);

@@ -256,8 +256,8 @@ function expectVisibleSelection(run, expected, label) {
   if (expected) {
     const summary = run.byId(`card-summary-${expected}`);
     run.expect(
-      `${label}: selected card ${expected} shows its dossier over the closed summary`,
-      Boolean(run.byId(`card-${expected}`)) && run.isOpen(expected) && Boolean(summary) && nodeOf(summary).styles.opacity === 0,
+      `${label}: selected card ${expected} shows its dossier with the correct summary visibility`,
+      Boolean(run.byId(`card-${expected}`)) && run.isOpen(expected) && Boolean(summary) && nodeOf(summary).styles.opacity === (run.byId("fleet-panel") ? 1 : 0),
       { card: Boolean(run.byId(`card-${expected}`)), open: run.isOpen(expected), summaryOpacity: summary ? nodeOf(summary).styles.opacity : null },
     );
   }
@@ -443,7 +443,7 @@ export async function filterAndNavigation(run) {
     let delta = lastAction(run).delta;
     run.expect("n has no host runs or close", delta.runs.length === 0 && delta.closed.length === 0, { runs: delta.runs, closed: delta.closed });
     expectVisibleSelection(run, "t2", "after n");
-    expectVisibleCards(run, ["t1", "t3"], "after n");
+    expectVisibleCards(run, ["t1", "t2", "t3"], "after n");
 
     await run.key("tab");
     expectVisibleSelection(run, "t3", "after Tab");
@@ -496,10 +496,10 @@ export async function filterAndNavigation(run) {
 
     await run.key("n");
     expectVisibleSelection(run, "t2", "urgent 1 (blocked t2)");
-    expectVisibleCards(run, ["t1", "t3"], "urgent 1 (blocked t2)");
+    expectVisibleCards(run, ["t1", "t2", "t3"], "urgent 1 (blocked t2)");
     await run.key("n");
     expectVisibleSelection(run, "t3", "urgent 2 (error t3)");
-    expectVisibleCards(run, ["t1", "t2"], "urgent 2 (error t3)");
+    expectVisibleCards(run, ["t1", "t2", "t3"], "urgent 2 (error t3)");
     await run.key("n");
     expectVisibleSelection(run, "t2", "urgent 3 (wraps from error t3 to blocked t2)");
     await run.key("n");
@@ -1005,7 +1005,7 @@ export async function filterAndNavigation(run) {
         : Boolean(machineMore && String(machineMore.__node().tooltip ?? "").includes("local ready")
           && machineMore.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("local ready")));
       run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, accessible machine status (visible bit or +M-only) and close while hiding the clock`,
-        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("input") && htext.includes("W O R K I N G")
+        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("input") && !htext.includes("W O R K I N G") && run.byId("header-overflow").__node().tooltip.includes("WORKING")
           && machineStatus && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
         { htext, machine: machineLocal ? "local" : machineMore ? machineMore.__node().tooltip : null });
       run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
@@ -1093,7 +1093,7 @@ export async function filterAndNavigation(run) {
         await run.startFresh(fx());
         await run.resize(w, w < 500 ? 300 : 420);
         const hb = headerFitCheck(run);
-        const primaries = ["F L E E T", "L I V E", "input", "W O R K I N G"].every((s) => hb.leftText.includes(s));
+        const primaries = ["F L E E T", "L I V E", "input", "err", ...(w >= 520 ? ["W O R K I N G"] : [])].every((s) => hb.leftText.includes(s));
         run.expect(`${fxName} at ${w}: primary header counts stay visible and estimated header fits without clipping`, primaries && hb.totalW <= w + 0.01 && hb.leftW <= hb.leftAvail + 0.01, { width: w, ...hb });
         const hasOverflow = Boolean(run.byId("header-overflow"));
         if (w < 760) run.expect(`${fxName} at ${w}: narrow header shows the labelled header-overflow cue`, hasOverflow && /^\+\d+$/.test(run.byId("header-overflow").__node().texts.join("")) && Boolean(run.byId("header-overflow").__node().tooltip), { text: hasOverflow ? run.byId("header-overflow").__node().texts.join("") : null });
@@ -1318,7 +1318,7 @@ export async function filterAndNavigation(run) {
       run.expect(`at ${w}x${h} visible machine bit names its state by tooltip/accessibility label`,
         Boolean(local) && local.__node().tooltip === "machine local · ready" && local.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "machine local · ready"),
         local ? { tip: local.__node().tooltip, calls: local.__node().calls } : null);
-      run.expect(`at ${w}x${h} header keeps clock and close visible`, /\d\d:\d\d:\d\d/.test(headerText) && Boolean(run.byId("fleet-close")), headerText);
+      run.expect(`at ${w}x${h} close stays visible and clock yields to controls at 520`, (w !== 520) === /\d\d:\d\d:\d\d/.test(headerText) && Boolean(run.byId("fleet-close")), headerText);
     }
   });
 
@@ -1333,10 +1333,10 @@ export async function filterAndNavigation(run) {
       cardStops.length > 0 && cardStops.every((s) => s.border >= 1 && s.focusStyle?.border_color !== undefined),
       cardStops.map((s) => ({ id: s.id, border: s.border, focusStyle: s.focusStyle })));
     const closeIndex = overviewStops.find((s) => s.id === "fleet-close")?.index;
-    const footerIds = new Set(["fleet-filter", "fleet-next", "fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"]);
-    const canvasStops = overviewStops.filter((s) => !footerIds.has(s.id) && s.id !== "fleet-close");
+    const footerIds = new Set(["fleet-shells", "fleet-finished", "fleet-home", "fleet-relayout", "fleet-mode", "fleet-help"]);
+    const canvasStops = overviewStops.filter((s) => !footerIds.has(s.id) && !s.id.startsWith("fleet-"));
     const footerStops = overviewStops.filter((s) => footerIds.has(s.id));
-    run.expect("overview tab order goes header -> canvas -> footer", closeIndex === 0 && canvasStops.length > 0 && footerStops.length === 8 && Math.min(...footerStops.map((s) => s.index)) > Math.max(...canvasStops.map((s) => s.index)), { closeIndex, canvas: canvasStops.map((s) => [s.id, s.index]), footer: footerStops.map((s) => [s.id, s.index]) });
+    run.expect("overview tab order goes header -> canvas -> footer", closeIndex === 3 && overviewStops.find(s => s.id === "fleet-attention")?.index === 0 && canvasStops.length > 0 && footerStops.length === 6 && Math.min(...footerStops.map((s) => s.index)) > Math.max(...canvasStops.map((s) => s.index)), { closeIndex, canvas: canvasStops.map((s) => [s.id, s.index]), footer: footerStops.map((s) => [s.id, s.index]) });
 
     await run.clickCard("card-t1");
     const openStops = tabStops(run.root);
@@ -1363,8 +1363,8 @@ export async function filterAndNavigation(run) {
     const canvas = scopedStops.filter((s) => (s.id ?? "").startsWith("card-") || (s.id ?? "").startsWith("stub-") || (s.id ?? "").startsWith("edge-"));
     const footer = scopedStops.filter((s) => footerIds.has(s.id));
     run.expect("scoped tab order places header before rail before canvas before footer",
-      Boolean(scopedStops.find((s) => s.id === "fleet-close")) && rail.length >= 3 && canvas.length > 0 && footer.length === 8
-        && scopedStops.find((s) => s.id === "fleet-close").index === 0
+      Boolean(scopedStops.find((s) => s.id === "fleet-close")) && rail.length >= 3 && canvas.length > 0 && footer.length === 6
+        && scopedStops.find((s) => s.id === "fleet-close").index === 3
         && Math.max(...rail.map((s) => s.index)) < Math.min(...canvas.map((s) => s.index))
         && Math.max(...canvas.map((s) => s.index)) < Math.min(...footer.map((s) => s.index)),
       { header: scopedStops.find((s) => s.id === "fleet-close")?.index, rail: rail.map((s) => [s.id, s.index]), canvas: canvas.map((s) => [s.id, s.index]), footer: footer.map((s) => [s.id, s.index]) });

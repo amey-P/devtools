@@ -59,7 +59,8 @@ export async function recovery(r) {
     await r.startFresh(overview());
     const resize = () => r.resize(w, w === 620 ? 320 : 700);
     await resize();
-    await r.key("n");
+    if (w === 620) await r.clickCard("card-t2");
+    else await r.key("n");
     await r.wheel(-1700, 0);
     r.expect("blank with recovery", blank() && r.hasText("Show agents"), boxes(r));
     await r.coldReopen();
@@ -83,7 +84,7 @@ export async function recovery(r) {
   for (const key of ["enter", "p"]) for (const pan of [true, false]) await r.step(key + " pan " + pan, async () => {
     await r.startFresh(overview());
     await r.resize(1100, 700);
-    await r.key("n");
+    await r.clickCard("card-t2");
     if (pan) {
       await r.wheel(-1700, 0);
       await r.key(key);

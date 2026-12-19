@@ -14,5 +14,7 @@ import { search, helpKeys } from "./search.mjs";
 
 import { narrow, recovery, badges } from "./narrow.mjs";
 
+import { inspector } from "./inspector.mjs";
+
 /** @type {Record<string, (run: import("../driver.mjs").Run) => Promise<void>>} */
-export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference, accuracy, authorship, unknown, search, helpKeys, narrow, recovery, badges };
+export const SCENARIOS = { overview, dossier, spaceScope, messages, filterAndNavigation, liveUpdates, navigation, preference, accuracy, authorship, unknown, search, helpKeys, narrow, recovery, badges, inspector };
