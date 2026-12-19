@@ -27,7 +27,7 @@
 // Floating copies get props {float: true, overlay}: drag them by the header; ✕ or Esc closes.
 // Send mode types the feedback into the agent's terminal (hc send) and stays open for another round.
 //
-// Hover a block: a toolbar offers Comment · Delete · Replace. Select part of a block, ⌘C, then
+// Hover a block: a toolbar at its top-right offers Comment · Delete · Replace. Select part of a block, ⌘C, then
 // "Use copied text" in the note narrows the quote to that span.
 // A ```choice block (blocks.js) shows its options as chips: a click picks (a "choice" annotation, sent like the others,
 // with Request changes or Approve with notes).
@@ -64,6 +64,7 @@ import { Settings } from "./settings.js";
 import { Pill, newestOnPill, onPill } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
 import { arriveAction, pillHeight, PILL_WIDTH, sameSpace } from "./arrival.js";
+import { docRows } from "./rows.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
@@ -122,6 +123,9 @@ export default class Review extends View {
     // Scroll positions held by the view, not the frame: an overflow_y_scrollbar() area without a handle
     // loses its position whenever the view re-renders (any click or note), so each one tracks a handle.
     this.docScroll = ScrollHandle.new();
+    /** What the document should scroll to at the next render (flushDocTarget): the last request wins.
+     *  @type {{ top: true } | { block: number } | { editor: number } | null} */
+    this.docTarget = null;
     this.sideScroll = ScrollHandle.new();
     if (!this.gentle) this.h.focus();  // now, so Esc closes the window even while it loads
     // A person-launched review (no spool request): what to show, and where its draft lives.
@@ -155,12 +159,7 @@ export default class Review extends View {
     this.sent = null;          // the decision this pane wrote or found
     this.editing = null;       // {ann: id | null, block, type, quote, state}
     /** @type {number} */
-    this.hovered = -1;
-    this.blockHover = -1;      // the block under the pointer
-    this.toolHover = -1;       // the block whose toolbar is under the pointer
-    this.linger = -1;          // a block just left: its toolbar stays 150 ms (hoverBlock)
-    /** @type {object | null} */
-    this.lingerTok = null;
+    this.hovered = -1;         // the block under the pointer (hoverBlock); its toolbar sits inside it
     this.selected = null;      // annotation id picked in the sidebar
     this.approveMenu = false;  // the Approve ▾ menu (approve with notes / discard them) is open
     this.editSeq = 0;          // each editor that opens is new (it fades in)
@@ -541,7 +540,7 @@ export default class Review extends View {
     cx.notify();
   }
 
-  toTop() { try { this.docScroll.scroll_to_item(0); } catch {} }
+  toTop() { this.docTarget = { top: true }; }
 
   /** Reads the file or the reply again. `manual`: the person asked (always replaces a reply).
  *  @param {import("gpui-kit").Context | null} cx @param {boolean} manual */
@@ -725,7 +724,8 @@ export default class Review extends View {
  *  @param {number | null} block @param {import("./types").Annotation["type"]} type
  *  @param {import("gpui-kit").Context} cx @param {import("./types").Annotation | null} [ann] */
   startEdit(block, type, cx, ann = null) {
-    if (this.status !== "open" || type === "choice") return;
+    // A quick-decision form has no document to note on (the header hides Global there too).
+    if (this.status !== "open" || type === "choice" || this.choice) return;
     this.editing?.state.release();
     const b = block === null ? null : this.blocks[block];
     const value = ann?.text ?? (type === "replace" && b ? b.src : "");
@@ -740,8 +740,22 @@ export default class Review extends View {
     this.editing = { ann: ann?.id ?? null, block, type, quote: ann?.quote ?? b?.src ?? null, state, seq: ++this.editSeq, file: ann ? ann.file : (this.hopFile ?? undefined) };
     this.selected = ann?.id ?? null;
     this.approveMenu = false;
+    // Scroll in two steps (requests after this event's page changes, so they win): first the block, so you see what you
+    // annotate, then the editor (a row of its own, rows.js), once its textarea has grown to its text. Each step scrolls
+    // the least it can, so the second leaves the block in view whenever both fit.
+    const seq = this.editing.seq;
+    this.docTarget = block !== null && b ? { block } : { editor: seq };
+    // A narrow window's sidebar overlays the document: get it out of the editor's way.
+    if (this.width < WIDE && this.showSide) this.side = "0";
     cx.notify();
-    cx.timer.after(30, () => state.focus());
+    cx.timer.after(30, (cx) => {
+      if (this.editing?.state !== state) return; // cancelled or replaced meanwhile
+      state.focus();
+      // Prefilled text (a note being edited, a Replace): the caret goes after it (UTF-16 offsets, as JS lengths are).
+      if (value) state.set_selected_range({ start: value.length, end: value.length });
+      this.docTarget = { editor: seq };
+      cx.notify();
+    });
   }
 
   /** @param {import("gpui-kit").Context} cx */
@@ -770,7 +784,8 @@ export default class Review extends View {
    *  @param {import("./types").Annotation} a @param {import("gpui-kit").Context} cx */
   openNote(a, cx) {
     if (this.status !== "open") return;
-    const openOn = (/** @type {import("./types").Annotation} */ n) => { this.reveal(n.block); this.startEdit(n.block, n.type, cx, n); };
+    // startEdit scrolls to the editor; a choice answer has no editor, so it reveals its block.
+    const openOn = (/** @type {import("./types").Annotation} */ n) => { if (n.type === "choice") this.reveal(n.block); else this.startEdit(n.block, n.type, cx, n); cx.notify(); };
     const file = a.file ?? null;
     if (file === this.hopFile) { openOn(a); return; }
     if (file === null) { this.hopHome(cx); openOn(this.anns.find((x) => x.id === a.id) ?? a); return; }
@@ -1307,8 +1322,8 @@ export default class Review extends View {
         .tooltip("Send to another agent in this tab").on_click((_e, cx) => this.cycleTarget(cx))).child("▾")));
   }
 
-  /** The reading column: every child of the scroll area sits in one, so blocks are direct children (scroll_to_item
-   *  reaches them: block i is child i + 1). @param {import("gpui-kit").Element} el @returns {import("gpui-kit").Element} */
+  /** The reading column: every child of the scroll area sits in one, so blocks and the open editor are direct
+   *  children that scroll_to_item reaches (their indices: rows.js). @param {import("gpui-kit").Element} el @returns {import("gpui-kit").Element} */
   column(el) {
     const narrow = this.width > 0 && this.width < 640;
     return el.w_full().max_w(this.cfg?.ui?.contentWidth ?? 720).mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
@@ -1317,7 +1332,20 @@ export default class Review extends View {
   /** Brings block `i` into view (a sidebar click on its note). @param {number | null} i */
   reveal(i) {
     if (i === null || i < 0) return;
-    try { this.docScroll.scroll_to_item(i + 1); } catch {}
+    this.docTarget = { block: i };
+  }
+
+  /** Runs the pending scroll request once, against this render's rows, if it still names something on the page.
+   *  @param {{ editor: number | null, block: (i: number) => number }} rows */
+  flushDocTarget(rows) {
+    const t = this.docTarget;
+    if (!t) return;
+    this.docTarget = null;
+    const index = "top" in t ? 0
+      : "block" in t ? (t.block < this.blocks.length && !this.choice ? rows.block(t.block) : null)
+      : this.editing?.seq === t.editor ? rows.editor : null;
+    if (index === null) return;
+    try { this.docScroll.scroll_to_item(index); } catch {}
   }
 
   /** @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
@@ -1325,7 +1353,7 @@ export default class Review extends View {
     const r = roles(t);
     const open = this.status === "open";
     const general = notesForPage(this.anns, this.hopFile).filter((a) => a.type === "general");
-    const editingGeneral = this.editing && this.editing.block === null;
+    const editingGeneral = this.editing?.type === "general";
     const narrow = this.width > 0 && this.width < 640;
     const words = this.blocks.reduce((n, b) => n + plain(b.src).split(/\s+/).filter(Boolean).length, 0);
     const steps = this.blocks.filter((b) => b.kind === "item").length;
@@ -1354,18 +1382,20 @@ export default class Review extends View {
       .when(general.length > 0 || editingGeneral, (el) => el.child(div().pl(32).child(fadeIn(v_flex(), this.appear.is("general-card"), 0, INSTANT).gap(8)
         .child(h_flex().gap(6).items_center().text_size(this.sz(TYPE.xs)).font_medium().text_color(r.ink2)
           .child(kindIcon("globe", g, 12)).child(this.kind === "plan" ? "On the whole plan" : "On the whole document"))
-        .children(general.map((a) => this.renderNote(a, t)))
-        .when(!!editingGeneral, (el) => el.child(this.renderEditor(t))))))
+        .children(general.map((a) => this.renderNote(a, t))))))
       .when(!!this.choice, (el) => el.child(div().w_full().opacity(open ? 1 : 0.6).transition("opacity", SOFT)
         .when(this.choice?.qs.length === 0, (e) => e.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).child("No questions to answer.")))
         .child(this.choice ? this.choice.render(t, { open, sz: this.sz, narrow }) : div())))
       .when(!this.choice && !this.blocks.length, (el) => el.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).whitespace_normal()
         .child(this.error ?? (this.kind === "reply" ? `No reply from ${this.agentName} yet. It appears here after its next turn.` : "Nothing to review."))));
     // The page is the canvas itself: no card, no ribbon. Dims (gently) once the review is decided.
+    const rowList = [head, ...(this.choice ? [] : this.blocks.map((b, i) => this.column(div()).text_size(readSize)
+      .opacity(open ? 1 : 0.6).transition("opacity", SOFT).child(this.renderBlock(b, i, t))))];
+    const rows = docRows(this.editing, this.choice ? 0 : this.blocks.length);
+    if (rows.editor !== null) rowList.splice(rows.editor, 0, this.renderEditorRow(t, readSize));
+    this.flushDocTarget(rows);
     return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(this.docScroll).bg(r.paper)
-      .child(head)
-      .when(!this.choice, (el) => el.children(this.blocks.map((b, i) => this.column(div()).text_size(readSize)
-        .opacity(open ? 1 : 0.6).transition("opacity", SOFT).child(this.renderBlock(b, i, t)))))
+      .children(rowList)
       .child(div().flex_none().h(120));
   }
 
@@ -1457,8 +1487,10 @@ export default class Review extends View {
     const struck = !!(del || rep);
     const heading = b.kind === "heading";
 
-    // The toolbar floats just above the block's start, near where you read; it shows at once (opacity only, under
-    // 100 ms) and lingers briefly after you leave (hoverLeave), so a move towards it doesn't lose it.
+    // The toolbar sits at the block's top-right, inside the block's own box: GPUI hover is geometric (a child that
+    // overflows its parent is not part of the parent's hover) and an element that stops rendering never reports its
+    // exit, so a toolbar outside the block would need hover state of its own, which goes stale. Inside, the block's
+    // on_hover is the only hover fact. It fades in at once (opacity only, under 100 ms).
     const tbKey = `tb-${i}`;
     const tbShown = hover && !editingHere ? this.appear.is(tbKey) : (this.appear.forget(tbKey), false);
     const tool = (/** @type {"comment" | "delete" | "replace"} */ k) => {
@@ -1469,10 +1501,9 @@ export default class Review extends View {
         .on_click((_e, cx) => this.startEdit(i, k, cx)))
         .child(icon(KINDS[k].icon, 13));
     };
-    const toolbar = h_flex().id(`tb-${i}`).absolute().top(-26).left(-2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
+    const toolbar = h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
       .opacity(tbShown ? 1 : 0).transition("opacity", INSTANT)
       .bg(r.popover).border_1().border_color(r.line).shadow_sm()
-      .on_hover((h, cx) => this.hoverToolbar(h ? i : -1, cx))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(tool("comment")).child(tool("delete")).child(tool("replace"));
 
@@ -1487,7 +1518,7 @@ export default class Review extends View {
         // Text keeps its own presses (selection, ⌘C) instead of handing the keyboard to the root.
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(b.kind === "choice" && !hop ? this.renderChoiceBlock(/** @type {import("./types").Block & { question: string; options: { label: string; description?: string }[] }} */ (b), i, t) : this.isHtml && !b.markdown ? TextView.html(`b-${page}-${i}`, b.html ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)) : this.quoteTint(TextView.markdown(`b-${page}-${i}`, b.markdown ?? b.src).selectable(true).on_link_click((url, cx) => this.followLink(url, cx)), b, i, notes, t)))
-      .when(open && !editingHere && (hover || tbShown), (el) => el.child(toolbar));
+      .when(open && !editingHere && hover, (el) => el.child(toolbar));
 
     // Left gutter: the annotation's rail and count, or a quiet rail while you point at the block.
     const railColor = accent ?? (notes.length ? kindColor(notes[0].type, t) : hover ? r.lineStrong : null);
@@ -1506,32 +1537,13 @@ export default class Review extends View {
       .child(h_flex().w_full().items_start().child(gutter).child(div().w(b.level * 20).flex_none()).child(body))
       .child(v_flex().w_full().pl(32 + b.level * 20)
         .when(!!replacement, (el) => el.child(replacement))
-        .when(notes.length > 0, (el) => el.child(v_flex().gap(6).pl(10).py(6).children(notes.map((a) => this.renderNote(a, t)))))
-        .when(editingHere, (el) => el.child(div().pl(10).py(6).child(this.renderEditor(t)))));
+        .when(notes.length > 0, (el) => el.child(v_flex().gap(6).pl(10).py(6).children(notes.map((a) => this.renderNote(a, t))))));
   }
 
-  /** The pointer entered (`h`) or left block `i`. Leaving lingers 150 ms, so a diagonal move reaches the toolbar.
-   *  @param {number} i @param {boolean} h @param {import("gpui-kit").Context} cx */
+  /** The pointer entered (`h`) or left block `i`. A leave only clears its own block: the next block's enter may
+   *  arrive first. @param {number} i @param {boolean} h @param {import("gpui-kit").Context} cx */
   hoverBlock(i, h, cx) {
-    // Entering another block doesn't cut the linger short: the toolbar sits over the block above, so the way to it
-    // crosses that block. Only its own timer (or coming back) ends it.
-    if (h) { this.blockHover = i; if (this.linger === i) { this.lingerTok = null; this.linger = -1; } }
-    else if (this.blockHover === i) {
-      this.blockHover = -1;
-      this.linger = i;
-      const tok = this.lingerTok = {};
-      cx.timer.after(150, (cx) => { if (this.lingerTok !== tok) return; this.linger = -1; this.syncHover(cx); });
-    }
-    this.syncHover(cx);
-  }
-
-  /** @param {number} i the block whose toolbar the pointer is on, or -1 @param {import("gpui-kit").Context} cx */
-  hoverToolbar(i, cx) { this.toolHover = i; this.syncHover(cx); }
-
-  /** hovered = the toolbar under the pointer, else a block just left (lingering), else the block under the pointer.
-   *  @param {import("gpui-kit").Context} cx */
-  syncHover(cx) {
-    const v = this.toolHover >= 0 ? this.toolHover : this.linger >= 0 ? this.linger : this.blockHover;
+    const v = h ? i : this.hovered === i ? -1 : this.hovered;
     if (v !== this.hovered) { this.hovered = v; cx.notify(); }
   }
 
@@ -1593,6 +1605,15 @@ export default class Review extends View {
     const color = roles(t).comment;
     for (const rng of quoteRanges(b.markdown ?? b.src, b.src, list, focus)) tv.highlight_range(rng.start, rng.end, tint(color, rng.strong ? "66" : "30"));
     return tv;
+  }
+
+  /** The open editor as a row of the document (rows.js), indented like the notes it joins: under the global notes,
+   *  or under its block's notes. @param {import("./types").Theme} t @param {number} readSize
+   *  @returns {import("gpui-kit").Element} */
+  renderEditorRow(t, readSize) {
+    const b = this.editing.block === null ? null : this.blocks[this.editing.block];
+    const indent = b ? 32 + b.level * 20 + 10 : 32;
+    return this.column(div()).text_size(readSize).child(div().pl(indent).pt(b ? 6 : 0).pb(b ? 6 : 12).child(this.renderEditor(t)));
   }
 
   /** The open note editor (this.editing). @param {import("./types").Theme} t @returns {import("gpui-kit").Element} */
