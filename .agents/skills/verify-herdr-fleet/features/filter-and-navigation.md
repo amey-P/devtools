@@ -73,3 +73,6 @@ Preconditions:
 - Malformed persisted view state must never throw: bad shapes fall back to safe defaults (empty Set/Map/arrays, false flags, auto mode, no space, zero pan, un-panned) instead of crashing init/render.
 - The driver's `wheel(dx, dy)` sends `delta`; `wheelLines(dx, dy)` sends `delta_lines` to cover the legacy fallback (24px per line when `delta.x`/`delta.y` is falsy). Use `wheelLines`, not direct handler invocation, to drive that path.
 - Dragging the Fleet window header and dragging files are GPUI/other-mod behavior, not covered; real pointer hit-testing geometry, real focus routing and scrolling are not covered either. Contrast/token invariants are checked by the pure `palette.test.mjs`; rendered type scale is checked in the pointer step.
+
+### Explicit navigation
+Run `navigation` for fresh docs queries, Next via click and n, repeated jumps, rail, stub and zero matches. A mismatch shows Filter suspended. `fleet-restore` returns to the original query, view and preference (including absent storage). `fleet-filter-clear` drops the query at the destination.

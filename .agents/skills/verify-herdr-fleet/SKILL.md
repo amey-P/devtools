@@ -192,3 +192,5 @@ node .agents/skills/verify-herdr-fleet/drive.mjs cleanup --all
 - `driver/scenarios/index.mjs` and per-scenario modules — the scenario recipes listed under **Drive**.
 - `visual.mjs` — isolated real-window screenshot capture (`capture --state overview|empty --out FILE`) plus PNG/sidecar evidence; never uses the person's window.
 - `features/` — maintained feature map; start at `features/README.md`.
+
+Additional scenarios `navigation` and `preference` cover suspension (fleet-restore and fleet-filter-clear) and scoped persistence. See filter-and-navigation.md and space-scope.md.

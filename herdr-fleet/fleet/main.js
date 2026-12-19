@@ -257,6 +257,11 @@ export default class Fleet extends View {
     this.mode = loadMode(readStored("mode"));
     /** The space shown when scoped. @type {string | null} */
     this.space = loadSpace(readStored("space"));
+    this.preferredSpace = this.space;
+    this.lastQuery = "";
+    this.suspended = false;
+    /** @type {ReturnType<Fleet["snapshotOrigin"]> | null} */
+    this.origin = null;
     /** Each space's pan, while scoped. @type {Record<string, { x: number, y: number }>} */
     this.spacePans = loadSpacePans(readStored("spacePans"));
     /** Showing one space (decided each render). */
@@ -646,23 +651,61 @@ export default class Fleet extends View {
     }
   }
 
-  /** @param {string | null} id @param {boolean} [explicit] true for a user/rail/space choice (cancels transient filter auto-switch) */
-  showSpace(id, explicit = true) {
-    if (!id) return;
-    if (explicit) this.filterAutoFrom = null;
-    const changed = id !== this.space;
-    if (changed) this.restoreRevealPan();
-    this.space = id;
-    localStorage.setItem("space", JSON.stringify(id));
-    if (changed && this.sel && (this.spaceOf.get(this.sel) ?? this.homeOf.get(this.sel)) !== id) this.select(null);
+  snapshotOrigin() {
+    const { mode, space, preferredSpace, filterAutoFrom, sel, filter, filtering, filterPrev,
+      panned, pan, revealPan, spacePans, folded } = this;
+    const stored = ["space", "mode", "pan", "spacePans", "folded"].map(key => ({
+      key, value: localStorage.getItem(key),
+    }));
+    return { stored, state: { mode, space, preferredSpace, filterAutoFrom, sel, filter, filtering,
+      filterPrev, panned, pan: { ...pan }, revealPan, spacePans: { ...spacePans }, folded: new Set(folded) } };
   }
+
+  restoreOrigin() {
+    if (!this.origin) return;
+    const { stored, state } = this.origin;
+    this.origin = null;
+    this.suspended = false;
+    this.select(null);
+    Object.assign(this, state);
+    this.lastQuery = this.filter.trim();
+    if (this.sel && !this.byAddress?.has(this.sel)) this.sel = null;
+    for (const { key, value } of stored) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  }
+
+  /** Resolve and persist a destination once, before unfolding or changing selection.
+   * @param {string | null} id @param {string | null} [area] */
+  jump(id, area = null) {
+    const origin = this.origin ?? this.snapshotOrigin();
+    const dest = area ?? (id && this.scoped ? this.spaceOf.get(id) ?? this.homeOf.get(id) : null);
+    const q = this.filter.trim();
+    const matchesQuery = (/** @type {string} */ addr) => {
+      const node = this.byAddress?.get(addr);
+      return node && matches(node, q);
+    };
+    if (q && !(id ? matchesQuery(id) : this.order.some(a => this.spaceOf.get(a) === dest && matchesQuery(a)))) {
+      this.origin = origin;
+      this.suspended = true;
+      this.filter = "";
+      this.filtering = false;
+    }
+    this.filterAutoFrom = null;
+    if (dest) {
+      if (this.space !== dest) this.restoreRevealPan();
+      this.space = this.preferredSpace = dest;
+      localStorage.setItem("space", JSON.stringify(dest));
+      if (!id && this.sel && this.spaceOf.get(this.sel) !== dest) this.select(null);
+    }
+  }
+
+  /** @param {string} id */
+  showSpace(id) { this.jump(null, id); }
 
   /** @param {"auto" | "overview" | "space"} m */
   setMode(m) {
-    if (this.filterAutoFrom != null) {
-      if (m === "space" && this.space) localStorage.setItem("space", JSON.stringify(this.space));
-      this.filterAutoFrom = null;
-    }
     if (m !== this.mode) this.restoreRevealPan();
     this.mode = m;
     localStorage.setItem("mode", JSON.stringify(m));
@@ -699,8 +742,7 @@ export default class Fleet extends View {
   /** Opens a card (or closes with null); when scoped, on the space it lives in. @param {string | null} id */
   select(id) {
     if (id !== this.sel && !this.inJump) this.msgJump = null;
-    if (id) this.unfoldFor(id);
-    if (id && this.scoped) this.showSpace(this.spaceOf.get(id) ?? this.homeOf.get(id) ?? this.space, false);
+    if (id) { this.jump(id); this.unfoldFor(id); }
     if (id !== this.sel) {
       const reopening = Boolean(id && id === this.prevSel && this.dossierH.has(id));
       if (this.sel) this.dossierShown.delete(this.sel);
@@ -1367,8 +1409,17 @@ export default class Fleet extends View {
     const overBase = layoutCanvas(roots, msgs, fullW, { ...opts, height: overVh });
     this.homeOf = new Map(overBase.nodes.map((n) => [n.id, n.area]));
     this.spaceOrder = overBase.areas.map((a) => a.id);
+    const wasScoped = this.scoped;
     this.scoped = overBase.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !overBase.fits));
+    const entering = this.scoped && !wasScoped;
+    const selectedSpace = this.sel && this.spaceOf.get(this.sel);
+    if (entering) {
+      this.space = selectedSpace || this.preferredSpace;
+      this.filterAutoFrom = null;
+    }
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, overBase.areas);
+    const changedQuery = this.lastQuery !== qq;
+    this.lastQuery = qq;
     const vh = this.scoped ? this.scopeViewH() : overVh;
     const cap = Math.max(0, vh - 16);
     /** @type {Set<string> | null} */
@@ -1385,7 +1436,7 @@ export default class Fleet extends View {
       this.space = this.filterAutoFrom;
       this.filterAutoFrom = null;
     }
-    if (this.scoped && activeQ && matchedIds && matchedIds.size > 0) {
+    if ((changedQuery || (entering && !selectedSpace)) && this.scoped && activeQ && matchedIds && matchedIds.size > 0) {
       const hasInSpace = overBase.nodes.some((n) => n.area === this.space && matchedIds.has(n.id));
       if (!hasInSpace) {
         const targetArea = overBase.areas.find((a) => overBase.nodes.some((n) => n.area === a.id && matchedIds.has(n.id)));
@@ -1521,7 +1572,7 @@ export default class Fleet extends View {
         .active((s) => s.bg(t.hover).border_color(t.foreground))
         .tooltip(`${st.out ? `${st.local} → ${st.far}` : `${st.far} → ${st.local}`} · ${st.count} · last: ${(st.text ?? "").slice(0, 200)}`)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.showSpace(st.space); this.select(st.far); cx.notify(); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.select(st.far); cx.notify(); })
         .child(div().flex_shrink(1).min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).tooltip(st.spaceLabel).child(track(st.spaceLabel)))
         .child(div().flex_1().min_w(0).truncate().font_family(FONT.mono).text_size(FS.small).text_color(dim ? t.muted : lit || heat(st.last, now) === 2 ? t.foreground : t.muted).tooltip(farFull).child(farFull))
         .child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted).child(`×${st.count}`));
@@ -1982,7 +2033,7 @@ export default class Fleet extends View {
         tip: urgent ? "next blocked or errored (n)" : "no blocked or errored agents",
         on: false,
         disabled: !urgent,
-        commitEdit: true,
+        commitEdit: false,
         fn: () => this.nextUrgent(),
       },
       {
@@ -2053,6 +2104,15 @@ export default class Fleet extends View {
     const compactView = tiny || showPill;
     const viewStr = compactView ? view.toUpperCase() : track(view);
     const viewW = monoTextW(viewStr, FS.micro);
+    if (this.suspended) {
+      return h_flex().id("fleet-footer").h(FOOTER).items_center().gap(6).px(6)
+        .child(div().id("fleet-filter-pill").child("Filter suspended ·"))
+        .child(this.actionControl(t, "fleet-restore", "Restore", "Restore filter and view", () => this.restoreOrigin()))
+        .child(this.actionControl(t, "fleet-filter-clear", "Clear", "Clear suspended filter", () => {
+          this.origin = null;
+          this.suspended = false;
+        }));
+    }
     if (this.filtering) {
       const editHint = narrow ? "esc" : "esc restore";
       const editPadX = narrow ? 3 : 4;
