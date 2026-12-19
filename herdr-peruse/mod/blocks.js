@@ -205,7 +205,7 @@ export function htmlText(s) {
 const decode = (s) => s.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|#39);/gi, (_, e) => {
   const l = e.toLowerCase();
   if (l[0] === "#") { const n = l[1] === "x" ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10); try { return String.fromCodePoint(n); } catch { return ""; } }
-  return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }[l] ?? "";
+  return /** @type {Record<string, string>} */ ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[l] ?? "";
 });
 
 /** Splits an HTML document into annotatable blocks. @param {string} html @returns {Block[]} */
