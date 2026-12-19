@@ -99,7 +99,7 @@ export async function messages(run) {
 
   await run.step("dossier lists messages and the recipient link selects the other agent", async () => {
     await run.clickCard("card-t2");
-    run.expect("message log heading", run.hasText("M E S S A G E S · 2"));
+    run.expect("message log heading", run.hasText("1 message · 1 note") && !run.hasText("M E S S A G E S · 2"));
     run.expect("message text shown", run.hasText(MESSAGE_TEXT));
     expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "dossier");
     const link = findMsgTo(run);
@@ -217,7 +217,7 @@ export async function messages(run) {
     run.expect("opposite edge t1->t2 remains x1", msgEdge ? textOf(msgEdge) === "×1" : false, msgEdge ? textOf(msgEdge) : null);
     run.expect("opposite edge t1->t2 keeps its original tooltip", msgEdge?.__node().tooltip === MESSAGE_TOOLTIP, msgEdge?.__node().tooltip ?? null);
 
-    run.expect("t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    run.expect("t1 dossier heading shows two messages and a note", run.hasText("2 messages · 1 note") && !run.hasText("M E S S A G E S · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "new message dossier");
 
     await run.coldReopen();
@@ -250,7 +250,7 @@ export async function messages(run) {
     run.expect("cold reopen storage keeps the original hc note", coldNote?.about === "t2" && coldNote?.to === "t1" && coldNote?.text === NOTE_TEXT, coldNote ?? null);
 
     await run.clickCard("card-t1");
-    run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    run.expect("cold reopen t1 dossier heading shows two messages and a note", run.hasText("2 messages · 1 note") && !run.hasText("M E S S A G E S · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
 
@@ -328,14 +328,14 @@ export async function messages(run) {
     );
 
     await run.clickCard("card-t2");
-    run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("M E S S A G E S · 1 0"));
+    run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("10 messages · 0 notes"));
     expectMessageRows(run, "t2", TEN_MESSAGE_CAP_ROWS, "ten-message cap");
     const rows = messageRows(run, "t2");
     const dossierText = norm(textOf(run.byId("card-dossier-t2")));
     const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
     run.expect(
       "ten-message dossier shows the latest 8 of 10 truncation label",
-      dossierText.includes("M E S S A G E S · 1 0") && dossierText.includes("latest 8 of 10"),
+      dossierText.includes("10 messages · 0 notes") && dossierText.includes("latest 8 of 10"),
       { dossierText },
     );
     run.expect(

@@ -201,4 +201,6 @@ Additional scenarios `navigation` and `preference` cover suspension (fleet-resto
 
 `narrow`, `recovery` and `badges` cover fleet-picker, fleet-picker-menu, fleet-show-agents, offscreen dispatch and directional badge spacing (space-scope.md and messages.md).
 
+`freshness`, `steady` and `start` cover first-seen message timing, non-pulsing urgency marks with a pulsing ring, and the empty view's start instruction (overview.md). Header fit uses a native-calibrated width estimate; verify clipping with `visual.mjs`, not the shim.
+
 Run `inspector` for fleet-attention, fleet-panel, fleet-detail, fleet-back, attention-lead and fleet-system (dossier.md). Next and Filter are header controls. The recovery scenario uses an ordinary card for offscreen dispatch.

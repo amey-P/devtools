@@ -7,8 +7,9 @@ function norm(s) {
 export async function overview(run) {
   await run.step("empty fleet shows the empty state", async () => {
     await run.startFresh((await import("../fixtures.mjs")).empty());
-    run.expect("empty-state message", run.hasText("No agents yet. They show up here when they report their status."));
+    run.expect("empty-state message", run.hasText("No agents yet.") && run.hasText("hc run --bg claude") && !run.hasText("They show up here"));
     run.expect("no cards", !run.byId("card-t1"));
+    run.expect("no attention summary when nothing needs input or errored", !run.byId("fleet-attention") && !run.hasText("needs input") && !run.hasText("0 errors"));
     await run.key("/");
     await run.type("x");
     run.expect("filter on empty layout reports no matches", run.hasText('Nothing matches "x".'));

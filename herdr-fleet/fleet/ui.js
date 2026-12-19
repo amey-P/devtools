@@ -100,7 +100,7 @@ export function ink(t, s) {
 
 /**
  * A state glyph from the Fleet icon set: a spinning arc while working, blocked/error shapes
- * with a restrained opacity pulse, done/idle/unknown shapes, and ended for non-live terminals.
+ * with a separate pulsing ring, done/idle/unknown shapes, and ended for non-live terminals.
  * @param {Theme} t @param {string | null | undefined} s @param {boolean} [live] @param {number} [size] @param {boolean} [dim]
  * @returns {Element}
  */
@@ -110,7 +110,10 @@ export function glyph(t, s, live = true, size = 12, dim = false) {
   if (!live || s === "ended") return box().child(ic("status-ended", size, t.dim));
   if (s === "working") return box().child(ic("status-working", size, color()).spin(900));
   if (s === "blocked" || s === "error") {
-    return box().child(ic(s === "blocked" ? "status-blocked" : "status-error", size, color()).loop("opacity", PULSE));
+    return box().relative()
+      .child(div().absolute().left(0).top(0).size(size + 3).rounded(size).border(1)
+        .border_color(color()).loop("opacity", PULSE))
+      .child(ic(s === "blocked" ? "status-blocked" : "status-error", size, color()));
   }
   const name = s === "done" ? "status-done" : s === "idle" ? "status-idle" : "status-unknown";
   return box().child(ic(name, size, color()));

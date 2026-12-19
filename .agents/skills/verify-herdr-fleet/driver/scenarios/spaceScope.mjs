@@ -766,7 +766,7 @@ export async function spaceScope(run) {
       const cases = [
         { name: "message", fixture: crossSpace(), status: null },
         { name: "empty", fixture: overview(), status: "no messages seen yet" },
-        { name: "poll failure", fixture: crossSpace(), status: "poll failed · retrying", pollFail: true },
+        { name: "poll failure", fixture: crossSpace(), status: "Finished list unavailable · retrying", pollFail: true },
       ];
       for (const c of cases) {
         if (c.pollFail) setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));

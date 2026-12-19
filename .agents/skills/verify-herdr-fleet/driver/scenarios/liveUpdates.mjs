@@ -55,7 +55,7 @@ export async function liveUpdates(run) {
     );
     run.expect("failed poll leaves no finished extras", run.fleet.extra.length === 0, run.fleet.extra);
     run.expect("older finished card is hidden by default", !run.byId("card-t8"));
-    run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("Finished list unavailable · retrying") && !run.hasText("poll failed") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
     const statusNodes = [];
     const walkLegend = (e) => {
       const n = nodeOf(e);
@@ -64,7 +64,7 @@ export async function liveUpdates(run) {
     };
     walkLegend(run.byId("fleet-legend"));
     run.expect("capture status row exposes role=status and an accessibility label with its full text",
-      statusNodes.some((s) => s.text.includes("poll failed · retrying") && String(s.label).includes("poll failed · retrying")), statusNodes);
+      statusNodes.some((s) => s.text.includes("Finished list unavailable · retrying") && String(s.label).includes("Finished list unavailable · retrying")), statusNodes);
 
     host.clearHcHook("ls");
     let fired = 0;
@@ -81,7 +81,7 @@ export async function liveUpdates(run) {
     );
     run.expect("timer poll notifies the view", poll.notify >= 1, { notify: poll.notify });
     run.expect("recovered poll brings finished t8 into extra", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
-    run.expect("recovered poll clears the poll failed status", !run.hasText("poll failed · retrying"), run.textNorm().slice(-240));
+    run.expect("recovered poll clears the poll failed status", !run.hasText("Finished list unavailable · retrying"), run.textNorm().slice(-240));
     run.expect("older card still hidden until f", !run.byId("card-t8"));
 
     host.setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
@@ -91,14 +91,14 @@ export async function liveUpdates(run) {
     });
     run.expect("failed poll after success fires one 10s timer", fired === 1, fired);
     run.expect("failed poll after a success retains last-known finished extras", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
-    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("Finished list unavailable · retrying") && !run.hasText("poll failed") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
     run.expect("older card still hidden while poll is degraded", !run.byId("card-t8"));
     host.clearHcHook("ls");
     await run.act("fireTimer", { ms: 10000 }, async () => {
       fired = await host.fireTimers(10000);
       await run.render();
     });
-    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("poll failed · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
+    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("Finished list unavailable · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
 
     await run.key("f");
     const toggle = run.current.actions.at(-1);

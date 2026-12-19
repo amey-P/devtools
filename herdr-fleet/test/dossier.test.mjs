@@ -190,7 +190,7 @@ test("empty unknown node: no fabricated turn, progress, reason or fields", () =>
   assert.equal(d.system.parent, null);
   assert.deepEqual(d.system.children, []);
   assert.deepEqual(d.activity.history, []);
-  assert.deepEqual(d.messages, { total: 0, shown: 0, items: [] });
+  assert.deepEqual(d.messages, { total: 0, shown: 0, messages: 0, notes: 0, items: [] });
   assert.deepEqual(d.sections.map((s) => s.id), ["task", "system", "activity"]);
 });
 

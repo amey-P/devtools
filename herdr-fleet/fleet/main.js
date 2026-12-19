@@ -33,10 +33,7 @@ import { record } from "./activity.js";
 /** @typedef {import("gpui-shell").SpringPolicy} SpringPolicy */
 /** @typedef {{ scoped: boolean, space?: string, hadSpacePan?: boolean, spacePan?: { x: number, y: number } | null, pan?: { x: number, y: number }, panned?: boolean }} RevealPan */
 /** @typedef {{ label: string, value: string, tip?: string }} DossierField */
-/** @typedef {{ label: string, value: string, tip?: string, hot?: boolean }} DossierMetric */
-/** @typedef {{ address: string, label: string, status: string | null, live: boolean }} DossierLink */
-/** @typedef {{ id: string, time: string, tip: string, arrow: string, other: string, otherName: string | null, text: string, full: string, note: boolean }} DossierMessage */
-/** @typedef {{ id: string, label: string, state: { word: string, hot: boolean }, reason: string | null, task: { metrics: DossierMetric[], fields: DossierField[], progress: { pct: number, value: string, tip: string } | null }, system: { fields: DossierField[], flags: string[], parent: DossierLink | null, children: DossierLink[] }, activity: { history: [number, string][] }, messages: { total: number, shown: number, items: DossierMessage[] }, sections: { id: string, label: string }[] }} Dossier */
+/** @typedef {ReturnType<typeof dossierModel>} Dossier */
 
 const HEADER = 38;
 const FOOTER = 26;
@@ -416,7 +413,7 @@ export default class Fleet extends View {
   captureStatus() {
     /** @type {{ key: string, text: string }[]} */
     const out = [];
-    if (this.pollFailed) out.push({ key: "poll", text: "poll failed · retrying" });
+    if (this.pollFailed) out.push({ key: "poll", text: "Finished list unavailable · retrying" });
     if (this.readFailures.size > 0) out.push({ key: "read", text: "message capture failed · retrying" });
     if (this.reading > 0 || this.queue.length > 0) out.push({ key: "scan", text: "scanning messages…" });
     if (!out.length && this.log.length === 0) out.push({ key: "empty", text: "no messages seen yet" });
@@ -1420,7 +1417,8 @@ export default class Fleet extends View {
   messageLog(t, n, model, active = true, icons = active, w = OPEN_W) {
     const msgs = model.messages.items;
     if (!msgs.length) return [];
-    const total = model.messages.total;
+    const { total, messages, notes } = model.messages;
+    const heading = `${messages} message${messages === 1 ? "" : "s"} · ${notes} note${notes === 1 ? "" : "s"}`;
     const stack = w <= STACK_MESSAGES_W;
     const narrow = w <= 320;
     const timeW = stack ? 62 : narrow ? 56 : 68;
@@ -1432,11 +1430,12 @@ export default class Fleet extends View {
     const shortCount = `${model.messages.shown}/${total}`;
     const headingGap = 8;
     const compactCount = total > model.messages.shown
-      && monoTextW(track(`messages · ${total}`), FS.micro) + headingGap + monoTextW(fullCount, FS.micro) > msgContentW;
+      && monoTextW(heading, FS.micro) + headingGap + monoTextW(fullCount, FS.micro) > msgContentW;
     const countText = compactCount ? shortCount : fullCount;
     return [v_flex().id(`open-messages-${n.id}`).gap(5).pt(6)
       .child(h_flex().gap(headingGap).items_center().min_w(0)
-        .child(label(t, `messages · ${total}`))
+        .child(div().min_w(0).truncate().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted)
+          .tooltip(heading).child(heading))
         .when(total > model.messages.shown, (e) => e.child(div().flex_none().font_family(FONT.mono).text_size(FS.micro).text_color(t.muted)
           .when(compactCount, (st) => st.tooltip(fullCount)).child(countText)))
         .child(div().flex_1().min_w(0).h(1).bg(t.hairline)))
@@ -1457,7 +1456,7 @@ export default class Fleet extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); this.select(other, this.inspecting); cx.notify(); }), `open ${who}`)
           : active ? toBase.disabled(true).role("button").accessibility_label(`${who} is not available`) : toBase.disabled(true);
-        const time = div().w(timeW).flex_none().min_w(0).truncate().font_family(term()).text_size(FS.small).text_color(t.muted).tooltip(m.time).child(m.time);
+        const time = div().w(timeW).flex_none().min_w(0).truncate().font_family(term()).text_size(FS.small).text_color(t.muted).tooltip(`first seen ${m.time}`).child(m.time);
         const body = div().flex_1().min_w(0).whitespace_normal().text_size(FS.small).text_color(m.note ? t.muted : t.foreground)
           .tooltip(m.full || m.tip || m.text)
           .child(m.text);
@@ -1805,7 +1804,7 @@ export default class Fleet extends View {
 
   /** Empty canvas copy, including hidden shell/finished counts and show controls when relevant. @param {Theme} t @param {string} q @param {boolean} noMatch @param {number} nodeCount @param {number} hiddenShells @param {number} hiddenFinished @param {number} [canvasW] */
   emptyState(t, q, noMatch, nodeCount, hiddenShells, hiddenFinished, canvasW = this.width) {
-    let text = "No agents yet. They show up here when they report their status.";
+    let text = "No agents yet. With Claude Code installed, run hc run --bg claude in a terminal.";
     /** @type {Element[]} */
     const controls = [];
     if (noMatch) {
@@ -2015,19 +2014,21 @@ export default class Fleet extends View {
     const narrow = width < HEADER_FULL_W;
     const headGap = tiny ? 2 : tight ? 4 : narrow ? 6 : 12;
     const padX = tiny ? 3 : tight ? 6 : narrow ? 8 : 14;
-    const bitW = (/** @type {string} */ s) => monoTextW(s, FS.small);
+    // Header fit uses the native advance: Herdr draws spaces and track()'s hair spaces at the full
+    // monospace width (~0.68em measured in visual captures), which monoTextW's legend estimate undercounts.
+    const bitW = (/** @type {string} */ s) => [...String(s)].length * 0.7 * FS.small;
     const makeBit = (/** @type {string} */ s, /** @type {Color} */ color) => div().flex_none().font_family(FONT.mono).text_size(FS.small).text_color(color).child(s);
-    /** @type {{ text: string, color: Color }[]} */
+    /** @type {{ text: string, color: Color, tip?: string }[]} */
     const secondarySpecs = [];
     if (c.done > 0) secondarySpecs.push({ text: `${pad2(c.done)} ${track("done")}`, color: t.muted });
     if (c.idle > 0) secondarySpecs.push({ text: `${pad2(c.idle)} ${track("idle")}`, color: t.muted });
     if (c.unknown > 0) secondarySpecs.push({ text: `${pad2(c.unknown)} ${track("unknown")}`, color: t.muted });
     if (c.headless > 0) secondarySpecs.push({ text: `${pad2(c.headless)} ${track("headless")}`, color: t.muted });
-    secondarySpecs.push({ text: `${pad2(recent)} ${track("msgs")} 30m`, color: recent ? t.foreground : t.muted });
+    secondarySpecs.push({ text: `${pad2(recent)} ${track("msgs")} 30m`, color: recent ? t.foreground : t.muted, tip: `${recent} message${recent === 1 ? "" : "s"} first seen in the last 30m` });
     if (c.finished > 0) secondarySpecs.push({ text: `${pad2(c.finished)} ${track("ended")}`, color: t.muted });
-    const overflowTip = `WORKING ${pad2(c.working)} · DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} · ENDED ${pad2(c.finished)}`;
-    const overflowText = `+${secondarySpecs.length + Number(width < 520)}`;
-    const overflowW = bitW(overflowText);
+    let hideLive = false;
+    const overflowTipFor = () => `${hideLive ? `LIVE ${pad2(c.live)} · ` : ""}WORKING ${pad2(c.working)} · DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} first seen in 30m · ENDED ${pad2(c.finished)}`;
+    const overflowTextFor = (/** @type {number} */ shown) => `+${secondarySpecs.length - shown + Number(width < 520) + Number(hideLive)}`;
     const brandW = monoTextW(track("fleet"), FS.title);
     const attention = urgencyLabel(c.blocked, c.error);
     const attentionText = width < 700 || (narrow && this.filter.trim()) ? `${c.blocked} input · ${c.error} err` : attention;
@@ -2043,16 +2044,21 @@ export default class Fleet extends View {
     const filterText = width < 900 ? "" : "Filter";
     const nextW = Math.max(24, monoTextW(nextText, FS.micro) + 12);
     const filterW = filterText ? monoTextW(filterText, FS.micro) + 12 : 24;
-    const primarySpecs = [
-      { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
+    const primaryAll = [
+      { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground, live: true },
       { text: attentionText, color: c.blocked + c.error ? t.blocked : t.muted },
       { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
-    ].filter((_, i) => width >= 520 || i !== 2).map((b) => ({ ...b, w: actionable && b.text === attentionText ? summaryW : bitW(b.text) }));
-    const itemCount = 2 + primarySpecs.length;
-    const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
-    const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
-    const allSecondaryW = baseSum + secondarySum + (itemCount + secondarySpecs.length - 1) * headGap;
-    const primaryOverflowW = baseSum + overflowW + itemCount * headGap;
+    ].filter((_, i) => (width >= 520 || i !== 2) && (i !== 1 || c.blocked + c.error > 0)).map((b) => ({ ...b, w: actionable && b.text === attentionText ? summaryW : bitW(b.text) }));
+    // LIVE is the last thing to fold into +N, after the clock and machine names, when nothing else fits.
+    const primaryShown = () => primaryAll.filter((b) => !(hideLive && b.live));
+    const itemCountFor = () => 2 + primaryShown().length;
+    const baseSumFor = () => brandW + 1 + primaryShown().reduce((sum, b) => sum + b.w, 0);
+    /** Left width with the first `shown` secondary counters visible and the rest behind +N. @param {number} shown */
+    const leftNeedW = (shown) => {
+      const bits = secondarySpecs.slice(0, shown).reduce((sum, b) => sum + bitW(b.text), 0);
+      const rest = shown < secondarySpecs.length || width < 520 || hideLive;
+      return baseSumFor() + bits + (rest ? bitW(overflowTextFor(shown)) : 0) + (itemCountFor() + shown - (rest ? 0 : 1)) * headGap;
+    };
     const allMachines = machines();
     const machineState = (/** @type {any} */ m) => m.layout === "ready" ? "ready" : m.layout === "loading" ? "loading" : "offline";
     const machineName = (/** @type {any} */ m) => m.name ?? "local";
@@ -2076,25 +2082,31 @@ export default class Fleet extends View {
       rightWidths.push(24);
       const rightW = rightWidths.reduce((sum, x) => sum + x, 0) + Math.max(0, rightWidths.length - 1) * headGap;
       const leftAvail = width - padX * 2 - headGap - rightW - CHROME_SAFETY;
-      const showSecondary = !narrow && allSecondaryW <= leftAvail;
-      const needW = showSecondary ? allSecondaryW : primaryOverflowW;
-      return { showClock, shownCount: count, maxMachineW, moreN, rightW, leftAvail, showSecondary, ok: needW <= leftAvail };
+      let secondaryShown = 0;
+      if (!narrow) for (let k = secondarySpecs.length; k > 0; k--) if (leftNeedW(k) <= leftAvail) { secondaryShown = k; break; }
+      const showSecondary = secondaryShown === secondarySpecs.length;
+      return { showClock, shownCount: count, maxMachineW, moreN, rightW, leftAvail, showSecondary, secondaryShown, ok: leftNeedW(secondaryShown) <= leftAvail };
     };
     let showClock = !tiny;
     let shownMachines = Math.min(allMachines.length, narrow ? 1 : 2);
     let maxMachineW = baseMaxMachineW;
     let plan = makePlan(showClock, shownMachines, maxMachineW);
+    if (!plan.showSecondary && !narrow && makePlan(false, shownMachines, maxMachineW).secondaryShown > plan.secondaryShown) {
+      showClock = false;
+      plan = makePlan(false, shownMachines, maxMachineW);
+    }
     let guard = 0;
     while (!plan.ok && guard++ < 40) {
       if (showClock) { showClock = false; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
       if (shownMachines > 0) { shownMachines--; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
       if (maxMachineW > 0 && allMachines.length > 0) { maxMachineW = Math.max(0, maxMachineW - 12); plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
+      if (!hideLive) { hideLive = true; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
       break;
     }
     const left = h_flex().id("fleet-header-left").flex_1().min_w(0).overflow_hidden().gap(headGap).items_center()
       .child(div().flex_none().font_family(FONT.mono).text_size(FS.title).font_weight(700).text_color(t.foreground).child(track("fleet")))
       .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .children(primarySpecs.map(b => {
+      .children(primaryShown().map(b => {
         const bit = makeBit(b.text, b.color);
         if (b.text !== attentionText) return bit;
         if (!actionable) return bit.tooltip(attention).accessibility_label(attention);
@@ -2104,9 +2116,9 @@ export default class Fleet extends View {
           .hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); this.nextUrgent(); cx.notify(); }), tip);
       }))
-      .when(plan.showSecondary, (e) => e.children(secondarySpecs.map((b) => makeBit(b.text, b.color))))
-      .when(!plan.showSecondary, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
-        .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(overflowText)));
+      .children(secondarySpecs.slice(0, plan.secondaryShown).map((b) => b.tip ? makeBit(b.text, b.color).id("header-msgs").tooltip(b.tip).accessibility_label(b.tip) : makeBit(b.text, b.color)))
+      .when(!plan.showSecondary || hideLive, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.small).text_color(t.muted)
+        .role("status").accessibility_label(overflowTipFor()).tooltip(overflowTipFor()).child(overflowTextFor(plan.secondaryShown))));
     const close = div().id("fleet-close").flex_none().w(24).h(24).min_w(24).min_h(24).flex().items_center().justify_center().rounded(3).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .active((s) => s.bg(alpha(t.foreground, 0.14)).opacity(0.85))

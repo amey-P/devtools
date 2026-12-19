@@ -34,7 +34,7 @@ import { involving } from "./messages.js";
  *     children: Link[],
  *   },
  *   activity: { history: [number, string][] },
- *   messages: { total: number, shown: number, items: MessageItem[] },
+ *   messages: { total: number, shown: number, messages: number, notes: number, items: MessageItem[] },
  *   sections: { id: string, label: string }[],
  * }} Dossier
  */
@@ -190,6 +190,7 @@ export function dossier(n, ctx) {
 
   const all = involving(ctx.messages ?? [], n.id);
   const total = all.length;
+  const notes = all.filter(m => m.kind === "note").length;
   const shown = Math.min(MESSAGE_ROWS, total);
   /** @type {MessageItem[]} */
   const items = all.slice(0, MESSAGE_ROWS).map((m) => {
@@ -218,7 +219,7 @@ export function dossier(n, ctx) {
     task: { metrics, fields, progress },
     system: { fields: sysFields, flags, parent, children },
     activity: { history: ctx.history?.[n.id] ?? [] },
-    messages: { total, shown, items },
+    messages: { total, shown, messages: total - notes, notes, items },
     sections: [
       { id: "task", label: "task" },
       { id: "system", label: "system" },

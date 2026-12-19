@@ -83,6 +83,11 @@ function lastNodeCall(n, name) {
   return list.length ? list[list.length - 1][1] : undefined;
 }
 
+/** LIVE is shown, or folded into the +N overflow (its tooltip names it) when the header can't fit it natively. */
+function liveShownOrFolded(run, text) {
+  return text.includes("L I V E") || /\bLIVE \d\d\b/.test(String(run.byId("header-overflow")?.__node().tooltip ?? ""));
+}
+
 function headerFitCheck(run) {
   const hdr = run.byId("fleet-header");
   const leftEl = run.byId("fleet-header-left");
@@ -969,8 +974,8 @@ export async function filterAndNavigation(run) {
     await run.resize(620, 320);
     const headerText = run.textNorm().slice(0, 220);
     const overflow = run.byId("header-overflow");
-    run.expect("header at 620 keeps FLEET, LIVE, input and errors, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("input") && headerText.includes("W O R K I N G") && headerText.includes("local") && Boolean(run.byId("fleet-close")), headerText);
-    run.expect("header at 620 collapses secondary counters into a labelled +N status with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S") && overflow.__node().calls.some((c) => c[0] === "role" && c[1] === "status") && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("HEADLESS")), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip, calls: overflow.__node().calls } : null);
+    run.expect("header at 620 keeps FLEET, LIVE, input and errors, WORKING and right controls", headerText.includes("F L E E T") && headerText.includes("L I V E") && headerText.includes("input") && headerText.includes("W O R K I N G") && (headerText.includes("local") || String(run.byId("header-machines-more")?.__node().tooltip ?? "").includes("local")) && Boolean(run.byId("fleet-close")), headerText);
+    run.expect("header at 620 collapses secondary counters into a labelled +N status with tooltip", Boolean(overflow) && /^\+\d+$/.test(overflow.__node().texts.join("")) && overflow.__node().tooltip.includes("HEADLESS") && overflow.__node().tooltip.includes("MSGS") && overflow.__node().tooltip.includes("first seen in 30m") && !headerText.includes("H E A D L E S S") && !headerText.includes("M S G S") && overflow.__node().calls.some((c) => c[0] === "role" && c[1] === "status") && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("HEADLESS")), overflow ? { text: overflow.__node().texts.join(""), tip: overflow.__node().tooltip, calls: overflow.__node().calls } : null);
     run.expect("header overflow tooltip and accessibility label list every secondary counter", Boolean(overflow) && ["DONE", "IDLE", "UNKNOWN", "HEADLESS", "MSGS", "ENDED"].every((k) => overflow.__node().tooltip.includes(k) && overflow.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(k))), overflow ? overflow.__node().tooltip : null);
     const footer620 = run.textNorm().slice(-260);
     run.expect("footer at 620 names r relayout, 0 home, ? help, z and esc", footer620.includes("r relayout") && footer620.includes("0 home") && footer620.includes("? help") && footer620.includes("z") && footer620.includes("esc"), footer620);
@@ -992,7 +997,7 @@ export async function filterAndNavigation(run) {
     run.expect("? closes the help overlay at 620 without closing Fleet", !run.byId("fleet-help-overlay") && Boolean(run.byId("fleet")));
     await run.resize(520, 300);
     const header520 = run.textNorm().slice(0, 220);
-    run.expect("header at 520 still keeps FLEET, primary counts, machine and close", header520.includes("F L E E T") && header520.includes("L I V E") && header520.includes("input") && header520.includes("W O R K I N G") && header520.includes("local") && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
+    run.expect("header at 520 still keeps FLEET, primary counts, machine (shown or behind its +N) and close", header520.includes("F L E E T") && liveShownOrFolded(run, header520) && header520.includes("input") && header520.includes("W O R K I N G") && (header520.includes("local") || String(run.byId("header-machines-more")?.__node().tooltip ?? "").includes("local")) && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")), header520);
     for (const [w, h] of [[420, 300], [400, 300]]) {
       await run.resize(w, h);
       const htext = run.textNorm().slice(0, 220);
@@ -1005,7 +1010,7 @@ export async function filterAndNavigation(run) {
         : Boolean(machineMore && String(machineMore.__node().tooltip ?? "").includes("local ready")
           && machineMore.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("local ready")));
       run.expect(`at ${w}x${h} header compact keeps FLEET, primary counts, overflow, accessible machine status (visible bit or +M-only) and close while hiding the clock`,
-        htext.includes("F L E E T") && htext.includes("L I V E") && htext.includes("input") && !htext.includes("W O R K I N G") && run.byId("header-overflow").__node().tooltip.includes("WORKING")
+        htext.includes("F L E E T") && liveShownOrFolded(run, htext) && htext.includes("input") && !htext.includes("W O R K I N G") && run.byId("header-overflow").__node().tooltip.includes("WORKING")
           && machineStatus && Boolean(run.byId("fleet-close")) && Boolean(run.byId("header-overflow")) && !/\d\d:\d\d:\d\d/.test(htext),
         { htext, machine: machineLocal ? "local" : machineMore ? machineMore.__node().tooltip : null });
       run.expect(`at ${w}x${h} footer compact keeps all controls and the view state`,
@@ -1018,7 +1023,11 @@ export async function filterAndNavigation(run) {
     }
     await run.resize(1100, 700);
     const header1100 = run.textNorm().slice(0, 260);
-    run.expect("header at 1100 shows secondary counts", header1100.includes("H E A D L E S S") && header1100.includes("M S G S"), header1100);
+    const msgsBit = run.byId("header-msgs");
+    const over1100 = run.byId("header-overflow");
+    const msgsShown = Boolean(msgsBit) && header1100.includes("M S G S 30m") && msgsBit.__node().tooltip.includes("first seen in the last 30m") && msgsBit.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("first seen in the last 30m"));
+    const msgsBehindOverflow = !msgsBit && Boolean(over1100) && over1100.__node().tooltip.includes("first seen in 30m");
+    run.expect("header at 1100 shows secondary counts that fit natively; MSGS names its first-seen window either on its own bit or in the +N tooltip", header1100.includes("H E A D L E S S") && !header1100.includes("first seen") && (msgsShown || msgsBehindOverflow), header1100);
     const footer1100 = run.textNorm().slice(-300);
     run.expect("footer at 1100 names r relayout, 0 home, ? help, z and esc", footer1100.includes("r relayout") && footer1100.includes("0 home") && footer1100.includes("? help") && footer1100.includes("z") && footer1100.includes("esc"), footer1100);
     const card = run.byId("card-t1");
@@ -1093,7 +1102,7 @@ export async function filterAndNavigation(run) {
         await run.startFresh(fx());
         await run.resize(w, w < 500 ? 300 : 420);
         const hb = headerFitCheck(run);
-        const primaries = ["F L E E T", "L I V E", "input", "err", ...(w >= 520 ? ["W O R K I N G"] : [])].every((s) => hb.leftText.includes(s));
+        const primaries = ["F L E E T", "input", "err", ...(w >= 520 ? ["W O R K I N G"] : [])].every((s) => hb.leftText.includes(s)) && liveShownOrFolded(run, hb.leftText);
         run.expect(`${fxName} at ${w}: primary header counts stay visible and estimated header fits without clipping`, primaries && hb.totalW <= w + 0.01 && hb.leftW <= hb.leftAvail + 0.01, { width: w, ...hb });
         const hasOverflow = Boolean(run.byId("header-overflow"));
         if (w < 760) run.expect(`${fxName} at ${w}: narrow header shows the labelled header-overflow cue`, hasOverflow && /^\+\d+$/.test(run.byId("header-overflow").__node().texts.join("")) && Boolean(run.byId("header-overflow").__node().tooltip), { text: hasOverflow ? run.byId("header-overflow").__node().texts.join("") : null });
@@ -1309,16 +1318,17 @@ export async function filterAndNavigation(run) {
       const local = run.byId("machine-local");
       const headerText = normTextOf(run.byId("fleet-header"));
       run.expect(`at ${w}x${h} header left keeps FLEET, LIVE, input and errors, WORKING and overflow cue`,
-        leftText.includes("F L E E T") && leftText.includes("L I V E") && leftText.includes("input") && leftText.includes("W O R K I N G") && Boolean(run.byId("header-overflow")),
+        leftText.includes("F L E E T") && liveShownOrFolded(run, leftText) && leftText.includes("input") && leftText.includes("W O R K I N G") && Boolean(run.byId("header-overflow")),
         leftText);
-      run.expect(`at ${w}x${h} machines cap to local + +M summary with full state tooltip/accessibility label`,
-        Boolean(more) && more.__node().texts.join("") === "+4" && Boolean(local) && !run.byId("machine-pi") && !run.byId("machine-gpu-rig")
+      run.expect(`at ${w}x${h} machines cap to local + +M summary (or all behind +M when the header can't fit local natively) with full state tooltip/accessibility label`,
+        Boolean(more) && (local ? more.__node().texts.join("") === "+4" : more.__node().texts.join("") === "+5") && !run.byId("machine-pi") && !run.byId("machine-gpu-rig")
           && ["local ready", "pi ready", "buildbox loading", "studio-mac ready", "gpu-rig offline"].every((s) => String(more.__node().tooltip).includes(s) && more.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes(s))),
         more ? { text: more.__node().texts.join(""), tip: more.__node().tooltip, calls: more.__node().calls } : null);
-      run.expect(`at ${w}x${h} visible machine bit names its state by tooltip/accessibility label`,
-        Boolean(local) && local.__node().tooltip === "machine local · ready" && local.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "machine local · ready"),
+      if (local) run.expect(`at ${w}x${h} visible machine bit names its state by tooltip/accessibility label`,
+        local.__node().tooltip === "machine local · ready" && local.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "machine local · ready"),
         local ? { tip: local.__node().tooltip, calls: local.__node().calls } : null);
-      run.expect(`at ${w}x${h} close stays visible and clock yields to controls at 520`, (w !== 520) === /\d\d:\d\d:\d\d/.test(headerText) && Boolean(run.byId("fleet-close")), headerText);
+      const clockShown = /\d\d:\d\d:\d\d/.test(headerText);
+      run.expect(`at ${w}x${h} close stays visible; the clock yields to controls at 520 and is kept from 900 up`, (w === 520 ? !clockShown : w >= 900 ? clockShown : true) && Boolean(run.byId("fleet-close")), headerText);
     }
   });
 

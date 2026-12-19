@@ -32,6 +32,7 @@ function surfaces(p) {
   return {
     base: p.background,
     card: overHex(withAlpha(p.foreground, 0.035), p.background),
+    dimCard: overHex(withAlpha(p.foreground, 0.018), p.background),
     wash: overHex(withAlpha(p.foreground, 0.045), p.background),
     selected: overHex(withAlpha(p.foreground, 0.07), p.background),
     active: overHex(withAlpha(p.foreground, 0.08), p.background),
@@ -48,6 +49,15 @@ for (const [name, theme] of [["dark", DARK], ["light", LIGHT]]) {
         const r = contrast(p[token], bg);
         assert.ok(r >= 4.5, `${token} on ${surface}: ${r.toFixed(2)} < 4.5`);
       }
+    }
+  });
+
+  test(`${name} steady blocked and error marks on normal and filtered cards`, () => {
+    const p = palette(theme);
+    const { card, dimCard } = surfaces(p);
+    for (const [mark, fill] of [[p.blocked, card], [p.dim, dimCard]]) {
+      const ratio = contrast(overHex(mark, fill), fill);
+      assert.ok(ratio >= 4.5, `${mark} on ${fill}: ${ratio}`);
     }
   });
 

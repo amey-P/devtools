@@ -1229,7 +1229,7 @@ export async function dossier(run) {
           for (const c of n.children) if (typeof c !== "string") walk(c);
         };
         walk(legend);
-        const summary = statuses.find((s) => [s.text, s.label, s.tooltip].some((v) => v.includes("poll failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("message capture failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("scanning messages")));
+        const summary = statuses.find((s) => [s.text, s.label, s.tooltip].some((v) => v.includes("Finished list unavailable · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("message capture failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("scanning messages")));
         const dor = nodeOf(run.byId(`card-dossier-${id}`));
         const canvasH = h - 38 - 26 - legendH;
         const actionsInside = m && m.acts.every((a) => Boolean(run.byId(a.id)));
