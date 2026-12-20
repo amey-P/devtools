@@ -4,52 +4,45 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ACTIONS, ARRIVALS, TARGETS, PILL_BOTTOM, PILL_CAP, PILL_HEADER, PILL_ROW, PILL_WIDTH,
-  arriveAction, clickTarget, pillHeight, pillItems, pillLabel, sameSpace,
+  arriveAction, clickTarget, dueHere, pillHeight, pillItems, pillLabel,
 } from "../mod/arrival.js";
 
-test("sameSpace compares the exact space id only", () => {
-  assert.equal(sameSpace({ space: "w1" }, { space: "w1" }), true);
-  assert.equal(sameSpace({ space: "w1" }, { space: "w2" }), false);
-  assert.equal(sameSpace({ space: "w1" }, null), false);
-  assert.equal(sameSpace({ space: "w1" }, { space: null }), false);
-});
-
-test("sameSpace is false without req.space, even when focus has no space either", () => {
-  assert.equal(sameSpace({}, { space: "w1" }), false);
-  assert.equal(sameSpace({ space: null }, { space: null }), false);
-  assert.equal(sameSpace({ space: undefined }, { space: undefined }), false);
-  assert.equal(sameSpace(null, { space: "w1" }), false);
-  assert.equal(sameSpace(undefined, null), false);
-});
-
 test("each arrival setting picks its action", () => {
-  assert.equal(arriveAction("inbox", false), "inbox");
-  assert.equal(arriveAction("inbox", true), "inbox");
-  assert.equal(arriveAction("pill", false), "pill");
-  assert.equal(arriveAction("pill", true), "pill");
-  assert.equal(arriveAction("open", false), "open");
-  assert.equal(arriveAction("open", true), "open");
+  assert.equal(arriveAction("inbox"), "inbox");
+  assert.equal(arriveAction("open"), "open");
+  assert.equal(arriveAction("pill"), "wait");
+  assert.equal(arriveAction("auto"), "wait");
+  for (const arrive of ["", "sometimes", null, undefined]) assert.equal(arriveAction(arrive), "wait");
+  for (const arrive of ARRIVALS) assert.ok(ACTIONS.includes(arriveAction(arrive)));
 });
 
-test("auto opens here in the same workspace and shows the pill elsewhere", () => {
-  assert.equal(arriveAction("auto", true), "here");
-  assert.equal(arriveAction("auto", false), "pill");
+const at = (id, space) => ({ id, req: { space } });
+const waiting = [at("a1", "A"), at("b1", "B"), at("a2", "A"), { id: "none", req: {} }, { id: "nulls", req: { space: null } }];
+
+test("under auto, the reviews from the focused workspace are due", () => {
+  assert.deepEqual(dueHere("auto", waiting, "A").map((r) => r.id), ["a1", "a2"]);
+  assert.deepEqual(dueHere("auto", waiting, "B").map((r) => r.id), ["b1"]);
+  assert.deepEqual(dueHere("auto", waiting, "C"), []);
 });
 
-test("an unknown or missing arrival behaves like auto", () => {
+test("an unknown arrival behaves like auto", () => {
   for (const arrive of ["", "sometimes", null, undefined]) {
-    assert.equal(arriveAction(arrive, true), "here");
-    assert.equal(arriveAction(arrive, false), "pill");
+    assert.deepEqual(dueHere(arrive, waiting, "A").map((r) => r.id), ["a1", "a2"]);
   }
 });
 
-test("the exported constants cover every value the helpers return", () => {
-  assert.deepEqual(ARRIVALS, ["auto", "pill", "open", "inbox"]);
-  assert.deepEqual(ACTIONS, ["inbox", "pill", "open", "here"]);
+test("pill, inbox and open never open a review by workspace", () => {
+  for (const arrive of ["pill", "inbox", "open"]) assert.deepEqual(dueHere(arrive, waiting, "A"), []);
+});
+
+test("without a focused workspace nothing is due, and a review without a space never is", () => {
+  assert.deepEqual(dueHere("auto", waiting, null), []);
+  assert.deepEqual(dueHere("auto", waiting, undefined), []);
+  assert.deepEqual(dueHere("auto", waiting, ""), []);
+});
+
+test("the targets cover what a press returns", () => {
   assert.deepEqual(TARGETS, ["origin", "here"]);
-  for (const arrive of ARRIVALS) {
-    for (const here of [true, false]) assert.ok(ACTIONS.includes(arriveAction(arrive, here)));
-  }
 });
 
 test("left click goes to the review and right click opens here", () => {

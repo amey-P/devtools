@@ -19,9 +19,9 @@
 //              person is and removes the marker. It answers in meta.json:
 //                {overlay}           opened as a floating window (quietly unless arrive is "open")
 //                {inbox: true}       config `arrive` is "inbox": a toast, and it waits in the inbox
-//                {pill: true}        the pill: arrive "pill", or "auto" with the review on another workspace
-//                {here: true, back}  arrive "auto" in the person's workspace, a split / tab: the bridge opens it, then
-//                                    gives focus back to pane `back`
+//                {pill: true}        it waits: arrive "pill", or "auto" (the mod opens it once the person is in its
+//                                    workspace, maybe right away; then meta becomes {overlay} or {opening})
+//                {opening}           the mod is opening it as a split / tab; the review records its pane itself
 //                {direct: true}      opened at once as a split / tab: the person asked, or config `arrive` is "open"
 //   draft.json     the mod's unsent annotations
 //   seen.json      {opened_at, deferred_at}: when the person opened it / closed it to come back later (the mod writes it)
@@ -39,7 +39,7 @@
 //
 // openReview() resolves with the decision (decision mode), {decision: "opened", id} (send mode),
 // or null when this isn't a herdr-app terminal (callers fall back to their normal flow).
-/** @import { Arrival, Decision, Place, Question, RawTree, ReviewKind, ReviewMode } from "../types.js" */
+/** @import { Decision, Place, Question, RawTree, ReviewKind, ReviewMode } from "../types.js" */
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
@@ -200,45 +200,41 @@ async function openViaLauncher(id, dir) {
   return answered(dir);
 }
 
-/** meta.json once the launcher has answered: {overlay} | {inbox} | {pill} | {here, back} | {direct}, else null.
+/** meta.json once the launcher has answered: {overlay} | {inbox} | {pill} | {opening} | {direct}, else null.
  *  @param {string} dir @returns {RawTree | null} */
 function answered(dir) {
   const meta = readJson(join(dir, "meta.json"));
-  return meta?.overlay || meta?.inbox || meta?.pill || meta?.here || meta?.direct ? meta : null;
+  return meta?.overlay || meta?.inbox || meta?.pill || meta?.opening || meta?.direct ? meta : null;
 }
 
 /** Opens review `id` where `place` says; falls back to a split, then a tab. False when nothing opened.
  *  @param {Where} where @param {string} id @param {string} dir @param {ReviewKind} kind @param {Place} place
- *  @param {Arrival} arrive @returns {Promise<boolean>} */
-async function openPlaced(where, id, dir, kind, place, arrive) {
-  // The launcher decides (it sees where the person is): a window, a toast, a pill, or "here" for a split / tab.
+ *  @returns {Promise<boolean>} */
+async function openPlaced(where, id, dir, kind, place) {
+  // The launcher decides (it sees where the person is): a window, a toast, the pill, or the mod opening it.
   const meta = await openViaLauncher(id, dir);
-  if (meta && !meta.here && !meta.direct) return true;
-  // "here": open beside the agent without moving the person's focus. "direct" (the person asked) or no answer: show
-  // and focus.
-  const gentle = !!meta?.here;
-  const props = gentle ? { id, gentle: true } : { id };
+  if (meta && !meta.direct) return true;
+  // "direct" (the person asked, or arrive "open") or no answer: show and focus, beside the agent.
+  const props = { id };
   if (place !== "tab" && where.entry?.pane) {
-    // Not gentle: show and focus the caller's own pane first, so the split can't land beside
-    // whatever pane the person happens to be working in. Gentle: the pane is given, so no need.
-    if (!gentle) await doCmd("pane.focus", { pane: where.entry.pane });
+    // Show and focus the caller's own pane first, so the split can't land beside whatever pane the person is in.
+    await doCmd("pane.focus", { pane: where.entry.pane });
     const opened = await doCmd("pane.split", { pane: where.entry.pane, direction: place === "down" ? "down" : "right", mod: MOD, props });
-    if (opened.ok && await recordOpened(dir, opened, gentle ? meta.back : undefined)) return true;
+    if (opened.ok && await recordOpened(dir, opened)) return true;
   }
   const opened = await doCmd("tab.new", { space: where.space.id, mod: MOD, props, name: TAB_NAMES[kind] ?? "Review" });
-  return opened.ok && await recordOpened(dir, opened, gentle ? meta.back : undefined);
+  return opened.ok && await recordOpened(dir, opened);
 }
 
-/** Records where the review opened. `back` (gentle): give focus back to that pane instead of focusing the review.
- *  @param {string} dir @param {RunResult} opened @param {string} [back] */
-async function recordOpened(dir, opened, back) {
+/** Records where the review opened, and focuses it.
+ *  @param {string} dir @param {RunResult} opened */
+async function recordOpened(dir, opened) {
   /** The do command's JSON reply (raw): {pane, tab} when the review opened, {} when it didn't. */
   /** @type {Record<string, unknown>} */
   let made = {};
   try { made = JSON.parse(opened.stdout); } catch {}
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ pane: made.pane ?? null, tab: made.tab ?? null }));
-  if (back !== undefined) { if (back) await doCmd("pane.focus", { pane: back }); }
-  else if (made.pane) await doCmd("pane.focus", { pane: made.pane });
+  if (made.pane) await doCmd("pane.focus", { pane: made.pane });
   return true;
 }
 
@@ -414,7 +410,7 @@ export async function openReview({ kind = "plan", mode = "decision", agent = nul
   // The same review in a browser (serve.mjs): started in the background if it isn't running; never in the way.
   startWeb(cfg);
 
-  if (!(await openPlaced(where, id, dir, kind, cfg.window.place, cfg.window.arrive))) { cancel(dir, "could not open"); return null; }
+  if (!(await openPlaced(where, id, dir, kind, cfg.window.place))) { cancel(dir, "could not open"); return null; }
 
   if (mode === "send") return { decision: "opened", id };
 

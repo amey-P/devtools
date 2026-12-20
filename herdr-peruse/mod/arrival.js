@@ -1,33 +1,29 @@
 // Arrival routing: where a review that arrives on its own goes. Pure helpers, no imports, so Node can test them
-// alongside the mod (main.js) and the bridge. A review is "here" only when its workspace id is exactly the focused
-// workspace id; a request without req.space is never here, so older requests fall back to the pill safely.
+// alongside the mod (main.js) and the bridge. The rule under "auto": a waiting review opens as soon as the person is
+// in its workspace (its exact space id); every other one waits on the pill. Arrival and switching workspaces are the
+// same event (pill.js openDue). A request without req.space is never due, so it waits on the pill.
 
 /** Valid window.arrive values. */
 export const ARRIVALS = ["auto", "pill", "open", "inbox"];
-/** What an arrival does: the answer the launcher writes to meta.json (main.js runLauncher). */
-export const ACTIONS = ["inbox", "pill", "open", "here"];
+/** What an arrival does: a toast and the inbox, open at once, or wait (on the pill, until it is due). */
+export const ACTIONS = ["inbox", "open", "wait"];
 /** What a press on a waiting review targets: the review's own place (`origin`), or here where the person is. */
 export const TARGETS = ["origin", "here"];
 
-/** True when `req` came from the workspace the person is focused on: the exact space id, never a folder or cwd.
- *  A request without `space`, or a missing focus, is not here.
- *  @param {{ space?: string | null } | null | undefined} req
- *  @param {{ space?: string | null } | null | undefined} focused
- *  @returns {boolean} */
-export function sameSpace(req, focused) {
-  return !!req?.space && req.space === focused?.space;
+/** What the launcher does for arrival setting `arrive`. auto, pill and any unknown value wait.
+ *  @param {string | null | undefined} arrive
+ *  @returns {"inbox" | "open" | "wait"} */
+export function arriveAction(arrive) {
+  return arrive === "inbox" || arrive === "open" ? arrive : "wait";
 }
 
-/** What the launcher should do for arrival setting `arrive`: inbox, pill, open, or (for auto / an unknown value)
- *  here in the person's workspace, else the pill. `sameSpace` is sameSpace(req, focused()).
- *  @param {string | null | undefined} arrive
- *  @param {boolean} sameSpace
- *  @returns {"inbox" | "pill" | "open" | "here"} */
-export function arriveAction(arrive, sameSpace) {
-  if (arrive === "inbox") return "inbox";
-  if (arrive === "pill") return "pill";
-  if (arrive === "open") return "open";
-  return sameSpace ? "here" : "pill";
+/** Waiting reviews to open now: under auto (or an unknown value), those from the focused workspace `space`.
+ *  @template {{ req?: { space?: string | null } | null }} R
+ *  @param {string | null | undefined} arrive @param {R[]} waiting @param {string | null | undefined} space
+ *  @returns {R[]} */
+export function dueHere(arrive, waiting, space) {
+  const auto = arrive === "auto" || !ARRIVALS.includes(/** @type {string} */ (arrive));
+  return auto && space ? waiting.filter((r) => r?.req?.space === space) : [];
 }
 
 /** What a press on a waiting review does: a left press goes to the review (`origin`), a right press opens it here,

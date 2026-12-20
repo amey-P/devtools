@@ -10,15 +10,15 @@
 // here); the header keeps ✕ = later and a toggle to collapse. The list stays live from the spool watcher and
 // collapses when one item remains; with none left the pill closes itself. Esc while focused, the header toggle, and
 // a press outside the expanded list (on_mouse_down_out) collapse it; focus loss is only a guarded extra.
-// Arrivals are routed by the launcher (main.js runLauncher): the pill only ever shows reviews that arrived
-// elsewhere (or with arrive "pill"), and switching to an item's workspace never opens it by itself.
+// The pill holds the waiting reviews that aren't due (arrival.js dueHere): under arrive "auto", the ones from other
+// workspaces. Switching to a review's workspace opens it there (openDue) and drops it from the pill.
 /** @import { ReviewRecord } from "./types"
  *  @import { Context, AsyncContext, KeyEvent, MouseButton } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, watchFolder, closeOverlay, openOverlay, props, window } from "herdr";
-import { clickTarget, pillHeight, pillItems, pillLabel } from "./arrival.js";
+import { theme, watchFolder, closeOverlay, openOverlay, props, window, focused } from "herdr";
+import { clickTarget, dueHere, pillHeight, pillItems, pillLabel } from "./arrival.js";
 import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, stopPress, clip, openReviewPlaced,
@@ -35,6 +35,17 @@ export async function onPill() {
   const waiting = ids.filter((_id, i) => metas[i]?.pill);
   const all = await Promise.all(waiting.map(readReview));
   return pillItems(all.filter(Boolean));
+}
+
+/** Opens the waiting reviews that are due where the person is now (arrival.js dueHere): quietly, in place. Run on
+ *  arrival (main.js runLauncher) and when the person switches workspace (Pill). Idempotent: opening rewrites
+ *  meta.json without `pill`, so a review opens once. Returns the reviews still waiting.
+ *  @param {import("./types").ReviewConfig} cfg @returns {Promise<ReviewRecord[]>} */
+export async function openDue(cfg) {
+  const waiting = await onPill();
+  const due = dueHere(cfg.window.arrive, waiting, focused()?.space);
+  for (const r of due) await openReviewPlaced(r.id, r.req, cfg, { target: "origin", gentle: true });
+  return waiting.filter((r) => !due.includes(r));
 }
 
 /** The newest review waiting on the pill (ctrl-shift-r opens it), or null. @returns {Promise<ReviewRecord | null>} */
@@ -95,6 +106,20 @@ export class Pill {
         if (this.syncGeom()) return;
         cx.notify();
       }); });
+    });
+    // Switching workspace: open what is due there, and the pill keeps the rest.
+    this.space = focused()?.space ?? null;
+    cx.timer.every(400, (cx) => {
+      const space = focused()?.space ?? null;
+      if (space === this.space || this.closing) return;
+      this.space = space;
+      cx.spawn(async (cx) => {
+        await openDue(this.cfg ?? (await readConfig()));
+        await this.load();
+        if (this.done()) return;
+        if (this.syncGeom()) return;
+        cx.notify();
+      });
     });
     // Focus loss is only a guarded extra: window().active is not documented to track an overlay window, so never
     // collapse on a first false reading. Toggle, Esc and on_mouse_down_out always work. Phase 6 verifies the

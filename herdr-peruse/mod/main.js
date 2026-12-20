@@ -15,12 +15,12 @@
 //   arrive "inbox"          a toast; it waits in the inbox
 //   arrive "pill"           a pill at the top of the window (pill.js); click it (or +N to unstack several), or
 //                           ctrl-shift-r, to open the newest one
-//   arrive "auto" (default) on the review's workspace: open quietly here (a floating window fades in; a split or tab
-//                           opens beside the agent and gives focus back). Elsewhere: the pill, and switching to that
-//                           workspace later opens nothing.
+//   arrive "auto" (default) it waits, and opens quietly as soon as the person is in its workspace: at once when it
+//                           arrives there, else when they switch to it (pill.js openDue). A floating window fades in;
+//                           a split or tab opens beside the agent and gives focus back. Until then: the pill.
 //   arrive "open"           open at once in the review's workspace and take the keyboard per window.focus: a floating
 //                           window over the current one, or a split / tab beside the agent in its workspace
-// A request without req.space is never "here" (it falls back to the pill).
+// A request without req.space is never due by workspace (it waits on the pill).
 // With none queued (ctrl-shift-r), it opens the newest review waiting on the pill, else the focused tab's reply review
 // where the config says. Then it closes.
 // Props {gentle: true}: a review that arrived on its own fades in and doesn't take the keyboard.
@@ -61,9 +61,9 @@ import {
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
-import { Pill, newestOnPill, onPill } from "./pill.js";
+import { Pill, newestOnPill, onPill, openDue } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
-import { arriveAction, pillHeight, PILL_WIDTH, sameSpace } from "./arrival.js";
+import { arriveAction, pillHeight, PILL_WIDTH } from "./arrival.js";
 import { docRows } from "./rows.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
@@ -217,7 +217,6 @@ export default class Review extends View {
     let ids = [];
     try { ids = (await fs.readdir(queue)).filter(isReviewId); } catch {}
     const size = { width: cfg.window.width, height: cfg.window.height };
-    let pill = false;
     for (const id of ids) {
       try { await fs.unlink(`${queue}/${id}`); } catch { continue; } // another launcher took it
       const req = await readJson(`${spool}/${id}/request.json`);
@@ -230,7 +229,8 @@ export default class Review extends View {
         else await meta({ direct: true, pane: null });
         continue;
       }
-      if (cfg.window.arrive === "inbox") {
+      const action = arriveAction(cfg.window.arrive);
+      if (action === "inbox") {
         // Quiet arrival: a toast, and the review waits in the inbox until it's opened.
         const who = AGENT_NAMES[req.agent] ?? AGENT_NAMES[req.parent?.app] ?? "An agent";
         notify({ title: req.kind === "plan" ? `Plan from ${who}` : req.kind === "choice" ? `Question from ${who}` : req.kind === "doc" ? `Something to read from ${who}` : `Review request from ${who}`,
@@ -238,20 +238,10 @@ export default class Review extends View {
         await meta({ inbox: true, pane: null });
         continue;
       }
-      const f = focused();
-      const action = arriveAction(cfg.window.arrive, sameSpace(req, f));
-      if (action === "pill") {
-        // A pill waits (arrive "pill", or "auto" with the review in another workspace): nothing covers their work
-        // or pulls them away. Click it, or ctrl-shift-r (this launcher with nothing queued), to open it.
+      if (action === "wait") {
+        // It waits (arrive "pill" or "auto"): openDue below opens it if it is due here; else the pill holds it,
+        // so nothing covers their work or pulls them away. Click it, or ctrl-shift-r, to open it.
         await meta({ pill: true, pane: null });
-        pill = true;
-        continue;
-      }
-      if (action === "here") {
-        // Here (arrive "auto"): open quietly. One spot per agent: its next floating review opens where this one
-        // was dropped. A split or tab opens beside the agent and gives focus back to the person.
-        if (cfg.window.place === "float") await openReviewWindow(id, req, cfg, { gentle: true });
-        else await meta({ here: true, back: f?.pane ?? null });
         continue;
       }
       // Open (arrive "open"): now, taking the keyboard per window.focus. A floating window opens over the current
@@ -259,7 +249,7 @@ export default class Review extends View {
       if (cfg.window.place === "float") await openReviewWindow(id, req, cfg);
       else await meta({ direct: true, pane: null });
     }
-    if (pill) await this.openPill(cx);
+    if (ids.length && (await openDue(cfg)).length) await this.openPill(cx);
     // ctrl-shift-r with nothing queued: the newest review waiting on the pill, if any, else the tab's last reply.
     // It goes to the review (origin): the same rule as the pill's left click and an inbox row.
     const waiting = ids.length ? null : await newestOnPill();

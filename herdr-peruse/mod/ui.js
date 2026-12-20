@@ -342,51 +342,49 @@ export async function openReviewWindow(id, req, cfg, extra = {}) {
   return overlay;
 }
 
-/** Opens review `id` at `target`, reusing a surface it is already open in (never duplicating it).
- *  `"origin"`: go to the review (left click, ctrl-shift-r, inbox). Its origin is `req` (request.json is the source;
- *  meta keeps only where a review opened here): if it is already open in a pane, select that pane's space, then tab,
- *  then the pane; if it has a floating window, reopen the same key (replaces in place); otherwise open it where its
- *  agent is — select its space and tab, focus the agent, then split beside its pane or open a tab in its space.
- *  `"here"`: open it in the person's current space and window without leaving it (right click). Never switches
- *  space/tab and never calls agent.focus: a float fades in gently (no keyboard steal); a split or tab opens beside
- *  the focused pane, or a tab in the focused space.
- *  `gentle` only fades in and leaves the keyboard; navigation is controlled by `target`.
- *  A split or tab can't report its pane here (run() returns nothing): the review records it itself
- *  (main.js recordOwnPane).
+/** Shows the space, then the tab, then `focus` (an agent terminal, else a pane). pane.focus and agent.focus don't
+ *  select a space or tab of their own, so select them first, in that order. Missing ones are skipped.
+ *  @param {{ space?: string | null, tab?: string | null }} at @param {{ terminal?: string | null, pane?: string | null }} focus */
+function goTo(at, focus) {
+  if (at.space && spaces().some((s) => s.id === at.space)) run("space.select", { id: at.space });
+  if (at.tab && spaces().some((s) => s.tabs.some((t) => t.id === at.tab))) run("tab.select", { id: at.tab });
+  if (focus.terminal) run("agent.focus", { terminal: focus.terminal });
+  else if (focus.pane) run("pane.focus", { pane: focus.pane });
+}
+
+/** Opens review `id` at `target`, reusing a surface it is already open in (never duplicating it). Two steps: where
+ *  it goes, then which surface shows it.
+ *  Where: `"origin"` is the review's own place (req: its space, tab and the agent that asked); unless `gentle`, go
+ *  there first (left click, ctrl-shift-r, inbox), focusing the review's pane if it is open, else the agent.
+ *  `"here"` is where the person is (right click): never switches space or tab.
+ *  Surface: a pane it is open in is reused (origin only); a float opens (or replaces its same-key window in
+ *  place); a split opens beside the place's pane, else a tab in its space. `gentle` or `"here"`: it fades in without
+ *  the keyboard; `gentle` (an arrival) also gives focus back to the pane the person was in after a split.
+ *  A split or tab can't report its pane here (run() returns nothing): meta {opening} tells the bridge it is handled,
+ *  and the review records its pane itself (main.js recordOwnPane).
  *  @param {string} id @param {ReviewRequest | null} req @param {ReviewConfig} cfg
  *  @param {{ target?: "origin" | "here", gentle?: boolean }} opts @returns {Promise<string | null>} */
 export async function openReviewPlaced(id, req, cfg, { target = "origin", gentle = false } = {}) {
-  const props = gentle ? { id, gentle: true } : { id };
-  const place = cfg.window.place;
-  if (target === "here") {
-    if (place === "float") return openReviewWindow(id, req, cfg, { gentle: true });
-    const f = focused();
-    await writeMeta(id, { pane: null, opening: Date.now() });
-    if (place !== "tab" && f?.pane) run("pane.split", { pane: f.pane, direction: place === "down" ? "down" : "right", mod: "peruse", props });
-    else run("tab.new", { space: f?.space, mod: "peruse", props, name: tabName(req) });
-    return null;
+  const here = target === "here";
+  const quiet = here || gentle;
+  const f = focused();
+  const at = here
+    ? { space: f?.space ?? null, tab: f?.tab ?? null, pane: f?.pane ?? null }
+    : { space: req?.space ?? null, tab: req?.tab ?? null, pane: agents().find((a) => a.address === req?.terminal)?.pane ?? null };
+  const meta = here ? null : await readJson(`${spool()}/${id}/meta.json`);
+  const open = meta?.pane ? panes().find((p) => p.pane === meta.pane) : null;
+  if (!here && !gentle) {
+    if (open) goTo({ space: spaces().find((s) => s.tabs.some((t) => t.id === open.tab))?.id, tab: open.tab }, { pane: open.pane });
+    else goTo(at, { terminal: req?.terminal, pane: at.pane });
   }
-  // Origin: reuse a review that is already open.
-  const meta = await readJson(`${spool()}/${id}/meta.json`);
-  if (meta?.pane && panes().some((p) => p.pane === meta.pane)) {
-    // pane.focus doesn't select a space or tab of its own: select them first, in that order (req as fallback).
-    const tab = panes().find((p) => p.pane === meta.pane)?.tab ?? req?.tab ?? null;
-    const space = spaces().find((s) => s.tabs.some((t) => t.id === tab))?.id ?? req?.space ?? null;
-    if (space) run("space.select", { id: space });
-    if (tab) run("tab.select", { id: tab });
-    run("pane.focus", { pane: meta.pane });
-    return null;
-  }
-  if (meta?.overlay) return openReviewWindow(id, req, cfg, gentle ? { gentle: true } : {}); // same key: replaces in place
-  if (place === "float") return openReviewWindow(id, req, cfg, gentle ? { gentle: true } : {});
+  if (open) return null;
+  if (cfg.window.place === "float") return openReviewWindow(id, req, cfg, quiet ? { gentle: true } : {});
+  const props = quiet ? { id, gentle: true } : { id };
   await writeMeta(id, { pane: null, opening: Date.now() });
-  const pane = agents().find((a) => a.address === req?.terminal)?.pane;
-  if (req?.space && spaces().some((s) => s.id === req.space)) run("space.select", { id: req.space });
-  if (req?.tab && spaces().some((s) => s.tabs.some((t) => t.id === req.tab))) run("tab.select", { id: req.tab });
-  if (req?.terminal) run("agent.focus", { terminal: req.terminal });
-  else if (pane) run("pane.focus", { pane });
-  if (place !== "tab" && pane) run("pane.split", { pane, direction: place === "down" ? "down" : "right", mod: "peruse", props });
-  else run("tab.new", { space: req?.space, mod: "peruse", props, name: tabName(req) });
+  if (cfg.window.place !== "tab" && at.pane) {
+    run("pane.split", { pane: at.pane, direction: cfg.window.place === "down" ? "down" : "right", mod: "peruse", props });
+    if (gentle && f?.pane) run("pane.focus", { pane: f.pane });
+  } else run("tab.new", { space: at.space, mod: "peruse", props, name: tabName(req) });
   return null;
 }
 
