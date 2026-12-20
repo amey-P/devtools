@@ -237,21 +237,26 @@ aside { overflow-x: hidden; min-width: 0; }
 #charts svg { max-width: 100%; height: auto; }
 #charts[hidden] { display: none; }
 .chart { display: block; overflow: visible; }
-.chart .colname, .chart .rowname, .chart .enumname { font: 10px ui-monospace, Menlo, monospace; fill: var(--muted); }
+.chart .colname, .chart .rowname, .chart .enumname { font: 11px ui-monospace, Menlo, monospace; fill: var(--muted); }
+.chart-head { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+.chart-head b { color: var(--ink); font-weight: 600; font-size: 12px; }
+.chart-head .lg { display: inline-flex; gap: 4px; align-items: center; }
+.lg-tick { display: inline-block; width: 1px; height: 9px; background: var(--muted); }
+.lg-dotw { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--blocking); }
 .chart .enumname { fill: var(--ink); }
 .chart .shade { fill: #6b8fb0; }
 .chart .empty { fill: none; stroke: var(--line); }
-.chart .prow text:not(.rowname) { font-size: 9px; fill: #fff; text-anchor: middle; }
+.chart .prow text:not(.rowname) { font-size: 11px; fill: #fff; text-anchor: middle; }
 .chart .spine { stroke: var(--line); stroke-width: 1; }
 .chart .tick { stroke: var(--muted); stroke-width: 1; }
 .chart .wild { fill: var(--blocking); }
 .chart .open { font: 600 11px ui-monospace, Menlo, monospace; fill: var(--muted); }
-.chart .lists { font: 9px ui-monospace, Menlo, monospace; fill: var(--muted); }
-.chart .more { font-size: 10px; fill: var(--muted); }
+.chart .lists { font: 11px ui-monospace, Menlo, monospace; fill: var(--muted); }
+.chart .more { font-size: 11px; fill: var(--muted); }
 /* Crate scorecard: small bars, numbers, no sentences. */
-table.score { width: 100%; border-collapse: collapse; font-size: 10px; table-layout: fixed; }
+table.score { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
 table.score td:first-child, table.score th:first-child { width: 22%; overflow-wrap: anywhere; }
-table.score th { text-align: left; color: var(--muted); font-weight: 600; padding: 3px 4px; }
+table.score th { text-align: left; color: var(--muted); font-weight: 600; padding: 3px 4px; font-size: 11px; }
 table.score td { padding: 4px; border-top: 1px solid var(--line); }
 table.score td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sbar { display: flex; height: 7px; width: 100%; min-width: 30px; border-radius: 2px; overflow: hidden; background: var(--line); }

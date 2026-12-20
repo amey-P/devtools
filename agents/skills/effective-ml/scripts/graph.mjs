@@ -186,7 +186,7 @@ function explorer() {
   <button id="fit" title="Fit to screen (f)">Fit</button>
 </header>
 <main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><div id="notice" hidden></div><svg id="minimap"></svg></div>
-<aside><section id="legend-box"><div id="legend"></div></section><section id="charts" hidden><div id="chart-prims"></div><div id="chart-enums"></div></section><section id="detail"></section><section id="findings"></section></aside></main>
+<aside><section id="legend-box"><div id="legend"></div></section><section id="charts" hidden><div class="chart-head"><b>primitives</b><span class="lg"><span>fields</span></span></div><div id="chart-prims"></div><div class="chart-head"><b>enum matches</b><span class="lg"><i class="lg-tick"></i>variant<i class="lg-dotw"></i>match<b>[</b>open<b>D F s S A</b>impls</span></div><div id="chart-enums"></div></section><section id="detail"></section><section id="findings"></section></aside></main>
 <script id="data" type="application/json">${json}</script>
 <script>${inline(asset("vendor/d3.min.js"))}</script>
 <script>${inline(asset("vendor/elk.bundled.cjs"))}</script>

@@ -12,7 +12,6 @@
 export const LIST_CHIPS = { Display: "D", FromStr: "F", as_str: "s", Serialize: "S", ALL: "A" };
 export const MAX_PRIMS = 14;
 export const MAX_ENUMS = 12;
-const SHORT = 7; // crate names in the matrix header are cut to this many characters (full name on hover)
 
 /** The primitive matrix's rows for the crates `cols` (only `only` when given). Rows with no field in them are left out. */
 export function primMatrix(prims, cols, only = null) {
@@ -42,14 +41,15 @@ export function enumRows(types, nameOf, only = null) {
 export function drawPrimMatrix(el, rows, cols) {
   el.replaceChildren();
   if (!rows.length || !cols.length) return;
-  const W = Math.max(el.clientWidth || 300, 240), LABEL = 46, HEAD = 46, RH = 16;
-  const cw = Math.max(14, Math.min(28, (W - LABEL) / cols.length)), CH = RH;
+  const W = Math.max(el.clientWidth || 300, 240), RH = 18;
+  const LABEL = Math.max(44, Math.max(...rows.map((r) => r.prim.length)) * 7 + 6);
+  const HEAD = Math.ceil(Math.max(...cols.map((c) => c.length)) * 6.4 * 0.77) + 16; // a rotated name, in full
+  const cw = Math.max(26, Math.min(34, (W - LABEL) / cols.length)), CH = RH;
   const maxM = Math.max(1, ...rows.flatMap((r) => r.cells.map((c) => c.meanings)));
   const svg = d3.select(el).append("svg").attr("width", LABEL + cw * cols.length).attr("height", HEAD + CH * rows.length).attr("class", "chart prims");
   svg.append("g").selectAll("text").data(cols).join("text").attr("class", "colname")
     .attr("transform", (_, j) => `translate(${LABEL + j * cw + cw / 2},${HEAD - 6}) rotate(-40)`)
-    .attr("text-anchor", "start").text((c) => (c.length > SHORT ? c.slice(0, SHORT) : c))
-    .append("title").text((c) => c);
+    .attr("text-anchor", "start").text((c) => c);
   const row = svg.selectAll("g.prow").data(rows).join("g").attr("class", "prow").attr("transform", (_, i) => `translate(0,${HEAD + i * CH})`);
   row.append("text").attr("class", "rowname").attr("x", 0).attr("y", CH - 4).text((r) => r.prim);
   row.selectAll("g.cell").data((r) => r.cells).join("g").attr("class", "cell")
@@ -67,7 +67,8 @@ export function drawPrimMatrix(el, rows, cols) {
 export function drawEnumStrip(el, { rows, more }, { onPick = () => {} } = {}) {
   el.replaceChildren();
   if (!rows.length) return;
-  const W = Math.max(el.clientWidth || 300, 240), NAME = 92, CHIP = 42, RH = 18;
+  const W = Math.max(el.clientWidth || 300, 240), RH = 18;
+  const NAME = Math.min(160, Math.max(92, Math.max(...rows.map((r) => r.name.length)) * 6.6 + 6)), CHIP = 42;
   const x0 = NAME, x1 = W - CHIP - 12;
   const svg = d3.select(el).append("svg").attr("width", W).attr("height", RH * rows.length + (more ? 16 : 0)).attr("class", "chart enums");
   const row = svg.selectAll("g.erow").data(rows).join("g").attr("class", "erow").attr("transform", (_, i) => `translate(0,${i * RH})`);

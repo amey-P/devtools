@@ -105,8 +105,8 @@ export function computeMetrics(model, smells = [], { vendor = null } = {}) {
       reach: reach(t.id),
       exhaust: en ? {
         variants: t.variants.length,
-        wildcardSites: smells.filter((s) => s.id === "S3" && s.enum && s.enum.split("::").pop() === t.name)
-          .map((s) => `${s.file}:${s.line}`),
+        wildcardSites: [...new Set(smells.filter((s) => s.id === "S3" && s.enum && s.enum.split("::").pop() === t.name)
+          .map((s) => `${s.file}:${s.line}`))], // a site is counted once, however many leads name it
         nonExhaustive: !!t.nonExhaustive,
       } : null,
       lists: en ? SOURCE_TRAITS.filter((n) => (n === "ALL" ? (t.consts ?? []).includes("ALL")
