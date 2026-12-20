@@ -1,0 +1,52 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "id": "nvimctl",
+  "title": "How nvim-walkthrough works",
+  "steps": [
+    {
+      "id": "intro",
+      "title": "Overview",
+      "description": "The agent runs `bin/nvim-ctl`, a Lua script executed by `nvim -l`.\n\nIt connects to an nvim socket and calls `nvim_exec_lua`, which runs `require'nvimctl'.dispatch(cmd, args)` **inside** the editor. Steps without a `file` are text only."
+    },
+    {
+      "id": "resolve",
+      "title": "Finding the editor",
+      "file": "bin/nvim-ctl",
+      "pattern": "local function resolve()",
+      "span": 24,
+      "description": "Order: `--sock`, then `$NVIM_CTL_SOCK`, then the socket this agent spawned, then any nvim whose cwd is inside the agent's git root, else **spawn** one in a herdr split.\n\n`pattern` anchors survive code drift better than line numbers."
+    },
+    {
+      "id": "guard",
+      "title": "Never hang the user's editor",
+      "file": "bin/nvim-ctl",
+      "pattern": "-- busy guard",
+      "span": 3,
+      "description": "`nvim_get_mode` is a *fast* API: it answers even while nvim is waiting on input. If `blocking` is set, the CLI exits with code 3 instead of queuing a request."
+    },
+    {
+      "id": "dispatch",
+      "title": "One owner of state",
+      "file": "lua/nvimctl/init.lua",
+      "pattern": "function M.dispatch",
+      "span": 7,
+      "description": "Every command is a Session transition (`idle → touring ⇄ asking`) and returns a JSON summary."
+    },
+    {
+      "id": "anchor",
+      "title": "Anchors become extmarks",
+      "file": "lua/nvimctl/tour.lua",
+      "pattern": "function M.place",
+      "span": 35,
+      "description": "Once a step is placed it is tracked by an extmark, so edits above it don't move the highlight off the code."
+    },
+    {
+      "id": "inbox",
+      "title": "Talking back",
+      "file": "lua/nvimctl/inbox.lua",
+      "pattern": "function M.send",
+      "span": 25,
+      "description": "`<leader>wa` asks, `<leader>wd` says done. Messages go out with `hc send <agent>` as a single line:\n\n```\n[nvim q tour=nvimctl step=6/6 lua/nvimctl/inbox.lua:9-33] why one line?\n```"
+    }
+  ]
+}
