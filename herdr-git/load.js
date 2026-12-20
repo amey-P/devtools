@@ -426,3 +426,17 @@ export function classifyChange(path, repo) {
   if (/\/\.git(\/|$)/.test(p)) return base(p) === "index" ? "refs" : "ignore";
   return "status";
 }
+
+/** @param {RunIn} git @param {Range} range @returns {Promise<import("./types").Subject[]>} */
+export async function loadSubjects(git, range) {
+  const result = await git(["log", "--topo-order", "-n", "3", "--format=%H%x1f%ct%x1f%s",
+    `${range.base}..${range.head}`, "--"]);
+  const subjects = lines(output(result, "Ahead commits")).map(line => {
+    const [raw, time, ...text] = line.split(US);
+    const hash = fullOid(raw);
+    if (!hash || !/^\d+$/.test(time)) throw new Error("Invalid commit preview");
+    return { hash, at: Number(time), subject: text.join(US) || "(no subject)" };
+  });
+  if (!subjects.length) throw new Error("Range changed. Refresh the worktrees.");
+  return subjects;
+}

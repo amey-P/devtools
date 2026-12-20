@@ -70,6 +70,7 @@ export interface Detail {
   hash: string;
   wip?: boolean;
   loading?: boolean;
+  error?: string;
   message?: string;
   date?: string;
   committer?: string;
@@ -244,6 +245,7 @@ export type WorktreeSummary = Worktree & (
   | { kind: "unreadable" | "missing" | "unscanned"; error: string; status?: never; tip?: never; op?: never; base?: never }
   | { kind: "read"; status: Status; tip: Tip | null; op: Operation | null; base: BaseDelta | null; error: string | null }
 );
+export interface Subject extends Tip { hash: Oid }
 export interface Tip { subject: string; at: number }
 export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; mode: Mode | "auto"; choice: string | null };
 type Current = { status: Status | null; op: Operation | null; delta: BaseDelta | null };

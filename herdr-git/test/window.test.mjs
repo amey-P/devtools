@@ -133,3 +133,30 @@ test("the 17 visible rows are exactly the keyboard sequence, with disclosure, co
   assert.equal(rows().length, 1);
   assert.equal(rows()[0].fields.id, ids[0]);
 });
+
+test("preview loads once on demand, survives refresh, and opens the exact commit or range", { skip }, async () => {
+  const root = fx + "/scan-2";
+  const ui = await mount(root + "/base");
+  const previews = () => ui.calls.filter(c => c.includes("--format=%H%x1f%ct%x1f%s"));
+  await ui.key("r");
+  assert.equal(previews().length, 0);
+  await ui.click("ahead-" + root + "/task1");
+  assert.equal(previews().length, 1);
+  const range = previews()[0].at(-2);
+  assert.match(range, /^[a-f0-9]{40}\.\.[a-f0-9]{40}$/);
+  await ui.key("r");
+  await ui.key("space");
+  await ui.key("space");
+  assert.equal(previews().length, 1);
+  const subjects = ui.nodes().filter(n => n?.fields?.id?.startsWith("subject-"));
+  assert.equal(subjects.length, 3);
+  const id = subjects[1].fields.id;
+  await ui.click(id);
+  assert.ok(ui.calls.some(c => c.includes("show") && c.includes(id.slice(8)) && c.includes("--numstat")));
+  assert.ok(ui.get("git-detail"));
+  await ui.key("escape");
+  await ui.key("escape");
+  await ui.click("all-" + root + "/task1");
+  assert.ok(ui.calls.some(c => c.includes("400") && c.includes(range)));
+  assert.ok(ui.nodes().includes("Ahead of plan/serve"));
+});

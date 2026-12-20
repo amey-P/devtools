@@ -96,10 +96,10 @@ export function totals(list, agents) {
 }
 
 /** @typedef {ReturnType<typeof sortWorktrees>[number]} DisplayRow */
-/** @typedef {{selected: string | null, expanded: string | null, frozen: string[] | null, needsOnly: boolean, density: "auto" | "compact" | "relaxed"}} Review */
+/** @typedef {{selected: string | null, expanded: string | null, preview: string | null, frozen: string[] | null, needsOnly: boolean, density: "auto" | "compact" | "relaxed"}} Review */
 /** @returns {Review} */
 export function newReview() {
-  return { selected: null, expanded: null, frozen: null, needsOnly: false, density: "auto" };
+  return { selected: null, expanded: null, preview: null, frozen: null, needsOnly: false, density: "auto" };
 }
 
 /** @param {number} count @param {number} width @param {Review["density"]} [override] */

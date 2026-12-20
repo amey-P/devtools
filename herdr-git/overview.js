@@ -97,11 +97,26 @@ function action(id, label, t, act) {
 
 /** @param {Git} g @param {Row} w @param {PaneInfo[]} agents @param {Theme} t */
 function expanded(g, w, agents, t) {
-  return v_flex().pl(32).pr(32).pb(10).gap(4).text_size(12).text_color(t.muted)
+  const box = v_flex().pl(32).pr(32).pb(10).gap(4).text_size(12).text_color(t.muted)
     .child(div().truncate().tooltip(w.path).child(w.path))
     .when(Boolean(w.error), e => e.child(div().text_color(t.ansi1).child(w.error)))
     .when(Boolean(w.base?.behind), e => e.child(`${w.base.behind} behind ${w.base.ref}`))
     .children(agents.map(a => agentRow(a, t, `agent-${w.path}-${a.terminal}`)));
+  if (!w.base?.ahead) return box;
+  const { ahead, range, ref } = w.base;
+  const preview = g.previews.get(g.previewKey(range));
+  box.child(h_flex().items_center().gap(8).text_size(13)
+    .child(div().flex_1().truncate().child(`${ahead} ahead of ${ref}`))
+    .child(action("all-" + w.path, "Open range", t, cx => g.drill(w, cx, { range })).px(6).child(`All ${ahead}`)));
+  if (!preview || preview.kind === "pending") return box.child("Reading commits…");
+  if (preview.kind === "failed") return box.child(action("retry-" + w.path, preview.error, t, cx => g.loadPreview(w, cx))
+    .justify_start().text_color(t.ansi1).child(div().truncate().child("Retry · " + preview.error)));
+  return box.children(preview.value.map(c => action("subject-" + c.hash, c.subject, t,
+    cx => g.drill(w, cx, { range, hash: c.hash })).gap(8).px(4)
+    .child(div().font_family("Geist Mono").child(c.hash.slice(0, 7)))
+    .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(c.subject))
+    .child(div().font_family("Geist Mono").child(ago(c.at)))));
+
 }
 
 /** @param {Git} g @param {Row} w @param {PaneInfo[]} agents @param {boolean} compact @param {Theme} t */
