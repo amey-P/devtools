@@ -4,6 +4,7 @@
 
 import { SEV } from "./data.mjs";
 import { FIELD, GUARD_ORDER } from "./channels.mjs";
+import { crateNodes } from "./views/crates.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const SIGIL = { pub: "+", private: "−" };
@@ -89,7 +90,27 @@ export function createPanel(X, els) {
       <ul class="rows">${p.uses.map((u) => `<li class="mono">${link(u.owner)} ${esc(u.at)}${u.via ? ` <small class="hint">via ${esc(name(u.via))}</small>` : ""}</li>`).join("")}</ul>`;
   }
 
-  const showHint = () => { els.detail.innerHTML = ""; };
+  /** With nothing selected: the crate scorecard (small bars, no sentences), for every crate or for `only`. */
+  function showHint(only = null) {
+    const cr = X.D.metrics?.crates ?? {};
+    const kinds = new Map(crateNodes(X.D, Infinity).nodes.map((n) => [n.crate, n.kinds]));
+    const bar = (parts) => {
+      const tot = parts.reduce((a, [, w]) => a + w, 0) || 1;
+      return `<span class="sbar">${parts.map(([cls, w]) => `<i class="${cls}" style="width:${((100 * w) / tot).toFixed(1)}%"></i>`).join("")}</span>`;
+    };
+    const pct = (x) => (x == null ? "–" : `${Math.round(100 * x)}%`);
+    const rows = Object.keys(cr).sort().filter((c) => !only || c === only).map((c) => {
+      const v = cr[c], g = v.guardMix ?? {};
+      const k = kinds.get(c) ?? [];
+      return `<tr data-at="c:${esc(c)}"><td><a href="#" data-at="c:${esc(c)}">${esc(c)}</a></td>
+        <td>${bar(["open", "mixed", "private", "sealed"].map((x) => [`g-${x}`, g[x] ?? 0]))}</td>
+        <td>${bar(k.map((x) => [`fk-${FIELD[x.k] ? x.k : "other"}`, x.n]))}</td>
+        <td class="num">${pct(v.unbranded)}</td><td class="num">${pct(v.aliased)}</td><td class="num">${v.wildcards}</td></tr>`;
+    }).join("");
+    els.detail.innerHTML = rows
+      ? `<table class="score"><thead><tr><th>crate</th><th>guard</th><th>fields</th><th>unbr.</th><th>alias</th><th>wild</th></tr></thead><tbody>${rows}</tbody></table>`
+      : "";
+  }
 
   /** Breadcrumbs for a box: each group a link. */
   function crumbs(tree, id) {
@@ -121,6 +142,13 @@ export function createPanel(X, els) {
 
   /** One legend, for the composition tab: swatches and one-word labels, nothing else. */
   function legend(tab = "types") {
+    if (tab === "w") {
+      const sw = (cls, text) => `<span><i class="lg-sw ${cls}"></i>${text}</span>`;
+      els.legend.innerHTML = `<span class="lg"><b>guard</b>${["open", "mixed", "private", "sealed"].map((g) => sw(`guard-${g}`, g)).join("")}</span>
+        <span class="lg"><b>fields</b>${["branded", "prim", "alias", "bool", "option", "other"].map((k) => sw(`fk-${k}`, k)).join("")}</span>
+        <span class="lg"><b>link</b>${sw("dup", "uses")}${sw("leak", "vendor leak")}</span>`;
+      return;
+    }
     if (tab !== "types") { els.legend.innerHTML = ""; return; }
     const row = (label, items) => `<span class="lg"><b>${label}</b>${items.join("")}</span>`;
     const sw = (cls, text) => `<span><i class="lg-sw ${cls}"></i>${text}</span>`;

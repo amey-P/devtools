@@ -14,6 +14,7 @@ import { viewOf, toScene } from "./scene.mjs";
 import * as typesTab from "./views/types.mjs";
 import { crateView, crateGraph, neighbourStubs } from "./views/crates.mjs";
 import { egoScene } from "./views/ego.mjs";
+import { primMatrix, enumRows, drawPrimMatrix, drawEnumStrip } from "./charts.mjs";
 import { leafSize, headerWidth } from "./draw.mjs";
 import { createRenderer } from "./render.mjs";
 import { createMinimap } from "./minimap.mjs";
@@ -92,7 +93,7 @@ const renderer = createRenderer($("#canvas"), {
   dblclick: (b) => b.target && b.kind === "type" && (atOf(store.get()).kind === "t" ? goAt({ kind: "t", id: b.target }) : expandNeighbours(b.target)),
   toggle: (b) => (b.group ? closeGroup(b.group) : onBoxClick(b)),
   hover: (b) => highlight(b?.id ?? store.get().selected),
-  background: () => { store.set({ selected: null }); panel.showHint(); },
+  background: () => { store.set({ selected: null }); panel.showHint(hintScope()); },
   zoom: (t) => minimap.viewport(t),
   selected: () => store.get().selected,
 });
@@ -116,10 +117,46 @@ async function update() {
   writeHash(s);
   syncControls(s);
   const at = atOf(s);
+  renderCrumbs(at);
   panel.legend(at.kind === "w" ? "w" : "types");
+  drawCharts(at);
+  if (!s.selected && (at.kind === "w" || at.kind === "c")) panel.showHint(hintScope());
   if (at.kind === "w") return drawWorkspace(s);
   if (at.kind === "t") return drawEgo(s, at.id);
   return drawTypes(s, at);
+}
+
+/** The breadcrumb: W › crate › file › type, each one a link to that altitude; the last is where the reader is. */
+function renderCrumbs(at) {
+  const nav = $("#crumbs");
+  const parts = [{ label: "W", at: "w" }];
+  if (at.kind === "c" || at.kind === "f" || at.kind === "t") parts.push({ label: at.kind === "t" ? X.byId.get(at.id).crate : at.id.split("/")[0], at: `c:${at.kind === "t" ? X.byId.get(at.id).crate : at.id.split("/")[0]}` });
+  if (at.kind === "f" || at.kind === "t") {
+    const file = at.kind === "f" ? at.id : tree.get(at.id)?.parent?.slice(2);
+    if (file) parts.push({ label: file.split("/").slice(1).join("/") || file, at: `f:${file}` });
+  }
+  if (at.kind === "t") parts.push({ label: X.nameOf(at.id), at: `t:${X.nameOf(at.id)}` });
+  nav.replaceChildren(...parts.map((p, i) => {
+    const last = i === parts.length - 1;
+    const el = Object.assign(document.createElement(last ? "span" : "a"), { textContent: p.label, className: last ? "here" : "" });
+    if (!last) el.dataset.at = p.at;
+    return el;
+  }));
+}
+
+/** The crate the scorecard and charts are about: the one at C, else every crate (null). */
+const hintScope = () => { const at = atOf(store.get()); return at.kind === "c" ? at.id : null; };
+
+/** The two charts beside the workspace and crate views; hidden on the file and type views. */
+function drawCharts(at) {
+  const box = $("#charts");
+  const show = at.kind === "w" || at.kind === "c";
+  box.hidden = !show;
+  if (!show) return;
+  const only = at.kind === "c" ? at.id : null;
+  const crates = Object.keys(D.metrics?.crates ?? {}).sort();
+  drawPrimMatrix($("#chart-prims"), primMatrix(D.metrics?.prims, crates, only), only ? [only] : crates);
+  drawEnumStrip($("#chart-enums"), enumRows(D.metrics?.types, nameOf, only), { onPick: (id) => goTo(id) });
 }
 
 /** The workspace: the crate DAG, fitted. Nothing in it depends on the filters or the budget. */
@@ -335,7 +372,7 @@ function reset() {
   filled = false;
   openedFor = null;
   store.set({ at: null, open: null, more: new Set(), focus: null, selected: null, pinned: new Set(), hidden: new Set(), depth: s.depth });
-  panel.showHint();
+  panel.showHint(hintScope());
 }
 
 function writeHash(s) {
@@ -374,7 +411,7 @@ document.addEventListener("click", (ev) => {
   const id = s.selected;
   if (act === "expand") expandNeighbours(id);
   if (act === "focus") return s.focus === id ? goAt({ kind: "c", id: X.byId.get(id)?.crate }) : goAt({ kind: "t", id });
-  if (act === "hide") { store.set({ hidden: new Set([...s.hidden, id]), selected: null, focus: s.focus === id ? null : s.focus }); panel.showHint(); }
+  if (act === "hide") { store.set({ hidden: new Set([...s.hidden, id]), selected: null, focus: s.focus === id ? null : s.focus }); panel.showHint(hintScope()); }
   if (act === "toggle") (s.open?.has(id) ? closeGroup : openGroup_)(id);
   if (act === "only" && atOf(s).kind !== "t") {
     after.center = id;
@@ -406,7 +443,7 @@ document.addEventListener("keydown", (ev) => {
   const id = s.selected;
   const at = atOf(s);
   if (ev.key === "/") { ev.preventDefault(); search.focus(); }
-  else if (ev.key === "Escape") { if (id && at.kind !== "t") { store.set({ selected: null }); panel.showHint(); } else up(); }
+  else if (ev.key === "Escape") { if (id && at.kind !== "t") { store.set({ selected: null }); panel.showHint(hintScope()); } else up(); }
   else if (ev.key === "f") renderer.fit();
   else if ((ev.key === "+" || ev.key === "=") && id && at.kind !== "t") (tree.isGroup(id) ? openGroup_ : expandNeighbours)(id);
   else if (ev.key === "-") up();
@@ -424,11 +461,10 @@ window.addEventListener("resize", () => {
 $("#fit").onclick = () => renderer.fit();
 $("#reset").onclick = reset;
 
-$("#crate").textContent = X.multi ? `${X.crates.length} crates · ${D.types.length} types` : `${D.crate} · ${D.types.length} types`;
 if (X.multi) $("#crates").innerHTML = X.crates.map((c) => `<label><input type="checkbox" data-crate="${c}" checked> ${c}</label>`).join("");
 
 panel.findings(false);
-panel.showHint();
+panel.showHint(hintScope());
 treeFor(store.get());
 if (store.get().selected) { after.center = store.get().selected; setTimeout(() => showDetail(store.get().selected)); }
 store.set({}); // first update

@@ -178,9 +178,9 @@ export function computeMetrics(model, smells = [], { vendor = null } = {}) {
         const row = rowFor(p);
         const c = pkgOf(t);
         row.total++;
-        row.byCrate[c] ??= { fields: 0, meanings: new Set() };
+        row.byCrate[c] ??= { fields: 0, meanings: new Map() };
         row.byCrate[c].fields++;
-        row.byCrate[c].meanings.add(key);
+        row.byCrate[c].meanings.set(key, unit ? `${key}_${unit}` : key); // the label carries the unit suffix
         row.meanings.add(key);
         if (unit) row.units[unit] = (row.units[unit] ?? 0) + 1;
       }
@@ -188,7 +188,8 @@ export function computeMetrics(model, smells = [], { vendor = null } = {}) {
   }
   const primRows = [...rows.values()].sort((a, b) => b.total - a.total || a.prim.localeCompare(b.prim)).map((r) => ({
     prim: r.prim, total: r.total, meanings: r.meanings.size, units: r.units,
-    byCrate: Object.fromEntries(Object.entries(r.byCrate).map(([c, v]) => [c, { fields: v.fields, meanings: v.meanings.size }])),
+    byCrate: Object.fromEntries(Object.entries(r.byCrate).map(([c, v]) => [c, { fields: v.fields, meanings: v.meanings.size,
+      keys: [...v.meanings.values()].sort() }])),
   }));
 
   return {

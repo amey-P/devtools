@@ -98,7 +98,7 @@ test("primitives: fan-in, meanings, unit suffixes", () => {
   const row = (p) => M.prims.rows.find((r) => r.prim === p);
   assert.deepEqual([row("f64").total, row("f64").meanings], [9, 8], "price is one meaning in two structs");
   assert.deepEqual([row("u64").total, row("u64").meanings], [4, 2]);
-  assert.deepEqual(row("String").byCrate, { tiny: { fields: 5, meanings: 3 } });
+  assert.deepEqual(row("String").byCrate, { tiny: { fields: 5, meanings: 3, keys: ["0", "symbol", "tag"] } });
   assert.deepEqual(M.prims.rows.map((r) => r.prim)[0], "f64", "rows sorted by fan-in");
 });
 

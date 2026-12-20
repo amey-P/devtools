@@ -166,22 +166,27 @@ function explorer() {
 <style>${asset("explorer.css")}</style></head>
 <body>
 <header>
-  <strong id="crate"></strong>
-  <div id="search-box"><input id="search" placeholder="Find a type, file or folder  ( / )" autocomplete="off"><ul id="matches"></ul></div>
-  <div id="crates"></div>
-  <div id="filters">
-    <label><input type="checkbox" data-f="private"> private</label>
-    <label><input type="checkbox" data-f="struct" checked> struct</label>
-    <label><input type="checkbox" data-f="enum" checked> enum</label>
-    <label><input type="checkbox" data-f="alias" checked> alias</label>
-    <label><input type="checkbox" data-f="flagged"> flagged only</label>
-  </div>
+  <nav id="crumbs" aria-label="where you are"></nav>
+  <div id="search-box"><input id="search" placeholder="Find (/)" autocomplete="off"><ul id="matches"></ul></div>
+  <details id="crates-pop"><summary title="Crates and filters">crates · filters</summary>
+    <div class="pop">
+      <div id="crates"></div>
+      <div id="filters">
+        <label><input type="checkbox" data-f="private"> private</label>
+        <label><input type="checkbox" data-f="struct" checked> struct</label>
+        <label><input type="checkbox" data-f="enum" checked> enum</label>
+        <label><input type="checkbox" data-f="alias" checked> alias</label>
+        <label><input type="checkbox" data-f="flagged"> findings only</label>
+      </div>
+      <button id="reset" title="Clear the filters and go to the workspace">Reset</button>
+    </div>
+  </details>
   <span class="grow"></span>
   <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="5" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
-  <button id="fit" title="Fit to screen (f)">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
+  <button id="fit" title="Fit to screen (f)">Fit</button>
 </header>
 <main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><div id="notice" hidden></div><div id="legend"></div><svg id="minimap"></svg></div>
-<aside><section id="detail"></section><section id="findings"></section></aside></main>
+<aside><section id="charts" hidden><div id="chart-prims"></div><div id="chart-enums"></div></section><section id="detail"></section><section id="findings"></section></aside></main>
 <script id="data" type="application/json">${json}</script>
 <script>${inline(asset("vendor/d3.min.js"))}</script>
 <script>${inline(asset("vendor/elk.bundled.cjs"))}</script>

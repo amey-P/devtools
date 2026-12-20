@@ -508,3 +508,57 @@ test("ego view: more than the cap in a column is shown as '+n in crate' chips", 
   const ys = S.boxes.filter((b) => b.depth === -1).map((b) => b.y);
   assert.ok(Math.max(...ys) - Math.min(...ys) < (12 + 1) * (EG.EGO.boxH + EG.EGO.gap) + 1);
 });
+
+// ---- charts and the crate scorecard (step 9a) ------------------------------------------------------------------
+const CH2 = await import(new URL("explorer/charts.mjs", A));
+
+test("charts: the primitive matrix is rows by fan-in and columns by crate; the crate view keeps one column", () => {
+  const prims = { rows: [
+    { prim: "f64", total: 9, byCrate: { norma: { fields: 6, meanings: 4, keys: ["price", "qty"] }, app: { fields: 3, meanings: 2, keys: ["fee_bps"] } } },
+    { prim: "u8", total: 0, byCrate: {} },
+    { prim: "bool", total: 2, byCrate: { app: { fields: 2, meanings: 2, keys: ["open", "ready"] } } },
+  ] };
+  const all = CH2.primMatrix(prims, ["app", "norma"]);
+  assert.deepEqual(all.map((r) => r.prim), ["f64", "bool"], "rows with no field are left out");
+  assert.deepEqual(all[0].cells.map((c) => [c.crate, c.fields]), [["app", 3], ["norma", 6]]);
+  assert.deepEqual(all[1].cells.map((c) => c.fields), [2, 0], "a crate without the primitive is a zero cell");
+  const one = CH2.primMatrix(prims, ["app", "norma"], "norma");
+  assert.deepEqual(one[0].cells.map((c) => c.crate), ["norma"]);
+  assert.deepEqual(one.map((r) => r.prim), ["f64"]);
+  assert.deepEqual(one[0].cells[0].keys, ["price", "qty"], "keys carry unit suffixes when the fields had them");
+});
+
+test("charts: the enum strip sorts by wildcard matches, then variants; hand-written lists become letters", () => {
+  const ex = (variants, sites, nonExhaustive = false) => ({ variants, wildcardSites: Array(sites).fill("x:1"), nonExhaustive });
+  const types = {
+    "n:1": { crate: "n", exhaust: ex(3, 0), lists: ["Display", "FromStr"] },
+    "n:2": { crate: "n", exhaust: ex(5, 2, true), lists: ["as_str", "ALL", "Serialize"] },
+    "n:3": { crate: "n", exhaust: ex(9, 2), lists: [] },
+    "n:4": { crate: "m", exhaust: ex(2, 1), lists: [] },
+    "n:5": { crate: "n", exhaust: null, lists: [] },
+  };
+  const nameOf = (id) => `E${id.slice(2)}`;
+  const { rows, more } = CH2.enumRows(types, nameOf);
+  assert.deepEqual(rows.map((r) => r.id), ["n:3", "n:2", "n:4", "n:1"], "2 sites first, then more variants; 1 site after; then 0");
+  assert.equal(more, 0);
+  assert.deepEqual(rows[1].lists, ["as_str", "ALL", "Serialize"]);
+  assert.equal(rows[1].nonExhaustive, true);
+  assert.deepEqual(CH2.enumRows(types, nameOf, "m").rows.map((r) => r.id), ["n:4"]);
+  assert.equal(CH2.LIST_CHIPS.as_str, "s");
+});
+
+test("scorecard: every crate as a row of bars and numbers; the crate view shows its own row; no sentences", () => {
+  const D = crateData(["alpha", "beta"]);
+  const X = index({ ...D, types: [], edges: [], findings: [], smells: [], prims: [], crates: ["alpha", "beta"] });
+  X.D.metrics.crates = { alpha: { types: 1, guardMix: { open: 1, mixed: 0, private: 0, sealed: 0 }, unbranded: 0.5, aliased: null, wildcards: 2, layer: 0 },
+    beta: { types: 2, guardMix: { open: 0, mixed: 0, private: 0, sealed: 2 }, unbranded: 0, aliased: 0.25, wildcards: 0, layer: 1 } };
+  const els = { detail: { innerHTML: "" }, findings: { innerHTML: "" }, legend: { innerHTML: "" } };
+  const P = createPanel(X, els);
+  P.showHint();
+  assert.equal((els.detail.innerHTML.match(/<tr data-at=/g) ?? []).length, 2);
+  assert.match(els.detail.innerHTML, /<td class="num">50%<\/td>/);
+  assert.match(els.detail.innerHTML, /<td class="num">–<\/td>/, "a missing share is a dash");
+  P.showHint("beta");
+  assert.equal((els.detail.innerHTML.match(/<tr data-at=/g) ?? []).length, 1);
+  assert.doesNotMatch(els.detail.innerHTML, /<p|sentence|hint/);
+});
