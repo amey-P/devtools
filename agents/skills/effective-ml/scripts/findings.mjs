@@ -101,19 +101,23 @@ function report(p) {
   const { doc, errs } = load(p);
   if (errs.length) die(TOOL, `report: ${p} fails check:\n${errs.join("\n")}`, 1);
   const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
-  const live = doc.findings.filter((f) => f.verdict !== "veto")
+  const live = doc.findings.filter((f) => f.verdict !== "veto" && f.verdict !== "defer")
     .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || SEV[a.severity] - SEV[b.severity]);
   const vetoed = doc.findings.filter((f) => f.verdict === "veto");
+  const deferred = doc.findings.filter((f) => f.verdict === "defer");
+  const subject = (f) => (f.where.type ? `\`${f.where.type}\` ` : "");
   const lines = [
     `# Effective ML findings${doc.scope ? `: ${doc.scope}` : ""}`, "",
-    `${live.length} to act on (${live.filter((f) => f.severity === "blocking").length} blocking), ${vetoed.length} vetoed.`, "",
+    `${live.length} to act on (${live.filter((f) => f.severity === "blocking").length} blocking), ${deferred.length} deferred on a question, ${vetoed.length} vetoed.`, "",
     "| # | Sev | Principle | Where | Problem | Fix |", "|---|---|---|---|---|---|",
-    ...live.map((f) => `| ${f.rank ?? "–"} | ${f.severity} | ${f.principle} | \`${f.where.type ?? ""}\` ${f.where.file}:${f.where.line} | ${cell(f.why)} | ${cell(f.fix.summary)}${f.fix.breaks_api ? " ⚠ API" : ""} |`),
+    ...live.map((f) => `| ${f.rank ?? "–"} | ${f.severity} | ${f.principle} | ${subject(f)}${f.where.file}:${f.where.line} | ${cell(f.why)} | ${cell(f.fix.summary)}${f.fix.breaks_api ? " ⚠ API" : ""} |`),
     "",
   ];
-  for (const f of live.filter((x) => x.fix.snippet)) {
+  for (const f of [...live, ...deferred].filter((x) => x.fix.snippet)) {
     lines.push(`### ${f.id} · ${f.principle} · \`${f.where.type ?? f.where.file}\``, "", cell(f.evidence), "", "```rust", f.fix.snippet.trim(), "```", "");
   }
+  if (deferred.length) lines.push("## Deferred", "", "| Sev | Principle | Where | Problem | Fix once answered |", "|---|---|---|---|---|",
+    ...deferred.map((f) => `| ${f.severity} | ${f.principle} | ${subject(f)}${f.where.file}:${f.where.line} | ${cell(f.why)} | ${cell(f.fix.summary)} |`), "");
   if (vetoed.length) lines.push("## Vetoed", "", ...vetoed.map((f) => `- ${f.id} (${f.principle}) \`${f.where.type ?? f.where.file}\`: ${f.verdict_reason ?? "no reason given"}`), "");
   if (doc.questions?.length) lines.push("## Open questions", "", ...doc.questions.map((q) => `- ${q}`), "");
   process.stdout.write(lines.join("\n"));

@@ -108,7 +108,7 @@ test("findings: check rejects bad files, merge joins lenses, report renders", ()
   merged.findings[1].verdict = "veto"; merged.findings[1].verdict_reason = "R2";
   writeFileSync(join(run, "final.json"), JSON.stringify(merged));
   const report = ok(node("findings.mjs", ["report", join(run, "final.json")])).stdout;
-  assert.match(report, /1 to act on \(1 blocking\), 1 vetoed/);
+  assert.match(report, /1 to act on \(1 blocking\), 0 deferred on a question, 1 vetoed/);
   assert.match(report, /## Vetoed/);
 });
 
