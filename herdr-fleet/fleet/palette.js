@@ -177,9 +177,9 @@ export function palette(theme) {
   };
   const fgSeed = solid(theme?.foreground) ?? /** @type {Color} */ ("#cdd6f4");
   /** @param {string} a @param {string} b @param {number} k */
-  const mixHex = (a, b, k) => toHex(mix(/** @type {Rgba} */ (parseColor(a)), /** @type {Rgba} */ (parseColor(b)), k));
+  const mixHex = (a, b, k) => /** @type {Color} */ (toHex(mix(/** @type {Rgba} */ (parseColor(a)), /** @type {Rgba} */ (parseColor(b)), k)));
   const lumOf = (/** @type {string} */ c) => luminance(/** @type {Rgba} */ (parseColor(c)));
-  /** A host surface is usable when it sits near the background (not a stray opaque white). @param {string | null} c @param {number} [max] */
+  /** A host surface is usable when it sits near the background (not a stray opaque white). @param {Color | null} c @param {number} [max] */
   const near = (c, max = 0.12) => (c && Math.abs(lumOf(c) - lumOf(background0)) <= max ? c : null);
   const dark = lumOf(background0) < lumOf(fgSeed);
 
@@ -196,7 +196,7 @@ export function palette(theme) {
   const selected = near(solid(theme?.selected, background)) ?? step(0.12);
   // Status seeds: the theme's own status colors (Herdr's sidebar uses the same ones), then ANSI,
   // then fixed gentle hues. Washes are faint fills of a hue over a card.
-  const seedOf = (/** @type {(string | undefined)[]} */ cands, /** @type {string} */ fallback) => cands.map((c) => solid(c)).find(Boolean) ?? fallback;
+  const seedOf = (/** @type {(string | undefined)[]} */ cands, /** @type {string} */ fallback) => /** @type {Color} */ (cands.map((c) => solid(c)).find(Boolean) ?? fallback);
   const seeds = {
     working: seedOf([theme?.working, theme?.ansi4], STATUS_FALLBACK.working),
     done: seedOf([theme?.done, theme?.ansi2], STATUS_FALLBACK.done),
