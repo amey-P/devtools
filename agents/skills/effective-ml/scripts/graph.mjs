@@ -1,150 +1,166 @@
 #!/usr/bin/env node
-// graph.mjs: model.json → Mermaid views of the data model.
+// graph.mjs: model.json → an interactive explorer for people and a text fact sheet for agents.
 //
-//   node graph.mjs <model.json> --out <dir> [--focus TypeA,TypeB] [--depth 2] [--all]
+//   node graph.mjs <model.json> --out <dir> [--smells smells.jsonl] [--findings final.json] [--before old-model.json]
 //
-// Writes <dir>/types.mmd, enums.mmd, primitives.mmd and index.md (all three in fences, plus a fact table).
-// --focus keeps the named types and their neighbours within --depth edges (default 1). Private types are left
-// out unless --all, or unless a focused type reaches them.
+// Writes <dir>/explorer.html (one offline file: Cytoscape, the page script and the data inlined) and
+// <dir>/facts.md (type table, composition edges, enum states, primitive fan-in). --smells and --findings
+// overlay leads and findings on their types; --before marks types added, removed or changed since that model.
+// Open a focused view with explorer.html#focus=Order&depth=2&tab=enums.
 
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { die, parseArgs, readJson, writeText, BARE } from "./lib.mjs";
+import { die, parseArgs, readJson, readJsonl, writeText, BARE } from "./lib.mjs";
 
 const TOOL = "graph";
-const args = parseArgs(process.argv.slice(2), ["all"]);
+const ASSETS = new URL("../assets/", import.meta.url);
+const args = parseArgs(process.argv.slice(2));
 const [modelPath] = args._;
-if (!modelPath || !args.out) die(TOOL, "usage: graph.mjs <model.json> --out <dir> [--focus A,B] [--depth N] [--all]");
+if (!modelPath || !args.out) {
+  die(TOOL, "usage: graph.mjs <model.json> --out <dir> [--smells F.jsonl] [--findings final.json] [--before old-model.json]");
+}
 
 const model = readJson(modelPath);
-const keep = selectTypes(model, args.focus?.split(",").map((s) => s.trim()), Number(args.depth ?? 1), args.all);
-const types = model.types.filter((t) => keep.has(t.id));
-const ids = new Map(types.map((t) => [t.id, mid(t)]));
+const opt = (p, read) => (p ? (existsSync(p) ? read(p) : die(TOOL, `no such file: ${p}`)) : null);
+const smells = opt(args.smells, readJsonl) ?? [];
+const findings = opt(args.findings, readJson)?.findings ?? [];
+const before = opt(args.before, readJson);
 
+const byName = new Map();
+for (const t of model.types) if (!byName.has(t.name)) byName.set(t.name, t);
+const isType = new Set(model.types.map((t) => t.id));
+const typeEdges = dedupeEdges(model.edges.filter((e) => isType.has(e.from) && isType.has(e.to)));
+const prims = primitiveFanIn();
 
-function selectTypes(model, focus, depth, all) {
-  if (!focus) return new Set(model.types.filter((t) => all || t.vis !== "private").map((t) => t.id));
-  const byName = new Map(model.types.map((t) => [t.name, t.id]));
-  const missing = focus.filter((n) => !byName.has(n));
-  if (missing.length) die(TOOL, `--focus: no type named ${missing.join(", ")}`);
-  const seen = new Set(focus.map((n) => byName.get(n)));
-  let frontier = [...seen];
-  for (let d = 0; d < depth; d++) {
-    const next = [];
-    for (const e of model.edges) {
-      for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) {
-        if (frontier.includes(a) && model.types.some((t) => t.id === b) && !seen.has(b)) { seen.add(b); next.push(b); }
-      }
-    }
-    frontier = next;
+writeText(join(args.out, "facts.md"), facts());
+writeText(join(args.out, "explorer.html"), explorer());
+
+/** One edge per (from, to, via), labels joined: `Order -field-> Money` once, labelled `limit`. */
+function dedupeEdges(edges) {
+  const m = new Map();
+  for (const e of edges) {
+    const k = `${e.from}|${e.to}|${e.via}`;
+    if (!m.has(k)) m.set(k, { from: e.from, to: e.to, via: e.via, labels: [] });
+    if (e.label && !m.get(k).labels.includes(e.label)) m.get(k).labels.push(e.label);
   }
-  return seen;
+  return [...m.values()].map(({ labels, ...e }) => ({ ...e, label: labels.join(", ") }));
 }
-
-/** Mermaid-safe, unique id for a type: its name, suffixed with its id on a clash. */
-function mid(t) {
-  const clash = model.types.filter((u) => u.name === t.name).length > 1;
-  return clash ? `${t.name}_${t.id}` : t.name;
-}
-
-// Mermaid's ~generic~ syntax can't nest or hold commas; angle quotes read the same and parse as text.
-const esc = (s) => s.replace(/</g, "‹").replace(/>/g, "›").replace(/[{}"]/g, "");
-const sigil = (vis) => (vis === "pub" ? "+" : vis === "private" ? "-" : "~");
-
-function classDiagram(types) {
-  const out = ["classDiagram", "  direction LR"];
-  for (const t of types) {
-    const lines = [];
-    if (t.kind === "alias") lines.push(`    <<alias ${esc(t.target)}>>`);
-    else if (t.kind === "enum") lines.push("    <<enum>>");
-    if (t.invariants.length) lines.push("    <<invariant>>");
-    for (const f of t.fields) lines.push(`    ${sigil(f.vis)}${esc(f.ty)} ${f.name}`);
-    for (const v of t.variants) lines.push(`    ${v.name}(${v.fields.map((f) => esc(f.ty)).join(", ")})`);
-    for (const c of t.ctors) lines.push(`    ${sigil(c.vis)}${c.name}(${c.params.map((p) => esc(p.ty)).join(", ")}) ${esc(c.ret)}`);
-    out.push(`  class ${ids.get(t.id)} {`, ...lines, "  }");
-  }
-  const seen = new Set();
-  for (const e of model.edges) {
-    if (!ids.has(e.from) || !ids.has(e.to)) continue;
-    const arrow = e.via === "alias" ? "..>" : "*--";
-    const key = `${e.from}${arrow}${e.to}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(`  ${ids.get(e.from)} ${arrow} ${ids.get(e.to)}`);
-  }
-  return out.join("\n") + "\n";
-}
-
-/** One cluster per enum whose variants carry data: which state carries which fields. */
-function enumMap(types) {
-  const out = ["flowchart LR"];
-  for (const t of types.filter((t) => t.kind === "enum")) {
-    const id = ids.get(t.id);
-    out.push(`  subgraph ${id}_g["${t.name}"]`, "    direction TB");
-    for (const v of t.variants) {
-      const payload = v.fields.map((f) => `${/^\d+$/.test(f.name) ? "" : f.name + ": "}${f.ty}`).join("<br/>");
-      out.push(`    ${id}_${v.name}["<b>${v.name}</b>${payload ? "<br/>" + escHtml(payload) : ""}"]`);
-    }
-    out.push("  end");
-  }
-  if (out.length === 1) out.push('  none["no enums in view"]');
-  return out.join("\n") + "\n";
-}
-
-const escHtml = (s) => s.replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "'").replace(/&lt;br\/&gt;/g, "<br/>");
 
 /** Each bare primitive (directly or through an alias) → every field that holds it. Fan-in = shared meaning. */
-function primitiveFanIn(types) {
-  const aliasOf = new Map(model.types.filter((t) => t.kind === "alias").map((t) => [t.name, t]));
-  const uses = new Map(); // primitive → [{via, at}]
-  const add = (prim, via, at) => { if (!uses.has(prim)) uses.set(prim, []); uses.get(prim).push({ via, at }); };
+function primitiveFanIn() {
+  const aliases = model.types.filter((t) => t.kind === "alias");
   // Error types hold messages, not domain values: their Strings are not shared meaning.
   const isError = (t) => /Error$/.test(t.name) || t.impls.includes("Error") || t.derives.includes("Error");
-  for (const t of types) {
+  const uses = new Map(); // prim → [{via, at, owner}]
+  const add = (p, via, at, owner) => { if (!uses.has(p)) uses.set(p, []); uses.get(p).push({ via, at, owner }); };
+  for (const t of model.types) {
     if (t.kind === "alias" || isError(t)) continue;
     const fields = [...t.fields.map((f) => [f, `${t.name}.${f.name}`]),
       ...t.variants.flatMap((v) => v.fields.map((f) => [f, `${t.name}::${v.name}.${f.name}`]))];
     for (const [f, at] of fields) {
-      for (const p of f.prims) if (BARE.has(p)) add(p, null, at);
-      for (const [name, a] of aliasOf) if (new RegExp(`\\b${name}\\b`).test(f.ty)) for (const p of a.prims) if (BARE.has(p)) add(p, name, at);
+      for (const p of f.prims) if (BARE.has(p)) add(p, null, at, t.id);
+      for (const a of aliases) {
+        if (new RegExp(`\\b${a.name}\\b`).test(f.ty)) for (const p of a.prims ?? []) if (BARE.has(p)) add(p, a.id, at, t.id);
+      }
     }
   }
-  const out = ["flowchart LR"];
-  let n = 0;
-  for (const [prim, list] of [...uses].sort((a, b) => b[1].length - a[1].length)) {
-    out.push(`  P_${prim}(["${prim} · ${list.length}"])`);
-    const aliases = new Set();
-    for (const { via, at } of list) {
-      if (via && !aliases.has(via)) { aliases.add(via); out.push(`  P_${prim} -.- A_${prim}_${via}{{"type ${via}"}}`); }
-      out.push(`  ${via ? `A_${prim}_${via}` : `P_${prim}`} --> F${n++}["${at}"]`);
-    }
-  }
-  if (out.length === 1) out.push('  none["no bare primitives in view"]');
-  return out.join("\n") + "\n";
+  return [...uses].sort((a, b) => b[1].length - a[1].length).map(([prim, list]) => ({ prim, uses: list }));
 }
 
-function index(types, views) {
+/** The type a finding or smell is about: a type named by `hint`, else the nearest type above file:line. */
+function ownerOf(file, line, hint) {
+  const name = hint?.split("::")[0]?.replace(/<.*$/, "");
+  if (name && byName.has(name)) return byName.get(name).id;
+  let best = null;
+  for (const t of model.types) {
+    if (!t.at) continue;
+    const f = t.at.replace(/:\d+$/, "");
+    const l = Number(t.at.split(":").pop());
+    if (!(file.endsWith(f) || f.endsWith(file)) || l > line) continue;
+    if (!best || l > best.l) best = { id: t.id, l };
+  }
+  return best?.id ?? null;
+}
+
+function diffTypes() {
+  if (!before) return null;
+  const sig = (t) => JSON.stringify([t.kind, t.vis, t.target, t.fields.map((f) => [f.name, f.ty, f.vis]),
+    t.variants.map((v) => [v.name, v.fields.map((f) => f.ty)]), t.ctors.map((c) => [c.name, c.ret, c.params.map((p) => p.ty)]),
+    t.derives, t.impls, t.invariants]);
+  const old = new Map(before.types.map((t) => [t.path, t]));
+  const status = {};
+  for (const t of model.types) status[t.id] = !old.has(t.path) ? "added" : sig(old.get(t.path)) !== sig(t) ? "changed" : "same";
+  const now = new Set(model.types.map((t) => t.path));
+  const removed = before.types.filter((t) => !now.has(t.path)).map((t) => ({ ...t, id: `removed:${t.id}` }));
+  for (const t of removed) status[t.id] = "removed";
+  return { status, removed };
+}
+
+function explorer() {
+  const diff = diffTypes();
+  const data = {
+    crate: model.crate,
+    types: [...model.types, ...(diff?.removed ?? [])].map(({ methods = [], attrs, ...t }) => ({ ...t, methods: methods.map((m) => m.name) })),
+    edges: typeEdges,
+    prims,
+    smells: smells.map((s) => ({ ...s, owner: ownerOf(s.file, s.line, s.what.match(/^[A-Za-z_][\w:]*/)?.[0]) })),
+    findings: findings.map((f) => ({ ...f, owner: ownerOf(f.where.file, f.where.line, f.where.type) })),
+    diff: diff && diff.status,
+  };
+  const asset = (f) => readFileSync(new URL(f, ASSETS), "utf8");
+  const json = JSON.stringify(data).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${model.crate} · data model</title>
+<style>${asset("explorer.css")}</style></head>
+<body>
+<header>
+  <strong id="crate"></strong>
+  <nav id="tabs"><button data-tab="types" class="on">Composition</button><button data-tab="enums">Enum states</button><button data-tab="prims">Primitives</button></nav>
+  <div id="search-box"><input id="search" placeholder="Find a type  ( / )" autocomplete="off"><ul id="matches"></ul></div>
+  <div id="filters">
+    <label><input type="checkbox" data-f="private"> private</label>
+    <label><input type="checkbox" data-f="struct" checked> struct</label>
+    <label><input type="checkbox" data-f="enum" checked> enum</label>
+    <label><input type="checkbox" data-f="alias" checked> alias</label>
+    <label><input type="checkbox" data-f="flagged"> flagged only</label>
+  </div>
+  <span class="grow"></span>
+  <button id="fit" title="Fit to screen">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
+</header>
+<main><div id="cy"></div>
+<aside><section id="detail"><p class="hint">Click a type to see it. Double-click to expand its neighbours.</p></section>
+<section id="findings"></section></aside></main>
+<footer id="legend"></footer>
+<script id="data" type="application/json">${json}</script>
+<script>${asset("cytoscape.min.js")}</script>
+<script>${asset("explorer.js")}</script>
+</body></html>
+`;
+}
+
+function facts() {
+  const name = new Map(model.types.map((t) => [t.id, t.name]));
   const row = (t) => {
     const pub = t.fields.filter((f) => f.vis === "pub").length;
     const ctor = t.ctors.map((c) => `${c.name}→${c.ret.startsWith("Result") ? "Result" : c.ret.startsWith("Option") ? "Option" : "Self"}`).join(", ");
-    return `| \`${t.name}\` | ${t.kind} | ${t.kind === "struct" ? `${pub}/${t.fields.length}` : t.kind === "enum" ? `${t.variants.length} variants` : t.target} | ${ctor || "—"} | ${t.invariants.length ? "doc" : "—"} | ${[...t.derives, ...t.impls].join(" ") || "—"} | ${t.at ?? ""} |`;
+    const shape = t.kind === "struct" ? `${pub}/${t.fields.length}` : t.kind === "enum" ? `${t.variants.length} variants` : t.target;
+    return `| \`${t.name}\` | ${t.kind} ${t.vis} | ${shape} | ${ctor || "—"} | ${t.invariants.length ? "doc" : "—"} | ${[...t.derives, ...t.impls].join(" ") || "—"} | ${t.at ?? ""} |`;
   };
+  const payload = (v) => v.fields.map((f) => (/^\d+$/.test(f.name) ? f.ty : `${f.name}: ${f.ty}`)).join(", ");
   return [
     `# Data model: \`${model.crate}\``, "",
-    `${types.length} types in view. Fields: \`+\` pub, \`~\` restricted, \`-\` private. \`<<invariant>>\` = the doc comment states one.`, "",
-    "## Types and composition", "", "```mermaid", views.types.trim(), "```", "",
-    "## Enum states and their payloads", "", "```mermaid", views.enums.trim(), "```", "",
-    "## Bare primitives and who shares them", "", "```mermaid", views.primitives.trim(), "```", "",
-    "## Facts", "",
+    `${model.types.length} types. pub fields = pub/all. Invariant "doc" = the doc comment states one.`, "",
+    "## Types", "",
     "| Type | Kind | pub fields / shape | Constructors | Invariant | Derives + impls | Where |",
     "|---|---|---|---|---|---|---|",
-    ...types.map(row), "",
+    ...model.types.map(row), "",
+    "## Composition (A → B: A holds B)", "",
+    ...typeEdges.map((e) => `- \`${name.get(e.from)}\` → \`${name.get(e.to)}\` (${e.via}${e.label && e.label !== "=" ? `: ${e.label}` : ""})`), "",
+    "## Enum states", "",
+    ...model.types.filter((t) => t.kind === "enum")
+      .map((t) => `- \`${t.name}\`: ${t.variants.map((v) => (v.fields.length ? `${v.name}(${payload(v)})` : v.name)).join(" · ")}`), "",
+    "## Bare primitives and who shares them (fan-in > 1: one primitive, several meanings)", "",
+    ...prims.map(({ prim, uses }) => `- \`${prim}\` · ${uses.length}: ${uses.map((u) => (u.via ? `${u.at} (via ${name.get(u.via)})` : u.at)).join(", ")}`), "",
   ].join("\n");
 }
-
-const views = {
-  types: classDiagram(types),
-  enums: enumMap(types),
-  primitives: primitiveFanIn(types),
-};
-for (const [name, text] of Object.entries(views)) writeText(join(args.out, `${name}.mmd`), text);
-writeText(join(args.out, "index.md"), index(types, views));

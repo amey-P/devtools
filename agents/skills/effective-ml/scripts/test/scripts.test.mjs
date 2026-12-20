@@ -63,22 +63,51 @@ test("smells: --only filters by principle", () => {
   assert.deepEqual([...ids], ["S6"]);
 });
 
-test("graph: diagrams and index are written; focus limits the view", () => {
-  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "graph")]));
-  const types = readFileSync(join(run, "graph/types.mmd"), "utf8");
-  assert.match(types, /^classDiagram/);
-  assert.match(types, /class Order \{[^}]*\+bool is_limit/);
-  assert.match(types, /<<alias f64>>/);
-  assert.match(types, /Order \*-- Money/);
-  assert.match(readFileSync(join(run, "graph/primitives.mmd"), "utf8"), /type Money/);
-  assert.match(readFileSync(join(run, "graph/enums.mmd"), "utf8"), /Side_Buy/);
-  assert.match(readFileSync(join(run, "graph/index.md"), "utf8"), /```mermaid/);
+const embedded = (html) => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/s)[1]);
 
-  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "focus"), "--focus", "Order", "--depth", "1"]));
-  const focused = readFileSync(join(run, "focus/types.mmd"), "utf8");
-  assert.match(focused, /class Money/);
-  assert.doesNotMatch(focused, /class Label/);
-  assert.notEqual(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "x"), "--focus", "Nope"]).status, 0);
+test("graph: offline explorer with embedded data, and a text fact sheet", () => {
+  writeFileSync(join(run, "smells.jsonl"), smells.map((s) => JSON.stringify(s)).join("\n") + "\n");
+  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "graph"), "--smells", join(run, "smells.jsonl")]));
+  const html = readFileSync(join(run, "graph/explorer.html"), "utf8");
+  assert.doesNotMatch(html, /<script[^>]+src=/, "no external scripts");
+  assert.doesNotMatch(html, /<link[^>]+href=/, "no external styles");
+  const data = embedded(html);
+  const id = (n) => data.types.find((t) => t.name === n).id;
+  assert.deepEqual(data.types.find((t) => t.name === "Side").variants.map((v) => v.name), ["Buy", "Sell"]);
+  assert.ok(data.edges.some((e) => e.from === id("Order") && e.to === id("Money")));
+  assert.ok(data.smells.some((s) => s.owner === id("Ohlc")), "smells are tied to their type");
+  assert.equal(data.prims.find((p) => p.prim === "f64").uses.filter((u) => u.via === id("Money")).length, 3);
+
+  const facts = readFileSync(join(run, "graph/facts.md"), "utf8");
+  assert.match(facts, /\| `Order` \| struct pub \| 2\/2 \|/);
+  assert.match(facts, /`Order` → `Money` \(field: limit\)/);
+  assert.match(facts, /`f64` · 4: .*Ohlc\.low \(via Money\)/);
+  assert.match(facts, /`Side`: Buy · Sell/);
+});
+
+test("graph: findings and a before-model overlay the explorer", () => {
+  const before = { ...model, types: model.types.filter((t) => t.name !== "Label").map((t) => (t.name === "Order" ? { ...t, fields: t.fields.slice(1) } : t)) };
+  before.types.push({ ...type("Stats"), id: "999", name: "Gone", path: "tiny::Gone" });
+  writeFileSync(join(run, "before.json"), JSON.stringify(before));
+  writeFileSync(join(run, "f.json"), JSON.stringify({ lens: "final", findings: [finding("S-1", "S6", { verdict: "accept", rank: 1 })] }));
+  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "g2"), "--findings", join(run, "f.json"), "--before", join(run, "before.json")]));
+  const data = embedded(readFileSync(join(run, "g2/explorer.html"), "utf8"));
+  const id = (n) => data.types.find((t) => t.name === n).id;
+  assert.equal(data.findings[0].owner, id("Ohlc"));
+  assert.equal(data.diff[id("Label")], "added");
+  assert.equal(data.diff[id("Order")], "changed");
+  assert.equal(data.diff[id("Ticker")], "same");
+  assert.equal(data.diff[id("Gone")], "removed");
+  assert.notEqual(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "x"), "--findings", "nope.json"]).status, 0);
+});
+
+test("gather: scope to explorer in one command", () => {
+  const out = join(run, "gathered");
+  const r = ok(node("gather.mjs", ["--path", ".", "--no-clippy", "--run", out]));
+  assert.match(r.stdout, /explorer: .*graph\/explorer\.html/);
+  for (const f of ["scope.json", "model.json", "smells.jsonl", "smells-S.jsonl", "graph/explorer.html", "graph/facts.md"]) {
+    assert.ok(readFileSync(join(out, f)), f);
+  }
 });
 
 const finding = (id, principle, extra = {}) => ({

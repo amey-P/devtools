@@ -8,10 +8,10 @@ real, each one proved by code and fixed by the smallest change. Volume is not su
 
 - `SKILL_DIR/lenses/<your lens>.md`: your principles. Read all of it first.
 - `SKILL_DIR/lenses/restraint.md`: read only the R rules your Brake lines name.
-- `$RUN/model.json`, `$RUN/graph/index.md`, `$RUN/invariants.md`, `$RUN/smells-<lens>.jsonl`.
+- `$RUN/model.json`, `$RUN/graph/facts.md`, `$RUN/invariants.md`, `$RUN/smells-<lens>.jsonl`.
 - The scope: crate dirs and, for a review, the changed files. Read the source those point to.
-- `SKILL_DIR/scripts/`: use it to answer your own questions. For example, `graph.mjs --focus T` for a
-  neighbourhood, or the `Detect` commands in your lens file.
+- `SKILL_DIR/scripts/`: use it to answer your own questions. For example, the `Detect` commands in your
+  lens file, or `jq` over `model.json` for a type's neighbours (`.edges[] | select(.from=="<id>" or .to=="<id>")`).
 
 ## Method
 

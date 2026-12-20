@@ -40,3 +40,8 @@ Each principle in `lenses/` gives its source on its last line. This file says wh
 | R2 | Subtract before add | subtract-before-you-add |
 | R3 | Migrate callers, delete legacy | migrate-callers-then-delete-legacy-apis |
 | R4 | Lints, not prose | encode-lessons-in-structure, forum Enforcement |
+
+## Vendored
+
+`assets/cytoscape.min.js` is Cytoscape.js 3.35.1 (MIT, © The Cytoscape Consortium; licence in
+`assets/cytoscape.LICENSE`), inlined into `explorer.html` so the page works offline.

@@ -1,7 +1,7 @@
 # Lens S · Shape: can a type hold a value the domain forbids?
 
-Read first: `invariants.md` (every "doc only" row is a lead), `graph/types.mmd` and `graph/enums.mmd`, and
-`smells.jsonl` rows with `lens: "S"`. Useful queries:
+Read first: `invariants.md` (every "doc only" row is a lead), `graph/facts.md` (Composition and
+Enum states), and `smells.jsonl` rows with `lens: "S"`. Useful queries:
 
 ```sh
 jq -r '.types[] | select(.invariants|length>0) | "\(.name)\t\([.fields[]|select(.vis=="pub")]|length)/\(.fields|length) pub\t\(.at)"' $RUN/model.json
@@ -65,10 +65,10 @@ grep S $RUN/smells.jsonl | jq -r '"\(.id) \(.file):\(.line) \(.what)"'
   the operations that meaning allows.
 - **Signal:**
   - `pub type X = f64`.
-  - `graph/primitives.mmd` shows one alias or primitive feeding unrelated meanings, such as `Price` feeding
+  - The primitive fan-in in `graph/facts.md` shows one alias or primitive feeding unrelated meanings, such as `Price` feeding
     `FlowParts.z`.
   - A function with two `f64` parameters that could be passed in either order.
-- **Detect:** `smells.mjs --only S4`. Then read the fan-in in `graph/primitives.mmd`.
+- **Detect:** `smells.mjs --only S4`. Then read the primitive fan-in in `graph/facts.md`.
 - **Fix:** A newtype with a private field and only the arithmetic the meaning allows. Fix each misuse first by
   retyping it to its real meaning or to a plain `f64`.
   ```rust

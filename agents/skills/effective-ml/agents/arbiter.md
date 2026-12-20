@@ -8,7 +8,7 @@ right, in the order to do them.
 
 - `$RUN/merged.json`, the output of `findings.mjs merge`.
 - `SKILL_DIR/lenses/restraint.md`: read it in full. It is your rulebook.
-- `$RUN/model.json`, `$RUN/graph/index.md`, `$RUN/invariants.md`, and the source, so you can check evidence.
+- `$RUN/model.json`, `$RUN/graph/facts.md`, `$RUN/invariants.md`, and the source, so you can check evidence.
 
 ## Method
 

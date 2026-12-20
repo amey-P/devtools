@@ -1,6 +1,6 @@
 # Lens I · Surface: can a reader trust the API and its edges without reading the body?
 
-Read first: `graph/index.md` (Facts table), the `pub` fns in `model.json`, and `smells.jsonl` rows with
+Read first: `graph/facts.md` (Types table), the `pub` fns in `model.json`, and `smells.jsonl` rows with
 `lens: "I"`. Edges are where outside data arrives: network, files, env, DB rows, FFI, CLI. Useful queries:
 
 ```sh
