@@ -15,7 +15,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { terminals, agents, spaces, panes, machines, run, hc, home, theme, props, closeOverlay, nextCommand, settings, checking } from "herdr";
 import { buildTree, census, taskOf, flagsOf, nameOf, agentsIn, matches } from "./tree.js";
 import { dossier as dossierModel } from "./dossier.js";
-import { FS, FW, R, FONT, term, FAST, SOFT, SETTLE, alpha, heading, keycap, pill, tag, capital, tone, pad2, duration, clock, clean, icon, ink, glyph, meter, button, spark, ic, palette } from "./ui.js";
+import { FS, FW, R, FONT, term, FAST, SOFT, SETTLE, alpha, heading, keycap, pill, tag, capital, tone, duration, clock, clean, icon, ink, glyph, meter, button, spark, ic, palette } from "./ui.js";
 import { parseHc, merge, edges as messageEdges } from "./messages.js";
 import { layoutCanvas, layoutSpace, spacesOf, parentCurve, messageCurve, arrowhead, elbow, heat, nearest, OPEN_W, CARD_W, CARD_H, STUB_CHIP_GAP, STUB_CHIP_H, STUB_MAX_W } from "./graph.js";
 import { record } from "./activity.js";
@@ -38,8 +38,9 @@ import { record } from "./activity.js";
 /** @typedef {{ id: string, time: string, tip: string, arrow: string, other: string, otherName: string | null, text: string, full: string, note: boolean }} DossierMessage */
 /** @typedef {{ id: string, label: string, state: { word: string, hot: boolean }, reason: string | null, task: { metrics: DossierMetric[], fields: DossierField[], progress: { pct: number, value: string, tip: string } | null }, system: { fields: DossierField[], flags: string[], parent: DossierLink | null, children: DossierLink[] }, activity: { history: [number, string][] }, messages: { total: number, shown: number, items: DossierMessage[] }, sections: { id: string, label: string }[] }} Dossier */
 
-const HEADER = 38;
-const FOOTER = 26;
+const FRAME = 1;
+const HEADER = 44;
+const FOOTER = 40;
 const RAIL_W = 184;
 /** Below this logical width the footer swaps to a compact key hint so z and esc stay visible. */
 const COMPACT_HINT_W = 1080;
@@ -54,7 +55,7 @@ const COMPACT_LEGEND_W = 720;
 const TINY_CHROME_W = 440;
 /** Border width on card tiles so keyboard focus has a drawable ring around the inset summary. */
 const TILE_BORDER = 2;
-/** Below this logical width secondary counters only render when they fit the estimated header budget. */
+/** Below this logical width the secondary run collapses into a single overflow cue. */
 const HEADER_FULL_W = 760;
 /** Safety margin (px) reserved in dynamic header/footer fit estimates. */
 const CHROME_SAFETY = 6;
@@ -70,9 +71,6 @@ const CARD_TAG_ROW_W = 224;
 const CARD_ADDR_MAX_W = 128;
 /** Below this footer width controls switch to single key labels to keep the committed pill readable. */
 const SHORT_CONTROLS_W = 520;
-
-/** TEMPORARY: header() still calls track(); the header rewrite removes this. */
-const track = (/** @type {string} */ s) => s;
 
 /** Dossier key/value label column width. */
 const KV_LABEL_W = 96;
@@ -530,15 +528,9 @@ export default class Fleet extends View {
     return total * LEGEND_ROW_H + Math.max(0, total - 1) * LEGEND_GAP_Y + LEGEND_PAD_Y * 2 + 1;
   }
 
-  /** Canvas viewport height for the scoped layout, excluding the flow legend row. */
-  scopeViewH() {
-    return Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(true));
-  }
-
-  /** Canvas viewport height for the current view, excluding the legend row (which also lists empty spaces). */
-  viewportH() {
-    if (this.scoped) return this.scopeViewH();
-    return Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(false));
+  /** Header, footer and legend heights already include their hairlines. @param {boolean} [scoped] */
+  viewportH(scoped = this.scoped) {
+    return Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(scoped));
   }
 
   /** The default pan for a scoped space: origin, shifted to fit cards and chips, top-anchored when taller than the viewport. */
@@ -547,7 +539,7 @@ export default class Fleet extends View {
     const cards = this.homeCards.length ? this.homeCards : this.cards;
     const stubs = this.homeCards.length ? this.homeStubs : this.stubs;
     if (!cards.length) return { x: 0, y: 0 };
-    const vw = Math.max(0, this.width - RAIL_W), vh = this.scopeViewH();
+    const vw = Math.max(0, this.width - RAIL_W), vh = this.viewportH(true);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const c of cards) {
       minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x + c.w);
@@ -718,9 +710,8 @@ export default class Fleet extends View {
     let x = el.role("button").accessibility_label(label);
     if (o.selected !== undefined) x = x.aria_selected(Boolean(o.selected));
     if (o.tab !== false) {
-      const fg = this.tokens?.foreground ?? "#ffffff";
       const index = typeof o.index === "number" ? o.index : this.tabCursor++;
-      x = x.focus((/** @type {any} */ s) => s.border_color(fg).bg(alpha(fg, 0.12))).tab_index(index).tab_stop(true);
+      x = x.focus((/** @type {any} */ s) => s.border_color(this.tokens.focus).bg(this.tokens.hover)).tab_index(index).tab_stop(true);
     }
     return x;
   }
@@ -1323,13 +1314,13 @@ export default class Fleet extends View {
     const effective = this.effectiveFolded(roots, qq);
     const opts = { moved: this.moved, folded: effective };
     const fullW = Math.max(0, this.width);
-    const overVh = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(false));
+    const overVh = this.viewportH(false);
     const overBase = layoutCanvas(roots, msgs, fullW, { ...opts, height: overVh });
     this.homeOf = new Map(overBase.nodes.map((n) => [n.id, n.area]));
     this.spaceOrder = overBase.areas.map((a) => a.id);
     this.scoped = overBase.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !overBase.fits));
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, overBase.areas);
-    const vh = this.scoped ? this.scopeViewH() : overVh;
+    const vh = this.scoped ? this.viewportH(true) : overVh;
     const cap = Math.max(0, vh - 16);
     /** @type {Set<string> | null} */
     let matchedIds = null;
@@ -1368,7 +1359,7 @@ export default class Fleet extends View {
     if (this.scoped && (!this.space || !this.spaceOrder.includes(this.space))) this.space = this.firstSpace(roots, over.areas);
 
     const scopeW = Math.max(0, this.width - RAIL_W);
-    const scopeH = this.scopeViewH();
+    const scopeH = this.viewportH(true);
     const scopeClosed = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, scopeW, { ...opts, height: scopeH, open: undefined }) : null;
     const scope = this.scoped ? layoutSpace(roots, this.space ?? "", msgs, scopeW, { ...opts, height: scopeH, open: openOpt }) : null;
     const g = scope
@@ -1658,7 +1649,7 @@ export default class Fleet extends View {
       .transition("opacity", FAST)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.helpOpen = false; cx.notify(); });
-    const canvasH = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(this.scoped));
+    const canvasH = this.viewportH();
     const left = Math.max(16, Math.round((canvasW - w) / 2));
     return v_flex().id("fleet-help-overlay").absolute().left(left).top(16).w(w).max_h(Math.max(0, canvasH - 24)).p(helpPad).gap(compactHelp ? 6 : 14).rounded(R.card)
       .bg(t.raised).border(1).border_color(t.border)
@@ -1817,100 +1808,84 @@ export default class Fleet extends View {
     const tiny = width < TINY_CHROME_W;
     const tight = width < 600;
     const narrow = width < HEADER_FULL_W;
-    const headGap = tiny ? 2 : tight ? 4 : narrow ? 6 : 12;
-    const padX = tiny ? 3 : tight ? 6 : narrow ? 8 : 14;
-    const bitW = (/** @type {string} */ s) => monoTextW(s, FS.caption);
-    const makeBit = (/** @type {string} */ s, /** @type {Color} */ color) => div().flex_none().font_family(FONT.mono).text_size(FS.caption).text_color(color).child(s);
-    /** @type {{ text: string, color: Color }[]} */
-    const secondarySpecs = [];
-    if (c.done > 0) secondarySpecs.push({ text: `${pad2(c.done)} ${track("done")}`, color: t.muted });
-    if (c.idle > 0) secondarySpecs.push({ text: `${pad2(c.idle)} ${track("idle")}`, color: t.muted });
-    if (c.unknown > 0) secondarySpecs.push({ text: `${pad2(c.unknown)} ${track("unknown")}`, color: t.muted });
-    if (c.headless > 0) secondarySpecs.push({ text: `${pad2(c.headless)} ${track("headless")}`, color: t.muted });
-    secondarySpecs.push({ text: `${pad2(recent)} ${track("msgs")} 30m`, color: recent ? t.foreground : t.muted });
-    if (c.finished > 0) secondarySpecs.push({ text: `${pad2(c.finished)} ${track("ended")}`, color: t.muted });
-    const overflowTip = `DONE ${pad2(c.done)} · IDLE ${pad2(c.idle)} · UNKNOWN ${pad2(c.unknown)} · HEADLESS ${pad2(c.headless)} · MSGS ${pad2(recent)} · ENDED ${pad2(c.finished)}`;
-    const overflowText = `+${secondarySpecs.length}`;
-    const overflowW = bitW(overflowText);
-    const brandW = monoTextW(track("fleet"), FS.title);
-    const primarySpecs = [
-      { text: `${pad2(c.live)} ${track("live")}`, color: t.foreground },
-      { text: `${pad2(c.blocked)} ${track("blocked")}`, color: c.blocked ? t.blocked : t.muted },
-      { text: `${pad2(c.working)} ${track("working")}`, color: c.working ? t.foreground : t.muted },
-    ].map((b) => ({ ...b, w: bitW(b.text) }));
-    const baseSum = brandW + 1 + primarySpecs.reduce((sum, b) => sum + b.w, 0);
-    const secondarySum = secondarySpecs.reduce((sum, b) => sum + bitW(b.text), 0);
-    const allSecondaryW = baseSum + secondarySum + (5 + secondarySpecs.length - 1) * headGap;
-    const primaryOverflowW = baseSum + overflowW + 5 * headGap;
-    const allMachines = machines();
-    const machineState = (/** @type {any} */ m) => m.layout === "ready" ? "ready" : m.layout === "loading" ? "loading" : "offline";
-    const machineName = (/** @type {any} */ m) => m.name ?? "local";
-    const allMachineTip = `machines: ${allMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")}`;
-    const baseMaxMachineW = tiny ? 36 : tight ? 56 : narrow ? 68 : width < 900 ? 80 : 96;
+    const headGap = tiny ? 4 : tight ? 6 : narrow ? 8 : 16;
+    const padX = 16, closeSize = 28, markSize = 12, gap = 4;
+    const markW = markSize + 2 + gap; // glyph box plus the gap to its label
+    const states = [
+      { word: "blocked", count: c.blocked },
+      { word: "working", count: c.working },
+      { word: "done", count: c.done },
+    ];
+    const secondary = [
+      { text: `${c.live} live`, show: true },
+      { text: `${c.idle} idle`, show: c.idle > 0 },
+      { text: `${c.unknown} unknown`, show: c.unknown > 0 },
+      { text: `${c.headless} headless`, show: c.headless > 0 },
+      { text: `${recent} message${recent === 1 ? "" : "s"} in 30 min`, show: true },
+      { text: `${c.finished} ended`, show: c.finished > 0 },
+    ];
+    const visible = secondary.filter((b) => b.show);
+    const run = visible.map((b) => b.text).join(" · ");
+    const breakdown = [...states.map((b) => `${b.count} ${b.word}`), ...secondary.map((b) => b.text)].join(" · ");
+    const stateWidths = states.map(({ word, count }) =>
+      (count ? markW : 0) + monoTextW(String(count)) + gap + sansTextW(word));
+    const hosts = machines().map((m) => ({
+      name: m.name ?? "local",
+      state: m.layout === "ready" || m.layout === "loading" ? m.layout : "offline",
+    }));
+    const maxMachineW = tiny ? 36 : tight ? 56 : narrow ? 68 : width < 900 ? 80 : 96;
     const clockStr = clock(now);
-    const clockW = bitW(clockStr);
-    const makePlan = (/** @type {boolean} */ showClock, /** @type {number} */ shownCount, /** @type {number} */ maxMachineW) => {
-      const count = Math.max(0, Math.min(shownCount, allMachines.length));
-      const machineWidths = allMachines.slice(0, count).map((m) => 11 + 4 + Math.min(monoTextW(machineName(m), FS.caption), maxMachineW));
-      const moreN = allMachines.length - count;
-      const moreW = moreN > 0 ? bitW(`+${moreN}`) : 0;
-      /** @type {number[]} */
-      const rightWidths = [...machineWidths];
-      if (moreN > 0) rightWidths.push(moreW);
-      rightWidths.push(1);
-      if (showClock) rightWidths.push(clockW);
-      rightWidths.push(24);
-      const rightW = rightWidths.reduce((sum, x) => sum + x, 0) + Math.max(0, rightWidths.length - 1) * headGap;
-      const leftAvail = width - padX * 2 - headGap - rightW - CHROME_SAFETY;
-      const showSecondary = !narrow && allSecondaryW <= leftAvail;
-      const needW = showSecondary ? allSecondaryW : primaryOverflowW;
-      return { showClock, shownCount: count, maxMachineW, moreN, rightW, leftAvail, showSecondary, ok: needW <= leftAvail };
+    // Reserve the close button and collapse the secondary run before dropping the clock
+    // or machine names. On the smallest windows fold done, then working, into the tooltip.
+    const plan = (/** @type {boolean} */ showClock, /** @type {number} */ shown, /** @type {number} */ stateCount) => {
+      const more = hosts.length - shown;
+      let rightW = closeSize;
+      if (showClock) rightW += headGap + monoTextW(clockStr);
+      if (more) rightW += headGap + monoTextW(`+${more}`);
+      for (const m of hosts.slice(0, shown)) rightW += headGap + markW + Math.min(sansTextW(m.name), maxMachineW);
+      const leftW = sansTextW("Fleet", FS.title) + stateWidths.slice(0, stateCount).reduce((sum, w) => sum + headGap + w, 0);
+      const available = width - 2 * padX - leftW - 2 * headGap - rightW - CHROME_SAFETY;
+      const full = !narrow && stateCount === states.length && sansTextW(run) <= available;
+      const text = full ? run : `+${visible.length + states.length - stateCount} more`;
+      return { showClock, shown, stateCount, more, full, text, fits: sansTextW(text) <= available };
     };
-    let showClock = !tiny;
-    let shownMachines = Math.min(allMachines.length, narrow ? 1 : 2);
-    let maxMachineW = baseMaxMachineW;
-    let plan = makePlan(showClock, shownMachines, maxMachineW);
-    let guard = 0;
-    while (!plan.ok && guard++ < 40) {
-      if (showClock) { showClock = false; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
-      if (shownMachines > 0) { shownMachines--; plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
-      if (maxMachineW > 0 && allMachines.length > 0) { maxMachineW = Math.max(0, maxMachineW - 12); plan = makePlan(showClock, shownMachines, maxMachineW); continue; }
-      break;
-    }
+    let fit = plan(!tiny, Math.min(hosts.length, narrow ? 1 : 2), states.length);
+    if (!fit.fits && fit.showClock) fit = plan(false, fit.shown, fit.stateCount);
+    while (!fit.fits && fit.shown) fit = plan(false, fit.shown - 1, fit.stateCount);
+    while (!fit.fits && fit.stateCount > 1) fit = plan(false, 0, fit.stateCount - 1);
+
     const left = h_flex().id("fleet-header-left").flex_1().min_w(0).overflow_hidden().gap(headGap).items_center()
-      .child(div().flex_none().font_family(FONT.mono).text_size(FS.title).font_weight(FW.semibold).text_color(t.foreground).child(track("fleet")))
-      .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .children(primarySpecs.map((b) => makeBit(b.text, b.color)))
-      .when(plan.showSecondary, (e) => e.children(secondarySpecs.map((b) => makeBit(b.text, b.color))))
-      .when(!plan.showSecondary, (e) => e.child(div().id("header-overflow").flex_none().font_family(FONT.mono).text_size(FS.caption).text_color(t.muted)
-        .role("status").accessibility_label(overflowTip).tooltip(overflowTip).child(overflowText)));
-    const close = div().id("fleet-close").flex_none().w(24).h(24).min_w(24).min_h(24).flex().items_center().justify_center().rounded(3).text_color(t.muted).cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .active((s) => s.bg(alpha(t.foreground, 0.14)).opacity(0.85))
+      .child(div().flex_none().text_size(FS.title).font_weight(FW.semibold).text_color(t.foreground).child("Fleet"))
+      .children(states.slice(0, fit.stateCount).map(({ word, count }) =>
+        h_flex().flex_none().items_center().gap(gap).role("status").accessibility_label(`${count} ${word}`)
+          .when(count > 0, (e) => e.child(glyph(t, word, true, markSize)))
+          .child(div().font_family(FONT.mono).text_size(FS.caption).font_weight(FW.medium)
+            .text_color(count ? ink(t, word) : t.dim).child(String(count)))
+          .child(div().text_size(FS.label).text_color(count ? t.muted : t.dim).child(word))))
+      .child(div().when(!fit.full, (e) => e.id("header-overflow")).min_w(0).truncate().text_size(FS.label).text_color(t.muted)
+        .role("status").accessibility_label(breakdown).tooltip(breakdown).child(fit.text));
+    const close = div().id("fleet-close").flex_none().w(closeSize).h(closeSize).flex().items_center().justify_center()
+      .rounded(R.control).border(2).border_color(alpha(t.focus, 0)).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .active((s) => s.bg(t.selected).opacity(0.85))
       .transition("opacity", FAST)
-      .tooltip("close (esc)")
+      .tooltip("Close Fleet (Esc)")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.close(); })
       .child(ic("close", 14, t.muted));
-    const shownList = allMachines.slice(0, plan.shownCount);
-    const moreMachines = allMachines.slice(plan.shownCount);
-    const machineBit = (/** @type {any} */ m) => {
-      const name = machineName(m);
-      const state = machineState(m);
-      const label = `machine ${name} · ${state}`;
-      const iconName = state === "ready" ? "status-done" : state === "loading" ? "status-working" : "status-ended";
-      return h_flex().id(`machine-${name}`).flex_none().gap(4).items_center().role("status").accessibility_label(label).tooltip(label)
-        .child(ic(iconName, 11, state === "ready" ? t.muted : t.dim))
-        .child(div().flex_none().max_w(plan.maxMachineW).min_w(0).truncate().font_family(FONT.mono).text_size(FS.caption).text_color(state === "ready" ? t.muted : t.dim).tooltip(label).child(name));
-    };
-    const moreMachinesTip = `${moreMachines.length} more machine${moreMachines.length === 1 ? "" : "s"}: ${moreMachines.map((m) => `${machineName(m)} ${machineState(m)}`).join(" · ")} · ${allMachineTip}`;
+    const machineTip = `Machines: ${hosts.map((m) => `${m.name} ${m.state}`).join(" · ")}`;
     const right = h_flex().flex_none().gap(headGap).items_center()
-      .children(shownList.map(machineBit))
-      .when(moreMachines.length > 0, (e) => e.child(h_flex().id("header-machines-more").flex_none().font_family(FONT.mono).text_size(FS.caption).text_color(t.muted)
-        .role("status").accessibility_label(moreMachinesTip).tooltip(moreMachinesTip).child(`+${moreMachines.length}`)))
-      .child(div().flex_none().w(1).h(14).bg(t.hairline))
-      .when(plan.showClock, (e) => e.child(makeBit(clockStr, t.muted)))
-      .child(this.a11y(close, "close Fleet (esc)"));
+      .children(hosts.slice(0, fit.shown).map(({ name, state }) => {
+        const label = `Machine ${name} · ${state}`;
+        const status = state === "ready" ? "done" : state === "loading" ? "working" : "ended";
+        return h_flex().id(`machine-${name}`).flex_none().gap(gap).items_center().role("status").accessibility_label(label).tooltip(label)
+          .child(glyph(t, status, true, markSize))
+          .child(div().max_w(maxMachineW).min_w(0).truncate().text_size(FS.label).text_color(t.muted).child(name));
+      }))
+      .when(fit.more > 0, (e) => e.child(div().id("header-machines-more").flex_none().font_family(FONT.mono).text_size(FS.caption).text_color(t.muted)
+        .role("status").accessibility_label(machineTip).tooltip(machineTip).child(`+${fit.more}`)))
+      .when(fit.showClock, (e) => e.child(div().flex_none().font_family(FONT.mono).text_size(FS.caption).text_color(t.dim).child(clockStr)))
+      .child(this.a11y(close, "Close Fleet (Esc)"));
     return h_flex().id("fleet-header").h(HEADER).flex_none().px(padX).gap(headGap).items_center().border_b(1).border_color(t.hairline)
       .child(left)
       .child(right);
@@ -2115,10 +2090,12 @@ export default class Fleet extends View {
   render(cx) {
     const t = palette(theme());
     const now = Date.now();
+    // The size callback measures the outer frame. Plan every row inside its border.
+    const inner = (/** @type {number} */ px, /** @type {number} */ z) => Math.max(0, px / z - 2 * FRAME);
     const z = zoom();
     if (this.winWidth != null && this.winHeight != null) {
-      this.width = this.winWidth / z;
-      this.height = this.winHeight / z;
+      this.width = inner(this.winWidth, z);
+      this.height = inner(this.winHeight, z);
     }
     const live = terminals();
     const paneAgents = agents();
@@ -2155,7 +2132,7 @@ export default class Fleet extends View {
     if (nextHistory !== this.history) { this.history = nextHistory; localStorage.setItem("history", JSON.stringify(nextHistory)); }
 
     this.tokens = t;
-    const probeVh = Math.max(0, this.height - HEADER - FOOTER - this.legendRowH(false));
+    const probeVh = this.viewportH(false);
     const scopeProbe = layoutCanvas(roots, messageEdges(this.log), Math.max(0, this.width), { moved: this.moved, folded: this.effectiveFolded(roots, this.filter), height: probeVh });
     const scopedPre = scopeProbe.areas.length > 0 && (this.mode === "space" || (this.mode === "auto" && !scopeProbe.fits));
     // Tab indices follow visual reading order: header, rail (when scoped), canvas, footer.
@@ -2173,13 +2150,13 @@ export default class Fleet extends View {
     this.tabCursor = afterCanvas;
     const legend = this.legend(t);
     const footer = this.footer(t);
-    return v_flex().id("fleet").size_full().min_h(0).bg(t.background).border(1).border_color(t.border).rounded(8)
+    return v_flex().id("fleet").size_full().min_h(0).bg(t.background).border(FRAME).border_color(t.border).rounded(R.window)
       .font_family(FONT.ui).text_color(t.foreground).text_size(FS.body)
       .track_focus(this.handle)
       .on_size_change((size, cx) => {
         this.winWidth = size.width; this.winHeight = size.height;
         const z = zoom();
-        const w = size.width / z, h = size.height / z;
+        const w = inner(size.width, z), h = inner(size.height, z);
         if (Math.abs(w - this.width) < 4 && Math.abs(h - this.height) < 4) return;
         this.width = w; this.height = h;
         if (this.sel) this.pendingReveal = this.sel;
