@@ -1,52 +1,132 @@
 ---
 name: effective-ml
-description: "Apply Yaron Minsky's nine Effective ML lessons when designing or reviewing Rust types, enums, constructors, module APIs and error handling: making illegal states unrepresentable, exhaustive matches, visible fallibility. Not for explaining these ideas to someone (explainer) or for non-Rust code."
+description: "Use when designing, reviewing or auditing Rust types, enums, constructors, module APIs, error handling or a crate's data model: making illegal states unrepresentable, branding primitives, parsing at edges, checking claimed laws."
 ---
 
 # Effective ML, for Rust
 
-Goal: Rust code a reviewer can trust by reading, because the compiler rules out the bugs that matter. The
-lessons come from Jane Street, where a bad value costs money. Sources: Minsky's
-[Effective ML](https://blog.janestreet.com/effective-ml/) (the nine lessons) and
-[Effective ML Revisited](https://blog.janestreet.com/effective-ml-revisited/) (code for five of them).
+Goal: Rust code that a reviewer can trust by reading, because the compiler rules out the bugs that matter.
+The principles live in `lenses/`. Read a lens file only when a step below calls for it. Every script prints
+its own usage. `SKILL_DIR` is this folder's absolute path. Pass it to every subagent.
 
-Lesson 1 is the reason for the others; lesson 8 is the brake on 2, 3 and 7. Below, each lesson gets only
-what is specific to Rust or easy to get wrong.
+## Lenses
 
-1. **Favor readers over writers.** Domain-named types (`Strike`, not `f64`), explicit return types on public
-   APIs, `Option`/`Result` instead of sentinels. Test: can a reviewer tell what is legal from the signature?
-2. **Create uniform interfaces.** Types of one kind expose the same operations under the same names. Implement
-   the standard traits that are meaningful for the type, and keep them consistent: `Display`/`FromStr` round
-   trip exactly where both exist, `Ord` only for a real total order, `Hash` agreeing with `Eq`. Generate a
-   family of types from one table so no member drifts.
-3. **Make illegal states unrepresentable.** If a field combination is never valid, make it unbuildable: one
-   enum variant per state carrying that state's fields. Minsky's connection example: `Connected` carries a
-   mandatory session id and an optional `last_ping: Option<(Time, PingId)>`, because a session exists before
-   its first ping. An `Option` is right when the value is independently absent; it is wrong when it is
-   "always `Some` when kind == X". Value constraints go in a newtype with a private field and a checked
-   constructor. Signs you skipped it: a `bool` that must agree with another field, a doc comment like "must
-   not be NaN".
-4. **Code for exhaustiveness.** No `_ =>` on enums you own, so a new variant breaks every match that needs a
-   decision (`clippy::wildcard_enum_match_arm`). Use `#[non_exhaustive]` only for consumers you don't
-   control: across a closed workspace it forces exactly the wildcard this lesson forbids.
-5. **Open few modules.** No glob imports beyond a well-known prelude and `use super::*` in tests. Import the
-   module, not the item, when the item name is generic (`fields::encode`).
-6. **Make common errors obvious.** Fallible operations return `Option`/`Result`; a panicking variant says so
-   at the call site (`expect("why")`, an `_or_panic` name, documented `# Panics`). `_unchecked` means
-   something else: an unsafe precondition whose violation is undefined behaviour, not a panic. `#[must_use]`
-   on fallible results; error enums name the cause. Which panics to forbid by lint is project policy.
-7. **Avoid boilerplate.** Each fact once: `derive`, or a small `macro_rules!` over one table producing the
-   enum, parser, printer and `ALL`. A macro must delete real duplication and document what it generates.
-8. **Avoid complex type-hackery.** Newtypes, enums and private fields cover almost every case. Phantom types,
-   typestate or sealed traits only when they remove a bug class from many call sites. Wrap a primitive when two
-   meanings already share it or it carries an invariant, not because it is a primitive.
-9. **Don't be puritanical about purity.** Mutation is fine when it is local and owned; `fn apply(&mut self)`
-   is as testable as `fn merge(self) -> Self`. "Pure" here means free of I/O and framework dependencies.
-   Avoid shared mutable state a reader can't trace.
+| Lens | Question | Principles |
+|---|---|---|
+| **S** `lenses/shape.md` | Can a type hold a value the domain forbids? | S1 illegal states · S2 model the domain · S3 exhaustive matches · S4 brand primitives · S5 units · S6 smart constructors · S7 refinement · S8 typestate/typed keys · S9 sealed traits |
+| **I** `lenses/surface.md` | Can a reader trust the API and its edges without reading the body? | I1 readers over writers · I2 uniform interfaces · I3 few open modules · I4 reader load · I5 each fact once · I6 parse don't validate · I7 pure core · I8 authoritative schema · I9 anti-corruption layer |
+| **B** `lenses/behaviour.md` | Do operations fail visibly, converge, and obey the laws they claim? | B1 obvious errors · B2 local vs shared mutation · B3 idempotence · B4 separate before serializing · B5 claimed laws checked · B6 behaviour not implementation |
+| **R** `lenses/restraint.md` | Is the cure worse than the disease? (the brake; the arbiter applies it) | R1 no type-hackery · R2 subtract first · R3 migrate then delete · R4 lints over prose |
 
-## Reviewing
+Lesson 1 (readers) is the reason for all of them. R is the brake on everything.
 
-Look for, in order of payoff: field combinations that break an invariant (3); `Option` fields that depend on
-another field (3); `_ =>` on crate-local enums (4); two meanings sharing one primitive (1, 8); panics that are
-unnamed or unexplained (6); duplicated tables (7); generics or traits that don't remove a real bug class (8).
-Report each with the lesson it breaks and the smallest change that fixes it.
+## Protocol
+
+Modes: **review** a diff, **audit** a crate, or **design** a new model from a spec. Run from the workspace root.
+
+**0. Scope**
+
+```sh
+node $SKILL_DIR/scripts/scope.mjs --diff [<base>] | --crate <name> | --path <p>   # → crates + files
+RUN=target/effective-ml/$(date +%Y%m%d-%H%M); mkdir -p $RUN
+```
+
+Design mode: first write the draft types into the crate as a real module that compiles, so the same tools can
+read them.
+
+**1. Gather** (once per crate in scope)
+
+```sh
+node $SKILL_DIR/scripts/model.mjs  --crate <name> --out $RUN/model.json
+node $SKILL_DIR/scripts/smells.mjs <crate-dir> --model $RUN/model.json --out $RUN/smells.jsonl   # --no-clippy if the build is broken
+for L in S I B R; do jq -c "select(.lens==\"$L\")" $RUN/smells.jsonl > $RUN/smells-$L.jsonl; done
+```
+
+**2. Map and study.** Draw the model, show it, and write down what it claims.
+
+```sh
+node $SKILL_DIR/scripts/graph.mjs $RUN/model.json --out $RUN/graph             # whole crate
+node $SKILL_DIR/scripts/graph.mjs $RUN/model.json --out $RUN/graph-focus --focus A,B --depth 2
+```
+
+- Show `$RUN/graph/index.md` to the user. In Herdr use the `herdr-peruse:peruse` skill. Otherwise use
+  `terminal-browser`, or paste the Mermaid block that matters into chat.
+- Study the graph before reading any source. `types.mmd` shows what composes what. `enums.mmd` shows which
+  state carries which data. In `primitives.mmd`, fan-in shows one primitive carrying several meanings.
+- Write `$RUN/invariants.md`, one row per rule the domain imposes. Columns: invariant · stated where
+  (doc / spec / user) · enforced by (**type** / **constructor** / **runtime check** / **doc only**) ·
+  `file:line`. Seed it from:
+  ```sh
+  jq -r '.types[]|select(.invariants|length>0)|"\(.name)\t\(.invariants|join(" / "))\t\(.at)"' $RUN/model.json
+  ```
+- Ask the user now about any invariant the code can't settle. Don't wait until after the fan-out.
+
+**3. Fan out.** Choose the size first.
+
+- **Small** (a diff under about 50 changed lines, or one type): don't spawn anything. Read only the lens
+  sections whose ids appear in `smells.jsonl`. Apply `agents/lens.md` yourself, then go to step 4 as your own
+  arbiter.
+- **Otherwise:** spawn three strong-model subagents in parallel, one each for S, I and B, using whatever
+  orchestration you have. Each one's brief is `agents/lens.md` plus:
+  `SKILL_DIR`, `RUN`, its lens letter, the scope JSON and any user answers from step 2. Each writes
+  `$RUN/lens-<X>.json` and passes `findings.mjs check`.
+
+**4. Arbitrate.**
+
+```sh
+node $SKILL_DIR/scripts/findings.mjs check $RUN/lens-*.json
+node $SKILL_DIR/scripts/findings.mjs merge $RUN/lens-*.json > $RUN/merged.json
+```
+
+Spawn one strong subagent with `agents/arbiter.md` as its brief. It vetoes findings using R1-R4, resolves
+conflicts, ranks, and writes `$RUN/final.json` and `$RUN/report.md`. Show the user `report.md` along with a
+`graph.mjs --focus` view of the types at the top of the ranking. Put the `questions` from `final.json` to the
+user before you change any code.
+
+**5. Design and correct.** Work through the accepted findings in rank order, one at a time:
+
+1. Before the edit:
+   ```sh
+   node $SKILL_DIR/scripts/graph.mjs $RUN/model.json --out $RUN/before-<id> --focus <Type>
+   ```
+2. Apply the smallest fix from the finding.
+3. Let the compiler list the callers and migrate all of them in the same change (R3):
+   ```sh
+   cargo check --workspace --message-format short
+   ```
+4. If the finding names a lint, add it to `[workspace.lints]` (R4).
+5. Rebuild the model and redraw the same focus to show the before and after:
+   ```sh
+   node $SKILL_DIR/scripts/model.mjs --crate <name> --out $RUN/after/model.json
+   node $SKILL_DIR/scripts/graph.mjs $RUN/after/model.json --out $RUN/after-<id> --focus <Type>
+   ```
+
+Design mode repeats steps 1-5 on the draft until no finding is `blocking`.
+
+**6. Verify.**
+
+```sh
+cargo check --workspace && cargo clippy --workspace --all-targets && cargo test --workspace
+node $SKILL_DIR/scripts/smells.mjs <crate-dir> --model $RUN/after/model.json --out $RUN/after/smells.jsonl
+node $SKILL_DIR/scripts/findings.mjs diff $RUN/smells.jsonl $RUN/after/smells.jsonl --findings $RUN/final.json
+```
+
+Done when `diff` exits 0, which means no new smells and no blocking finding still open, and every
+"check by hand" finding has been checked. Report closed, open and deferred findings with `file:line`.
+
+## Reporting a finding outside the protocol
+
+When the user asks a quick question rather than for a review, give the principle id, the evidence
+(`file:line`), the concrete bad outcome, and the smallest fix. Read only the lens file that holds that id.
+
+## Scripts
+
+| Script | Does |
+|---|---|
+| `scope.mjs` | diff, crate or path → `{crates, files}` |
+| `model.mjs` | rustdoc JSON (stable Rust, `RUSTC_BOOTSTRAP=1`) → `model.json`: types, fields with visibility, variants, derives and impls, constructors, invariant and law lines from docs, fns, edges |
+| `graph.mjs` | `model.json` → `types.mmd`, `enums.mmd`, `primitives.mmd` and `index.md` (diagrams plus a fact table) |
+| `smells.mjs` | model-, clippy- and lint-config detectors → JSONL leads tagged with principle ids |
+| `findings.mjs` | `check`, `merge`, `report`, and `diff` between runs, against `references/findings.schema.json` |
+
+Tests: `node --test $SKILL_DIR/scripts/test/`. Sources and attribution: `references/sources.md`.

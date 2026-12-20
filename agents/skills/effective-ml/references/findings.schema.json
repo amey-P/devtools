@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "effective-ml/findings",
+  "title": "One lens's findings (lens-S.json, lens-I.json, lens-B.json) or the arbiter's final.json",
+  "type": "object",
+  "required": ["lens", "findings"],
+  "additionalProperties": false,
+  "properties": {
+    "lens": { "enum": ["S", "I", "B", "final"] },
+    "scope": { "type": "string", "description": "What was read: crate, diff range or focus types" },
+    "questions": {
+      "type": "array",
+      "description": "Domain questions the code can't settle; the main agent asks the user",
+      "items": { "type": "string" }
+    },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["id", "principle", "severity", "where", "evidence", "why", "fix", "brake_checked", "confidence"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[SIB]-[0-9]+$", "description": "Lens letter + running number, e.g. S-3" },
+        "principle": { "type": "string", "pattern": "^[SIBR][0-9]+$", "description": "Lens file principle id, e.g. S1" },
+        "severity": {
+          "enum": ["blocking", "should", "consider"],
+          "description": "blocking: a value the domain forbids can be built or reach a consumer; should: a reader or a future change will be misled; consider: an improvement with a real but small payoff"
+        },
+        "where": {
+          "type": "object",
+          "required": ["file", "line"],
+          "additionalProperties": false,
+          "properties": {
+            "file": { "type": "string" },
+            "line": { "type": "integer", "minimum": 0 },
+            "type": { "type": "string", "description": "Type or fn path the finding is about" }
+          }
+        },
+        "evidence": { "type": "string", "description": "Code quoted or a model.json fact that shows the problem; no inference here" },
+        "why": { "type": "string", "description": "The concrete bad outcome: which value, which consumer" },
+        "fix": {
+          "type": "object",
+          "required": ["summary"],
+          "additionalProperties": false,
+          "properties": {
+            "summary": { "type": "string" },
+            "snippet": { "type": "string", "description": "Rust, after-state, at most ~15 lines" },
+            "breaks_api": { "type": "boolean" },
+            "callers": { "type": "integer", "description": "Call sites to migrate (R3), from rg or the compiler" }
+          }
+        },
+        "brake_checked": { "type": "boolean", "description": "The principle's Brake line was checked and does not apply" },
+        "confidence": { "enum": ["high", "medium", "low"] },
+        "smells": { "type": "array", "items": { "type": "string" }, "description": "smells.jsonl entries this confirms, as id@file:line" },
+        "lenses": { "type": "array", "items": { "enum": ["S", "I", "B"] }, "description": "Set by merge: lenses that reported it" },
+        "verdict": { "enum": ["accept", "veto", "defer"], "description": "Set by the arbiter" },
+        "verdict_reason": { "type": "string", "description": "Set by the arbiter; cites an R principle on veto" },
+        "rank": { "type": "integer", "minimum": 1, "description": "Set by the arbiter; 1 = do first" }
+      }
+    }
+  }
+}
