@@ -73,12 +73,12 @@ function extract(doc, pkg) {
     const f = index[fid];
     const t = f.inner.struct_field;
     return { name: f.name, ty: renderTy(t), vis: renderVis(f.visibility, modOf(owner)), refs: pathIds(t).filter(local).map(String),
-      ext: extern(t), prims: primitivesIn(t), at: where(f) };
+      ext: extern(t), prims: primitivesIn(t), invariants: invariantLines(f.docs), at: where(f) };
   };
   const fieldsOf = (kind, owner) => {
     if (kind === "unit" || kind === "plain" || kind == null) return [];
     if (kind.plain) return kind.plain.fields.map((f) => field(f, owner));
-    if (kind.tuple) return kind.tuple.map((fid, i) => (fid == null ? { name: String(i), ty: "<stripped>", vis: "private", refs: [], prims: [] }
+    if (kind.tuple) return kind.tuple.map((fid, i) => (fid == null ? { name: String(i), ty: "<stripped>", vis: "private", refs: [], prims: [], invariants: [] }
       : { ...field(fid, owner), name: String(i) }));
     if (kind.struct) return kind.struct.fields.map((f) => field(f, owner));
     return [];
@@ -92,6 +92,7 @@ function extract(doc, pkg) {
     const selfKind = params[0]?.name === "self" ? params[0].ty : null;
     return { id: String(id), owner: owner ?? null, name: it.name, path: owner ? `${owner}::${it.name}` : fullPath(id), vis: renderVis(it.visibility, owner ? null : modOf(id)),
       params: selfKind ? params.slice(1) : params, self: selfKind, ret: renderTy(sig.output),
+      retRefs: pathIds(sig.output).filter(local).map(String),
       laws: lawLines(it.docs), at: where(it) };
   };
 
@@ -109,7 +110,7 @@ function extract(doc, pkg) {
       at: where(it), attrs, nonExhaustive: attrs.some((a) => attrName(a) === "non_exhaustive"),
       mustUse: attrs.some((a) => attrName(a) === "must_use"), doc: (it.docs ?? "").split("\n")[0],
       invariants: invariantLines(it.docs), laws: lawLines(it.docs),
-      fields: [], variants: [], derives: [], impls: [], ctors: [], methods: [],
+      fields: [], variants: [], derives: [], impls: [], ctors: [], methods: [], consts: [],
     };
     if (kind === "type_alias") {
       t.target = renderTy(it.inner.type_alias.type);
@@ -126,6 +127,7 @@ function extract(doc, pkg) {
     for (const iid of it.inner[kind].impls ?? []) {
       const imp = index[iid]?.inner?.impl;
       if (!imp || imp.is_synthetic || imp.blanket_impl) continue;
+      for (const mid of imp.items) if (index[mid]?.inner?.assoc_const) t.consts.push(index[mid].name);
       if (imp.trait) {
         const name = imp.trait.path.split("::").pop();
         const derived = (index[iid].attrs ?? []).map(attrSource).some((a) => attrName(a) === "automatically_derived");

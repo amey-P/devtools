@@ -86,11 +86,40 @@ test("model: fields, visibility, aliases, constructors, impls", () => {
   assert.ok(model.edges.some((e) => e.from === type("Order").id && e.to === type("Money").id));
 });
 
+test("model: field invariants, return refs, associated consts, non_exhaustive, hand-written trait impls", () => {
+  const fill = type("Fill");
+  assert.deepEqual(fill.fields.map((f) => f.invariants.length), [1, 0], "only the field whose doc states an invariant");
+  assert.match(fill.fields[0].invariants[0], /^Must agree with `fill`/);
+  assert.deepEqual(fill.invariants, ["Invariant: `fill` is `Some` only when `filled` is true."]);
+  assert.deepEqual(type("Ticker").fields[0].invariants, []);
+
+  const sideFor = model.fns.find((f) => f.name === "side_for");
+  assert.equal(sideFor.ret, "Side");
+  assert.deepEqual(sideFor.retRefs, [type("Side").id], "the local type its return type names");
+
+  assert.deepEqual(type("Kind").consts, ["ALL"]);
+  assert.deepEqual(type("Ticker").consts, []);
+  assert.ok(type("Kind").impls.includes("Display") && type("Kind").impls.includes("FromStr"));
+  assert.deepEqual(type("Kind").methods.map((m) => m.name), ["as_str"]);
+
+  assert.equal(type("Venue").nonExhaustive, true);
+  assert.deepEqual(type("Venue").attrs, ["#[non_exhaustive]"]);
+  assert.equal(type("Kind").nonExhaustive, false);
+
+  const holders = new Set(model.edges.filter((e) => e.to === type("Px").id).map((e) => e.from));
+  assert.equal(holders.size, 2, "Px is held by two structs");
+
+  const names = (t) => new Set(t.fields.map((f) => f.name));
+  const [a, b] = [names(type("OrderRequest")), names(type("OrderAck"))];
+  assert.ok(a.size >= 4 && b.size >= 4 && [...b].filter((n) => a.has(n)).length / new Set([...a, ...b]).size >= 0.7);
+});
+
 test("smells: each detector fires on its item", () => {
   for (const [id, subject] of [
     ["S4", "pub type Money"], ["S4", "Stats"], ["S1", "Order: bool"], ["S1", "Ohlc: doc states"],
     ["S6", "Ohlc::new"], ["S6", "Stats: built by Default"], ["I2", "Label"], ["I6", "lookup(ticker"],
-    ["B5", "Side"], ["S3", "_ => false"], ["B1", "unwrap()"], ["R4", "wildcard_enum_match_arm"],
+    ["B5", "Side"], ["S3", "_ => false"], ["S3", "_ => Side::Sell"], ["B1", "unwrap()"], ["R4", "wildcard_enum_match_arm"],
+    ["S4", "pub type Px"], ["S1", "Fill: bool"], ["S1", "Fill: doc states"],
   ]) assert.equal(has(id, subject).length, 1, `${id} on ${subject}: ${JSON.stringify(smells.filter((s) => s.id === id))}`);
 });
 
@@ -125,12 +154,12 @@ test("graph: offline explorer with embedded data, and a text fact sheet", () => 
   assert.deepEqual(data.types.find((t) => t.name === "Side").variants.map((v) => v.name), ["Buy", "Sell"]);
   assert.ok(data.edges.some((e) => e.from === id("Order") && e.to === id("Money")));
   assert.ok(data.smells.some((s) => s.owner === id("Ohlc")), "smells are tied to their type");
-  assert.equal(data.prims.find((p) => p.prim === "f64").uses.filter((u) => u.via === id("Money")).length, 3);
+  assert.equal(data.prims.find((p) => p.prim === "f64").uses.filter((u) => u.via === id("Money")).length, 4);
 
   const facts = readFileSync(join(run, "graph/facts.md"), "utf8");
   assert.match(facts, /\| `Order` \| struct pub \| 2\/2 \|/);
   assert.match(facts, /`Order` → `Money` \(field: limit\)/);
-  assert.match(facts, /`f64` · 4: .*Ohlc\.low \(via Money\)/);
+  assert.match(facts, /`f64` · 9: .*Ohlc\.low \(via Money\)/);
   assert.match(facts, /`Side`: Buy · Sell/);
 });
 
