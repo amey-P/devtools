@@ -1,12 +1,18 @@
 // state.mjs: the page's state, one store, and its URL hash. Pure: no DOM.
 //
-//   #tab=enums&open=c:norma,d:norma/bus&more=f:norma/key.rs&focus=Order&depth=2&select=Order&budget=80
+//   #at=t:norma::Price&depth=2&private=1&crates=norma,tabula
+//   #at=f:norma/bus/key.rs      (a file: its crate and folders open, the rest closed)
+//   #at=c:norma | #at=w         (a crate, or the workspace)
+//
+// `at` is where the reader came in: w (workspace), c:<crate>, f:<file id> or t:<type>. A type is also the focus.
+// Older hashes still decode: #focus=Order&depth=2&open=c:norma,d:norma/bus&more=…&tab=enums&select=…&budget=80.
 //
 // `open: null` means "not chosen yet": the page fills the node budget. `budget: null` means "fit the window".
 
 export function initial(crates) {
   return {
     tab: "types",
+    at: null,
     open: null,
     more: new Set(),
     selected: null,
@@ -39,25 +45,32 @@ export function createStore(state) {
 
 const TABS = ["types", "enums", "prims"];
 
-/** `nameOf(id)` spells a type for people (its name when unique); groups keep their ids. */
-export function encodeHash(s, nameOf) {
-  const p = new URLSearchParams();
-  if (s.tab !== "types") p.set("tab", s.tab);
-  if (s.open) p.set("open", [...s.open].join(","));
-  if (s.more.size) p.set("more", [...s.more].join(","));
-  if (s.focus) { p.set("focus", nameOf(s.focus)); p.set("depth", String(s.depth)); }
-  if (s.selected && s.selected !== s.focus) p.set("select", nameOf(s.selected));
-  if (s.budget != null) p.set("budget", String(s.budget));
-  return p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
+/** `w`, `c:<crate>`, `f:<crate>/<file>` or `t:<type>` → {kind, id}; null if malformed. A type id goes through `find`. */
+export function parseAt(text, find) {
+  if (text === "w") return { kind: "w", id: null };
+  const m = text.match(/^([cft]):(.+)$/);
+  if (!m) return null;
+  if (m[1] === "t") { const id = find(m[2]); return id ? { kind: "t", id } : null; }
+  return { kind: m[1], id: m[2] };
 }
 
-/**
- * Hash → state patch, plus `unknown`: the ids the hash names that the page doesn't have (a type that was renamed
- * or removed since the link was made). `find(text)` turns a type name, `crate::Name` or id back into an id (or
- * null). Group ids (`c:`, `d:`, `f:`) can't be checked without the tree, so they pass through; unknown ids are
- * dropped from the patch.
- */
-export function decodeHash(hash, find) {
+/** The group ids a crate or file place opens, outermost first: `f:norma/bus/key.rs` → c:norma, d:norma/bus, f:norma/bus/key.rs. */
+export function openChain(at) {
+  if (at.kind === "c") return [`c:${at.id}`];
+  if (at.kind !== "f") return [];
+  const [crate, ...rest] = at.id.split("/");
+  const dirs = rest.slice(0, -1);
+  const chain = [`c:${crate}`];
+  dirs.forEach((_, i) => chain.push(`d:${crate}/${dirs.slice(0, i + 1).join("/")}`));
+  chain.push(`f:${at.id}`);
+  return chain;
+}
+
+/** Hash → state patch, plus `unknown`: the ids the hash names that the page doesn't have (a type that was renamed
+ *  or removed since the link was made, a crate that is not in view). `find(text)` turns a type name, `crate::Name`
+ *  or id back into an id (or null); `crates` lists the crates in view. Group ids (`c:`, `d:`, `f:`) can't be checked
+ *  without the tree, so they pass through. Unknown ids are dropped from the patch. */
+export function decodeHash(hash, find, crates = null) {
   const p = new URLSearchParams(hash.replace(/^#/, ""));
   const out = {};
   const unknown = [];
@@ -84,9 +97,46 @@ export function decodeHash(hash, find) {
   if (focus) { out.focus = focus; out.depth = Number(p.get("depth")) || 1; out.selected = focus; }
   const sel = named("select");
   if (sel) out.selected = sel;
+
+  const at = p.get("at");
+  if (at) {
+    const a = parseAt(at, find);
+    if (!a) unknown.push(at);
+    else if (a.kind === "t") { out.at = a; out.focus = a.id; out.depth = Number(p.get("depth")) || 1; out.selected = a.id; }
+    else {
+      out.at = a;
+      if (a.kind === "c" || a.kind === "f") out.open = new Set(openChain(a));
+    }
+  }
   const budget = Number(p.get("budget"));
   if (budget > 0) out.budget = budget;
+  if (p.get("private") === "1") out.f = { private: true };
+  if (crates && p.get("crates")) {
+    const names = p.get("crates").split(",").filter(Boolean);
+    names.filter((c) => !crates.includes(c)).forEach((c) => unknown.push(c));
+    out.crates = new Set(names.filter((c) => crates.includes(c)));
+  }
   return { ...out, unknown };
+}
+
+/** State → hash. `at` is the focus's type when there is one, else the stored `at`. `allCrates` makes a
+ *  crates= filter appear only when it narrows the view. */
+export function encodeHash(s, nameOf, allCrates = []) {
+  const p = new URLSearchParams();
+  if (s.tab !== "types") p.set("tab", s.tab);
+  const at = s.focus ? { kind: "t", id: s.focus } : s.at;
+  if (at && at.kind === "t") p.set("at", `t:${nameOf(at.id)}`);
+  else if (at && at.kind !== "w") p.set("at", `${at.kind}:${at.id}`);
+  if (!at) {
+    if (s.open) p.set("open", [...s.open].join(","));
+    if (s.more.size) p.set("more", [...s.more].join(","));
+  }
+  if (s.focus) p.set("depth", String(s.depth));
+  if (s.selected && s.selected !== s.focus) p.set("select", nameOf(s.selected));
+  if (s.budget != null) p.set("budget", String(s.budget));
+  if (s.f?.private) p.set("private", "1");
+  if (allCrates.length && s.crates && s.crates.size < allCrates.length) p.set("crates", [...s.crates].join(","));
+  return p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
 }
 
 /** Budget that fits the window: about one box per 16000 px² (labels stay readable at fit), kept between 20 and 100. */

@@ -29,8 +29,9 @@ const elk = new window.ELK();
 
 const { nameOf, find } = X;
 
-const { unknown, ...fromHash } = decodeHash(location.hash, find);
-const store = createStore({ ...initial(X.crates), ...fromHash });
+const { unknown, ...fromHash } = decodeHash(location.hash, find, X.crates);
+const start = initial(X.crates);
+const store = createStore({ ...start, ...fromHash, f: { ...start.f, ...(fromHash.f ?? {}) } });
 const panel = createPanel(X, { detail: $("#detail"), findings: $("#findings"), legend: $("#legend") });
 if (unknown.length) say(`unknown: ${unknown.join(", ")}`);
 
@@ -237,7 +238,7 @@ function reset() {
 }
 
 function writeHash(s) {
-  const h = encodeHash(s, nameOf);
+  const h = encodeHash(s, nameOf, X.crates);
   history.replaceState(null, "", h ? `#${h}` : location.pathname + location.search);
 }
 

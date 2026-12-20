@@ -12,7 +12,7 @@ const { cut, fillBudget, openGroup, reveal, refit, close, CAP } = await import(n
 const { lift } = await import(new URL("explorer/edges.mjs", A));
 const { elkGraph, layout, parents, route } = await import(new URL("explorer/layout.mjs", A));
 const ELK = createRequire(import.meta.url)(new URL("vendor/elk.bundled.cjs", A).pathname);
-const { decodeHash, encodeHash } = await import(new URL("explorer/state.mjs", A));
+const { decodeHash, encodeHash, initial, openChain } = await import(new URL("explorer/state.mjs", A));
 const { createPanel } = await import(new URL("explorer/panel.mjs", A));
 
 const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", vis: "pub",
@@ -81,7 +81,7 @@ test("explorer: a link names the crate when the name is not unique; hash decodin
   assert.deepEqual(patch.open, new Set(["c:norma", "norma:1"]), "unknown ids are dropped from the open set");
   assert.deepEqual(patch.more, new Set());
   assert.deepEqual(patch.unknown, ["zz:9", "Nope"]);
-  assert.match(encodeHash({ tab: "types", open: null, more: new Set(), focus: "norma:3", depth: 2, selected: "norma:3" }, X.nameOf), /focus=Quote/);
+  assert.match(encodeHash({ tab: "types", open: null, more: new Set(), focus: "norma:3", depth: 2, selected: "norma:3" }, X.nameOf), /at=t:Quote/);
   assert.deepEqual(decodeHash("", X.find).unknown, []);
 });
 
@@ -186,4 +186,42 @@ test("layout: nested ELK graph, boxes inside their containers, routes end on bor
   const pts = route(parentOf, pos, e.from, e.to);
   const onBorder = (b, [x, y]) => Math.min(Math.abs(x - b.x), Math.abs(x - b.x - b.w), Math.abs(y - b.y), Math.abs(y - b.y - b.h)) < 0.5;
   assert.ok(onBorder(pos.get(e.from), pts[0]) && onBorder(pos.get(e.to), pts.at(-1)));
+});
+
+test("hash: at, filters and crates round-trip; old focus/open hashes still decode", () => {
+  const D = { types: [type("norma", 1, "Key", "norma/src/key.rs:1"), type("other", 2, "Key", "other/src/key.rs:1"),
+    type("norma", 3, "Quote", "norma/src/quote.rs:1"), type("norma", 4, "Price", "norma/src/bus/price.rs:9")],
+  edges: [], findings: [], smells: [], prims: [] };
+  const X = index(D);
+  const dec = (h) => decodeHash(h, X.find, X.crates);
+  const enc = (patch) => encodeHash({ ...initial(X.crates), ...patch }, X.nameOf, X.crates);
+
+  const t = dec("#at=t:norma::Key&depth=2&private=1&crates=norma");
+  assert.deepEqual([t.at, t.focus, t.depth, t.selected], [{ kind: "t", id: "norma:1" }, "norma:1", 2, "norma:1"]);
+  assert.deepEqual(t.f, { private: true });
+  assert.deepEqual([...t.crates], ["norma"]);
+  assert.equal(enc(t), "at=t:norma%3A%3AKey&depth=2&private=1&crates=norma".replace(/%3A/g, ":"));
+
+  const f = dec("#at=f:norma/bus/key.rs");
+  assert.deepEqual(f.at, { kind: "f", id: "norma/bus/key.rs" });
+  assert.deepEqual([...f.open], ["c:norma", "d:norma/bus", "f:norma/bus/key.rs"]);
+  assert.equal(enc(f), "at=f:norma/bus/key.rs");
+  assert.deepEqual(openChain({ kind: "f", id: "norma/key.rs" }), ["c:norma", "f:norma/key.rs"]);
+  assert.deepEqual(openChain({ kind: "c", id: "other" }), ["c:other"]);
+
+  const c = dec("#at=c:other");
+  assert.deepEqual(c.at, { kind: "c", id: "other" });
+  assert.equal(enc(c), "at=c:other");
+
+  assert.equal(enc(dec("#at=w")), "", "the workspace is the empty hash");
+  assert.equal(enc(initial(X.crates)), "", "no filter narrows the view: no crates=");
+
+  const old = dec("#focus=Quote&depth=3&tab=enums&budget=80");
+  assert.deepEqual([old.focus, old.depth, old.tab, old.budget], ["norma:3", 3, "enums", 80]);
+
+  const bad = dec("#at=w&crates=norma,ghost");
+  assert.deepEqual(bad.unknown, ["ghost"]);
+  assert.deepEqual([...bad.crates], ["norma"]);
+  assert.deepEqual(dec("#at=t:Nope").unknown, ["t:Nope"]);
+  assert.deepEqual(dec("#at=zz").unknown, ["zz"]);
 });
