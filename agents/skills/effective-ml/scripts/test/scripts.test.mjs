@@ -7,7 +7,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { attrName, attrSource } from "../lib.mjs";
+import { attrName, attrSource, enumOf } from "../lib.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("fixtures/tiny", import.meta.url));
@@ -125,6 +125,25 @@ test("smells: each detector fires on its item", () => {
 
 test("smells: the clean type triggers nothing", () => {
   assert.deepEqual(smells.filter((s) => /\bTicker\b/.test(s.what) && s.id !== "I6"), []);
+});
+
+test("enumOf: the enum a clippy suggestion names", () => {
+  assert.equal(enumOf({ children: [{ spans: [{ suggested_replacement: "Kind::Market | Kind::Stop" }] }] }), "Kind");
+  assert.equal(enumOf({ spans: [{ suggested_replacement: "crate::kind::Kind::Stop" }] }), "crate::kind::Kind");
+  assert.equal(enumOf({ spans: [{ suggested_replacement: null }], children: [] }), null);
+  assert.equal(enumOf({ children: [{ spans: [{ suggested_replacement: "_" }] }] }), null, "no variant named");
+});
+
+test("smells: clippy wildcard rows name their enum; cast rows are low weight", () => {
+  const rows = ok(node("smells.mjs", [".", "--model", join(run, "model.json")])).stdout.trim().split("\n").map((l) => JSON.parse(l));
+  const wild = rows.filter((s) => s.id === "S3" && s.source === "clippy")
+    .map((s) => [s.what.match(/^clippy::(\w+)/)[1], s.enum]).sort();
+  assert.deepEqual(wild, [["match_wildcard_for_single_variants", "Side"], ["wildcard_enum_match_arm", "Kind"]]);
+  const casts = rows.filter((s) => /^clippy::cast_/.test(s.what));
+  assert.equal(casts.length, 1);
+  assert.equal(casts[0].weight, "low");
+  const as = rows.find((s) => /^clippy::as_conversions/.test(s.what));
+  assert.ok(as && as.weight === undefined && as.enum === undefined, "other rows carry neither field");
 });
 
 test("smells: --only filters by principle", () => {

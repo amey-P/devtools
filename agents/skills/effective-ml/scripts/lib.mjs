@@ -132,5 +132,20 @@ export function renderVis(v, ownModule) {
 /** Words in a doc comment that state an invariant (input to `invariants.md` and S1/S6). */
 export const INVARIANT_RE = /\b(must|never|always|invariant|guarantee[sd]?|valid(ates)?|at least|at most|non-negative|positive|finite|not NaN)\b|<=|>=|≤|≥/i;
 
+/**
+ * The enum a clippy wildcard lint is about. Its suggestion lists the variants the wildcard stands for as
+ * `Enum::Variant` (`Kind::Market | Kind::Stop`, or `crate::kind::Kind::Stop`), so the enum is the path before the
+ * variant. Null when no suggestion names a variant.
+ */
+export function enumOf(message) {
+  const replacements = [...(message?.spans ?? []), ...(message?.children ?? []).flatMap((c) => c.spans ?? [])]
+    .map((s) => s.suggested_replacement).filter(Boolean);
+  for (const text of replacements) {
+    const m = text.match(/((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)::[A-Z]\w*/);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 /** Words in a doc comment that claim a law (input to B5). */
 export const LAW_RE = /\b(round[- ]trip|canonical|associative|commutative|idempotent|identity|inverse)\b/i;

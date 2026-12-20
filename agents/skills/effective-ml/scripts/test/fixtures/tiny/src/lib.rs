@@ -146,5 +146,8 @@ impl Side {
 /// I6: takes raw text where the crate has `Ticker`.
 pub fn lookup(ticker: &str) -> Option<Ticker> { ticker.parse().ok() }
 
+/// S5: an `as` cast that truncates; clippy's cast lints flag it.
+pub fn narrow(x: u64) -> u32 { x as u32 }
+
 /// B1: a panic in library code.
 pub fn first(xs: &[i32]) -> i32 { *xs.first().unwrap() }

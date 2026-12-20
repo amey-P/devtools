@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { die, parseArgs, readJson, writeText, BARE } from "./lib.mjs";
+import { die, parseArgs, readJson, writeText, BARE, enumOf } from "./lib.mjs";
 
 const TOOL = "smells";
 const args = parseArgs(process.argv.slice(2), ["no-clippy"]);
@@ -22,9 +22,10 @@ if (!existsSync(join(crateDir, "Cargo.toml"))) die(TOOL, `${crateDir} has no Car
 const model = readJson(args.model);
 const only = args.only ? new Set(args.only.split(",")) : null;
 const out = [];
-const emit = (id, file, line, what, source) => {
+/** `extra` adds fields a consumer can use: `enum` (S3: the enum matched) and `weight` ("low": a lead to skip). */
+const emit = (id, file, line, what, source, extra = {}) => {
   if (only && !only.has(id)) return;
-  out.push({ id, lens: id[0], file, line, what, source });
+  out.push({ id, lens: id[0], file, line, what, source, ...extra });
 };
 const testStart = new Map(); // file → first line of its #[cfg(test)] region
 const at = (loc) => { const [file, line] = (loc ?? "?:0").split(":"); return [file, Number(line)]; };
@@ -188,7 +189,10 @@ function clippySmells() {
     const key = `${code}:${span.file_name}:${span.line_start}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    emit(id, span.file_name, span.line_start, `clippy::${code}: ${m.message.message}`, "clippy");
+    const extra = {};
+    if (id === "S3") { const en = enumOf(m.message); if (en) extra.enum = en; }
+    if (code.startsWith("cast_")) extra.weight = "low"; // numeric glue: kept for the lens agent, low in rankings
+    emit(id, span.file_name, span.line_start, `clippy::${code}: ${m.message.message}`, "clippy", extra);
   }
 }
 
