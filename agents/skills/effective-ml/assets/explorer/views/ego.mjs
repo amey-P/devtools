@@ -3,7 +3,7 @@
 // A column holds at most `cap` boxes; the rest are "+n in <crate>" chips. Functions that take or return a type are
 // one count chip per column. Positions are plain columns, not ELK: the view is small and must not move on refit. Pure.
 
-import { guardClass, kindGlyph } from "../channels.mjs";
+import { guardClass, kindGlyph, twinsOf } from "../channels.mjs";
 
 export const EGO = { colW: 250, boxW: 200, boxH: 40, chipH: 22, gap: 12, cap: 12 };
 
@@ -88,7 +88,34 @@ export function egoScene(D, X, id, depth = 2, { cap = EGO.cap } = {}) {
     edges.push({ id: `${e.from}>${e.to}`, from: e.from, to: e.to, count: 1, labels: e.label ? [e.label] : [], vias: [e.via].filter(Boolean),
       cross: false, stub: false, width: 1, points: ends(A, B), cls: [e.via].filter(Boolean) });
   }
+  addTwinStubs(X, boxes, pos, edges);
   return { boxes, edges, hidden: 0, depth };
+}
+
+/** Twins of the boxes on screen that are not on screen: one dashed stub each, in a column past the rightmost box. */
+const TWIN_STUBS = 8;
+function addTwinStubs(X, boxes, pos, edges) {
+  const stubs = new Map();
+  const right = Math.max(...boxes.map((b) => b.x + b.w));
+  const top = Math.min(...boxes.map((b) => b.y));
+  for (const A of boxes.filter((b) => b.kind === "type")) {
+    for (const w of twinsOf(X.D?.metrics, A.id)) {
+      if (pos.has(w.id)) continue;
+      if (!stubs.has(w.id)) {
+        if (stubs.size >= TWIN_STUBS) continue;
+        const x = right + EGO.gap * 5, y = top + stubs.size * (EGO.boxH + EGO.gap);
+        const pct = w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`;
+        const s = { id: `twin:${w.id}`, role: "leaf", kind: "stub", title: X.byId.get(w.id)?.name ?? w.id, sub: `twin · ${pct}`,
+          x, y, w: EGO.boxW, h: EGO.boxH, depth: 0, cls: ["stub", "twin-stub"], target: w.id, glyph: "" };
+        stubs.set(w.id, s);
+        boxes.push(s);
+      }
+      const B = stubs.get(w.id);
+      if (!B) continue;
+      edges.push({ id: `twinlink:${A.id}>${B.id}`, from: A.id, to: B.id, count: 1, labels: [], vias: [], cross: false, stub: false,
+        width: 1, points: ends(A, B), cls: ["twin"], twin: false });
+    }
+  }
 }
 
 /** Where an edge from A to B leaves A and enters B: side to side when the columns differ, else centre to centre. */
@@ -101,6 +128,9 @@ export function ends(A, B) {
 
 const typeBox = (X, id) => {
   const t = X.byId.get(id);
-  return { target: id, title: `${t.name}${t.invariants?.length ? " ◆" : ""}`, sub: `${t.crate ?? ""} · ${t.kind}`, glyph: kindGlyph(t.kind) };
+  const twins = twinsOf(X.D?.metrics, id);
+  return { target: id, title: `${t.name}${t.invariants?.length ? " ◆" : ""}${twins.length ? " ⧉" : ""}`, sub: `${t.crate ?? ""} · ${t.kind}`,
+    tip: twins.length ? `same concept in ${twins.map((w) => `${X.byId.get(w.id)?.name ?? w.id} (${w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`})`).join(", ")}` : "",
+    glyph: kindGlyph(t.kind) };
 };
 const typeCls = (X, id) => [guardClass(X.D?.metrics?.types?.[id]?.guard), X.worst?.(id) ? `sev-${X.worst(id)}` : null].filter(Boolean);

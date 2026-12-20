@@ -611,3 +611,19 @@ test("twin crates are found without a prior lookup (the view calls them cold)", 
   const metrics = { types: { "a:1": { crate: "a" }, "b:1": { crate: "b" } }, dups: { names: [{ name: "Key", ids: ["a:1", "b:1"] }] } };
   assert.deepEqual(CHN.twinCrates(metrics), [{ a: "a", b: "b", count: 1 }]);
 });
+
+test("ego view: a type with a twin off screen gets the ⧉ mark and one dashed stub for the twin", () => {
+  const base = egoData();
+  const D = { ...base, metrics: { types: {}, dups: { names: [{ name: "Core", ids: ["norma:Core", "other:Twin"] }], pairs: [] } } };
+  const X = index(D);
+  const S = EG.egoScene(D, X, "norma:Core", 1);
+  const centre = S.boxes.find((b) => b.id === "norma:Core");
+  assert.ok(centre.title.endsWith("⧉"), "the centre says it has a twin");
+  assert.match(centre.tip, /same concept in .*same name/);
+  const stubs = S.boxes.filter((b) => b.id === "twin:other:Twin");
+  assert.equal(stubs.length, 1, "one stub for the twin");
+  assert.equal(stubs[0].cls.includes("twin-stub"), true);
+  const links = S.edges.filter((e) => e.to === "twin:other:Twin");
+  assert.equal(links.length, 1, "one dashed link to it");
+  assert.deepEqual(links[0].cls, ["twin"]);
+});
