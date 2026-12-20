@@ -178,7 +178,7 @@ function explorer() {
     <label><input type="checkbox" data-f="flagged"> flagged only</label>
   </div>
   <span class="grow"></span>
-  <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="10" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
+  <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="5" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
   <button id="fit" title="Fit to screen (f)">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
 </header>
 <main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><div id="notice" hidden></div><svg id="minimap"></svg></div>

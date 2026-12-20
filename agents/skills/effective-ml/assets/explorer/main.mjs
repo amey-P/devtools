@@ -20,7 +20,7 @@ import { createRenderer } from "./render.mjs";
 import { createMinimap } from "./minimap.mjs";
 import { createPanel } from "./panel.mjs";
 import { createSearch } from "./search.mjs";
-import { initial, createStore, encodeHash, decodeHash, autoBudget } from "./state.mjs";
+import { initial, createStore, encodeHash, decodeHash, autoBudget, legibleCap } from "./state.mjs";
 
 const $ = (s) => document.querySelector(s);
 const D = JSON.parse($("#data").textContent);
@@ -244,6 +244,8 @@ function writeHash(s) {
 
 function syncControls(s) {
   const b = budgetOf(s);
+  // The slider reaches 1.5 times the legible cap for this canvas; a budget set above it is still honoured.
+  $("#budget").max = Math.round(legibleCap($("#canvas").clientWidth, $("#canvas").clientHeight) * 1.5);
   $("#budget").value = b;
   $("#budget-n").textContent = s.budget == null ? `${b} auto` : b;
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === s.tab));

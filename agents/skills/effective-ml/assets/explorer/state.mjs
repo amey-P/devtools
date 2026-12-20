@@ -139,5 +139,25 @@ export function encodeHash(s, nameOf, allCrates = []) {
   return p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
 }
 
-/** Budget that fits the window: about one box per 16000 px² (labels stay readable at fit), kept between 20 and 100. */
-export const autoBudget = (w, h) => Math.max(20, Math.min(100, Math.round((w * h) / 16000)));
+/** Smallest a label may render at fit (px), and the size labels are drawn at (draw.mjs FONT). */
+export const MIN_LABEL_PX = 11;
+export const LABEL_PX = 12;
+/** A typical leaf box, the smallest a type's box can be (draw.mjs: title on one line, sub below). */
+export const MIN_LEAF = { width: 120, height: 38 };
+/** Share of a layout's bounding box that boxes cover; the rest is gaps and edges. */
+const PACKING = 0.6;
+
+/**
+ * The most boxes a canvas can show at fit with every label still at MIN_LABEL_PX. At fit the layout scales down
+ * to at most MIN_LABEL_PX / LABEL_PX, so the layout may cover the canvas area divided by that scale squared; the
+ * boxes cover PACKING of it.
+ */
+export function legibleCap(w, h, box = MIN_LEAF) {
+  const scale = MIN_LABEL_PX / LABEL_PX;
+  const area = (w * h) / (scale * scale);
+  return Math.max(5, Math.floor((area * PACKING) / (box.width * box.height)));
+}
+
+/** Budget that fits the window: about one box per 16000 px², kept between 20 and 100, and never above the cap
+ *  at which labels stay legible at fit. */
+export const autoBudget = (w, h) => Math.min(legibleCap(w, h), Math.max(20, Math.min(100, Math.round((w * h) / 16000))));

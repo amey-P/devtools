@@ -12,7 +12,7 @@ const { cut, fillBudget, openGroup, reveal, refit, close, CAP } = await import(n
 const { lift } = await import(new URL("explorer/edges.mjs", A));
 const { elkGraph, layout, parents, route } = await import(new URL("explorer/layout.mjs", A));
 const ELK = createRequire(import.meta.url)(new URL("vendor/elk.bundled.cjs", A).pathname);
-const { decodeHash, encodeHash, initial, openChain } = await import(new URL("explorer/state.mjs", A));
+const { decodeHash, encodeHash, initial, openChain, autoBudget, legibleCap } = await import(new URL("explorer/state.mjs", A));
 const { createPanel } = await import(new URL("explorer/panel.mjs", A));
 
 const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", vis: "pub",
@@ -224,4 +224,17 @@ test("hash: at, filters and crates round-trip; old focus/open hashes still decod
   assert.deepEqual([...bad.crates], ["norma"]);
   assert.deepEqual(dec("#at=t:Nope").unknown, ["t:Nope"]);
   assert.deepEqual(dec("#at=zz").unknown, ["zz"]);
+});
+
+test("legibility: the auto budget never exceeds the cap at which labels stay at 11 px", () => {
+  const sizes = [[300, 200], [640, 480], [900, 700], [1100, 900], [1400, 1000], [1920, 1200], [3840, 2160]];
+  for (const [w, h] of sizes) {
+    const cap = legibleCap(w, h);
+    assert.ok(autoBudget(w, h) <= cap, `${w}x${h}: auto ${autoBudget(w, h)} over cap ${cap}`);
+    assert.ok(cap >= 5);
+  }
+  assert.equal(legibleCap(300, 200), 9, "a small canvas gets few boxes");
+  assert.ok(legibleCap(1920, 1200) > legibleCap(1100, 900), "a larger canvas can show more");
+  assert.equal(autoBudget(300, 200), 9, "the 20-box floor gives way to legibility");
+  assert.ok(legibleCap(1000, 800, { width: 240, height: 76 }) < legibleCap(1000, 800), "bigger boxes, fewer of them");
 });
