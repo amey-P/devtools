@@ -109,7 +109,7 @@ svg text { fill: var(--ink); pointer-events: none; }
 .bar-seg.guard-private { fill: var(--g-private); } .bar-seg.guard-sealed { fill: var(--g-sealed); }
 .bar-seg.guard-neutral { fill: var(--line); } .bar-hatch { fill: url(#hatch); }
 /* The same concept in two places: dashed amber, no arrow. */
-.edge.dup .line { stroke: var(--dup); stroke-dasharray: 6 4; stroke-opacity: .9; }
+.edge.dup .line { stroke: var(--dup); stroke-dasharray: 6 4; stroke-opacity: .45; }
 .edge.dup .count { display: none; }
 .box.sev-consider .card { stroke: var(--consider); stroke-width: 2.5; }
 .box.sev-should .card { stroke: var(--should); stroke-width: 2.5; }
@@ -162,6 +162,12 @@ code, .mono { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 ul.rows { list-style: none; margin: 0; padding: 0; }
 ul.rows li { padding: 2px 0; }
 .vis { display: inline-block; width: 1.2em; color: var(--muted); }
+/* Field rows: a bar in the field-kind colour; a field named by an S1/S4 lead is bold. */
+li.fld { border-left: 4px solid var(--muted); padding-left: 6px; margin: 1px 0; }
+li.fld.fk-branded { border-left-color: #7d9a8c; } li.fld.fk-prim { border-left-color: #4a4a52; }
+li.fld.fk-alias { border-left-color: #8e6bbf; } li.fld.fk-bool { border-left-color: #e8833a; }
+li.fld.fk-option { border-left-color: #f4c18a; } li.fld.fk-other { border-left-color: #cfcfd4; }
+li.fld.named { font-weight: 700; }
 .doc { color: var(--muted); margin: 4px 0 0; }
 .inv { border-left: 3px solid var(--should); padding-left: 8px; margin: 3px 0; }
 .at { display: flex; gap: 6px; align-items: center; margin-top: 4px; }

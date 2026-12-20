@@ -97,17 +97,17 @@ export function createPanel(X, els) {
     return path.map((g) => link(g, tree.get(g).label)).join(" <span class=hint>/</span> ");
   }
 
+  /** The findings (final.json) with their counts; the raw smell leads always follow, collapsed. */
   function findings(showVetoed) {
     const all = X.D.findings ?? [];
-    if (all.length) {
-      const list = all.filter((f) => showVetoed || X.live(f)).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || SEV[a.severity] - SEV[b.severity]);
-      const counts = Object.keys(SEV).map((s) => [s, all.filter((f) => X.live(f) && f.severity === s).length]).filter(([, n]) => n);
-      els.findings.innerHTML = `<div class="bar"><h3 style="margin:0">Findings</h3>${counts.map(([s, n]) => `<span class="tag ${s}">${n} ${s}</span>`).join("")}
+    const list = all.filter((f) => showVetoed || X.live(f)).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || SEV[a.severity] - SEV[b.severity]);
+    const counts = Object.keys(SEV).map((s) => [s, all.filter((f) => X.live(f) && f.severity === s).length]).filter(([, n]) => n);
+    const head = all.length
+      ? `<div class="bar"><h3 style="margin:0">Findings</h3>${counts.map(([s, n]) => `<span class="tag ${s}">${n} ${s}</span>`).join("")}
         <span class="grow"></span><label><input type="checkbox" data-act="vetoed" ${showVetoed ? "checked" : ""}> vetoed</label></div>
-        ${list.map(findingHtml).join("")}`;
-    } else if (X.D.smells?.length) {
-      els.findings.innerHTML = leadsByPrinciple(X.D.smells.length);
-    }
+        ${list.map(findingHtml).join("")}`
+      : "";
+    els.findings.innerHTML = head + (X.D.smells?.length ? leadsByPrinciple(X.D.smells.length) : "");
   }
 
   /** All smell leads, grouped by principle, each row linking to its type. */

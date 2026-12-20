@@ -22,7 +22,8 @@ export function measure(text, font) {
 export const leafSize = (inf) => {
   const k = inf.scale ?? 1;
   const f = footer(inf);
-  const text = Math.max(measure(inf.title, FONT.title), measure(inf.sub ?? "", FONT.sub), 40) + 2 * PAD_X;
+  const glyph = inf.glyph ? 14 : 0; // the kind glyph sits at the top right, beside the title
+  const text = Math.max(measure(inf.title, FONT.title) + glyph, measure(inf.sub ?? "", FONT.sub), 40) + 2 * PAD_X;
   return {
     width: Math.ceil(Math.max(text, f.width) * k),
     height: Math.ceil(((inf.sub ? LEAF_H : 26) + f.height) * k),
