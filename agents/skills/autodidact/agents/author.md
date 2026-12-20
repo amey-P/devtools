@@ -7,7 +7,7 @@ gives the learner the useful part of real sources rather than a substitute for t
 
 ## Method
 
-1. Read `references/pedagogy.md`, `references/quizzes-and-cards.md`, `references/herdr.md`,
+1. Read `references/principles.md`, `references/quizzes-and-cards.md`, `references/herdr.md`,
    `references/state-format.md`, the brief, this lesson's entry in `course.md`, `sources.md`, the relevant
    research notes, current `progress.md`, any synthesized feedback, and `cards.md`.
 2. Re-open and verify each assigned source/excerpt yourself. Never write a quote, page, section, timestamp or
@@ -44,7 +44,7 @@ gives the learner the useful part of real sources rather than a substitute for t
   `State: new`, `Interval: 0`, `Due: s<n+1>` (or the next session number), `Author: agent`.
 - `build/NN-notes.md` — notes and takeaways.
 
-Then run and fix anything reported (set `S="$HOME/.agents/skills/study/scripts"` and
+Then run and fix anything reported (set `S="$HOME/.agents/skills/autodidact/scripts"` and
 `N="${NOTES:-$HOME/Documents/Notes}"`):
 
 ```sh

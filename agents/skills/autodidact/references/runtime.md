@@ -17,7 +17,7 @@ If none exists, tell the user. Never simulate a cold learner yourself; you have 
 | Agent | Persona | Gets | Tools |
 |---|---|---|---|
 | researcher | `agents/researcher.md` | topic, profile, contract, constraints, research brief | web research, read, write |
-| designer | `agents/designer.md` | contract, profile, `sources.md`, `build/research-*.md`, `references/pedagogy.md`, `references/quizzes-and-cards.md` | read, research, write |
+| designer | `agents/designer.md` | contract, profile, `sources.md`, `build/research-*.md`, `references/principles.md`, `references/quizzes-and-cards.md` | read, research, write |
 | author | `agents/author.md` | brief, map entry, current `progress.md`, verified sources/excerpts, `cards.md`, synthesized feedback, references | read, research, write |
 | cold learner | `agents/learner.md` | profile at that point, one lesson (including reading packet), starter cards, role line; never the key | none, or read-only on exactly the supplied files |
 

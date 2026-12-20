@@ -154,3 +154,16 @@ When the learner asks to adopt a topic:
 5. For old lesson files, either keep them for reference or re-author reading-first lessons with source
    packets before using them as active lessons. Record what was kept vs re-authored.
 6. Leave the source files untouched until the learner confirms removal.
+
+### From the old andragogy layout (`learning/<topic>/`)
+
+That layout had no agent-written material: every prompt, note and reflection is the learner's.
+
+| Old file | Becomes |
+|---|---|
+| `contract.md` Why, Trigger, Priors, Outcomes + Evidence, Cadence, Bar, Validator | the same sections of the new `contract.md`, verbatim |
+| `contract.md` Pieces (with Needs order) | candidate KCs and prerequisites for the designer; the learner's order wins unless it breaks a prerequisite, which you point out |
+| `contract.md` Resources, `sources.md` | seed sources for the researcher; verify each before it enters the new `sources.md` |
+| `reviews.md` prompts | `cards.md` entries with `Author: learner` (Front verbatim, interval and due session kept) once the learner names the Back and a registered source with locator, which `check-cards.mjs` requires. Until then the prompt stays in `reviews.md` |
+| `log.md`, `questions.md` | copied as is; session numbering continues |
+| `notes/` | copied as is, never edited |

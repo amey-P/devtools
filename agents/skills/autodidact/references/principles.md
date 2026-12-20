@@ -15,6 +15,18 @@ both roles; when principles pull apart, the learner in `contract.md` and `progre
 | **Problem orientation** | Outcomes describe what the learner can do, not coverage of a subject |
 | **Internal motivation** | Progress is measured against the learner's own criteria; no points, streaks or agent verdict on the person |
 
+Knowles' process model, as this skill runs it:
+
+| Facilitator step | Here |
+|---|---|
+| Climate of respect | No verdict on the person; the learner's words kept verbatim |
+| Mutual planning | Contract questions the learner answers; the agent proposes, the learner approves |
+| Diagnose needs | Priors and outcomes; the gap between them |
+| Set objectives | Observable outcomes plus evidence |
+| Design experiences | Researched course map, approved and reordered by the learner |
+| Conduct | Sessions: drill, pretest, reading, quiz, reflection |
+| Evaluate and re-diagnose | Milestones and graduation |
+
 The **learning contract** is the central artefact: why, outcomes, success criteria, evidence, graduation rule,
 cadence and constraints. The learner's words are kept verbatim; revisions preserve history.
 
@@ -120,4 +132,8 @@ rather than replace the reading with a summary.
   the source-linked key.
 - Remediation that repeats the same explanation louder.
 - Agent-ghostwritten notes, artefacts, self-assessments or graduation decisions.
+- Answering a question the assigned reading covers "just this once", or softening a Socratic question until it
+  contains the answer. Hints disguised as questions ("Have you considered that X is because Y?").
+- Summarising a source when pointing to it; rewording the learner's notes, outcomes, prompts or cards.
+- Overruling the learner's self-mark on a card, or praising the content instead of the work.
 - Motivational filler, walls of text, undefined jargon, over-smoothing the difficulty the learning needs.

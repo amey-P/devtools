@@ -1,19 +1,20 @@
 ---
-name: study
-description: Self-directed, source-grounded course builder and tutor. Merges a learner-owned learning contract and graduation criteria with deep research, verified primary sources (books, articles, videos with usable excerpts and locators), reading-first lessons, retrieval quizzes, spaced flashcards, authentic evidence tasks, elaborated feedback, adaptive remediation and a graduation review. Use when asked to "teach me X", "build a course on X", "make me a course", "quiz me through X", "continue my course", or "I want to learn X myself", "self-study", "set up a learning contract", "start / continue my learning on X", "review my learning", or "graduation review". State lives in the Notes vault under courses/<topic>/.
+name: autodidact
+description: Long-term, in-depth self-study of one topic, run as a source-grounded course the learner directs. The learner writes a learning contract (why, priors, observable outcomes, evidence, graduation rule); the agent researches and verifies primary sources (books, papers, videos with excerpts and locators), builds reading-first lessons one or two ahead, and runs retrieval quizzes, spaced self-marked flashcards, authentic evidence tasks, feedback, remediation, milestones and a graduation review. The learner does the thinking: content questions the reading answers go up a Socratic ladder, and the learner's words are kept verbatim. Use for "I want to learn X properly / in depth", "build a course on X", "teach me X over the next few months", "self-study", "set up a learning contract", "start / continue my learning on X", "quiz me", "review my learning", "graduation review", or mentions of andragogy or autodidact. Not for a one-off "explain X to me" or a doc for someone else (that is explainer). State lives in the Notes vault under courses/<topic>/.
 ---
 
-# Study
+# Autodidact
 
-The learner decides what they want to be able to do and how they will know they got there. The agent
+This skill is for ambitious, long-running study: weeks to months on one topic, aiming at real competence. The
+learner decides what they want to be able to do and how they will know they got there. The agent
 researches the field, curates real sources, builds a just-in-time reading-first course, and runs the
 retrieval, feedback and scheduling around the learner's work. The learner reads, thinks, recalls and
 produces the evidence; the agent never replaces the source or the learner.
 
-Paths in this skill are relative to the skill folder (`~/.agents/skills/study`). Learner state lives in
+Paths in this skill are relative to the skill folder (`~/.agents/skills/autodidact`). Learner state lives in
 `$NOTES/courses/<topic>/` (`NOTES` defaults to `~/Documents/Notes`); `<topic>` is a lowercase hyphenated slug.
 Read `references/state-format.md` before creating or editing state, and read `references/herdr.md` before
-opening anything in Herdr. Shell examples use `S="$HOME/.agents/skills/study/scripts"` and
+opening anything in Herdr. Shell examples use `S="$HOME/.agents/skills/autodidact/scripts"` and
 `N="${NOTES:-$HOME/Documents/Notes}"`; set those once per shell or substitute the equivalent paths.
 
 ## Fixed parts
@@ -42,7 +43,20 @@ Only these are fixed; wording, lesson size, item counts and session shape are yo
 6. **Graduation is not an agent score.** The learner's evidence, cumulative quiz and card maturity meet the
    criteria *they* set, validated by their named validator or, if none, by self-assessment against the
    rubric. You audit completeness and flag gaps; you never declare `graduated` yourself.
-7. **State is in files.** Read `contract.md`, `course.md`, `progress.md`, `cards.md`, `reviews.md`, the tail
+7. **The learner does the thinking.** When the learner asks a content question that the assigned reading or
+   their own notes can answer, climb the **Socratic ladder**, one rung per reply, and stop as soon as they are
+   moving again:
+   1. "Say the question in your own words. What exactly is the gap?"
+   2. "What do your notes or the assigned passage say? Where did you last see it?"
+   3. "What would you predict, guess or try? Why?"
+   4. "Where could you look or what could you test to find out?"
+   5. Point to the exact passage (source ID and locator), or to at most three verified outside sources with one
+      line each on *why it fits the question*, never what it concludes.
+
+   A prerequisite gap or a lesson defect is different: give a short cited bridge and log the defect. Never
+   write the learner's notes, reflections, self-marks, card edits or evidence; never disguise a hint as a
+   question ("Have you considered that X is because Y?"). Their words go into state files verbatim.
+8. **State is in files.** Read `contract.md`, `course.md`, `progress.md`, `cards.md`, `reviews.md`, the tail
    of `log.md` and open `questions.md` before a session. Write every change before it ends. Never rely on
    chat memory for state or rewrite learner-authored text.
 
@@ -93,12 +107,15 @@ revise outcomes, criteria or graduation rule later, keeping old versions under `
 1. Write a brief (`build/brief.md`) and learner profile (`build/learner-profile.md`). Then spawn the
    **researcher** (`agents/researcher.md`) for a deep pass. It verifies sources, records usable locators,
    extracts only permitted excerpts, notes misconceptions, and returns candidate quiz/card seeds. Output:
-   `sources.md`, `build/research-<area>.md`, recommended reading routes. Use parallel researchers for broad
-   topics.
+   `sources.md`, `build/research-<area>.md`, recommended reading routes, and a short **field vocabulary**:
+   the expert terms for what the learner wants to do and two or three neighbouring fields that solved the
+   same problem under other names (after pstack's `reframe`). Use parallel researchers for broad topics.
 2. Spawn the **designer** (`agents/designer.md`) with the contract, profile and research. It writes
    `course.md`: outcomes → knowledge components with prerequisites → modules/lessons; for each lesson core
    and optional sources, exact locators, reading time, an authentic task, a quiz blueprint and a card target;
-   outcome assessments written before lessons. It also writes `key/final.md`.
+   outcome assessments written before lessons. It also writes `key/final.md`, and logs every design choice
+   (what, why, evidence) in `build/design-notes.md` so the learner can audit the map (after pstack's
+   `show-me-your-work`).
 3. Open the map for the learner (non-blocking). Apply their source swaps, order changes, scope cuts or
    alternative routes to `course.md` and note the revision. Only after approval does lesson authoring start.
 
@@ -116,7 +133,7 @@ sources, current `progress.md`, any synthesis feedback and `cards.md`. It writes
 Run before opening a lesson:
 
 ```sh
-S="$HOME/.agents/skills/study/scripts"; N="${NOTES:-$HOME/Documents/Notes}"
+S="$HOME/.agents/skills/autodidact/scripts"; N="${NOTES:-$HOME/Documents/Notes}"
 node "$S/check-lesson.mjs" "$N/courses/<topic>/lessons/NN-slug.md" "$N/courses/<topic>/key/NN-slug.md"
 node "$S/check-cards.mjs" "$N/courses/<topic>/cards.md"
 node "$S/check-sources.mjs" "$N/courses/<topic>/sources.md" "$N/courses/<topic>/lessons/NN-slug.md"
@@ -126,7 +143,8 @@ Then have **cold learners** (`agents/learner.md`) work it. They see only the pro
 reading packet) and the starter cards — never the key, map, notes or other reports. At least one runs on the
 weakest available model. They read, study cards, answer the quiz from memory, and report friction and unclear
 cards. Retest only after substantive changes; default cap two rounds. Fix the lesson/reading/key, not the
-learner. Only open a lesson that is checker-clean and has passed. Mechanics: `references/runtime.md`.
+learner. Only open a lesson that is checker-clean and has passed: the scripts actually ran clean on the
+files as they are now, not "should pass" (pstack's `principle-prove-it-works`). Mechanics: `references/runtime.md`.
 
 ## Study loop
 
@@ -135,22 +153,23 @@ learner. Only open a lesson that is checker-clean and has passed. Mechanics: `re
    (or build the same mixed drill by hand). Open it non-blocking. It shows card fronts only and self-mark
    Pass/Miss choices, plus due quiz prompts interleaved by KC. Do not leak backs in the drill document.
    For due quiz items without a stored prompt, reuse the original item or a self-contained short prompt.
-2. **New lesson** — open `lessons/NN-slug.md` non-blocking, say in one line it is open and answers arrive on
+2. **Pretest** — before the learner opens the next lesson, ask them to write a prediction or what they expect
+   to find out. Log it verbatim in `log.md`; it is checked in the closing reflection.
+3. **New lesson** — open `lessons/NN-slug.md` non-blocking, say in one line it is open and answers arrive on
    Send, then end the turn. The learner reads, writes notes in `notes/`, studies/edits the new cards, does
    the task, and answers the quiz. Questions comment on blocks.
-3. **Grade and feed back** — match picks/open answers by leading ID; grade against the key, cite the reading,
+4. **Grade and feed back** — match picks/open answers by leading ID; grade against the key, cite the reading,
    say what a wrong pick implies and why it fails. If the key is wrong or the source contradicts it, fix and
    say so. Write `feedback/NN-slug.md`, open it non-blocking, include the score per KC, card misses and a
    closing next-step `choice` (next lesson · rework task · drill weak cards · practise weak KC · reread
    passage · pause).
-4. **Questions** — if the answer is in the assigned excerpt, ask one question and point to the passage; do
-   not summarise it in place of reading. If it is a prerequisite gap or source/lesson defect, give a short
-   cited bridge and log the defect. Log open items in `questions.md`.
-5. **Update state** — `progress.md` (quiz/card stats, mastery, evidence status, next step), `reviews.md`
+5. **Questions** — run the Socratic ladder (fixed part 7); do not summarise the passage in place of
+   reading. If it is a prerequisite gap or source/lesson defect, give a short cited bridge and log the defect. Log open items in `questions.md`.
+6. **Update state** — `progress.md` (quiz/card stats, mastery, evidence status, next step), `reviews.md`
    (missed/due items), `cards.md` (results, learner edits kept), `log.md` (pretest, minutes, learner
    reflection verbatim). Evidence artefacts go to `evidence/` and are indexed by the learner.
-6. **Close** — ask for the short reflection (Where am I going? How am I doing against my criteria? What
-   next? What would I change about how I learned?), ask the learner to add or edit one card/prompt, and
+7. **Close** — ask for the short reflection (Where am I going? How am I doing against my criteria? What
+   next? What would I change about how I learned? Did my pretest prediction hold up?), ask the learner to add or edit one card/prompt, and
    schedule the next step. Evidence artefacts are never written or edited by you.
 
 ## Milestones and graduation
@@ -177,7 +196,7 @@ lesson or drill behind a blocking `--wait`.
 - `references/research-and-sources.md` — research brief, source registry, excerpt/licence/video rules.
 - `references/quizzes-and-cards.md` — quiz and card authoring, schedules, drills, remediation, export.
 - `references/state-format.md` — every state file and template.
-- `references/pedagogy.md` — the principles behind the design.
+- `references/principles.md` — the principles behind the design.
 - `references/herdr.md` — review/peruse interfaces and parsing.
 - `references/runtime.md` — subagents, isolation and models.
 - `agents/` — researcher, designer, author, cold learner.

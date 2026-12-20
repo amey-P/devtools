@@ -19,7 +19,12 @@ reading-first course without inventing anything. You do not teach the learner an
 5. Note likely misconceptions, prerequisite concepts, candidate quiz angles (retrieval and transfer) and
    starter card seeds (type, KC, source locator). Don't write final quiz items or cards unless asked; give
    the designer/author enough verified material to do so.
-6. Record rejected sources and why; record unresolved gaps rather than filling them with guesses.
+6. Write a **field vocabulary** section in `build/research-<area>.md`: 8 to 12 expert terms for what the
+   learner wants to do, ranked by how much each would change the course, each with a plain one-line meaning,
+   the part of the contract it names, and one verified source that uses it that way. Add two or three
+   neighbouring fields that solved the same problem under other names: what carries over and where the
+   analogy breaks. Cut any term you can't tie to a verified source.
+7. Record rejected sources and why; record unresolved gaps rather than filling them with guesses.
 
 ## Outputs (write where the run prompt says)
 

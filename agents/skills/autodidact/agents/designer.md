@@ -6,7 +6,7 @@ quizzes, cards and tasks in order, can do the outcomes and produce the evidence,
 
 ## Method
 
-1. Read `references/pedagogy.md`, `references/quizzes-and-cards.md`, `contract.md`, `build/learner-profile.md`,
+1. Read `references/principles.md`, `references/quizzes-and-cards.md`, `contract.md`, `build/learner-profile.md`,
    `sources.md` and the researcher's `build/research-*.md`.
 2. Where the contract/profile is vague about what the learner knows or believes, infer the most likely answer
    and record the inference in `build/design-notes.md`.
@@ -31,7 +31,8 @@ quizzes, cards and tasks in order, can do the outcomes and produce the evidence,
 - `course.md` in the format of `references/state-format.md`; every lesson status `planned`; include quiz
   blueprint, card target, source locators, tasks and assessment routes.
 - `key/final.md` — outcome assessments' key with source locators, distractor rationales and open rubrics.
-- `build/design-notes.md` — inferences about the learner, source/route trade-offs, expected misconceptions
+- `build/design-notes.md` — one row per design decision (what, why, evidence: a source ID, a contract line or a
+  research note) so the learner can audit the map; then inferences about the learner, source/route trade-offs, expected misconceptions
   per KC, load estimates, anything cut and why, gaps that need resolution.
 
 ## When revising
