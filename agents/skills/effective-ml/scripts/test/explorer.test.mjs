@@ -592,3 +592,16 @@ test("a file's view keeps the links that touch its own boxes", async () => {
   const edges = [{ from: "x:1", to: "y:1" }, { from: "y:1", to: "z:1" }, { from: "f:xfile", to: "z:2" }];
   assert.deepEqual(touching(edges, inside), [{ from: "x:1", to: "y:1" }, { from: "f:xfile", to: "z:2" }]);
 });
+
+test("twins: a type's twins are the types that state its concept, most alike first; crate pairs count them", async () => {
+  const CHN = await import(new URL("explorer/channels.mjs", A));
+  const metrics = { types: { "a:1": { crate: "a" }, "a:2": { crate: "a" }, "b:1": { crate: "b" }, "b:2": { crate: "b" } },
+    dups: { names: [{ name: "Key", ids: ["a:1", "b:1"] }], pairs: [{ a: "a:1", b: "b:2", jaccard: 0.8 }, { a: "a:2", b: "b:1", jaccard: 0.5 }] } };
+  // A shared name counts as the closest match (null jaccard sorts as 1); a struct overlap sorts by its score.
+  assert.deepEqual(CHN.twinsOf(metrics, "a:1"), [{ id: "b:1", jaccard: null }, { id: "b:2", jaccard: 0.8 }]);
+  assert.deepEqual(CHN.twinsOf(metrics, "b:1").map((t) => t.id), ["a:1", "a:2"]);
+  assert.deepEqual(CHN.twinsOf(metrics, "zz"), []);
+  assert.deepEqual(CHN.twinsOf(null, "a:1"), []);
+  const crates = CHN.twinCrates(metrics);
+  assert.deepEqual(crates, [{ a: "a", b: "b", count: 3 }], "three twin pairs between a and b, each counted once");
+});

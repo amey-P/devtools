@@ -92,3 +92,50 @@ export function dupLinks(metrics) {
   for (const p of metrics?.dups?.pairs ?? []) add(p.a, p.b);
   return [...pairs.values()];
 }
+
+const TWIN_CACHE = new WeakMap();
+/**
+ * Each type's twins: the types that state the same concept, most alike first. `jaccard` is the field overlap of two
+ * structs, or null for a shared name. Pure; cached per metrics object.
+ */
+export function twinsOf(metrics, id) {
+  if (!metrics) return [];
+  if (!TWIN_CACHE.has(metrics)) {
+    const m = new Map();
+    const add = (a, b, j) => {
+      if (a === b) return;
+      for (const [x, y] of [[a, b], [b, a]]) {
+        const list = m.get(x) ?? [];
+        m.set(x, list);
+        const cur = list.find((t) => t.id === y);
+        if (!cur) list.push({ id: y, jaccard: j ?? null });
+        else if (j != null && (cur.jaccard == null || j > cur.jaccard)) cur.jaccard = j;
+      }
+    };
+    for (const g of metrics.dups?.names ?? []) {
+      for (let i = 0; i < g.ids.length; i++) for (let j = i + 1; j < g.ids.length; j++) add(g.ids[i], g.ids[j], null);
+    }
+    for (const p of metrics.dups?.pairs ?? []) add(p.a, p.b, p.jaccard ?? null);
+    for (const list of m.values()) list.sort((x, y) => (y.jaccard ?? 1) - (x.jaccard ?? 1) || x.id.localeCompare(y.id));
+    TWIN_CACHE.set(metrics, m);
+  }
+  return TWIN_CACHE.get(metrics).get(id) ?? [];
+}
+
+/** Crate pairs that share concepts, each once: {a, b, count} with a < b. Pure. */
+export function twinCrates(metrics) {
+  const out = new Map();
+  for (const [id] of TWIN_CACHE.get(metrics) ?? []) {
+    for (const t of twinsOf(metrics, id)) {
+      if (id >= t.id) continue; // each unordered pair once
+      const a = metrics.types?.[id]?.crate, b = metrics.types?.[t.id]?.crate;
+      if (!a || !b || a === b) continue;
+      const [x, y] = a < b ? [a, b] : [b, a];
+      const k = `${x}|${y}`;
+      const cur = out.get(k) ?? { a: x, b: y, count: 0 };
+      cur.count++;
+      out.set(k, cur);
+    }
+  }
+  return [...out.values()];
+}
