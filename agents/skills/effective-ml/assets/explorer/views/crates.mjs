@@ -7,19 +7,21 @@
 /** Most crate boxes the workspace view draws. The crates with the most types are kept; `hidden` counts the rest. */
 export const MAX_CRATES = 10;
 
-/** The crate boxes to draw, sorted by name, plus how many were left out. */
-export function crateNodes(D, max = MAX_CRATES) {
+/** The crate boxes to draw, sorted by name, plus how many were left out. `keep(type)` is the filter the type tree
+ *  applies (private, kinds, findings only): counts are the types a reader can see, the same as the crate frames. */
+export function crateNodes(D, max = MAX_CRATES, keep = () => true) {
   const metrics = D.metrics ?? {};
-  const types = Object.values(metrics.types ?? {});
-  const all = Object.entries(metrics.crates ?? {});
-  const kept = [...all].sort((a, b) => b[1].types - a[1].types || a[0].localeCompare(b[0])).slice(0, max);
-  const nodes = kept.sort((a, b) => a[0].localeCompare(b[0])).map(([name, c]) => {
-    const own = types.filter((t) => t.crate === name);
+  const visible = (name) => (D.types ?? []).filter((t) => t.crate === name && keep(t));
+  const all = Object.keys(metrics.crates ?? {}).map((name) => ({ name, n: visible(name).length, layer: metrics.crates[name].layer }));
+  const kept = [...all].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)).slice(0, max);
+  const nodes = kept.sort((a, b) => a.name.localeCompare(b.name)).map(({ name, layer }) => {
+    const own = visible(name);
+    const m = (t) => metrics.types?.[t.id] ?? {};
     const kinds = {};
-    for (const t of own) for (const f of t.fieldKinds ?? []) kinds[f.kind] = (kinds[f.kind] ?? 0) + 1;
-    const mix = { open: 0, mixed: 0, private: 0, sealed: 0, neutral: 0, inv: own.filter((t) => t.openInv).length, total: own.length };
-    for (const t of own) mix[t.guard ?? "neutral"]++;
-    return { id: `crate:${name}`, crate: name, types: own.length, mix, kinds: Object.entries(kinds).map(([k, n]) => ({ k, n })), layer: c.layer ?? 0 };
+    for (const t of own) for (const f of m(t).fieldKinds ?? []) kinds[f.kind] = (kinds[f.kind] ?? 0) + 1;
+    const mix = { open: 0, mixed: 0, private: 0, sealed: 0, neutral: 0, inv: own.filter((t) => m(t).openInv).length, total: own.length };
+    for (const t of own) mix[m(t).guard ?? "neutral"]++;
+    return { id: `crate:${name}`, crate: name, types: own.length, mix, kinds: Object.entries(kinds).map(([k, n]) => ({ k, n })), layer: layer ?? 0 };
   });
   return { nodes, hidden: all.length - nodes.length };
 }
@@ -34,8 +36,8 @@ export function crateEdges(D, nodes) {
 }
 
 /** The view: the same shape the tab views return (children, info, edges), so scene.mjs draws it. */
-export function crateView(D) {
-  const { nodes, hidden } = crateNodes(D);
+export function crateView(D, keep = () => true) {
+  const { nodes, hidden } = crateNodes(D, MAX_CRATES, keep);
   const info = new Map(nodes.map((n) => [n.id, { role: "leaf", kind: "crate", crate: n.crate, title: n.crate,
     sub: `${n.types} types`, mix: n.mix, kinds: n.kinds, cls: ["crate"] }]));
   return { children: new Map([["root", nodes.map((n) => n.id)]]), info, edges: crateEdges(D, nodes), links: [], hidden, nodes };

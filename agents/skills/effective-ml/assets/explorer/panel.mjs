@@ -35,6 +35,8 @@ export function createPanel(X, els) {
 
   /** `where`: the group path; `hidden`: neighbours not on screen; `depth`: the focus depth. */
   function showType(t, { where, hidden, depth, focused }) {
+    view.leads = false; // this type's own leads are in its detail below
+    findings(view.vetoed);
     const kinds = X.D.metrics?.types?.[t.id]?.fieldKinds ?? [];
     const smells = X.smellsOf.get(t.id) ?? [];
     // A field named by an S1 or S4 lead gets bold: the lead is about that field.
@@ -92,6 +94,9 @@ export function createPanel(X, els) {
 
   /** With nothing selected: the crate scorecard (small bars, no sentences), for every crate or for `only`. */
   function showHint(only = null) {
+    view.leads = true;
+    view.scope = only;
+    findings(view.vetoed);
     const cr = X.D.metrics?.crates ?? {};
     const kinds = new Map(crateNodes(X.D, Infinity).nodes.map((n) => [n.crate, n.kinds]));
     const bar = (parts) => {
@@ -118,8 +123,13 @@ export function createPanel(X, els) {
     return path.map((g) => link(g, tree.get(g).label)).join(" <span class=hint>/</span> ");
   }
 
-  /** The findings (final.json) with their counts; the raw smell leads always follow, collapsed. */
+  // What the findings panel shows: the vetoed toggle, whether the global leads list is on (off while a type is
+  // shown: its own leads are in its detail), and the crate the leads are scoped to (null: all).
+  const view = { vetoed: false, leads: true, scope: null };
+
+  /** The findings (final.json) with their counts; the raw smell leads follow, collapsed, when they are on. */
   function findings(showVetoed) {
+    view.vetoed = showVetoed;
     const all = X.D.findings ?? [];
     const list = all.filter((f) => showVetoed || X.live(f)).sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || SEV[a.severity] - SEV[b.severity]);
     const counts = Object.keys(SEV).map((s) => [s, all.filter((f) => X.live(f) && f.severity === s).length]).filter(([, n]) => n);
@@ -128,16 +138,18 @@ export function createPanel(X, els) {
         <span class="grow"></span><label><input type="checkbox" data-act="vetoed" ${showVetoed ? "checked" : ""}> vetoed</label></div>
         ${list.map(findingHtml).join("")}`
       : "";
-    els.findings.innerHTML = head + (X.D.smells?.length ? leadsByPrinciple(X.D.smells.length) : "");
+    els.findings.innerHTML = head + (view.leads && X.D.smells?.length ? leadsByPrinciple() : "");
   }
 
   /** All smell leads, grouped by principle, each row linking to its type. */
-  function leadsByPrinciple(n) {
+  function leadsByPrinciple() {
+    const smells = X.D.smells.filter((s) => !view.scope || (s.owner && X.byId.get(s.owner)?.crate === view.scope));
+    if (!smells.length) return "";
     const by = new Map();
-    for (const s of X.D.smells) (by.get(s.id) ?? by.set(s.id, []).get(s.id)).push(s);
+    for (const s of smells) (by.get(s.id) ?? by.set(s.id, []).get(s.id)).push(s);
     const groups = [...by].sort().map(([id, xs]) => `<details><summary><code>${esc(id)}</code> <span class="hint">${xs.length}</span></summary><ul class="rows">
       ${xs.map((s) => `<li>${s.owner ? link(s.owner) : ""} ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("")}</ul></details>`);
-    return `<details class="leads"><summary>Leads (${n})</summary>${groups.join("")}</details>`;
+    return `<details class="leads"><summary>Leads (${smells.length})</summary>${groups.join("")}</details>`;
   }
 
   /** One legend, for the composition tab: swatches and one-word labels, nothing else. */

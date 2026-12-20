@@ -407,7 +407,7 @@ const crateData = (names) => {
     }
   });
   const crates = Object.fromEntries(names.map((c, i) => [c, { types: i + 1, layer: i % 3 }]));
-  return { metrics: { types: tm, crates, coupling: [
+  return { types, metrics: { types: tm, crates, coupling: [
     { from: names[1], to: names[0], count: 3, vendor: false },
     { from: names[2], to: names[0], count: 1, vendor: true },
     { from: names[2], to: "external", count: 9, vendor: false },
@@ -575,4 +575,13 @@ test("regression: a cut's child lists are copies; adding stub boxes under the ro
     assert.doesNotThrow(() => cut(tree, open, { cap }), `cap ${cap}: the next cut walks only real nodes`);
     assert.equal(cut(tree, open, { cap }).size, c.size);
   }
+});
+
+test("crate counts are the types a reader can see under the filters, the same count the crate frame shows", () => {
+  const D = crateData(["alpha", "beta"]);
+  const all = CR.crateNodes(D).nodes.map((n) => [n.crate, n.types]);
+  assert.deepEqual(all, [["alpha", 1], ["beta", 2]]);
+  const hidden = CR.crateNodes(D, 10, (t) => t.name !== "T0").nodes.map((n) => [n.crate, n.types]);
+  assert.deepEqual(hidden, [["alpha", 0], ["beta", 1]], "T0 is hidden in each crate, so it is not counted");
+  assert.equal(CR.crateNodes(D, 10, (t) => t.name !== "T0").nodes[0].mix.total, 0);
 });

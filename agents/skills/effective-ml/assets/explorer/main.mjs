@@ -162,7 +162,7 @@ function drawCharts(at) {
 /** The workspace: the crate DAG, fitted. Nothing in it depends on the filters or the budget. */
 async function drawWorkspace(s) {
   const my = ++seq;
-  const view = crateView(D);
+  const view = crateView(D, passes(s, s.crates));
   const pos = await layout(elk, crateGraph(view, (inf) => leafSize(inf)));
   if (my !== seq) return;
   renderer.draw(toScene(view, pos), { animate: false });
@@ -216,7 +216,8 @@ async function drawTypes(s, at) {
     return; // the store calls update again with the filled set
   }
   // Relayout only when the boxes on screen change, not on every selection.
-  const c = cut(t, s.open, opts(s));
+  // A crate or a file shows its whole open set: the budget decides only when the layout is too small to read.
+  const c = cut(t, s.open, at.kind === "w" || at.kind === "t" ? opts(s) : { ...opts(s), cap: Infinity });
   const key2 = JSON.stringify([treeKey, c.leaves, c.containers]);
   if (key2 === lastKey) {
     current = { ...current, cut: c };
