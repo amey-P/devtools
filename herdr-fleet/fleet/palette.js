@@ -1,6 +1,6 @@
 // Contrast-safe palette derivation for Fleet. Pure (tested in Node): takes a host theme and
-// returns readable text, border, hairline and line tokens that keep the theme's hues and
-// hierarchy while meeting WCAG AA (4.5:1 text, 3:1 meaningful marks/boundaries).
+// returns calm surface, text, edge and status tokens that follow the theme while meeting WCAG AA
+// (4.5:1 text, 3:1 meaningful marks and control boundaries).
 
 /** @typedef {{ r: number, g: number, b: number, a: number }} Rgba */
 /** @typedef {import("./types").Theme} Theme */
@@ -136,52 +136,106 @@ function tintOver(bg, tint, a) {
   return toHex(composite({ ...opaque(t), a }, opaque(b)));
 }
 
+/** Status hues used when the theme names none. Gentle, mid-saturation; contrast is enforced after. */
+export const STATUS_FALLBACK = { working: "#6fa8dc", done: "#7fb685", blocked: "#d9a441", error: "#e06c75" };
+
 /**
- * Derive Fleet's readable tokens from a host theme. Text tokens reach 4.5:1 on every rendered
- * surface (background, hover, and foreground-tinted card/wash/selected surfaces); boundary
- * and line tokens reach 3:1. Original theme colors are kept when they already pass.
+ * @typedef {Theme & {
+ *   background: Color, foreground: Color, muted: Color, dim: Color,
+ *   area: Color, card: Color, raised: Color, hover: Color, selected: Color,
+ *   hairline: Color, washBorder: Color, border: Color, focus: Color,
+ *   line: Color, lineMuted: Color, lineDim: Color,
+ *   working: Color, done: Color, blocked: Color, error: Color,
+ *   workingWash: Color, doneWash: Color, blockedWash: Color, errorWash: Color,
+ *   blockedEdge: Color, errorEdge: Color,
+ *   primary: Color, primaryText: Color,
+ * }} Tokens
+ */
+
+/**
+ * Derive Fleet's tokens from a host theme. Every theme color is composited over the background
+ * first, so translucent host tokens (hover #ffffff0e, border #ffffff18) behave as the surfaces they
+ * paint, never as opaque white. Roles:
+ * - surfaces, quietest to loudest: background (the window), area (a space), card, raised (dossier,
+ *   help, chips), hover, selected; each one step further from the background than the last.
+ * - text: foreground (primary, >= 7:1), muted (secondary, >= 5.6:1), dim (tertiary, >= 4.5:1),
+ *   measured on the hardest surface text sits on.
+ * - edges: hairline/washBorder are quiet decorative outlines (about 1.5:1); border (controls), focus,
+ *   line, lineMuted and lineDim are meaningful marks (>= 3:1).
+ * - status: working, done, blocked, error inks (>= 4.5:1) from the theme's own status colors, each
+ *   softened toward the text; washes are faint fills of that hue over a card.
  * @param {Theme} theme
- * @returns {Theme & { border: Color, hairline: Color, washBorder: Color, line: Color, lineMuted: Color, lineDim: Color }}
+ * @returns {Tokens}
  */
 export function palette(theme) {
-  const hex = (/** @type {string | undefined} */ v, /** @type {Color} */ fallback) => {
-    const c = parseColor(v);
-    return c ? toHex(c) : fallback;
+  const bgSeed = parseColor(theme?.background);
+  const background0 = bgSeed ? toHex(opaque(bgSeed)) : /** @type {Color} */ ("#1e1e2e");
+  /** A theme color as the opaque color it paints over `over`, or null. @param {string | undefined} v @param {string} [over] */
+  const solid = (v, over = background0) => {
+    const c = parseColor(v), b = parseColor(over);
+    return c && b ? toHex(composite(c, b)) : null;
   };
-  const background = hex(theme?.background, "#1e1e2e");
-  const foregroundSeed = hex(theme?.foreground, "#cdd6f4");
-  // Anchor foreground at >= 7:1 so muted and dim can sit below it yet above 4.5:1.
-  const foreground = ensureContrast(foregroundSeed, background, 7, null);
-  const hover = hex(theme?.hover, tintOver(background, foreground, 0.08));
-  // Surfaces text can sit on: tinted card/wash/selected/active backgrounds and the hover fill.
-  const tinted = tintOver(background, foreground, 0.08);
-  // Pick whichever surface is nearer the foreground; that is the hardest for a text token.
-  const fgLum = luminance(parseColor(foreground));
-  const harder = (/** @type {string} */ a, /** @type {string} */ b) => {
-    const ca = parseColor(a), cb = parseColor(b), cf = parseColor(foreground);
-    if (!ca || !cb || !cf) return a;
-    const da = Math.abs(luminance(ca) - fgLum), db = Math.abs(luminance(cb) - fgLum);
-    return da < db ? a : b;
+  const fgSeed = solid(theme?.foreground) ?? /** @type {Color} */ ("#cdd6f4");
+  /** @param {string} a @param {string} b @param {number} k */
+  const mixHex = (a, b, k) => toHex(mix(/** @type {Rgba} */ (parseColor(a)), /** @type {Rgba} */ (parseColor(b)), k));
+  const lumOf = (/** @type {string} */ c) => luminance(/** @type {Rgba} */ (parseColor(c)));
+  /** A host surface is usable when it sits near the background (not a stray opaque white). @param {string | null} c @param {number} [max] */
+  const near = (c, max = 0.12) => (c && Math.abs(lumOf(c) - lumOf(background0)) <= max ? c : null);
+  const dark = lumOf(background0) < lumOf(fgSeed);
+
+  // The window: the host's popover surface when it is a quiet step off the terminal background,
+  // so Fleet reads as its own object over the terminals.
+  const background = near(solid(theme?.popover), 0.06) ?? mixHex(background0, fgSeed, 0.03);
+  // Primary text: the host foreground, softened 6% toward the window so it is not stark, >= 7:1.
+  const foreground = ensureContrast(mixHex(fgSeed, background, 0.06), background, 7, fgSeed);
+  const step = (/** @type {number} */ k) => mixHex(background, foreground, k);
+  const area = step(0.022);
+  const card = step(0.05);
+  const raised = step(0.08);
+  const hover = near(solid(theme?.hover, card)) ?? step(0.09);
+  const selected = near(solid(theme?.selected, background)) ?? step(0.12);
+  // Status seeds: the theme's own status colors (Herdr's sidebar uses the same ones), then ANSI,
+  // then fixed gentle hues. Washes are faint fills of a hue over a card.
+  const seedOf = (/** @type {(string | undefined)[]} */ cands, /** @type {string} */ fallback) => cands.map((c) => solid(c)).find(Boolean) ?? fallback;
+  const seeds = {
+    working: seedOf([theme?.working, theme?.ansi4], STATUS_FALLBACK.working),
+    done: seedOf([theme?.done, theme?.ansi2], STATUS_FALLBACK.done),
+    blocked: seedOf([theme?.blocked, theme?.ansi3], STATUS_FALLBACK.blocked),
+    error: seedOf([theme?.ansi1, theme?.error], STATUS_FALLBACK.error),
   };
-  const surface = harder(tinted, hover);
-  const muted = ensureContrast(hex(theme?.muted, "#7f849c"), surface, 5.5, foreground);
-  const dim = ensureContrast(hex(theme?.dim, "#585b70"), surface, 4.65, foreground);
-  const blocked = ensureContrast(hex(theme?.blocked, "#f38ba8"), surface, 4.6, foreground);
-  /** Minimal visible mark: blend from background toward foreground until it reaches target. */
-  const mark = (/** @type {number} */ target) => ensureContrast(background, surface, target, foreground);
+  const wash = (/** @type {string} */ c) => mixHex(card, c, dark ? 0.12 : 0.1);
+  const washes = { working: wash(seeds.working), done: wash(seeds.done), blocked: wash(seeds.blocked), error: wash(seeds.error) };
+  // Every surface text can sit on. A token raised on each in turn passes on all of them.
+  const surfaces = [background, area, card, raised, hover, selected, ...Object.values(washes)];
+  const onAll = (/** @type {string} */ c, /** @type {number} */ target) => /** @type {Color} */ (surfaces.reduce((x, s) => ensureContrast(x, s, target, foreground), c));
+  const fgLum = lumOf(foreground);
+  const worst = surfaces.reduce((a, b) => (Math.abs(lumOf(a) - fgLum) <= Math.abs(lumOf(b) - fgLum) ? a : b));
+  const textSeed = (/** @type {string | undefined} */ v, /** @type {number} */ k) => solid(v) ?? mixHex(foreground, background, k);
+  const muted = onAll(textSeed(theme?.muted, 0.3), 5.6);
+  const dimRaw = onAll(textSeed(theme?.dim, 0.48), 4.5);
+  // Keep a visible step between secondary and tertiary text.
+  const dim = contrast(dimRaw, worst) < contrast(muted, worst) - 0.6 ? dimRaw : onAll(mixHex(muted, background, 0.3), 4.5);
+  /** A mark at `target` contrast on every surface, blended from the background toward the text. */
+  const mark = (/** @type {number} */ target) => onAll(background, target);
+  /** A quiet decorative outline: about `target` over a card (not a WCAG mark). */
+  const hairline = ensureContrast(card, card, 1.45, foreground);
+  const focus = onAll(solid(theme?.ring) ?? solid(theme?.accent) ?? foreground, 3);
+  // Inks: each seed softened toward the text (18% dark, 8% light), then raised to 4.5:1 everywhere.
+  const ink = (/** @type {string} */ seed) => onAll(mixHex(seed, muted, dark ? 0.18 : 0.08), 4.5);
+  const working = ink(seeds.working), done = ink(seeds.done), blocked = ink(seeds.blocked), error = ink(seeds.error);
+  const edgeOf = (/** @type {"blocked" | "error"} */ k) => ensureContrast(mixHex(seeds[k], card, 0.25), washes[k], 3, foreground);
+  // The one primary action: the host's solid pair when it reads, else ink on paper.
+  const primary = solid(theme?.solid) ?? foreground;
+  const primaryText = ensureContrast(solid(theme?.solid_foreground) ?? background, primary, 4.5);
   return {
     ...theme,
-    background,
-    foreground,
-    muted,
-    dim,
-    blocked,
-    hover,
-    border: mark(3.6),
-    hairline: mark(3.15),
-    washBorder: mark(3.2),
-    line: mark(3.4),
-    lineMuted: mark(3.3),
-    lineDim: mark(3.05),
+    background, foreground, muted, dim,
+    area, card, raised, hover, selected,
+    hairline, washBorder: hairline, border: mark(3.1), focus,
+    line: mark(3.4), lineMuted: mark(3.2), lineDim: mark(3.05),
+    working, done, blocked, error,
+    workingWash: washes.working, doneWash: washes.done, blockedWash: washes.blocked, errorWash: washes.error,
+    blockedEdge: edgeOf("blocked"), errorEdge: edgeOf("error"),
+    primary, primaryText,
   };
 }
