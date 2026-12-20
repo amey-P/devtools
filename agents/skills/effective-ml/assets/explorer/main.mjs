@@ -167,10 +167,10 @@ async function drawWorkspace(s) {
   if (my !== seq) return;
   renderer.draw(toScene(view, pos), { animate: false });
   lastPos = pos; lastTab = null; lastKey = null; current = null;
-  minimap.draw();
+  $("#stage").classList.add("no-minimap");
   $("#empty").textContent = view.nodes.length ? "" : "no crates in this workspace";
   $("#count").textContent = `${view.nodes.length} crates${view.hidden ? ` · ${view.hidden} not drawn` : ""}`;
-  renderer.fit({ animate: false });
+  renderer.fit({ animate: false, maxK: 2.2 }); // a handful of crates: let them fill the canvas
   highlight(s.selected);
 }
 
@@ -180,6 +180,7 @@ function drawEgo(s, id) {
   const sc = egoScene(D, X, id, s.depth);
   renderer.draw(sc, { animate: false });
   lastPos = new Map(); lastTab = null; lastKey = null; current = null;
+  $("#stage").classList.toggle("no-minimap", false);
   minimap.draw();
   $("#empty").textContent = "";
   $("#count").textContent = `${sc.boxes.length} boxes · depth ${s.depth}`;
@@ -253,6 +254,7 @@ async function drawTypes(s, at) {
   renderer.draw(toScene(view, pos, { from: sameTab ? lastPos : new Map() }), { animate: sameTab });
   lastPos = pos;
   lastTab = "types";
+  $("#stage").classList.remove("no-minimap");
   minimap.draw();
   $("#count").textContent = `${c.size} / ${budgetOf(s)} boxes`;
   if (after.fit || !sameTab) renderer.fit({ animate: sameTab, ids: after.fitIds });

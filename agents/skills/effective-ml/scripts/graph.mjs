@@ -166,7 +166,7 @@ function explorer() {
 <style>${asset("explorer.css")}</style></head>
 <body>
 <header>
-  <nav id="crumbs" aria-label="where you are"></nav>
+  <nav id="crumbs" aria-label="where you are"></nav><span id="count"></span>
   <div id="search-box"><input id="search" placeholder="Find (/)" autocomplete="off"><ul id="matches"></ul></div>
   <details id="crates-pop"><summary title="Crates and filters">crates · filters</summary>
     <div class="pop">
@@ -185,8 +185,8 @@ function explorer() {
   <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="5" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
   <button id="fit" title="Fit to screen (f)">Fit</button>
 </header>
-<main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><div id="notice" hidden></div><div id="legend"></div><svg id="minimap"></svg></div>
-<aside><section id="charts" hidden><div id="chart-prims"></div><div id="chart-enums"></div></section><section id="detail"></section><section id="findings"></section></aside></main>
+<main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><div id="notice" hidden></div><svg id="minimap"></svg></div>
+<aside><section id="legend-box"><div id="legend"></div></section><section id="charts" hidden><div id="chart-prims"></div><div id="chart-enums"></div></section><section id="detail"></section><section id="findings"></section></aside></main>
 <script id="data" type="application/json">${json}</script>
 <script>${inline(asset("vendor/d3.min.js"))}</script>
 <script>${inline(asset("vendor/elk.bundled.cjs"))}</script>

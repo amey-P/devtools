@@ -45,6 +45,11 @@ export function createRenderer(svgEl, on = {}) {
 
   function draw(next, { animate = true } = {}) {
     scene = next;
+    // Hubs: boxes that four or more links point into. Their links are not labelled one by one.
+    const hubs = new Set();
+    const into = new Map();
+    for (const e of next.edges) into.set(e.to, (into.get(e.to) ?? 0) + 1);
+    for (const [id, n] of into) if (n >= 4) hubs.add(id);
     const t = svg.transition().duration(animate ? MS : 0);
     const containers = next.boxes.filter((b) => b.role === "container");
     const leaves = next.boxes.filter((b) => b.role === "leaf");
@@ -122,7 +127,9 @@ export function createRenderer(svgEl, on = {}) {
         g.select(".line").attr("d", (e) => line(e.points));
         g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => (e.cls.includes("dup") ? null : `url(#arrow-${e.cross ? "cross" : "plain"})`));
         const mid = (e) => e.points[Math.floor(e.points.length / 2)];
-        g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3).text((e) => (e.count > 1 ? `×${e.count}` : ""));
+        // A hub (four or more links in) shows its total on the box ("← n"), not a label on every link.
+        g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3)
+          .text((e) => (e.count > 1 && !hubs.has(e.to) ? `×${e.count}` : ""));
         g.select("title").text((e) => `${e.count} link${e.count > 1 ? "s" : ""}${e.labels.length ? `: ${e.labels.join(", ")}` : ""}`);
         g.style("opacity", 0).transition().delay(animate ? MS * 0.7 : 0).duration(animate ? 200 : 0).style("opacity", 1);
       });
