@@ -263,7 +263,7 @@ function metricsFacts() {
   const M = metrics.types;
   const guard = (t) => M[t.id].guard ?? "—";
   const crateRows = Object.entries(metrics.crates).map(([c, k]) =>
-    `| \`${c}\` | ${k.types} | ${k.guardMix.open} · ${k.guardMix.mixed} · ${k.guardMix.private} · ${k.guardMix.sealed} | ${pct(k.openInvShare)} | ${pct(k.unbranded)} | ${k.wildcards} | ${k.dupNames} | ${k.errorTypes} | ${k.layer} |`);
+    `| \`${c}\` | ${k.types} | ${k.guardMix.open} · ${k.guardMix.mixed} · ${k.guardMix.private} · ${k.guardMix.sealed} | ${pct(k.openInvShare)} | ${pct(k.unbranded)} | ${pct(k.aliased)} | ${k.wildcards} | ${k.dupNames} | ${k.errorTypes} | ${k.layer} |`);
   const tagged = model.types.filter((t) => M[t.id].tagBits > 0).sort((a, b) => M[b.id].tagBits - M[a.id].tagBits).slice(0, 10);
   const risky = model.types.filter((t) => M[t.id].openInv);
   const prims = metrics.prims.rows.map((r) => {
@@ -279,10 +279,10 @@ function metricsFacts() {
   return [
     "## Metrics", "",
     "### Crates", "",
-    "| Crate | Types | Guard open · mixed · private · sealed | Invariant at risk | Unbranded fields | Wildcard sites | Same-name types | Error types | Layer |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Crate | Types | Guard open · mixed · private · sealed | Invariant at risk | Unbranded fields | Aliased fields | Wildcard sites | Same-name types | Error types | Layer |",
+    "|---|---|---|---|---|---|---|---|---|---|",
     ...crateRows, "",
-    "Layer 0 depends on no other crate in view. Unbranded = bare primitive fields over all fields (error types excluded).", "",
+    "Layer 0 depends on no other crate in view. Unbranded = bool and bare primitive fields (or an Option of one) over all fields; aliased = fields typed by an alias of a primitive. Error types excluded.", "",
     "### Most state bits (tagBits: bool and Option count 1, a fieldless enum log2 of its variants)", "",
     ...tagged.map((t) => `- \`${shown.get(t.id)}\` · ${M[t.id].tagBits.toFixed(1)} bits · guard ${guard(t)}${M[t.id].openInv ? " · invariant at risk" : ""}`), "",
     "### Invariant at risk (a stated invariant the type can be built to break)", "",

@@ -37,13 +37,16 @@ export function computeMetrics(model, smells = [], { vendor = null } = {}) {
     if (local.some((t) => t.kind !== "alias")) return "branded";
     return "other";
   };
-  /** A bare field for the unbranded ratio: a primitive, an alias of one, or an Option of either. */
-  const bareField = (f) => {
+  /** Unbranded: a bare primitive or bool field, or an Option of one. Aliases of primitives are `aliased`. */
+  const unbrandedField = (f) => {
     const k = fieldKind(f);
-    if (k === "bool" || k === "prim" || k === "alias") return true;
-    if (k !== "option") return false;
-    const i = inner(f);
-    return BARE.has(i) || (f.refs ?? []).some((r) => aliasBare(aliasOf(r)));
+    if (k === "bool" || k === "prim") return true;
+    return k === "option" && BARE.has(inner(f));
+  };
+  /** Aliased: a field typed by an alias of a primitive, or an Option of one. */
+  const aliasedField = (f) => {
+    const k = fieldKind(f);
+    return k === "alias" || (k === "option" && (f.refs ?? []).some((r) => aliasBare(aliasOf(r))));
   };
   /** Bits of state a field admits: bool and Option are one bit, a fieldless local enum is log2(variants). */
   const bits = (f) => {
@@ -152,7 +155,8 @@ export function computeMetrics(model, smells = [], { vendor = null } = {}) {
       types: ts.length,
       guardMix,
       openInvShare: withInv.length ? withInv.filter((t) => perType[t.id].openInv).length / withInv.length : null,
-      unbranded: fields.length ? fields.filter(bareField).length / fields.length : null,
+      unbranded: fields.length ? fields.filter(unbrandedField).length / fields.length : null,
+      aliased: fields.length ? fields.filter(aliasedField).length / fields.length : null,
       wildcards: smells.filter((s) => s.id === "S3" && s.enum && enumNames.has(s.enum.split("::").pop())).length,
       dupNames: dupNames.filter((d) => ts.some((t) => t.name === d.name)).length,
       errorTypes: ts.filter(isError).length,

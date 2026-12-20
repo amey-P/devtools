@@ -84,7 +84,10 @@ test("exhaustiveness: variants, wildcard sites from S3 smells, non_exhaustive, h
 test("crate scorecard: guard mix, unbranded ratio, layer, same-name and error counts", () => {
   const c = M.crates.tiny;
   assert.deepEqual(c.guardMix, { open: 8, mixed: 2, private: 0, sealed: 0 });
-  assert.ok(Math.abs(c.unbranded - 20 / 22) < 1e-9, "20 of 22 fields are bare (bools and aliases count); Side fields are branded");
+  // 22 fields: 14 bool or bare primitive (2 bools, 12 prims incl. String and direct f64), 6 aliases of f64
+  // (Money, Px, Option<Money>), 2 branded (Side).
+  assert.ok(Math.abs(c.unbranded - 14 / 22) < 1e-9, `unbranded ${c.unbranded}`);
+  assert.ok(Math.abs(c.aliased - 6 / 22) < 1e-9, `aliased ${c.aliased}`);
   assert.equal(c.layer, 0);
   assert.equal(c.errorTypes, 0);
   assert.equal(c.dupNames, 0);
