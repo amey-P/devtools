@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // graph.mjs: model.json → an interactive explorer for people and a text fact sheet for agents.
 //
-//   node graph.mjs <model.json>... --out <dir> [--smells smells.jsonl] [--findings final.json] [--before old-model.json,...]
+//   node graph.mjs <model.json>... --out <dir> [--smells smells.jsonl] [--findings final.json] [--before old-model.json,...] [--vendor <crate>]
 //
 // Several models (one per crate) make one workspace view: types are keyed by crate, and a field whose type
 // lives in another crate in view becomes an edge between the crates.
@@ -10,6 +10,8 @@
 // inlined; each crate ⊃ folder ⊃ file ⊃ type nests, and a node budget decides how deep it opens) and
 // <dir>/facts.md (type table, composition edges, enum states, primitive fan-in). --smells and --findings
 // overlay leads and findings on their types; --before marks types added, removed or changed since that model.
+// --vendor names the crate that wraps a vendor SDK: edges into it from other crates count as vendor coupling.
+// The page and facts.md carry the metrics (assets/explorer/metrics.mjs) and the param/ret "uses" edges.
 // Open a view with explorer.html#focus=Order&depth=2&tab=enums or #open=c:norma,f:norma/bus/key.rs&budget=80.
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
@@ -17,8 +19,10 @@ import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { die, parseArgs, readJson, readJsonl, writeText, BARE } from "./lib.mjs";
 import { buildTree } from "../assets/explorer/tree.mjs";
+import { computeMetrics } from "../assets/explorer/metrics.mjs";
 
 const TOOL = "graph";
+const USES = new Set(["param", "ret"]); // fn → type edges: kept in the payload as "uses", not drawn as layout edges
 const ASSETS = new URL("../assets/", import.meta.url);
 const args = parseArgs(process.argv.slice(2));
 if (!args._.length || !args.out) {
@@ -31,6 +35,7 @@ const smells = opt(args.smells, readJsonl) ?? [];
 const findings = opt(args.findings, readJson)?.findings ?? [];
 const before = args.before ? combine(args.before.split(",").map((p) => opt(p, readJson))) : null;
 const multi = model.crates.length > 1;
+const metrics = computeMetrics(model, smells, { vendor: args.vendor ?? null });
 
 const byName = new Map();
 for (const t of model.types) (byName.get(t.name) ?? byName.set(t.name, []).get(t.name)).push(t);
@@ -38,7 +43,7 @@ const isType = new Set(model.types.map((t) => t.id));
 const typeEdges = dedupeEdges(model.edges.filter((e) => isType.has(e.from) && isType.has(e.to)));
 const prims = primitiveFanIn();
 
-writeText(join(args.out, "facts.md"), facts());
+writeText(join(args.out, "facts.md"), facts() + "\n" + metricsFacts());
 writeText(join(args.out, "explorer.html"), explorer());
 
 /**
@@ -56,7 +61,8 @@ function combine(models) {
       types.push({ ...t, id: key(t.id), crate: pkg, lib: m.crate, refs: t.refs?.map(key), fields: t.fields.map(fix),
         variants: t.variants.map((v) => ({ ...v, fields: v.fields.map(fix) })) });
     }
-    for (const e of m.edges) edges.push({ ...e, from: key(e.from), to: key(e.to) });
+    // A fn's path is already unique (its lib name leads), so only type ids are keyed.
+    for (const e of m.edges) edges.push({ ...e, from: USES.has(e.via) ? e.from : key(e.from), to: key(e.to) });
   }
   // Re-exports make the path in a dependent crate differ from the defining one; lib + name is the fallback.
   const byPath = new Map(types.map((t) => [t.path, t.id]));
@@ -148,6 +154,8 @@ function explorer() {
     smells: smells.map((s) => ({ ...s, owner: ownerOf(s.file, s.line, s.what.match(/^[A-Za-z_][\w:]*/)?.[0]) })),
     findings: findings.map((f) => ({ ...f, owner: ownerOf(f.where.file, f.where.line, f.where.type) })),
     diff: diff && diff.status,
+    uses: model.edges.filter((e) => USES.has(e.via)).map(({ from, to, via, label }) => ({ from, to, via, label })),
+    metrics,
   };
   const asset = (f) => readFileSync(new URL(f, ASSETS), "utf8");
   const inline = (text) => text.replace(/<\/script/gi, "<\\/script");
@@ -244,5 +252,49 @@ function facts() {
       .map((t) => `- \`${t.name}\`: ${t.variants.map((v) => (v.fields.length ? `${v.name}(${payload(v)})` : v.name)).join(" · ")}`), "",
     "## Bare primitives and who shares them (fan-in > 1: one primitive, several meanings)", "",
     ...prims.map(({ prim, uses }) => `- \`${prim}\` · ${uses.length}: ${uses.map((u) => (u.via ? `${u.at} (via ${name.get(u.via)})` : u.at)).join(", ")}`), "",
+  ].join("\n");
+}
+
+/** The Metrics section of facts.md: crate scorecard, the tag-bit leaders, invariant risks, primitives, same
+ *  concepts, enums with wildcard sites and coupling. Numbers only; definitions are in references/explorer-design.md. */
+function metricsFacts() {
+  const shown = new Map(model.types.map((t) => [t.id, multi ? `${t.crate}::${t.name}` : t.name]));
+  const pct = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+  const M = metrics.types;
+  const guard = (t) => M[t.id].guard ?? "—";
+  const crateRows = Object.entries(metrics.crates).map(([c, k]) =>
+    `| \`${c}\` | ${k.types} | ${k.guardMix.open} · ${k.guardMix.mixed} · ${k.guardMix.private} · ${k.guardMix.sealed} | ${pct(k.openInvShare)} | ${pct(k.unbranded)} | ${k.wildcards} | ${k.dupNames} | ${k.errorTypes} | ${k.layer} |`);
+  const tagged = model.types.filter((t) => M[t.id].tagBits > 0).sort((a, b) => M[b.id].tagBits - M[a.id].tagBits).slice(0, 10);
+  const risky = model.types.filter((t) => M[t.id].openInv);
+  const prims = metrics.prims.rows.map((r) => {
+    const units = Object.entries(r.units).map(([u, n]) => `${u}×${n}`).join(" ");
+    const per = Object.entries(r.byCrate).map(([c, v]) => `${c} ${v.fields}`).join(", ");
+    return `- \`${r.prim}\` · ${r.total} fields · ${r.meanings} meanings${units ? ` · units ${units}` : ""} · ${per}`;
+  });
+  const enums = model.types.filter((t) => M[t.id].exhaust).map((t) => {
+    const e = M[t.id].exhaust;
+    const sites = e.wildcardSites.length ? e.wildcardSites.join(", ") : "none";
+    return `- \`${shown.get(t.id)}\`: ${e.variants} variants · wildcard sites: ${sites}${e.nonExhaustive ? " · #[non_exhaustive]" : ""}${M[t.id].lists.length ? ` · hand-written: ${M[t.id].lists.join(" ")}` : ""}`;
+  });
+  return [
+    "## Metrics", "",
+    "### Crates", "",
+    "| Crate | Types | Guard open · mixed · private · sealed | Invariant at risk | Unbranded fields | Wildcard sites | Same-name types | Error types | Layer |",
+    "|---|---|---|---|---|---|---|---|---|",
+    ...crateRows, "",
+    "Layer 0 depends on no other crate in view. Unbranded = bare primitive fields over all fields (error types excluded).", "",
+    "### Most state bits (tagBits: bool and Option count 1, a fieldless enum log2 of its variants)", "",
+    ...tagged.map((t) => `- \`${shown.get(t.id)}\` · ${M[t.id].tagBits.toFixed(1)} bits · guard ${guard(t)}${M[t.id].openInv ? " · invariant at risk" : ""}`), "",
+    "### Invariant at risk (a stated invariant the type can be built to break)", "",
+    ...(risky.length ? risky.map((t) => `- \`${shown.get(t.id)}\`: ${t.invariants[0]}`) : ["none"]), "",
+    "### Primitives (fields holding a bare primitive, directly or via an alias)", "",
+    ...(prims.length ? prims : ["none"]), "",
+    "### Same concept in more than one place", "",
+    ...(metrics.dups.names.length ? metrics.dups.names.map((d) => `- same name \`${d.name}\`: ${d.ids.map((id) => shown.get(id) ?? id).join(", ")}`) : ["- same name: none"]),
+    ...(metrics.dups.pairs.length ? metrics.dups.pairs.map((p) => `- same fields: \`${shown.get(p.a) ?? p.a}\` ~ \`${shown.get(p.b) ?? p.b}\` (Jaccard ${p.jaccard.toFixed(2)})`) : ["- same fields: none"]), "",
+    "### Enums", "",
+    ...(enums.length ? enums : ["none"]), "",
+    "### Coupling (edges between crates)", "",
+    ...(metrics.coupling.length ? metrics.coupling.map((c) => `- \`${c.from}\` → \`${c.to}\`: ${c.count}${c.vendor ? " · vendor leak" : ""}`) : ["none"]), "",
   ].join("\n");
 }

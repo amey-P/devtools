@@ -211,6 +211,34 @@ test("graph: several crate models make one workspace view with cross-crate edges
   assert.match(readFileSync(join(run, "ws/facts.md"), "utf8"), /`app::Book` → `tiny::Money` \(field: price, across crates\)/);
 });
 
+test("graph: metrics and uses in the payload; facts.md has a Metrics section", () => {
+  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "metrics-g"), "--vendor", "tiny"]));
+  const html = readFileSync(join(run, "metrics-g/explorer.html"), "utf8");
+  const data = embedded(html);
+  const id = (n) => data.types.find((t) => t.name === n).id;
+  assert.equal(data.metrics.types[id("Stats")].guard, "open");
+  assert.equal(data.metrics.types[id("Fill")].openInv, true);
+  assert.equal(data.metrics.crates.tiny.types, 15);
+  assert.ok(data.uses.some((u) => u.via === "param" && u.from === "tiny::Ohlc::new" && u.to === id("Money")), "param uses");
+  assert.ok(data.uses.some((u) => u.via === "ret" && u.from === "tiny::side_for" && u.to === id("Side")), "return uses");
+  assert.ok(data.edges.every((e) => data.types.some((t) => t.id === e.from) && data.types.some((t) => t.id === e.to)),
+    "layout edges stay between types");
+  const app = { crate: "app", types: [{ ...type("Stats"), id: "1", name: "Book", path: "app::Book",
+    fields: [{ name: "price", ty: "Money", vis: "pub", refs: [], ext: ["tiny::Money"], prims: [] }] }], edges: [] };
+  writeFileSync(join(run, "vendor-app.json"), JSON.stringify(app));
+  ok(node("graph.mjs", [join(run, "model.json"), join(run, "vendor-app.json"), "--out", join(run, "vendor-g"), "--vendor", "tiny"]));
+  const vendored = embedded(readFileSync(join(run, "vendor-g/explorer.html"), "utf8"));
+  assert.deepEqual(vendored.metrics.coupling, [{ from: "app", to: "tiny", count: 1, vendor: true }], "--vendor marks the leak");
+
+  const facts = readFileSync(join(run, "metrics-g/facts.md"), "utf8");
+  assert.match(facts, /^## Metrics$/m);
+  assert.match(facts, /^\| `tiny` \| 15 \| 8 · 2 · 0 · 0 \|/m);
+  assert.match(facts, /`f64` · 9 fields · 8 meanings/);
+  assert.match(facts, /same fields: `OrderRequest` ~ `OrderAck` \(Jaccard 0\.80\)/);
+  assert.match(facts, /`Kind`: 3 variants · wildcard sites: none · hand-written: Display FromStr as_str ALL/);
+  assert.match(facts, /### Most state bits/);
+});
+
 test("graph: crates are labelled by cargo package; the lib name still resolves paths", () => {
   const lib = { crate: "_norma", package: "norma-py", types: [{ ...type("Stats"), id: "1", name: "Bid", path: "_norma::Bid",
     fields: [{ name: "price", ty: "Money", vis: "pub", refs: [], ext: ["tiny::Money"], prims: [] }] }], edges: [] };

@@ -161,6 +161,7 @@ function extract(doc, pkg) {
     for (const r of t.refs ?? []) add(r, "alias", "=");
   }
   for (const f of uniqueFns) for (const p of f.params) for (const r of p.refs) if (byId.has(r)) edges.push({ from: f.path, to: r, via: "param", label: p.name });
+  for (const f of uniqueFns) for (const r of f.retRefs) if (byId.has(r)) edges.push({ from: f.path, to: r, via: "ret", label: "->" });
 
   const crate = doc.index[doc.root]?.name;
   return { crate, package: pkg ?? crate, format_version: doc.format_version, types, fns: uniqueFns, edges };
