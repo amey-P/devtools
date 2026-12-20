@@ -4,6 +4,10 @@ Everything for a topic lives in `$NOTES/courses/<topic>/` (`NOTES` defaults to `
 Use plain markdown with no YAML front matter, so it reads cleanly in Obsidian and Herdr. Text in `«»` is
 the learner's words: keep it verbatim. Create files from these templates on first use.
 
+The scripts parse tables, cards and lessons, so: write a literal `|` inside a table cell as `\|`; keep
+table headers as shown; and write locators in a form the checkers accept (`p. 17`, `pp. 41–46`, `ch. 3`,
+`§3.2`, `para. 4`, `02:10–07:30`, `Q3 (quest 3)`).
+
 ```
 courses/<topic>/
   contract.md          why, trigger, priors, outcomes, success criteria, graduation rule,
@@ -33,7 +37,7 @@ remediate in their first line.
 
 ```md
 # «Topic» learning contract
-Started: YYYY-MM-DD · Session: 0 · Graduation status: not ready
+Status: draft · Started: YYYY-MM-DD · Session: 0 · Graduation status: not ready
 Graduation bar: «learner's rule, or the agreed default» · Validator: «name / self with rubric»
 Cadence: «minutes» per sitting, «n» per week, target «date»
 
@@ -70,9 +74,9 @@ Cadence: «minutes» per sitting, «n» per week, target «date»
 (previous versions of edited sections, dated; append, never overwrite silently)
 ```
 
-Status values per outcome: `open`, `learning`, `evidence ready`, `validated`. Topic graduation status:
-`not ready`, `ready for review`, `graduated`. Only a learner/validator decision sets `graduated`; record
-the date and who decided under **Graduation decision** in `evidence/GRADUATION.md` and in `progress.md`.
+`Status`: `draft` until the learner approves, then `approved`. Outcome status: `open`, `learning`,
+`evidence ready`, `validated`. Graduation status: `not ready`, `ready for review`, `graduated`; only the
+learner's or validator's decision under `## Final decision` in `evidence/GRADUATION.md` sets `graduated`.
 
 ## course.md
 
@@ -107,7 +111,8 @@ Status: `planned`, `authored`, `validated`, `delivered`, `mastered`, `remediated
 F1–Fn: written before any lesson content; keys live in `key/final.md` and `evidence/INDEX.md`.
 Each outcome needs a transfer item and a learner-produced evidence route.
 
-## Map revisions
+## Approval and revisions
+- YYYY-MM-DD · approved by the learner
 - YYYY-MM-DD · «who asked for what» → «what changed» (kept brief; contract changes go in its History)
 ```
 
@@ -133,9 +138,8 @@ Verified: YYYY-MM-DD. Access checked for the learner's stated constraints.
 
 ## cards.md
 
-The deck is learner-owned. The author appends starter cards only; the learner may edit, add, retire or
-suspend any card. Keep learner wording verbatim. Fields are one line so `check-cards.mjs`,
-`make-drill.mjs` and `export-cards.mjs` can parse them.
+The deck is learner-owned (`retrieval.md`). Starter cards are staged in `build/NN-cards.md` in the same format
+and merged here when the lesson is delivered. Fields are one line each because the scripts parse them.
 
 ```md
 # Cards · <Topic>
@@ -163,16 +167,17 @@ Field rules:
 
 ## lessons/NN-slug.md
 
-```md
+````md
 # L03 · <title>
 > Click an option in each Q box · comment on a block to answer an open Q or ask a question · Send when done.
 
 **You'll be able to:** … **Proves towards:** O2 … **Needs:** L01, L02. **About 25 min.**
 
 ## Read — required
-- <Citation> · <link> · read <locator> (<time>)
-  > <verbatim key passage / timestamped transcript excerpt with attribution>
+- S2 · <citation> · <link> · read §3, pp. 4–6 (about 12 min)
+  > "<verbatim key passage>" — S2, §3, p. 5
   *Why this passage:* one line on what to hold onto while reading.
+- Optional / wider: S1 ch. 1
 
 ## While you read
 - Two to four focus questions or a prediction; no synopsis.
@@ -182,17 +187,27 @@ Field rules:
   Cite the source; never restate it in place of reading.
 
 ## Cards
-- Starter cards C03.1–C03.5 are in `cards.md`; study them after reading and edit the deck as you see fit.
+- Starter cards C03.1–C03.n are in `cards.md`; study them after reading and edit the deck as you see fit.
 
 ## Do
 - One authentic task. Save output under `evidence/` when it can serve graduation.
 
 ## Quiz
-- 3–6 items with IDs (`Q3.1`…); mix choice with open prompts, at least one transfer item.
+```choice
+Q3.1 Average price 100, 10,000 warrants at a strike of 60. How many incremental shares go into diluted EPS?
+- 4,000
+- 10,000
+- 6,000
 ```
 
-Lesson IDs are `Q<lesson>.<n>`; warm-up review prompts may be `R<lesson>.<n>`. Every ID appears exactly once
-in the key's table. Choice items use Herdr `choice` fences; open prompts are blockquotes/paragraphs starting
+> **Q3.2 Answer by commenting here.** Why can't an anti-dilutive warrant raise EPS?
+````
+
+Each required source is one top-level list item under `## Read` with its `S` ID, a locator and a `>` excerpt;
+an item starting `Optional` or `Wider` needs only the ID. Quiz items live only under `## Quiz`. Quiz IDs are
+`Q<lesson>.<n>`, unique in the course and never reused; every one appears exactly once in the key's table,
+with every column filled. A choice item's `Answer` is one of its option labels (several, separated by `;`, for
+`choice multi`). Choice items use Herdr `choice` fences; open prompts are blockquotes/paragraphs starting
 with the ID and **Answer**. See `references/herdr.md`.
 
 ## key/NN-slug.md
@@ -202,18 +217,19 @@ with the ID and **Answer**. See `references/herdr.md`.
 | ID | KC | Answer | Source locator | Why / rubric |
 |---|---|---|---|---|
 | Q3.1 | K2 | 4,000 | S2 §3 p. 5 | … |
+| Q3.2 | K2 | it adds shares without lowering EPS below basic | S2 §3 p. 6 | rubric below |
 
 ## Distractors
 - Q3.1 · 10,000 — misconception: counts every warrant; forgets the buy-back.
 - Q3.1 · 6,000 — misconception: divides proceeds by strike instead of average price.
 
 ## Open prompts
-- Q3.5 · model answer: … · rubric: 2 = names X and Y; 1 = names one; 0 = neither.
+- Q3.2 · model answer: … · rubric: 2 = names X and Y; 1 = names one; 0 = neither.
 ```
 
 ## feedback/NN-slug.md
 
-```md
+````md
 # L03 feedback · 4/5
 | KC | Quiz score | Cards |
 |---|---|---|
@@ -236,7 +252,7 @@ What next?
 - Reread the source passage
 - Stop here: pick up later
 ```
-```
+````
 
 ## progress.md
 
@@ -247,9 +263,9 @@ Session: <n>. Next: L04 (or: drill due cards; remedial L07 for K2).
 Graduation status: not ready · Validator: <name / self with rubric>
 
 ## Mastery
-| KC | Quiz items | Correct | Last seen | Status | Next review |
-|---|---|---|---|---|---|
-| K2 | 4 | 3 | L03 | mastered | s5 |
+| KC | Fresh items | Credit | Transfer passed | Last seen | Status | Next review |
+|---|---|---|---|---|---|---|
+| K2 | 3 | 2.5/3 | yes | L03 | mastered | s5 |
 
 ## Cards
 | KC | Cards | Mature | Learning | New | Avg spaced passes | Next due |
@@ -273,10 +289,8 @@ Graduation status: not ready · Validator: <name / self with rubric>
 - prefers numeric examples; fast on definitions
 ```
 
-Status values per KC: `new`, `learning`, `mastered`, `shaky` (mastered, then missed in review). Default
-mastery: ≥ 80% of quiz items for the KC, at least two items, at least one transfer. The learner may set a
-different bar in `contract.md`. Update after every graded quiz item and card drill; never infer state from
-chat memory.
+KC status: `new`, `learning`, `mastered`, `shaky`, by the mastery rule in `retrieval.md`. Each graded item
+also goes in `## Attempts` with its kind and credit, so the table can be recomputed.
 
 ## reviews.md
 
@@ -289,10 +303,9 @@ chat memory.
 | Q1.3 | K2 | recall | … | S2 §3 p. 5 | 3 | s5 | s3 ✓ |
 | R3.1 | K2 | transfer | «learner's own prompt, verbatim» | own notes / S2 | 1 | s6 | — |
 
-- `Interval` steps 1 → 3 → 7 → `milestone`; a miss resets it to 1.
-- `Due` = session number the item is next due, or `milestone`.
-- `History`: `s<n> ✓` / `s<n> ✗`, self-marked for learner prompts, agent-graded for lesson items.
-- IDs never reused. A replaced prompt is marked `retired` in History.
+- `Interval` and `Due` follow the schedule in `retrieval.md`; `Due` is `s<n>` or `milestone`.
+- `History`: `s<n> ✓` / `s<n> ✗`; self-marked for `R` rows, graded against the key for `Q` rows.
+- IDs are never reused. A replaced prompt is marked `retired` in History.
 ```
 
 Cards have their schedule in `cards.md`; the drill script merges due cards with due rows from this file.
@@ -331,8 +344,8 @@ Artefacts are the learner's; the agent may refer to them and audit them but neve
 
 - `learner-profile.md` — first-person profile the cold learners receive.
 - `brief.md` — topic, learner, outcomes, constraints, what the course must achieve.
-- `research-<area>.md` — researcher notes: candidates, verification, excerpts/locators, misconceptions,
-  quiz/card seeds, rejected sources and why.
+- `research-<area>.md` — researcher notes, without source IDs (`research-and-sources.md`).
 - `design-notes.md` — designer's inferences, source trade-offs, cut content and why.
+- `NN-cards.md` — staged starter cards, merged into `cards.md` on delivery.
 - `NN-notes.md` — author's assumptions, key choices, sources, unverified claims left out, expected takeaways.
 - `NN-rK-<role>.md` — untouched cold-learner reports.

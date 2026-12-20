@@ -154,7 +154,7 @@ if (!quizSec) {
   bad(0, "missing '## Quiz' section");
 } else {
   const quizItems = items.filter((i) => inSection(quizSec, i.line));
-  if (!quizItems.length) bad(quizSec.start, "## Quiz has no items: add 3–6 Q<lesson>.<n> items (choice fences or ID-led prompts)");
+  if (!quizItems.length) bad(quizSec.start, "## Quiz has no items: add Q<lesson>.<n> items (choice fences or ID-led prompts)");
   if (quizItems.length && !quizItems.some((i) => /^Q/.test(i.id ?? "")))
     bad(quizSec.start, "lesson quiz should use Q<lesson>.<n> IDs, not only R-prefixed review prompts");
 }
