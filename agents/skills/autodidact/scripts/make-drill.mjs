@@ -1,18 +1,25 @@
 #!/usr/bin/env node
-// Builds a Herdr drill document from due cards (fronts only) and due quiz prompts, interleaved by KC.
+// Builds a Herdr drill document from due cards and due reviews.md rows, interleaved by KC.
 //
 //   node make-drill.mjs <cards.md> [--reviews <reviews.md>] --session <n> [--milestone]
 //                       [--out <sessions/YYYY-MM-DD-drill.md>] [--title <text>]
 //
-// Never writes card backs or quiz answers into the drill document. If no arguments/--out, prints to stdout.
-// Exit: 0 ok · 1 bad input · 2 usage / can't read.
+// What the drill renders:
+//   - cards: front only, then a Pass/Miss self-mark (the back stays in cards.md)
+//   - R<lesson>.<n> learner prompts: the prompt, then the same Pass/Miss self-mark
+//   - Q<lesson>.<n> quiz items: the prompt only; the coordinator grades them against the key
+// Pass --milestone at module and course reviews so milestone-due cards and items are included.
+// A due card or reviews.md row with no prompt is listed by ID on stderr and nothing is written (exit 1).
+// Exit: 0 ok · 1 bad input or due items without a prompt · 2 usage / can't read or write.
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { parseDeck, parseTables, findTable, rowProblem, readOrExit } from "./lib.mjs";
 
+const usage = "usage: make-drill.mjs <cards.md> [--reviews <reviews.md>] --session <n> [--milestone] [--out <file>] [--title <text>]\n";
 const args = process.argv.slice(2);
 if (!args.length || args.includes("-h") || args.includes("--help")) {
-  process.stderr.write("usage: make-drill.mjs <cards.md> [--reviews <reviews.md>] --session <n> [--milestone] [--out <file>] [--title <text>]\n");
+  process.stderr.write(usage);
   process.exit(args.length ? 0 : 2);
 }
 let cardsPath = null, reviewsPath = null, session = null, milestone = false, outPath = null, title = "Study";
@@ -24,35 +31,14 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--out") outPath = args[++i];
   else if (a === "--title") title = args[++i];
   else if (!cardsPath && !a.startsWith("--")) cardsPath = a;
-  else { process.stderr.write(`make-drill: unknown argument ${a}\n`); process.exit(2); }
+  else { process.stderr.write(`make-drill: unknown argument ${a}\n${usage}`); process.exit(2); }
 }
 if (!cardsPath || !Number.isInteger(session) || session < 0) {
-  process.stderr.write("make-drill: need <cards.md> and --session <non-negative integer>\n");
+  process.stderr.write(`make-drill: need <cards.md> and --session <non-negative integer>\n${usage}`);
   process.exit(2);
 }
-const read = (p) => {
-  try { return readFileSync(p, "utf8").replace(/\r\n?/g, "\n"); }
-  catch (e) { process.stderr.write(`make-drill: can't read ${p}: ${e.message}\n`); process.exit(2); }
-};
 
-function parseCards(text) {
-  const cards = [];
-  const fieldRe = /^\s*[-*]\s+(KC|Front|Back|Source|Author|State|Interval|Due|History)\s*:\s*(.*?)\s*$/;
-  let cur = null;
-  for (const [i, l] of text.split("\n").entries()) {
-    if (/^##\s+/.test(l)) {
-      if (cur) cards.push(cur);
-      const m = /^##\s+(C\d+\.\d+)(?:\s|$|·)/.exec(l);
-      cur = m ? { id: m[1], line: i, fields: {} } : null;
-      continue;
-    }
-    if (!cur) continue;
-    const f = fieldRe.exec(l);
-    if (f) cur.fields[f[1]] = f[2];
-  }
-  if (cur) cards.push(cur);
-  return cards;
-}
+const REVIEW_COLUMNS = ["ID", "KC", "Kind", "Prompt", "Source", "Interval", "Due", "History"];
 
 function due(dueStr, n) {
   if (!dueStr) return false;
@@ -61,33 +47,52 @@ function due(dueStr, n) {
   return Boolean(m) && Number(m[1]) <= n;
 }
 
+/** Rows of reviews.md, parsed with the shared table parser. Retired rows are skipped on purpose.
+ *  Exits 1 when the table layout is wrong, so a bad row never silently vanishes. */
 function parseReviewRows(text) {
+  const found = findTable(parseTables(text), REVIEW_COLUMNS);
+  if (found.problem) {
+    process.stderr.write(`make-drill: reviews.md ${found.problem}\n`);
+    process.exit(1);
+  }
   const rows = [];
-  for (const [i, l] of text.split("\n").entries()) {
-    if (!/^\|\s*[QR]\d+(?:\.\d+)?\s*\|/.test(l)) continue;
-    const cells = l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-    if (cells.length < 8) continue;
-    const [id, kc, kind, prompt, source, interval, dueAt, ...rest] = cells;
-    const history = rest.join(" | ");
-    if (!prompt || /retired/i.test(history)) continue;
-    rows.push({ id, kc, kind, prompt, source, interval, due: dueAt, history, line: i });
+  const layoutErrors = [];
+  for (const r of found.table.rows) {
+    if (!r.cells[0]) continue;
+    const bad = rowProblem(r, found.table);
+    if (bad || !/^[QR]\d+(?:\.\d+)?$/.test(r.cells[0])) {
+      layoutErrors.push(`reviews.md:${r.line + 1}: ${bad ?? `first cell must be an ID (Q<n>.<m> or R<n>.<m>): "${r.cells[0]}"`}`);
+      continue;
+    }
+    const [id, kc, kind, prompt, source, interval, dueAt, history] = r.cells;
+    if (/retired/i.test(history)) continue;
+    rows.push({ id, kc, kind, prompt, source, interval, due: dueAt, history, line: r.line });
+  }
+  if (layoutErrors.length) {
+    process.stderr.write(layoutErrors.join("\n") + "\nmake-drill: fix reviews.md rows before building the drill\n");
+    process.exit(1);
   }
   return rows;
 }
 
-const entries = [];
-for (const c of parseCards(read(cardsPath))) {
-  const f = c.fields;
-  if (!f || f.State === "suspended") continue;
-  if (!due(f.Due, session)) continue;
-  entries.push({ type: "card", id: c.id, kc: f.KC || "K?", front: f.Front || "", due: f.Due });
+const cards = parseDeck(readOrExit(cardsPath, "make-drill")).filter((c) => c.fields.State !== "suspended" && due(c.fields.Due, session));
+const reviews = reviewsPath ? parseReviewRows(readOrExit(reviewsPath, "make-drill")).filter((r) => due(r.due, session)) : [];
+
+// Due items with no prompt stop the drill: list them by ID so the prompt can be restored first.
+const missing = [
+  ...cards.filter((c) => !c.fields.Front).map((c) => `${c.id} (cards.md:${c.line + 1})`),
+  ...reviews.filter((r) => !r.prompt).map((r) => `${r.id} (reviews.md:${r.line + 1})`),
+];
+if (missing.length) {
+  process.stderr.write(`make-drill: ${missing.length} due item(s) have no prompt: ${missing.join(", ")}\n`);
+  process.stderr.write("make-drill: restore each prompt (cards: Front; reviews: Prompt) and run again. Nothing was written.\n");
+  process.exit(1);
 }
-if (reviewsPath) {
-  for (const r of parseReviewRows(read(reviewsPath))) {
-    if (!due(r.due, session)) continue;
-    entries.push({ type: "quiz", id: r.id, kc: r.kc || "K?", prompt: r.prompt, due: r.due });
-  }
-}
+
+const entries = [
+  ...cards.map((c) => ({ type: "card", id: c.id, kc: c.fields.KC || "K?", front: c.fields.Front, due: c.fields.Due })),
+  ...reviews.map((r) => ({ type: r.id.startsWith("R") ? "learner" : "quiz", id: r.id, kc: r.kc || "K?", prompt: r.prompt, due: r.due })),
+];
 
 // Interleave: prefer a different KC from the previous item, then a different type.
 const interleaved = [];
@@ -105,11 +110,19 @@ while (entries.length) {
   prevKc = e.kc; prevType = e.type;
 }
 
+const SELF_MARK = (id) => [
+  "```choice",
+  `${id} After answering from memory, how did you do?`,
+  "- Pass: recalled it",
+  "- Miss: did not recall",
+  "```",
+];
+
 const date = new Date().toISOString().slice(0, 10);
 const out = [];
 out.push(`# ${title} · session ${session} drill`);
 out.push("");
-out.push("> Attempt each card front from memory, then check its back in `cards.md` · self-mark Pass or Miss · answer quiz prompts by commenting · Send when done.");
+out.push("> Cards and R prompts: answer from memory, then self-mark Pass or Miss (check card backs in `cards.md`). Q prompts: answer by commenting. Send when done.");
 out.push("");
 if (!interleaved.length) {
   out.push(`Nothing is due at session ${session}${milestone ? " (milestone)" : ""}.`);
@@ -121,11 +134,13 @@ if (!interleaved.length) {
       out.push(`## ${e.id} · ${e.kc}`);
       out.push(`> **${e.id} Answer by commenting here.** ${e.front}`);
       out.push("");
-      out.push("```choice");
-      out.push(`${e.id} After checking the back in cards.md, how did you do?`);
-      out.push("- Pass: recalled it");
-      out.push("- Miss: did not recall");
-      out.push("```");
+      out.push(...SELF_MARK(e.id));
+      out.push("");
+    } else if (e.type === "learner") {
+      out.push(`## ${e.id} · ${e.kc}`);
+      out.push(`> **${e.id} Answer by commenting here.** ${e.prompt}`);
+      out.push("");
+      out.push(...SELF_MARK(e.id));
       out.push("");
     } else {
       out.push(`## ${e.id} · ${e.kc}`);

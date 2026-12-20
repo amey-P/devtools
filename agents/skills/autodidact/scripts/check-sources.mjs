@@ -3,83 +3,86 @@
 //
 //   node check-sources.mjs <sources.md> [lessons/NN-slug.md ...]
 //
-// Checks registry fields, duplicate IDs, verified dates, and that every lesson's Read section cites a known
-// source with a locator and includes a verbatim excerpt/transcript passage (not just a link). Excerpt length
-// is capped to catch unbounded quote dumps; open-licensed sections may still be flagged for review.
+// Registry: every row has ID, Type, Source, Link, Useful part, Access, Verified and Used in, with a real
+// calendar date (2026-02-30 is rejected). Lessons: the Read section is split into source blocks (a top-level
+// list item and the lines under it). Each required block needs a registered S<n> ID, a locator and a verbatim
+// excerpt. A block whose first line says "Optional" or "Wider" needs only registered IDs. Excerpts over 40
+// quoted lines fail unless a licence note (in the block or the registry's Access column) marks them open; 21 to
+// 40 lines warn either way.
 // Exit: 0 ok · 1 problems found · 2 usage / can't read.
 
-import { readFileSync } from "node:fs";
+import { parseRegistry, hasLocator, sourceIds, readOrExit, LICENCE_RE } from "./lib.mjs";
 
 const [sourcesArg, ...lessonArgs] = process.argv.slice(2);
 if (!sourcesArg || sourcesArg === "-h" || sourcesArg === "--help") {
   process.stderr.write("usage: check-sources.mjs <sources.md> [lesson.md ...]\n");
   process.exit(sourcesArg ? 0 : 2);
 }
-const read = (p) => {
-  try { return readFileSync(p, "utf8").replace(/\r\n?/g, "\n"); }
-  catch (e) { process.stderr.write(`check-sources: can't read ${p}: ${e.message}\n`); process.exit(2); }
-};
 
-const problems = [];
+const registry = parseRegistry(readOrExit(sourcesArg, "check-sources"), sourcesArg);
+const problems = [...registry.problems];
 const warnings = [];
-const sourcesText = read(sourcesArg);
-const ids = new Set();
-const rowRe = /^\|\s*(S\d+)\s*\|/;
-let rows = 0;
-sourcesText.split("\n").forEach((l, i) => {
-  const m = rowRe.exec(l);
-  if (!m) return;
-  rows++;
-  const cells = l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-  const at = `sources.md:${i + 1}: `;
-  if (cells.length < 8) {
-    problems.push(`${at}${m[1]} row has ${cells.length} columns; need ID, Type, Source, Link, Locator, Access, Verified, Used in`);
-    return;
-  }
-  const [id, type, source, link, locator, access, verified, used] = cells;
-  if (ids.has(id)) problems.push(`${at}duplicate source ID ${id}`);
-  ids.add(id);
-  if (!type) problems.push(`${at}${id} missing type`);
-  if (!source) problems.push(`${at}${id} missing citation`);
-  if (!/https?:\/\/|doi:|isbn/i.test(link)) problems.push(`${at}${id} missing usable link/DOI/ISBN: "${link}"`);
-  if (!locator) problems.push(`${at}${id} missing useful-part locator`);
-  if (!access) problems.push(`${at}${id} missing access/licence`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(verified)) problems.push(`${at}${id} verified date must be YYYY-MM-DD: "${verified}"`);
-  else if (Number.isNaN(Date.parse(verified + "T00:00:00Z"))) problems.push(`${at}${id} invalid verified date: "${verified}"`);
-  if (!used) problems.push(`${at}${id} missing Used in field`);
-});
-if (!rows) problems.push("sources.md: no source rows found (expected a table starting with '| S1 | ...')");
+const ids = registry.sources;
+const QUOTED = /^\s*>\s?\S/;
 
-const locatorRe = /(?:\bpp?\.\s*\d|\bch(?:apter)?\.?\s*\d|\b§\s*\d|\bsec(?:tion)?\.?\s*\d|\bpart\s+\d|\b\d{1,2}:\d{2}\b)/i;
 for (const lessonPath of lessonArgs) {
-  const text = read(lessonPath);
-  const lines = text.split("\n");
+  const lines = readOrExit(lessonPath, "check-sources").split("\n");
+  const at = (n) => `${lessonPath}:${n + 1}:`;
   const start = lines.findIndex((l) => /^##\s+Read\b/i.test(l));
-  const at = `${lessonPath}:`;
-  if (start < 0) { problems.push(`${at} missing '## Read' section`); continue; }
+  if (start < 0) { problems.push(`${lessonPath}: missing '## Read' section`); continue; }
   let end = start + 1;
   while (end < lines.length && !/^##\s+/.test(lines[end])) end++;
-  const bodyLines = lines.slice(start + 1, end);
-  const body = bodyLines.join("\n");
-  const cited = [...new Set(body.match(/\bS\d+\b/g) ?? [])];
-  if (!cited.length) problems.push(`${at}${start + 1}: Read section cites no S<n> source ID`);
-  for (const id of cited) if (!ids.has(id)) problems.push(`${at}${start + 1}: source ${id} is not in sources.md`);
-  if (!locatorRe.test(body)) problems.push(`${at}${start + 1}: Read section has no locator (pages/section/timestamp)`);
-  // Contiguous blockquote runs = excerpt blocks.
-  let run = 0, runStart = 0, blocks = 0;
-  const finish = () => {
-    if (!run) return;
-    blocks++;
-    if (run > 40) problems.push(`${at}${runStart + 1}: excerpt block is ${run} quoted lines; quote only the useful passage or use an open-licensed section with a licence note`);
-    else if (run > 20) warnings.push(`${at}${runStart + 1}: long excerpt block (${run} quoted lines); confirm it is short enough / licence permits`);
-    run = 0;
-  };
-  bodyLines.forEach((l, j) => {
-    if (/^\s{0,3}>\s?\S/.test(l)) { if (!run) runStart = start + 1 + j; run++; }
-    else finish();
-  });
-  finish();
-  if (!blocks) problems.push(`${at}${start + 1}: Read section has no quoted excerpt/transcript passage`);
+
+  // Source blocks: each top-level list item with the lines that follow it. Text before the first item is a
+  // preamble, optional when items exist; a Read section with no items is one required block.
+  const blocks = [];
+  let cur = null;
+  for (let n = start + 1; n < end; n++) {
+    const text = lines[n];
+    if (!text.trim()) continue;
+    if (/^[-*+]\s/.test(text)) {
+      cur = { line: n, lines: [{ n, text }], optional: /^[-*+]\s+\W*(?:optional|wider)\b/i.test(text), preamble: false };
+      blocks.push(cur);
+    } else if (cur) {
+      cur.lines.push({ n, text });
+    } else {
+      cur = { line: n, lines: [{ n, text }], optional: true, preamble: true };
+      blocks.push(cur);
+    }
+  }
+  if (blocks.length && blocks.every((b) => b.preamble)) for (const b of blocks) b.optional = false;
+  if (!blocks.length) problems.push(`${at(start)} Read section has no source block: give each source its locator and excerpt`);
+
+  for (const b of blocks) {
+    const text = b.lines.map((x) => x.text).join("\n");
+    const cited = sourceIds(text);
+    for (const id of cited) {
+      if (!ids.has(id)) problems.push(`${at(b.line)} source ${id} is not in ${sourcesArg}`);
+    }
+    const runs = [];
+    let run = null;
+    for (const x of b.lines) {
+      if (QUOTED.test(x.text)) {
+        if (!run) { run = { n: x.n, len: 0 }; runs.push(run); }
+        run.len++;
+      } else run = null;
+    }
+    if (!b.optional) {
+      const label = cited.length ? cited.join(", ") : "source block";
+      if (!cited.length) problems.push(`${at(b.line)} required source block has no S<n> ID`);
+      if (!hasLocator(text)) problems.push(`${at(b.line)} ${label} has no locator (page, chapter, section, paragraph or timestamp)`);
+      if (!runs.length) problems.push(`${at(b.line)} ${label} has no quoted excerpt/transcript passage`);
+    }
+    const licensed = LICENCE_RE.test(text) || cited.some((id) => ids.has(id) && LICENCE_RE.test(ids.get(id).access ?? ""));
+    for (const r of runs) {
+      if (r.len > 40) {
+        if (licensed) warnings.push(`${at(r.n)} excerpt is ${r.len} quoted lines; a licence note is present, confirm it permits this`);
+        else problems.push(`${at(r.n)} excerpt block is ${r.len} quoted lines; quote only the useful passage or use an open-licensed section with a licence note`);
+      } else if (r.len > 20) {
+        warnings.push(`${at(r.n)} long excerpt block (${r.len} quoted lines); confirm it is short enough and the licence permits it`);
+      }
+    }
+  }
 }
 
 for (const w of warnings) process.stdout.write(`warning: ${w}\n`);
