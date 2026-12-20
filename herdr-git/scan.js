@@ -80,7 +80,7 @@ export async function scan(io, repo, request) {
         try { w.dirty = parseStatus(output(await gitAt(w.path, statusArgs("normal")), "Status")).changes.size > 0; }
         catch { w.dirty = null; }
       });
-      const insight = status?.oid ? await loadInsight(git, status) : null;
+      const insight = status?.oid ? await loadInsight(git, status, request.incoming) : null;
       return { kind: "ok", value: { kind: "sidebar", refs, base, status, op, insight, delta } };
     }
     const options = { oid: status.oid, dirty: status.changes.size, remotes: Object.keys(refs.remotes) };

@@ -144,7 +144,7 @@ test("sidebar extras: describe, recent, remote names", async () => {
 
   const rec = parseRecent("abc1234\x1fAda\x1fada@x\x1f1700000000\x1ffix: a thing\ndef5678\x1fBo\x1f\x1f0\x1f\n");
   assert.equal(rec.length, 2);
-  assert.deepEqual(rec[0], { hash: "abc1234", author: "Ada", email: "ada@x", at: 1700000000, subject: "fix: a thing", unpushed: false });
+  assert.deepEqual(rec[0], { hash: "abc1234", author: "Ada", email: "ada@x", at: 1700000000, subject: "fix: a thing" });
   assert.equal(rec[1].subject, "");
 
   assert.equal(shortRemote("git@github.com:o/r.git"), "github.com/o/r");

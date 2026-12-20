@@ -24,20 +24,26 @@ export function parseStatus(text) {
   const out = { changes, branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [] };
   /** @param {"staged"|"modified"|"untracked"|"conflicts"} group @param {string} path @param {string} code */
   function record(group, path, code) {
+    if (!path || !code) throw new Error("Incomplete status record");
     const file = { path, code };
     const entries = changes.get(path) ?? [];
     entries.push(file);
     changes.set(path, entries);
     out[group].push(file);
   }
+  let sawHead = false, sawOid = false;
   const parts = text.split("\0");
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
     if (!line) continue;
     if (line.startsWith("# ")) {
       const [, k, ...v] = line.split(" ");
-      if (k === "branch.head") out.branch = v.join(" ") === "(detached)" ? null : v.join(" ");
-      else if (k === "branch.oid" && v[0] !== "(initial)") {
+      if (k === "branch.head") {
+        sawHead = Boolean(v[0]);
+        out.branch = v.join(" ") === "(detached)" ? null : v.join(" ");
+      } else if (k === "branch.oid") {
+        sawOid = true;
+        if (v[0] === "(initial)") continue;
         out.oid = fullOid(v[0]);
         if (!out.oid) throw new Error("Invalid HEAD");
       }
@@ -53,8 +59,9 @@ export function parseStatus(text) {
       if (xy[1] !== ".") record("modified", path, xy[1]);
     } else if (f[0] === "u") record("conflicts", f.slice(10).join(" "), "U");
     else if (f[0] === "?") record("untracked", line.slice(2), "?");
+    else throw new Error("Unrecognized status record");
   }
-  if (!out.branch && !out.oid) throw new Error("Missing status header");
+  if (!sawHead || !sawOid || (!out.branch && !out.oid)) throw new Error("Missing status header");
   return out;
 }
 
@@ -88,7 +95,7 @@ export function parseRefs(text, remotes) {
       else refs.push({ kind: "local", name: raw });
     }
   }
-  // A remote branch on the same commit as its local twin rides inside the local pill.
+  // A remote branch on the same commit as its local twin is listed with the local ref.
   for (const r of refs) if (r.kind === "remote") {
     const twin = refs.find((l) => (l.kind === "local" || l.kind === "head") && l.name === r.name);
     if (twin) { twin.synced = (twin.synced ?? []).concat(r.remote); r.hidden = true; }
@@ -331,7 +338,7 @@ const RECENT_FORMAT = ["%h", "%an", "%ae", "%ct", "%s"].join("%x1f");
 export function parseRecent(text) {
   return lines(text).map((l) => {
     const [hash, author, email, at, subject] = l.split(US);
-    return { hash, author: author ?? "", email: email ?? "", at: +at || 0, subject: subject ?? "", unpushed: false };
+    return { hash, author: author ?? "", email: email ?? "", at: +at || 0, subject: subject ?? "" };
   }).filter((c) => c.hash);
 }
 
@@ -339,19 +346,18 @@ export function parseRecent(text) {
  * Recent commits and optional incoming history for the sidebar.
  * @param {RunIn} git
  * @param {Status | null} status
+ * @param {boolean} [showIncoming]
  * @returns {Promise<Insight>}
  */
-export async function loadInsight(git, status) {
+export async function loadInsight(git, status, showIncoming = false) {
   /** @param {string[]} args */
   const out = (args) => git(args).then(r => output(r, "Recent history"));
   const [recent, incoming] = await Promise.all([
     out(["log", "-n", "6", `--format=${RECENT_FORMAT}`, status?.oid ?? "HEAD", "--"]),
-    status?.behind ? out(["log", "-n", "4", `--format=${RECENT_FORMAT}`, "HEAD..@{u}"]) : Promise.resolve(""),
+    showIncoming && status?.behind ? out(["log", "-n", "4", `--format=${RECENT_FORMAT}`, "HEAD..@{u}"]) : Promise.resolve(""),
   ]);
-  const rec = parseRecent(recent);
-  rec.forEach((c, i) => { c.unpushed = Boolean(status?.upstream) && i < (status?.ahead ?? 0); });
   return {
-    recent: rec,
+    recent: parseRecent(recent),
     incoming: parseRecent(incoming),
   };
 }

@@ -44,7 +44,7 @@ export interface Ref {
   remote?: string;
   /** local / head refs: remotes whose branch of the same name points at the same commit. */
   synced?: string[];
-  /** A remote ref shown inside its local twin's pill instead. */
+  /** A remote ref shown inside its local twin's disclosure instead. */
   hidden?: boolean;
 }
 
@@ -81,18 +81,16 @@ export interface Detail {
 
 // ---- graph.js ----------------------------------------------------------------------------------------------------
 
-/** A line segment through one half of a row, from lane `from` to lane `to`. color: a palette index. */
-export interface Segment { from: number; to: number; color: number; dash: boolean }
+/** A line segment through one half of a row, from lane `from` to lane `to`. */
+export interface Segment { from: number; to: number; trunk: boolean; dash: boolean }
 
-/** A row's stroke paths, grouped by color and dash (rowPaths()). color: a palette index. */
-export interface RowPath { color: number; path: import("gpui-kit").Path }
+/** A row's stroke paths, grouped by role and dash (rowPaths()). */
+export interface RowPath { trunk: boolean; path: import("gpui-kit").Path }
 
 /** One row of the laid-out graph. */
 export interface GraphRow {
   /** The commit's lane. */
   col: number;
-  /** The node's palette index. */
-  color: number;
   /** Segments in the top half (into the node or straight past). */
   top: Segment[];
   /** Segments in the bottom half (out to the parents or straight past). */
@@ -208,8 +206,6 @@ export interface RecentCommit {
   /** Committer time, seconds. */
   at: number;
   subject: string;
-  /** Not on the upstream yet. */
-  unpushed: boolean;
 }
 
 /** loadInsight(): what the sidebar shows beyond the status. */
@@ -247,7 +243,7 @@ export type WorktreeSummary = Worktree & (
 );
 export interface Subject extends Tip { hash: Oid }
 export interface Tip { subject: string; at: number }
-export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; mode: Mode | "auto"; choice: string | null };
+export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; incoming?: boolean; mode: Mode | "auto"; choice: string | null };
 type Current = { status: Status | null; op: Operation | null; delta: BaseDelta | null };
 export type Page = { refs: RefsState; base: Base } & (
   | { kind: "overview"; rows: WorktreeSummary[] }

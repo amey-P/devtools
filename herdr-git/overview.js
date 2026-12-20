@@ -1,5 +1,5 @@
 // One ordered list feeds both the overview and keyboard traversal.
-import { div, svg, image } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { run, spaces, panes } from "herdr";
 import { ICON, ago, plural } from "./ui.js";
@@ -41,28 +41,12 @@ export function agentsFor(g, paths) {
  */
 export function agentColor(status, t) {
   if (status === "blocked") return t.blocked;
-  if (status === "error") return t.ansi1;
+  if (status === "error") return t.error;
   return t.dim;
 }
 
 /**
- * The agent's program glyph with its status dot.
- * @param {PaneInfo} a
- * @param {Theme} t
- * @param {number} [size]
- * @returns {Element}
- */
-export function agentGlyph(a, t, size = 16) {
-  const color = agentColor(a.status, t), icon = a.program?.icon;
-  const glyph = icon ? (a.program.tint ? svg(icon).size(size - 4).text_color(t.muted) : image(icon).size(size - 4))
-    : div().text_size(size * 0.55).font_bold().text_color(t.muted).child((a.program?.name ?? "?").slice(0, 1).toUpperCase());
-  return div().relative().size(size).flex_none().rounded(4).flex().items_center().justify_center().bg(t.raised)
-    .child(glyph)
-    .child(div().absolute().right(-2).bottom(-2).size(7).rounded_full().bg(color).border(1.5).border_color(t.surface));
-}
-
-/**
- * One agent: glyph, program, title, status. A click focuses it.
+ * One agent: program, title, status. A click focuses it.
  * @param {PaneInfo} a
  * @param {Theme} t
  * @param {string} id
@@ -70,11 +54,8 @@ export function agentGlyph(a, t, size = 16) {
  */
 export function agentRow(a, t, id) {
   const color = agentColor(a.status, t);
-  return h_flex().id(id).h(24).flex_none().px(6).gap(7).items_center().rounded(5).text_size(13).cursor_pointer()
-    .hover((st) => st.bg(t.hover)).tooltip("Focus this agent")
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); run("agent.focus", { terminal: a.terminal }); })
-    .child(agentGlyph(a, t, 15))
+  return action(id, "Focus " + (a.title || a.program?.name || "agent"), t, () => run("agent.focus", { terminal: a.terminal }))
+    .flex_none().px(6).gap(7).text_size(13)
     .child(div().flex_none().font_medium().text_color(t.foreground).child(a.program?.name ?? a.app ?? "agent"))
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(a.title ?? ""))
     .child(div().flex_none().text_size(12).text_color(color).child(a.status ?? ""));
@@ -84,7 +65,7 @@ export function agentRow(a, t, id) {
 /** @typedef {import("gpui-kit").Context} Context */
 
 /** @param {string} id @param {string} label @param {Theme} t @param {(cx: Context) => void} act */
-function action(id, label, t, act) {
+export function action(id, label, t, act) {
   return h_flex().id(id).h(24).min_w(24).items_center().justify_center().rounded(4)
     .role("button").accessibility_label(label).tooltip(label).tab_stop(true).cursor_pointer()
     .hover(st => st.bg(t.hover)).focus(st => st.border_1().border_color(t.accent))
@@ -99,7 +80,7 @@ function action(id, label, t, act) {
 function expanded(g, w, agents, t) {
   const box = v_flex().pl(32).pr(32).pb(10).gap(4).text_size(12).text_color(t.muted)
     .child(div().truncate().tooltip(w.path).child(w.path))
-    .when(Boolean(w.error), e => e.child(div().text_color(t.ansi1).child(w.error)))
+    .when(Boolean(w.error), e => e.child(div().text_color(t.error).child(w.error)))
     .when(Boolean(w.base?.behind), e => e.child(`${w.base.behind} behind ${w.base.ref}`))
     .children(agents.map(a => agentRow(a, t, `agent-${w.path}-${a.terminal}`)));
   if (!w.base?.ahead) return box;
@@ -110,7 +91,7 @@ function expanded(g, w, agents, t) {
     .child(action("all-" + w.path, "Open range", t, cx => g.drill(w, cx, { range })).px(6).child(`All ${ahead}`)));
   if (!preview || preview.kind === "pending") return box.child("Reading commits…");
   if (preview.kind === "failed") return box.child(action("retry-" + w.path, preview.error, t, cx => g.loadPreview(w, cx))
-    .justify_start().text_color(t.ansi1).child(div().truncate().child("Retry · " + preview.error)));
+    .justify_start().text_color(t.error).child(div().truncate().child("Retry · " + preview.error)));
   return box.children(preview.value.map(c => action("subject-" + c.hash, c.subject, t,
     cx => g.drill(w, cx, { range, hash: c.hash })).gap(8).px(4)
     .child(div().font_family("Geist Mono").child(c.hash.slice(0, 7)))
@@ -124,7 +105,7 @@ function row(g, w, agents, compact, t) {
   const selected = g.review.selected === w.path, open = g.review.expanded === w.path;
   const here = samePath(w.path, g.repo.root);
   const branch = w.branch ?? (w.head ? "@ " + w.head.slice(0, 7) : base(w.path));
-  const color = w.error || w.attention === "conflict" ? t.ansi1 :
+  const color = w.error || w.attention === "conflict" ? t.error :
     w.attention === "operation" || w.attention === "blocked" ? t.blocked : t.muted;
   const conflict = w.status ? conflictSummary(w.status) : "";
   const state = stateLabel(w);
@@ -146,8 +127,8 @@ function row(g, w, agents, compact, t) {
   const tip = w.error ?? w.tip?.subject ?? (w.head ? "Tip unavailable" : "No commits yet");
   const paths = compact && conflict ? conflictSummary(w.status, false) : conflict;
   const latest = conflict ? action("conflicts-" + w.path, conflict, t, cx => g.drill(w, cx, "conflicts"))
-    .flex_1().min_w(0).text_color(t.ansi1).child(div().flex_1().min_w(0).truncate().child(paths))
-    : h_flex().flex_1().min_w(0).gap(6).items_center().text_color(w.error ? t.ansi1 : t.muted)
+    .flex_1().min_w(0).text_color(t.error).child(div().flex_1().min_w(0).truncate().text_ellipsis_middle().child(paths))
+    : h_flex().flex_1().min_w(0).gap(6).items_center().text_color(w.error ? t.error : t.muted)
       .when(Boolean(w.head) && g.size.width >= 820 && !w.error, e => e.child(div().text_size(12).font_family("Geist Mono").child(w.head.slice(0, 7))))
       .child(div().flex_1().truncate().tooltip(tip).child(tip))
       .when(Boolean(w.tip?.at) && g.size.width >= 760, e => e.child(div().text_size(12).text_color(t.dim).child(ago(w.tip.at))));

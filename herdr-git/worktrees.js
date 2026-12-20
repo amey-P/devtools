@@ -1,6 +1,6 @@
 // Which agents work in which worktree, and which worktree needs you first.
 // Pure (no herdr imports, callers pass panes() and spaces()) so it can be tested in Node.
-import { plural } from "./ui.js";
+import { compact, plural } from "./ui.js";
 import { norm, samePath, within } from "./paths.js";
 
 /** @import { WorktreeSummary } from "./types" */
@@ -47,13 +47,26 @@ export function operationLabel(operation) {
   return { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect" }[operation.op] + " in progress";
 }
 
+/** @param {import("./types").Status | null} status @param {import("./types").Operation | null} operation */
+export function railMark(status, operation) {
+  if (status?.conflicts.length) return "!" + compact(status.conflicts.length);
+  if (operation) return operation.op[0].toUpperCase();
+  if (!status) return "?";
+  return status.changes.size ? compact(status.changes.size) : "✓";
+}
+
+/** @param {import("./types").Status} status */
+export function checkoutLabel(status) {
+  if (status.conflicts.length) return plural(status.conflicts.length, "conflict");
+  return status.changes.size ? status.changes.size + " changed" : "Clean";
+}
+
 /** @param {WorktreeSummary} w */
 export function stateLabel(w) {
-  if (w.status?.conflicts.length) return plural(w.status.conflicts.length, "conflict");
+  if (w.status?.conflicts.length) return checkoutLabel(w.status);
   if (w.op) return operationLabel(w.op);
   if (w.error) return w.error;
-  if (!w.status) return "Unknown";
-  return w.status.changes.size ? `${w.status.changes.size} changed` : "Clean";
+  return w.status ? checkoutLabel(w.status) : "Unknown";
 }
 
 const priority = { conflict: 0, operation: 1, blocked: 2, unknown: 3, dirty: 4, ahead: 5, clean: 6 };

@@ -17,3 +17,8 @@ test("a staged deletion and untracked replacement share a path", () => {
   assert.equal(s.staged[0].code, "D");
   assert.equal(s.untracked[0].path, "notes");
 });
+
+test("incomplete or unrecognized status cannot display as clean", () => {
+  for (const bad of ["# branch.head task\0", "# branch.oid " + "a".repeat(40) + "\0", header + "bad record\0"])
+    assert.throws(() => parseStatus(bad));
+});

@@ -6,26 +6,39 @@
 /** @type {(name: string) => string} */
 export const ICON = (name) => `mods/git/${name}.svg`;
 
-/**
- * A theme color with a new hex-alpha suffix: (#rrggbb, "1f") → #rrggbb1f.
- * @param {Color} c
- * @param {string} a
- * @returns {Color}
- */
-export const alpha = (c, a) => (typeof c === "string" && c.startsWith("#") ? /** @type {Color} */ (c.slice(0, 7) + a) : c);
+// Git is installed independently. Keep the same neutral roles and contrast
+// floors as Fleet, with a small pair of opaque ramps checked in roles.test.mjs.
+/** @param {Color} c */
+function luminance(c) {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const v = parseInt(c.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+}
 
-/**
- * The lane colors for a theme, in graph order.
- * @param {Theme} t
- * @returns {Color[]}
- */
-export const palette = (t) => [t.accent, t.ansi5, t.ansi6, t.ansi2, t.ansi3, t.ansi4, t.ansi1, t.ansi13, t.ansi14, t.ansi10];
-
-/** @type {(s: string) => number} */
-export const hashOf = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
-
-/** @param {string} name */
-export const initials = (name) => (name.trim().split(/\s+/).map((w) => w[0]).filter(Boolean).slice(0, 2).join("") || "?").toUpperCase();
+/** @param {Theme} host @returns {Theme} */
+export function roles(host) {
+  const light = luminance(host.background ?? "#181818") > 0.18;
+  /** @type {Theme} */
+  const t = light ? {
+    background: "#fafafa", chrome: "#f5f5f5", surface: "#ffffff", raised: "#ededed",
+    border: "#cdcdcd", hover: "#e9e9e9", selected: "#dedede", foreground: "#202020",
+    muted: "#494949", dim: "#5d5d5d", lane: "#787878", accent: "#3459af",
+    error: "#a12331", added: "#176438", blocked: "#794700",
+  } : {
+    background: "#181818", chrome: "#1c1c1c", surface: "#212121", raised: "#292929",
+    border: "#414141", hover: "#303030", selected: "#383838", foreground: "#eeeeee",
+    muted: "#cacaca", dim: "#ababab", lane: "#878787", accent: "#96baff",
+    error: "#ff9999", added: "#87d9a3", blocked: "#f2c16f",
+  };
+  const focus = host.ring ?? host.accent;
+  if (typeof focus === "string" && /^#[0-9a-f]{6}$/i.test(focus)) {
+    const ratio = (luminance(focus) + 0.05) / (luminance(t.selected) + 0.05);
+    if (light ? ratio <= 1 / 3 : ratio >= 3) t.accent = focus;
+  }
+  return t;
+}
 
 /** @param {number} sec @returns {string} */
 export function ago(sec) {
