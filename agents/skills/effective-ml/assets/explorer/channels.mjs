@@ -31,6 +31,7 @@ export const STRIP_STEP = 8;   // a cell and its gap
 export const STRIP_PAD = 12;   // left margin of the strip
 export const STRIP_H = 12;     // height the strip adds under the title and sub
 export const BAR_H = 7;        // height a closed group's guard bar adds
+export const KIND_H = 7;       // height a crate's field-kind bar adds
 
 /** The first `cap` fields as strip cells, with how many more there are. */
 export function stripCells(fieldKinds = [], cap = STRIP_CAP) {
@@ -55,12 +56,15 @@ export function maxReach(types, metrics) {
 
 /** Extra height and width a leaf's footer needs: the field strip, or a group's guard bar. */
 export function footer(inf) {
+  let height = 0, width = 0;
   if (inf.strip) {
     const n = inf.strip.cells.length;
-    return { height: STRIP_H, width: STRIP_PAD + n * STRIP_STEP + (inf.strip.more ? 26 : 0) };
+    height += STRIP_H;
+    width = STRIP_PAD + n * STRIP_STEP + (inf.strip.more ? 26 : 0);
   }
-  if (inf.mix) return { height: BAR_H, width: 0 };
-  return { height: 0, width: 0 };
+  if (inf.kinds) height += KIND_H;   // a crate's field-kind bar
+  if (inf.mix) height += BAR_H;
+  return { height, width };
 }
 
 /** Guard counts (plus invariant-at-risk count) over the type ids in a closed group. */

@@ -28,7 +28,6 @@ button { font: inherit; color: inherit; background: transparent; border: 1px sol
 button:hover { border-color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-#tabs { display: flex; gap: 4px; }
 #filters, #crates, #budget-box { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); align-items: center; }
 #filters label, #crates label { cursor: pointer; user-select: none; }
 #crates { padding-left: 10px; border-left: 1px solid var(--line); }
@@ -111,6 +110,15 @@ svg text { fill: var(--ink); pointer-events: none; }
 /* The same concept in two places: dashed amber, no arrow. */
 .edge.dup .line { stroke: var(--dup); stroke-dasharray: 3 3; stroke-opacity: .3; }
 .edge.dup .count { display: none; }
+/* Crate DAG: a dependency on a vendored crate that reaches into it (a leak) is drawn in its own colour. */
+.edge.vendor .line { stroke: var(--leak); stroke-dasharray: 2 3; }
+.edge.vendor .count { fill: var(--leak); }
+:root { --leak: #d6476b; }
+.box.crate .card { fill: var(--panel); stroke: var(--line); }
+.box.chip .card, .box.stub .card { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
+.box.chip.fns .card { stroke: var(--muted); }
+.bar-seg.fk-branded { fill: #7d9a8c; } .bar-seg.fk-prim { fill: #4a4a52; } .bar-seg.fk-alias { fill: #8e6bbf; }
+.bar-seg.fk-bool { fill: #e8833a; } .bar-seg.fk-option { fill: #f4c18a; } .bar-seg.fk-other { fill: #cfcfd4; }
 .box.sev-consider .card { stroke: var(--consider); stroke-width: 2.5; }
 .box.sev-should .card { stroke: var(--should); stroke-width: 2.5; }
 .box.sev-blocking .card { stroke: var(--blocking); stroke-width: 3; }

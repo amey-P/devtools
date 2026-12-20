@@ -213,11 +213,14 @@ test("hash: at, filters and crates round-trip; old focus/open hashes still decod
   assert.deepEqual(c.at, { kind: "c", id: "other" });
   assert.equal(enc(c), "at=c:other");
 
-  assert.equal(enc(dec("#at=w")), "", "the workspace is the empty hash");
-  assert.equal(enc(initial(X.crates)), "", "no filter narrows the view: no crates=");
+  assert.equal(enc(dec("#at=w")), "at=w", "the workspace is at=w");
+  assert.equal(enc(initial(X.crates)), "at=w", "a fresh page starts at the workspace, with no filter params");
 
   const old = dec("#focus=Quote&depth=3&tab=enums&budget=80");
-  assert.deepEqual([old.focus, old.depth, old.tab, old.budget], ["norma:3", 3, "enums", 80]);
+  assert.deepEqual([old.focus, old.depth, old.budget], ["norma:3", 3, 80]);
+  assert.equal(enc(old), "at=t:Quote&depth=3&budget=80", "a focus is the type's ego");
+  assert.equal(dec("#tab=enums").at, undefined, "an old tab= hash lands on the workspace: no at");
+  assert.equal(enc(dec("#tab=prims")), "at=w");
 
   const bad = dec("#at=w&crates=norma,ghost");
   assert.deepEqual(bad.unknown, ["ghost"]);
@@ -388,4 +391,120 @@ test("same-concept links are straight between the two box borders, never routed 
   // A link to a box that is not on screen is not drawn.
   const hidden = SC.toScene({ ...view, links: [{ id: "dup:a|z", from: "a", to: "z" }] }, pos).edges.filter((e) => e.cls.includes("dup"));
   assert.equal(hidden.length, 0);
+});
+
+// ---- altitudes (step 8b): the crate DAG and the type ego --------------------------------------------------------
+const CR = await import(new URL("explorer/views/crates.mjs", A));
+const EG = await import(new URL("explorer/views/ego.mjs", A));
+
+const crateData = (names) => {
+  const types = [], tm = {};
+  names.forEach((c, i) => {
+    for (let k = 0; k <= i; k++) {
+      const id = `${c}:${k}`;
+      types.push({ id, crate: c, name: `T${k}`, kind: "struct", vis: "pub", invariants: [] });
+      tm[id] = { crate: c, guard: k % 2 ? "open" : "sealed", openInv: k === 0, fieldKinds: [{ kind: "prim" }, { kind: "branded" }] };
+    }
+  });
+  const crates = Object.fromEntries(names.map((c, i) => [c, { types: i + 1, layer: i % 3 }]));
+  return { metrics: { types: tm, crates, coupling: [
+    { from: names[1], to: names[0], count: 3, vendor: false },
+    { from: names[2], to: names[0], count: 1, vendor: true },
+    { from: names[2], to: "external", count: 9, vendor: false },
+  ] } };
+};
+
+test("crate view: at most ten boxes (the largest kept), mix and kinds per crate, one edge per pair, vendor leaks tagged", () => {
+  const names = Array.from({ length: 12 }, (_, i) => `c${String(i).padStart(2, "0")}`);
+  const D = crateData(names);
+  const { nodes, hidden } = CR.crateNodes(D);
+  assert.equal(nodes.length, 10);
+  assert.equal(hidden, 2, "the two smallest are left out");
+  assert.ok(!nodes.some((n) => n.crate === "c00") && !nodes.some((n) => n.crate === "c01"));
+  const last = nodes.find((n) => n.crate === "c11");
+  assert.equal(last.types, 12);
+  assert.equal(last.mix.total, 12);
+  assert.equal(last.mix.open + last.mix.sealed + last.mix.neutral, 12, "every type is in one guard class");
+  assert.equal(last.mix.inv, 1, "the one type with an open invariant");
+  assert.deepEqual(last.kinds.map((k) => k.k).sort(), ["branded", "prim"]);
+  const view = CR.crateView(D);
+  assert.equal(view.info.size, 10);
+  assert.deepEqual(view.children.get("root").length, 10);
+  assert.equal(view.edges.some((x) => x.to === "crate:external"), false, "a crate outside the view has no box, so no edge");
+});
+
+test("crate view: edges point dependant to dependency; the ELK graph reverses them so foundations sit in the first layer", () => {
+  const D = crateData(["alpha", "beta", "gamma"]);
+  const view = CR.crateView(D);
+  const beta = view.edges.find((e) => e.from === "crate:beta" && e.to === "crate:alpha");
+  assert.equal(beta.count, 3);
+  const vendor = view.edges.find((e) => e.from === "crate:gamma" && e.to === "crate:alpha");
+  assert.deepEqual(vendor.vias, ["vendor"], "vendor leaks are tagged");
+  const g = CR.crateGraph(view, () => ({ width: 100, height: 60 }));
+  assert.equal(g.layoutOptions["elk.direction"], "UP");
+  const reversed = g.edges.find((e) => e.id === beta.id);
+  assert.deepEqual([reversed.sources, reversed.targets], [["crate:alpha"], ["crate:beta"]]);
+  assert.equal(g.children.length, 3);
+});
+
+const egoData = () => {
+  const types = [
+    type("norma", "Core", "Core", "norma/src/core.rs:1", { invariants: ["Invariant: x."] }),
+    type("norma", "Up1", "Up1", "norma/src/up.rs:1"),
+    type("norma", "Up2", "Up2", "norma/src/up.rs:2"),
+    type("app", "Down1", "Down1", "app/src/down.rs:1"),
+    type("app", "Down2", "Down2", "app/src/down.rs:2"),
+  ];
+  const edges = [
+    { from: "norma:Up1", to: "norma:Core", via: "field", label: "core" },
+    { from: "norma:Up2", to: "norma:Up1", via: "field", label: "up" },
+    { from: "norma:Core", to: "app:Down1", via: "field", label: "down" },
+    { from: "app:Down1", to: "app:Down2", via: "field", label: "next" },
+  ];
+  const uses = [{ from: "norma::make", to: "norma:Core", via: "ret" }, { from: "norma::use", to: "norma:Core", via: "param" },
+    { from: "norma::use", to: "app:Down1", via: "param" }];
+  return { types, edges, uses, findings: [], smells: [], prims: [], crates: ["norma", "app"] };
+};
+
+test("ego view: the type at the centre, holders left by depth, held types right, fns as one chip per column", () => {
+  const D = egoData();
+  const X = index(D);
+  const S = EG.egoScene(D, X, "norma:Core", 2);
+  const at = (id) => S.boxes.find((b) => b.id === id);
+  assert.equal(at("norma:Core").x, 0, "centre");
+  assert.ok(at("norma:Up1").x < 0 && at("norma:Up2").x < at("norma:Up1").x, "holders stand left, deeper ones further");
+  assert.ok(at("app:Down1").x > 0 && at("app:Down2").x > at("app:Down1").x, "held types stand right");
+  assert.equal(at("norma:Core").cls.includes("centre"), true);
+  assert.equal(at("norma:Core").title.endsWith("◆"), true, "an invariant mark");
+  // Depth 1 stops at the first ring.
+  const one = EG.egoScene(D, X, "norma:Core", 1);
+  assert.equal(one.boxes.some((b) => b.id === "norma:Up2"), false);
+  assert.equal(one.boxes.some((b) => b.id === "app:Down2"), false);
+  // fns: one chip for the centre's own uses, one per column that has fns.
+  const fns = S.boxes.filter((b) => b.cls.includes("fns"));
+  assert.ok(fns.some((b) => b.title === "2 fns" && b.x === 0), "two fns take or return Core");
+  assert.ok(fns.some((b) => b.title === "1 fn" && b.x > 0), "fn using Down1 in its column");
+  // Edges leave one box side and enter the next; none is drawn to a box not on screen.
+  const e = S.edges.find((x) => x.from === "norma:Up1" && x.to === "norma:Core");
+  assert.equal(e.points.length, 2);
+  assert.ok(e.points[0][0] < e.points[1][0], "from the holder's right side to the centre's left");
+});
+
+test("ego view: more than the cap in a column is shown as '+n in crate' chips", () => {
+  const types = [type("norma", "Core", "Core", "norma/src/core.rs:1")];
+  const edges = [];
+  for (let k = 0; k < 14; k++) {
+    types.push(type("app", `H${k}`, `H${k}`, `app/src/h.rs:${k}`));
+    edges.push({ from: `app:H${k}`, to: "norma:Core", via: "field", label: "h" });
+  }
+  const D = { types, edges, uses: [], findings: [], smells: [], prims: [], crates: ["norma", "app"] };
+  const X = index(D);
+  const S = EG.egoScene(D, X, "norma:Core", 1, { cap: 12 });
+  const left = S.boxes.filter((b) => b.depth === -1 && b.kind === "type");
+  assert.equal(left.length, 12);
+  const chip = S.boxes.find((b) => b.kind === "chip" && b.title === "+2 in app");
+  assert.ok(chip, "the two left over are a chip");
+  // A column never runs off the screen by more than its own height.
+  const ys = S.boxes.filter((b) => b.depth === -1).map((b) => b.y);
+  assert.ok(Math.max(...ys) - Math.min(...ys) < (12 + 1) * (EG.EGO.boxH + EG.EGO.gap) + 1);
 });

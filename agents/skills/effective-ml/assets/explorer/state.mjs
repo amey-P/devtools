@@ -123,15 +123,9 @@ export function decodeHash(hash, find, crates = null) {
  *  crates= filter appear only when it narrows the view. */
 export function encodeHash(s, nameOf, allCrates = []) {
   const p = new URLSearchParams();
-  if (s.tab !== "types") p.set("tab", s.tab);
-  const at = s.focus ? { kind: "t", id: s.focus } : s.at;
-  if (at && at.kind === "t") p.set("at", `t:${nameOf(at.id)}`);
-  else if (at && at.kind !== "w") p.set("at", `${at.kind}:${at.id}`);
-  if (!at) {
-    if (s.open) p.set("open", [...s.open].join(","));
-    if (s.more.size) p.set("more", [...s.more].join(","));
-  }
-  if (s.focus) p.set("depth", String(s.depth));
+  const at = s.focus ? { kind: "t", id: s.focus } : (s.at ?? { kind: "w", id: null });
+  p.set("at", at.kind === "t" ? `t:${nameOf(at.id)}` : at.kind === "w" ? "w" : `${at.kind}:${at.id}`);
+  if (at.kind === "t") p.set("depth", String(s.depth));
   if (s.selected && s.selected !== s.focus) p.set("select", nameOf(s.selected));
   if (s.budget != null) p.set("budget", String(s.budget));
   if (s.f?.private) p.set("private", "1");

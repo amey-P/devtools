@@ -21,7 +21,7 @@ export function createRenderer(svgEl, on = {}) {
   hatch.append("rect").attr("width", 2).attr("height", 5).attr("class", "hatch-line");
   for (const k of ["plain", "cross", "hot"]) {
     defs.append("marker").attr("id", `arrow-${k}`).attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5)
-      .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto-start-reverse")
+      .attr("markerWidth", 7).attr("markerHeight", 7).attr("markerUnits", "userSpaceOnUse").attr("orient", "auto-start-reverse")
       .append("path").attr("d", "M0,0L10,5L0,10z").attr("class", `arrowhead ${k}`);
   }
   const root = svg.append("g").attr("class", "root");
@@ -142,6 +142,18 @@ export function createRenderer(svgEl, on = {}) {
         if (c.cross) row.append("text").attr("class", "cross").attr("x", x + 3).attr("y", y - 4).attr("text-anchor", "middle").text("↗");
       });
       if (b.strip.more) row.append("text").attr("class", "more").attr("x", STRIP_PAD + b.strip.cells.length * STRIP_STEP + 4).attr("y", y + 6).text(`+${b.strip.more}`);
+    }
+    if (b.kinds) {
+      // A crate's field kinds: one band, shares of its fields, in the kind colours.
+      const row = g.append("g").attr("class", "footer kinds");
+      const W = b.w - 24, y = b.h - 5 - (b.mix?.total ? 7 : 0);
+      const total = b.kinds.reduce((a, k) => a + k.n, 0) || 1;
+      let x = 12;
+      for (const k of b.kinds) {
+        const w = (W * k.n) / total;
+        row.append("rect").attr("class", `bar-seg ${fieldClass(k.k)}`).attr("x", x).attr("y", y).attr("width", w).attr("height", 4);
+        x += w;
+      }
     }
     if (b.mix && b.mix.total) {
       const row = g.append("g").attr("class", "footer bar");

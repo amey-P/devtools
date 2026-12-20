@@ -1,11 +1,10 @@
-// main.mjs: boots the explorer and wires the modules together. State lives in one store; every change runs
-// update(): filter types → the tab's tree → cut within the node budget → lift edges → ELK → scene → draw.
-// All three tabs (views/*.mjs) go through the same budget; the open set is shared (their ids don't clash).
+// main.mjs: boots the explorer and wires the modules together. State lives in one store. `at` is the altitude:
+// w (the workspace: crates as a layered DAG, views/crates.mjs), c:<crate> and f:<file> (the type tree cut to a
+// crate or a file), t:<type> (the type at the centre, views/ego.mjs). Every change runs update(). The type tree goes
+// filter → tree → disclose → edges → scene → layout → render; the other two lay out their own boxes.
 //
-//   data → tree → disclose → edges → scene → layout → render      (panel, search, minimap read the result)
-//
-// window.explorer is a handle for agents driving the page: state(), select(id), reveal(id), open(id),
-// close(id), setTab(tab), setBudget(n), reset(), view() → {boxes, budget, size}.
+// window.explorer is a handle for agents driving the page: state(), select(id), reveal(id), open(id), close(id),
+// go("w" | "c:<crate>" | "f:<file>" | "t:<type>"), setBudget(n), reset(), view().
 
 import { index, neighbourhood } from "./data.mjs";
 import { cut, fillBudget, openGroup, close as closeIn, reveal as revealIn, refit, capFor, isChip, chipId } from "./disclose.mjs";
@@ -13,14 +12,14 @@ import { lift } from "./edges.mjs";
 import { elkGraph, layout } from "./layout.mjs";
 import { viewOf, toScene } from "./scene.mjs";
 import * as typesTab from "./views/types.mjs";
-import * as enumsTab from "./views/enums.mjs";
-import * as primsTab from "./views/prims.mjs";
+import { crateView, crateGraph, neighbourStubs } from "./views/crates.mjs";
+import { egoScene } from "./views/ego.mjs";
 import { leafSize, headerWidth } from "./draw.mjs";
 import { createRenderer } from "./render.mjs";
 import { createMinimap } from "./minimap.mjs";
 import { createPanel } from "./panel.mjs";
 import { createSearch } from "./search.mjs";
-import { initial, createStore, encodeHash, decodeHash, autoBudget, legibleCap, legibleBudget, MIN_LABEL_PX, LABEL_PX } from "./state.mjs";
+import { initial, createStore, encodeHash, decodeHash, autoBudget, legibleCap, legibleBudget, openChain, parseAt, MIN_LABEL_PX, LABEL_PX } from "./state.mjs";
 
 const $ = (s) => document.querySelector(s);
 const D = JSON.parse($("#data").textContent);
@@ -47,22 +46,27 @@ function say(text) {
 }
 
 // ---- derived: which types, which tree ------------------------------------------------------------------
-const passes = (s) => (t) => (!X.multi || s.crates.has(t.crate)) && s.f[t.kind] !== false && (s.f.private || t.vis !== "private")
+/** The altitude: where the reader is. A null `at` is the workspace; a focus without one is the type's ego. */
+const WORKSPACE = { kind: "w", id: null };
+const atOf = (s) => s.at ?? (s.focus ? { kind: "t", id: s.focus } : WORKSPACE);
+
+const passes = (s, crates) => (t) => (!X.multi || crates.has(t.crate)) && s.f[t.kind] !== false && (s.f.private || t.vis !== "private")
   && (!s.f.flagged || X.flagged(t.id)) && !s.hidden.has(t.id);
 
 function shownTypes(s) {
-  const ok = passes(s);
+  const at = atOf(s);
+  const ok = passes(s, at.kind === "c" ? new Set([at.id]) : s.crates);
   if (!s.focus) return D.types.filter(ok);
   const keep = neighbourhood(X, s.focus, s.depth, ok);
   return D.types.filter((t) => keep.has(t.id));
 }
 
-const TABS = { types: typesTab, enums: enumsTab, prims: primsTab };
 let treeKey = null, tree = null, built = null, types = [];
-const filled = new Set(); // tabs whose budget was filled since the last reset
+let filled = false; // the type tree's budget was filled since the last reset
+let openedFor = null; // the altitude whose open set is in the store
 function treeFor(s) {
-  const key = JSON.stringify([s.tab, [...s.crates], s.f, [...s.hidden], s.focus, s.depth]);
-  if (key !== treeKey) { treeKey = key; types = shownTypes(s); built = TABS[s.tab].build(X, types); tree = built.tree; }
+  const key = JSON.stringify([atOf(s), [...s.crates], s.f, [...s.hidden], s.focus, s.depth]);
+  if (key !== treeKey) { treeKey = key; types = shownTypes(s); built = typesTab.build(X, types); tree = built.tree; }
   return tree;
 }
 
@@ -75,10 +79,17 @@ const proven = { cap: null };
 const budgetOf = (s) => s.budget ?? Math.min(viewportBudget(), proven.cap ?? Infinity);
 const opts = (s) => ({ more: s.more, rank: X.rank, lru, cap: capFor(budgetOf(s)), protect: [s.selected, ...s.pinned].filter(Boolean) });
 
+/** The open set an altitude starts from: a crate opens its crate and folders (files stay closed), a file opens its chain. */
+function openFor(at, t) {
+  if (at.kind === "c") return new Set([`c:${at.id}`, ...[...t.nodes.values()].filter((n) => n.kind === "folder" && t.ancestors(n.id).includes(`c:${at.id}`)).map((n) => n.id)]);
+  if (at.kind === "f") return new Set(openChain(at));
+  return new Set();
+}
+
 // ---- render pipeline ------------------------------------------------------------------------------------
 const renderer = createRenderer($("#canvas"), {
   click: onBoxClick,
-  dblclick: (b) => b.target && b.kind === "type" && expandNeighbours(b.target),
+  dblclick: (b) => b.target && b.kind === "type" && (atOf(store.get()).kind === "t" ? goAt({ kind: "t", id: b.target }) : expandNeighbours(b.target)),
   toggle: (b) => (b.group ? closeGroup(b.group) : onBoxClick(b)),
   hover: (b) => highlight(b?.id ?? store.get().selected),
   background: () => { store.set({ selected: null }); panel.showHint(); },
@@ -100,31 +111,88 @@ function fitScaleOf(pos) {
 }
 
 async function update() {
-  let s = store.get();
-  const t = treeFor(s);
-  if (s.open == null || !filled.has(s.tab)) {
-    filled.add(s.tab);
+  const s = store.get();
+  treeFor(s);
+  writeHash(s);
+  syncControls(s);
+  const at = atOf(s);
+  panel.legend(at.kind === "w" ? "w" : "types");
+  if (at.kind === "w") return drawWorkspace(s);
+  if (at.kind === "t") return drawEgo(s, at.id);
+  return drawTypes(s, at);
+}
+
+/** The workspace: the crate DAG, fitted. Nothing in it depends on the filters or the budget. */
+async function drawWorkspace(s) {
+  const my = ++seq;
+  const view = crateView(D);
+  const pos = await layout(elk, crateGraph(view, (inf) => leafSize(inf)));
+  if (my !== seq) return;
+  renderer.draw(toScene(view, pos), { animate: false });
+  lastPos = pos; lastTab = null; lastKey = null; current = null;
+  minimap.draw();
+  $("#empty").textContent = view.nodes.length ? "" : "no crates in this workspace";
+  $("#count").textContent = `${view.nodes.length} crates${view.hidden ? ` · ${view.hidden} not drawn` : ""}`;
+  renderer.fit({ animate: false });
+  highlight(s.selected);
+}
+
+/** A type and its holders and held types, in columns by depth. */
+function drawEgo(s, id) {
+  if (!X.byId.has(id)) { say(`no type ${id}`); return goAt(WORKSPACE); }
+  const sc = egoScene(D, X, id, s.depth);
+  renderer.draw(sc, { animate: false });
+  lastPos = new Map(); lastTab = null; lastKey = null; current = null;
+  minimap.draw();
+  $("#empty").textContent = "";
+  $("#count").textContent = `${sc.boxes.length} boxes · depth ${s.depth}`;
+  renderer.fit({ animate: false });
+  highlight(s.selected);
+}
+
+/** A crate's neighbours, as dashed stub boxes under it, each joined by a link with its count. */
+function addStubs(view, pkg) {
+  for (const n of neighbourStubs(D, pkg)) {
+    const id = `stub:${n.crate}`;
+    view.info.set(id, { role: "leaf", kind: "stub", crate: n.crate, title: n.crate, sub: `${n.count} link${n.count > 1 ? "s" : ""}`, cls: ["stub"] });
+    view.children.get("root").push(id);
+    view.edges.push({ id: `stub:${pkg}>${n.crate}`, from: `c:${pkg}`, to: id, count: n.count, labels: [], vias: n.vendor ? ["vendor"] : [],
+      cross: true, stub: false });
+  }
+}
+
+/** The type tree cut to a crate or a file: budget-filled as before, but starting from the altitude's open set. */
+async function drawTypes(s, at) {
+  const t = tree;
+  const key = `${at.kind}:${at.id}`;
+  if (openedFor !== key) {
+    openedFor = key;
+    if (!t.get(key)) { say(`no ${at.kind === "c" ? "crate" : "file"} ${at.id} in this workspace`); return goAt(WORKSPACE); }
+    // A crate or a file starts closed at file level: its folders and the file's chain, not a budget's worth of others.
+    filled = true;
+    return store.set({ open: openFor(at, t) });
+  }
+  if (s.open == null || !filled) {
+    filled = true;
     store.set({ open: refit(t, s.open ?? new Set(), budgetOf(s), opts(s)) });
     return; // the store calls update again with the filled set
   }
-  writeHash(s);
-  syncControls(s);
   // Relayout only when the boxes on screen change, not on every selection.
   const c = cut(t, s.open, opts(s));
-  const key = JSON.stringify([treeKey, c.leaves, c.containers]);
-  if (key === lastKey) {
+  const key2 = JSON.stringify([treeKey, c.leaves, c.containers]);
+  if (key2 === lastKey) {
     current = { ...current, cut: c };
     if (after.center) renderer.center(after.center);
     after.center = null;
     highlight(s.selected);
     return;
   }
-  lastKey = key;
+  lastKey = key2;
 
   const my = ++seq;
-  const tab = TABS[s.tab];
-  const L = lift(built.edges, c.rep, { canHub: (id) => tab.hubs && !!t.get(id)?.leaf });
-  const view = viewOf(tab, X, t, c, L);
+  const L = lift(built.edges, c.rep, { canHub: (id) => !!t.get(id)?.leaf });
+  const view = viewOf(typesTab, X, t, c, L);
+  if (at.kind === "c") addStubs(view, at.id);
   current = { cut: c, lifted: L };
   $("#empty").textContent = built.empty || (view.info.size ? "" : "nothing in view: loosen the filters");
   const canvas = $("#canvas");
@@ -136,7 +204,7 @@ async function update() {
   const pos = await layout(elk, graph);
   if (my !== seq) return; // a newer update started while ELK ran
 
-  const sameTab = lastTab === s.tab;
+  const sameTab = lastTab === "types";
   // Labels must stay legible at fit: if this layout had to be shrunk below the legible scale, lay out a smaller cut.
   const k = fitScaleOf(pos);
   if (s.budget == null && c.size > 5 && k != null && k < MIN_LABEL_PX / LABEL_PX) {
@@ -147,7 +215,7 @@ async function update() {
   }
   renderer.draw(toScene(view, pos, { from: sameTab ? lastPos : new Map() }), { animate: sameTab });
   lastPos = pos;
-  lastTab = s.tab;
+  lastTab = "types";
   minimap.draw();
   $("#count").textContent = `${c.size} / ${budgetOf(s)} boxes`;
   if (after.fit || !sameTab) renderer.fit({ animate: sameTab, ids: after.fitIds });
@@ -174,24 +242,44 @@ function showDetail(id) {
   if (X.byId.has(id)) {
     const hidden = X.neighbours(id).filter((n) => current?.cut?.rep.get(n) !== n).length;
     panel.showType(X.byId.get(id), { where: tree.get(id) ? panel.crumbs(tree, id) : "", hidden, depth: s.depth, focused: s.focus === id });
-  } else if (s.tab === "types" && tree.isGroup(id)) {
+  } else if (tree.isGroup(id)) {
     panel.showGroup(tree, id, { open: s.open?.has(id) });
   }
 }
 
-/** Selects a type or group and makes it visible as its own box (types tab), optionally centring it. */
-function select(id, { center = false } = {}) {
+/** Moves to an altitude. Types open their ego; crates and files open the type tree cut to them. */
+function goAt(at) {
   const s = store.get();
-  if (!X.byId.has(id) && !tree.get(id)) return;
-  touch(id);
-  const patch = { selected: id };
-  const c = current?.cut;
-  const onScreen = c && (c.rep.get(id) === id || c.children.has(id));
-  if (tree.get(id) && !onScreen) patch.open = revealIn(tree, s.open, id, budgetOf(s), { ...opts(s), protect: [id, ...s.pinned] });
-  if (center) after.center = id;
-  store.set(patch);
-  showDetail(id);
-  if (center && current?.cut?.rep.get(id) === id) renderer.center(id);
+  if (at.kind !== "w") touch(at.id);
+  after.fit = true;
+  store.set({
+    at: at.kind === "w" ? null : at,
+    focus: at.kind === "t" ? at.id : null,
+    selected: at.kind === "t" ? at.id : null,
+    open: at.kind === "t" ? s.open : null,
+    pinned: new Set(), more: new Set(),
+  });
+  if (at.kind === "t") setTimeout(() => showDetail(at.id));
+}
+
+/** Where a clicked id leads: a crate, a file, a folder (its crate), or a type. */
+function goTo(id) {
+  if (!id) return;
+  if (id.startsWith("c:")) return goAt({ kind: "c", id: id.slice(2) });
+  if (id.startsWith("f:")) return goAt({ kind: "f", id: id.slice(2) });
+  if (id.startsWith("d:")) return goAt({ kind: "c", id: id.slice(2).split("/")[0] });
+  if (X.byId.has(id)) return goAt({ kind: "t", id });
+}
+
+/** One altitude out: type → its file, file → its crate, crate → the workspace. */
+function up() {
+  const at = atOf(store.get());
+  if (at.kind === "t") {
+    const parent = tree.get(at.id)?.parent;
+    return parent?.startsWith("f:") ? goAt({ kind: "f", id: parent.slice(2) }) : goAt({ kind: "c", id: X.byId.get(at.id).crate });
+  }
+  if (at.kind === "f") return goAt({ kind: "c", id: at.id.split("/")[0] });
+  if (at.kind === "c") goAt(WORKSPACE);
 }
 
 function openGroup_(id) {
@@ -224,22 +312,14 @@ function expandNeighbours(id) {
 
 function onBoxClick(b) {
   const s = store.get();
-  if (b.kind === "chip") { store.set({ more: new Set([...s.more, b.group]) }); return; }
-  if (b.group && b.role === "leaf") return openGroup_(b.group);
+  if (b.kind === "crate" || b.kind === "stub") return goAt({ kind: "c", id: b.crate });
+  if (b.kind === "chip") { if (b.group) store.set({ more: new Set([...s.more, b.group]) }); return; }
+  if (b.group && b.role === "leaf") return b.group.startsWith("d:") ? openGroup_(b.group) : goTo(b.group);
   if (b.prim) return panel.showPrim(D.prims.find((p) => p.prim === b.prim));
   const id = b.target ?? b.group;
   if (!id) return;
-  touch(id);
-  store.set({ selected: id });
-  showDetail(id);
-}
-
-function setTab(tab) {
-  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
-  store.set({ tab });
-  panel.legend(tab);
-  treeFor(store.get()); // so a select() right after this acts on the new tab's tree
-  current = null;
+  if (X.byId.has(id)) return goAt({ kind: "t", id });
+  goTo(id);
 }
 
 function setBudget(n) {
@@ -252,8 +332,9 @@ function setBudget(n) {
 function reset() {
   const s = store.get();
   after.fit = true;
-  filled.clear();
-  store.set({ open: null, more: new Set(), focus: null, selected: null, pinned: new Set(), hidden: new Set(), depth: s.depth });
+  filled = false;
+  openedFor = null;
+  store.set({ at: null, open: null, more: new Set(), focus: null, selected: null, pinned: new Set(), hidden: new Set(), depth: s.depth });
   panel.showHint();
 }
 
@@ -268,7 +349,6 @@ function syncControls(s) {
   $("#budget").max = Math.round(legibleCap($("#canvas").clientWidth, $("#canvas").clientHeight) * 1.5);
   $("#budget").value = b;
   $("#budget-n").textContent = s.budget == null ? `${b} auto` : b;
-  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === s.tab));
 }
 
 // ---- wiring ---------------------------------------------------------------------------------------------
@@ -277,26 +357,26 @@ const search = createSearch($("#search"), $("#matches"), {
     ...types.map((t) => ({ id: t.id, name: nameOf(t.id), hint: `${X.multi ? `${t.crate} · ` : ""}${t.kind} · ${t.vis}` })),
     ...[...tree.nodes.values()].filter((n) => tree.isGroup(n.id)).map((n) => ({ id: n.id, name: n.label, hint: `${n.kind} · ${tree.pathOf(n.id)}` })),
   ],
-  pick: (id) => { if (!tree.get(id)) setTab("types"); select(id, { center: true }); },
+  pick: (id) => goTo(id),
 });
 
 document.addEventListener("click", (ev) => {
   const go = ev.target.closest("[data-go]");
-  if (go) { ev.preventDefault(); if (!tree.get(go.dataset.go)) setTab("types"); return select(go.dataset.go, { center: true }); }
+  if (go) { ev.preventDefault(); return goTo(go.dataset.go); }
+  const crumb = ev.target.closest("[data-at]");
+  if (crumb) { ev.preventDefault(); return goAt(parseAt(crumb.dataset.at, find) ?? WORKSPACE); }
   const copy = ev.target.closest("[data-copy]");
   if (copy) { navigator.clipboard?.writeText(copy.dataset.copy); copy.textContent = "copied"; setTimeout(() => (copy.textContent = "copy"), 900); return; }
-  const tab = ev.target.closest("#tabs button");
-  if (tab) return setTab(tab.dataset.tab);
   const act = ev.target.closest("button[data-act]")?.dataset.act;
   const s = store.get();
   if (act === "auto") return setBudget(null);
   if (!act || !s.selected) return;
   const id = s.selected;
   if (act === "expand") expandNeighbours(id);
-  if (act === "focus") { after.fit = true; store.set(s.focus === id ? { focus: null, open: null } : { focus: id, open: null }); setTimeout(() => showDetail(id)); }
+  if (act === "focus") return s.focus === id ? goAt({ kind: "c", id: X.byId.get(id)?.crate }) : goAt({ kind: "t", id });
   if (act === "hide") { store.set({ hidden: new Set([...s.hidden, id]), selected: null, focus: s.focus === id ? null : s.focus }); panel.showHint(); }
   if (act === "toggle") (s.open?.has(id) ? closeGroup : openGroup_)(id);
-  if (act === "only") {
+  if (act === "only" && atOf(s).kind !== "t") {
     after.center = id;
     const base = new Set([id, ...tree.ancestors(id)]);
     store.set({ open: fillBudget(tree, budgetOf(s), { ...opts(s), open: base, within: id }) });
@@ -308,14 +388,14 @@ document.addEventListener("input", (ev) => {
   const s = store.get();
   if (el.dataset.act === "depth") {
     el.nextElementSibling.textContent = el.value;
-    store.set(s.focus ? { depth: Number(el.value), open: null } : { depth: Number(el.value) });
+    store.set({ depth: Number(el.value) });
   }
   if (el.dataset.act === "vetoed") { store.set({ showVetoed: el.checked }); panel.findings(el.checked); }
   if (el.dataset.f) store.set({ f: { ...s.f, [el.dataset.f]: el.checked } });
   if (el.dataset.crate) {
     const crates = new Set(s.crates);
     crates[el.checked ? "add" : "delete"](el.dataset.crate);
-    store.set({ crates });
+    store.set({ crates, at: s.at?.kind === "c" && !crates.has(s.at.id) ? null : s.at });
   }
   if (el.id === "budget") setBudget(el.value);
 });
@@ -324,27 +404,29 @@ document.addEventListener("keydown", (ev) => {
   if (ev.target.matches("input")) return;
   const s = store.get();
   const id = s.selected;
+  const at = atOf(s);
   if (ev.key === "/") { ev.preventDefault(); search.focus(); }
-  else if (ev.key === "Escape") { if (id) { store.set({ selected: null }); panel.showHint(); } else reset(); }
+  else if (ev.key === "Escape") { if (id && at.kind !== "t") { store.set({ selected: null }); panel.showHint(); } else up(); }
   else if (ev.key === "f") renderer.fit();
-  else if ((ev.key === "+" || ev.key === "=") && id) (tree.isGroup(id) ? openGroup_ : expandNeighbours)(id);
-  else if (ev.key === "-" && id) {
-    const g = tree.isGroup(id) && s.open?.has(id) ? id : tree.get(id)?.parent;
-    if (g && g !== "root") closeGroup(g);
-  }
+  else if ((ev.key === "+" || ev.key === "=") && id && at.kind !== "t") (tree.isGroup(id) ? openGroup_ : expandNeighbours)(id);
+  else if (ev.key === "-") up();
 });
 
 let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { proven.cap = null; if (store.get().budget == null) setBudget(null); }, 250);
+  resizeTimer = setTimeout(() => {
+    proven.cap = null;
+    const k = atOf(store.get()).kind;
+    if (store.get().budget == null && (k === "c" || k === "f")) setBudget(null);
+  }, 250);
 });
 $("#fit").onclick = () => renderer.fit();
 $("#reset").onclick = reset;
 
 $("#crate").textContent = X.multi ? `${X.crates.length} crates · ${D.types.length} types` : `${D.crate} · ${D.types.length} types`;
 if (X.multi) $("#crates").innerHTML = X.crates.map((c) => `<label><input type="checkbox" data-crate="${c}" checked> ${c}</label>`).join("");
-panel.legend(store.get().tab);
+
 panel.findings(false);
 panel.showHint();
 treeFor(store.get());
@@ -353,11 +435,12 @@ store.set({}); // first update
 
 window.explorer = {
   state: () => store.get(),
-  select: (id) => select(find(id) ?? id, { center: true }),
-  reveal: (id) => select(find(id) ?? id, { center: true }),
+  select: (id) => goTo(find(id) ?? id),
+  reveal: (id) => goTo(find(id) ?? id),
   open: (id) => openGroup_(id),
   close: (id) => closeGroup(id),
-  setTab, setBudget, reset,
-  view: () => ({ boxes: renderer.scene().boxes.length, size: current?.cut?.size, budget: budgetOf(store.get()), seq }),
+  go: (text) => goAt(parseAt(text, find) ?? WORKSPACE),
+  setBudget, reset,
+  view: () => ({ boxes: renderer.scene().boxes.length, size: current?.cut?.size, budget: budgetOf(store.get()), seq, at: atOf(store.get()) }),
   chipId, isChip,
 };

@@ -167,7 +167,6 @@ function explorer() {
 <body>
 <header>
   <strong id="crate"></strong>
-  <nav id="tabs"><button data-tab="types" class="on">Composition</button><button data-tab="enums">Enum states</button><button data-tab="prims">Primitives</button></nav>
   <div id="search-box"><input id="search" placeholder="Find a type, file or folder  ( / )" autocomplete="off"><ul id="matches"></ul></div>
   <div id="crates"></div>
   <div id="filters">
