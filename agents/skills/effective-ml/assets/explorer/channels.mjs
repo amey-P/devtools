@@ -23,7 +23,7 @@ const GLYPH = { struct: "S", enum: "E", alias: "=" };
 export const kindGlyph = (kind) => GLYPH[kind] ?? "";
 
 /** Field-kind colours of the strip and of field rows in the panel. */
-export const FIELD = { branded: "#7d9a8c", prim: "#4a4a52", alias: "#8e6bbf", bool: "#e8833a", option: "#f4c18a", other: "#cfcfd4" };
+export const FIELD = { branded: "#7d9a8c", prim: "#4a4a52", alias: "#8e6bbf", bool: "#e8833a", option: "#56b4e9", other: "#cfcfd4" };
 export const fieldClass = (kind) => `fk-${FIELD[kind] ? kind : "other"}`;
 
 export const STRIP_CAP = 24;

@@ -24,7 +24,7 @@ types as a real module that compiles. Run from the workspace root.
 **1. Gather and map**
 
 ```sh
-node $SKILL_DIR/scripts/gather.mjs --diff [<base>] | --crate <name> | --path <p> | --workspace   # [--no-clippy] if the build is broken
+node $SKILL_DIR/scripts/gather.mjs --diff [<base>] | --crate <name> | --path <p> | --workspace   # [--no-clippy] if the build is broken; [--vendor <crate>] names the crate wrapping a vendor SDK (its edges count as vendor leaks)
 ```
 
 Show the printed `explorer:` page with `terminal-browser open <it> --split right`, or `open <it>` where the

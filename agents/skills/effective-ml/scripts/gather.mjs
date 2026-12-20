@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // gather.mjs: one command from scope to explorer. Runs scope → model → smells → graph for every crate in scope.
 //
-//   node gather.mjs --diff [<base>] | --crate <name> | --path <p> | --workspace  [--run <dir>] [--no-clippy]
+//   node gather.mjs --diff [<base>] | --crate <name> | --path <p> | --workspace  [--run <dir>] [--no-clippy] [--vendor <crate>]
 //
 // Writes into the run dir (default target/effective-ml/<yyyymmdd-hhmm>):
 //   scope.json, model.json, smells.jsonl, smells-{S,I,B,R}.jsonl, graph/explorer.html, graph/facts.md
@@ -54,7 +54,7 @@ for (const c of scope.crates) {
 if (!models.length) die(TOOL, "no crate could be modelled");
 if (many) writeText(join(run, "smells.jsonl"), all.map((s) => JSON.stringify(s) + "\n").join(""));
 splitSmells(run, all);
-node("graph.mjs", [...models, "--out", join(run, "graph"), "--smells", join(run, "smells.jsonl")]);
+node("graph.mjs", [...models, "--out", join(run, "graph"), "--smells", join(run, "smells.jsonl"), ...(args.vendor ? ["--vendor", args.vendor] : [])]);
 process.stdout.write(`RUN=${run}\nexplorer: ${join(run, "graph", "explorer.html")}\n`);
 
 function splitSmells(dir, smells) {
