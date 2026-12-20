@@ -3,11 +3,14 @@
 // action on the selection) and data-copy attributes.
 
 import { SEV } from "./data.mjs";
+import { FIELD, GUARD_ORDER } from "./channels.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const SIGIL = { pub: "+", private: "−" };
 const payload = (v) => v.fields.map((f) => (/^\d+$/.test(f.name) ? f.ty : `${f.name}: ${f.ty}`)).join(", ");
-const HINT = `<p class="hint">Click a box to see it: a closed group opens, a type shows its fields. Double-click a type to bring in its neighbours.</p>`;
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Leads (raw smells) behind a collapsed disclosure: the lens agents' input, not the picture. */
+const leads = (n, body) => `<details class="leads"><summary>Leads (${n})</summary><ul class="rows">${body}</ul></details>`;
 
 export function createPanel(X, els) {
   const name = (id) => X.nameOf(id);
@@ -31,13 +34,20 @@ export function createPanel(X, els) {
 
   /** `where`: the group path; `hidden`: neighbours not on screen; `depth`: the focus depth. */
   function showType(t, { where, hidden, depth, focused }) {
-    const fields = t.fields.map((f) => `<li class="mono"><span class="vis">${SIGIL[f.vis] ?? "~"}</span>${esc(f.name)}: ${esc(f.ty)}</li>`).join("");
+    const kinds = X.D.metrics?.types?.[t.id]?.fieldKinds ?? [];
+    const smells = X.smellsOf.get(t.id) ?? [];
+    // A field named by an S1 or S4 lead gets bold: the lead is about that field.
+    const named = (f) => smells.some((s) => (s.id === "S1" || s.id === "S4") && new RegExp(`\\b${escRe(f.name)}\\b`).test(s.what));
+    const fields = t.fields.map((f, i) => {
+      const k = kinds[i]?.kind ?? "other";
+      return `<li class="mono fld fk-${FIELD[k] ? k : "other"}${named(f) ? " named" : ""}"><span class="vis">${SIGIL[f.vis] ?? "~"}</span>${esc(f.name)}: ${esc(f.ty)}</li>`;
+    }).join("");
     const variants = t.variants.map((v) => `<li class="mono">${esc(v.name)}${v.fields.length ? `(${esc(payload(v))})` : ""}</li>`).join("");
     const ctors = t.ctors.map((c) => `<li class="mono"><span class="vis">${SIGIL[c.vis] ?? "~"}</span>${esc(c.name)}(${esc(c.params.map((p) => p.ty).join(", "))}) → ${esc(c.ret)}</li>`).join("");
     const holds = (X.out.get(t.id) ?? []).map((e) => `<li>→ ${link(e.to)} <small class="hint">${esc(e.via)}${e.label && e.label !== "=" ? ` · ${esc(e.label)}` : ""}</small></li>`).join("");
     const heldBy = (X.into.get(t.id) ?? []).map((e) => `<li>← ${link(e.from)} <small class="hint">${esc(e.label === "=" ? "alias" : e.label)}</small></li>`).join("");
     const fs = (X.findingsOf.get(t.id) ?? []).map(findingHtml).join("");
-    const ss = (X.smellsOf.get(t.id) ?? []).map((s) => `<li><code>${esc(s.id)}</code> ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("");
+    const ss = smells.map((s) => `<li><code>${esc(s.id)}</code> ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("");
     const diff = X.D.diff?.[t.id];
     els.detail.innerHTML = `
       <h2>${esc(t.name)} <span class="tag">${esc(t.kind)}</span><span class="tag">${esc(t.vis)}</span>${sevTag(X.worst(t.id))}${diff && diff !== "same" ? `<span class="tag ${diff}">${diff}</span>` : ""}</h2>
@@ -56,7 +66,7 @@ export function createPanel(X, els) {
       ${sec("Methods", t.methods?.length ? `<li class="mono">${esc(t.methods.join(", "))}</li>` : "")}
       ${sec("Derives · impls", t.derives.length + t.impls.length ? `<li class="mono">${esc([...t.derives.map((d) => `#${d}`), ...t.impls].join("  "))}</li>` : "")}
       ${sec("Holds", holds)}${sec("Held by", heldBy)}
-      ${sec("Findings", fs, "div")}${sec("Smells (leads, unconfirmed)", ss)}`;
+      ${sec("Findings", fs, "div")}${smells.length ? leads(smells.length, ss) : ""}`;
   }
 
   /** A crate, folder or file: what's in it, its worst types first. */
@@ -79,7 +89,7 @@ export function createPanel(X, els) {
       <ul class="rows">${p.uses.map((u) => `<li class="mono">${link(u.owner)} ${esc(u.at)}${u.via ? ` <small class="hint">via ${esc(name(u.via))}</small>` : ""}</li>`).join("")}</ul>`;
   }
 
-  const showHint = (text) => { els.detail.innerHTML = text ? `<p class="hint">${esc(text)}</p>` : HINT; };
+  const showHint = () => { els.detail.innerHTML = ""; };
 
   /** Breadcrumbs for a box: each group a link. */
   function crumbs(tree, id) {
@@ -96,24 +106,31 @@ export function createPanel(X, els) {
         <span class="grow"></span><label><input type="checkbox" data-act="vetoed" ${showVetoed ? "checked" : ""}> vetoed</label></div>
         ${list.map(findingHtml).join("")}`;
     } else if (X.D.smells?.length) {
-      const by = new Map();
-      for (const s of X.D.smells) (by.get(s.id) ?? by.set(s.id, []).get(s.id)).push(s);
-      els.findings.innerHTML = `<div class="bar"><h3 style="margin:0">Smells</h3><span class="tag">${X.D.smells.length} leads, unconfirmed</span></div>
-        ${[...by].sort().map(([id, xs]) => `<details><summary><code>${esc(id)}</code> <span class="hint">${xs.length}</span></summary><ul class="rows">
-          ${xs.map((s) => `<li>${s.owner ? link(s.owner) : ""} ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("")}</ul></details>`).join("")}`;
+      els.findings.innerHTML = leadsByPrinciple(X.D.smells.length);
     }
   }
 
-  function legend() {
-    const sw = (cls, text) => `<span><i class="sw ${cls}"></i>${text}</span>`;
+  /** All smell leads, grouped by principle, each row linking to its type. */
+  function leadsByPrinciple(n) {
+    const by = new Map();
+    for (const s of X.D.smells) (by.get(s.id) ?? by.set(s.id, []).get(s.id)).push(s);
+    const groups = [...by].sort().map(([id, xs]) => `<details><summary><code>${esc(id)}</code> <span class="hint">${xs.length}</span></summary><ul class="rows">
+      ${xs.map((s) => `<li>${s.owner ? link(s.owner) : ""} ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("")}</ul></details>`);
+    return `<details class="leads"><summary>Leads (${n})</summary>${groups.join("")}</details>`;
+  }
+
+  /** One legend, for the composition tab: swatches and one-word labels, nothing else. */
+  function legend(tab = "types") {
+    if (tab !== "types") { els.legend.innerHTML = ""; return; }
+    const row = (label, items) => `<span class="lg"><b>${label}</b>${items.join("")}</span>`;
+    const sw = (cls, text) => `<span><i class="lg-sw ${cls}"></i>${text}</span>`;
     els.legend.innerHTML = [
-      sw("crate", "crate"), sw("folder", "folder"), sw("file", "file"),
-      sw("struct", "struct"), sw("enum", "enum"), sw("alias", "alias"), sw("private", "private"),
-      ...(X.D.findings?.length ? [sw("sev-blocking", "blocking"), sw("sev-should", "should"), sw("sev-consider", "consider")] : []),
-      ...(X.D.smells?.length ? [sw("smell", "smell only")] : []),
-      ...(X.D.diff ? [sw("added", "added"), sw("changed", "changed"), sw("removed", "removed")] : []),
-      ...(X.multi ? [sw("cross", "link across crates")] : []),
-      "<span class=hint>▸ closed · ◆ invariant in docs · ⚑ findings · ← n: hub, links show on hover · ×n merged links · A → B: A holds B</span>",
+      row("guard", GUARD_ORDER.filter((g) => g !== "neutral").map((g) => sw(`guard-${g}`, g))),
+      row("fields", ["branded", "prim", "alias", "bool", "option", "other"].map((k) => sw(`fk-${k}`, k))),
+      row("risk", [sw("hatch", "invariant")]),
+      row("border", [sw("sev-blocking", "blocking"), sw("sev-should", "should"), sw("sev-consider", "consider")]),
+      row("link", [sw("dup", "same")]),
+      row("kind", [`<span>S struct</span>`, `<span>E enum</span>`, `<span>= alias</span>`]),
     ].join("");
   }
 

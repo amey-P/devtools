@@ -1,4 +1,5 @@
 // draw.mjs: how big a box must be for its text. Measures with a canvas, so it needs a browser.
+import { footer } from "./channels.mjs";
 
 export const FONT = {
   title: "600 12px ui-sans-serif, system-ui, -apple-system, sans-serif",
@@ -16,11 +17,17 @@ export function measure(text, font) {
   return cache.get(k);
 }
 
-/** Leaf size for ELK: title on one line, sub below it. */
-export const leafSize = (inf) => ({
-  width: Math.ceil(Math.max(measure(inf.title, FONT.title), measure(inf.sub ?? "", FONT.sub), 40) + 2 * PAD_X),
-  height: inf.sub ? LEAF_H : 26,
-});
+/** Leaf size for ELK: title on one line, sub below it, a footer (field strip or guard bar) under them, and the
+ *  reach scale on both sides. */
+export const leafSize = (inf) => {
+  const k = inf.scale ?? 1;
+  const f = footer(inf);
+  const text = Math.max(measure(inf.title, FONT.title), measure(inf.sub ?? "", FONT.sub), 40) + 2 * PAD_X;
+  return {
+    width: Math.ceil(Math.max(text, f.width) * k),
+    height: Math.ceil(((inf.sub ? LEAF_H : 26) + f.height) * k),
+  };
+};
 
 /** Narrowest a container may be so its header (title, then sub) fits. */
 export const headerWidth = (inf) => Math.ceil(measure(inf.title, FONT.head) + (inf.sub ? measure(inf.sub, FONT.sub) + 16 : 0) + 2 * PAD_X);

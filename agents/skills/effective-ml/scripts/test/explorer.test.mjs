@@ -238,3 +238,113 @@ test("legibility: the auto budget never exceeds the cap at which labels stay at 
   assert.equal(autoBudget(300, 200), 9, "the 20-box floor gives way to legibility");
   assert.ok(legibleCap(1000, 800, { width: 240, height: 76 }) < legibleCap(1000, 800), "bigger boxes, fewer of them");
 });
+
+// ---- channels (step 8a): pure parts of the composition view ----------------------------------------------------
+const CH = await import(new URL("explorer/channels.mjs", A));
+const TV = await import(new URL("explorer/views/types.mjs", A));
+
+test("channels: fill class, glyph, strip cells, reach scale, footers, guard mix, same-concept links", () => {
+  assert.equal(CH.guardClass("open"), "guard-open");
+  assert.equal(CH.guardClass("sealed"), "guard-sealed");
+  assert.equal(CH.guardClass(null), "guard-neutral", "enums and aliases are neutral");
+  assert.equal(CH.guardClass("weird"), "guard-neutral");
+  assert.deepEqual(["struct", "enum", "alias", "trait"].map(CH.kindGlyph), ["S", "E", "=", ""]);
+  assert.equal(CH.fieldClass("bool"), "fk-bool");
+  assert.equal(CH.fieldClass("nope"), "fk-other");
+
+  const fields = Array.from({ length: 30 }, (_, i) => ({ kind: "prim", pub: i === 0, cross: i === 1 }));
+  const strip = CH.stripCells(fields);
+  assert.equal(strip.cells.length, 24, "cells are capped");
+  assert.equal(strip.more, 6);
+  assert.equal(strip.cells[0].pub, true);
+  assert.equal(strip.cells[1].cross, true);
+  assert.deepEqual(CH.stripCells([]), { cells: [], more: 0 });
+
+  assert.equal(CH.reachScale(0, 10), 1);
+  assert.equal(CH.reachScale(10, 10), 1.35, "the most reached type is the top of the range");
+  assert.equal(CH.reachScale(40, 10), 1.35, "clamped");
+  assert.ok(Math.abs(CH.reachScale(1, 4) - (1 + 0.35 * 0.5)) < 1e-12, "sqrt: a quarter of the reach is half the growth");
+  assert.ok(CH.reachScale(2, 10) < CH.reachScale(5, 10) && CH.reachScale(5, 10) < CH.reachScale(10, 10));
+
+  assert.deepEqual(CH.footer({ strip }), { height: 12, width: 12 + 24 * 8 + 26 });
+  assert.deepEqual(CH.footer({ mix: { total: 1 } }), { height: 7, width: 0 });
+  assert.deepEqual(CH.footer({}), { height: 0, width: 0 });
+
+  const mix = CH.mixOf({ types: { a: { guard: "open", openInv: true }, b: { guard: "sealed" }, c: { guard: null } } }, ["a", "b", "c", "zz"]);
+  assert.deepEqual(mix, { open: 1, mixed: 0, private: 0, sealed: 1, neutral: 2, inv: 1, total: 4 });
+
+  const links = CH.dupLinks({ dups: { names: [{ name: "Key", ids: ["b", "a", "c"] }], pairs: [{ a: "a", b: "b", jaccard: 0.8 }, { a: "c", b: "a", jaccard: 0.7 }] } });
+  assert.deepEqual(links.map((l) => l.id).sort(), ["dup:a|b", "dup:a|c", "dup:b|c"], "each pair once");
+  assert.equal(CH.reachCount({ reach: { d1: { types: ["x"], fns: 2 } } }), 3);
+  assert.equal(CH.maxReach([{ id: "a" }, { id: "b" }], { types: { a: { reach: { d1: { types: [], fns: 4 } } } } }), 4);
+});
+
+test("channels: the CSS carries the same guard fills as the code", () => {
+  const css = readFileSync(new URL("explorer.css", A), "utf8");
+  for (const [g, colour] of Object.entries(CH.GUARD)) assert.match(css, new RegExp(`--g-${g}: ${colour};`), g);
+});
+
+const channelData = () => {
+  const D = {
+    types: [type("norma", 1, "Key", "norma/src/key.rs:1", { invariants: ["Invariant: id is set."] }),
+      type("norma", 2, "Feed", "norma/src/feed.rs:1"), type("other", 3, "Key", "other/src/key.rs:1")],
+    edges: [{ from: "norma:2", to: "norma:1", via: "field", label: "key" }],
+    findings: [{ owner: "norma:1", severity: "should", principle: "S1", verdict: "accept", where: { file: "norma/src/key.rs", line: 1 } }],
+    smells: [{ owner: "norma:1", id: "S4", what: "Key: pub fields of bare type: id: u64", file: "norma/src/key.rs", line: 1 }],
+    prims: [], crates: ["norma", "other"],
+  };
+  const fk = (kind, pub = true, cross = false) => ({ name: "x", kind, pub, cross });
+  D.types[0].fields = [{ name: "id", ty: "u64", vis: "pub", refs: [], prims: ["u64"] }, { name: "fee", ty: "Option<f64>", vis: "private", refs: [], prims: ["f64"] }];
+  D.metrics = {
+    types: {
+      "norma:1": { crate: "norma", guard: "open", openInv: true, fieldKinds: [fk("prim"), fk("option", false, true)],
+        reach: { d1: { types: ["norma:2"], fns: 1 }, d2: { types: [], fns: 0 }, d3: { types: [], fns: 0 } } },
+      "norma:2": { crate: "norma", guard: "mixed", openInv: false, fieldKinds: [], reach: { d1: { types: [], fns: 0 } } },
+      "other:3": { crate: "other", guard: "sealed", openInv: false, fieldKinds: [], reach: { d1: { types: [], fns: 0 } } },
+    },
+    crates: {}, coupling: [], prims: { rows: [] },
+    dups: { names: [{ name: "Key", ids: ["norma:1", "other:3"] }], pairs: [] },
+  };
+  return D;
+};
+
+test("types view: a type box says its guard, invariant, glyph, reach and strip; a closed file says its guard mix", () => {
+  const D = channelData();
+  const X = index(D);
+  const tree = TV.build(X, D.types).tree;
+  const L = { hubs: new Set(), indeg: new Map(), internal: new Map() };
+  const info = TV.leaf(X, tree, "norma:1", L);
+  assert.equal(info.glyph, "S");
+  assert.ok(info.cls.includes("guard-open") && info.cls.includes("inv"), info.cls.join(" "));
+  assert.ok(info.cls.includes("sev-should"), "border = the live finding");
+  assert.ok(!info.cls.some((c) => c === "smell"), "smell leads never draw a border");
+  assert.deepEqual(info.strip.cells.map((c) => c.kind), ["prim", "option"]);
+  assert.equal(info.scale, 1.35, "one reach item against a maximum of two: the top of the range");
+  assert.equal(TV.leaf(X, tree, "norma:2", L).scale, 1, "a type nothing uses has no growth");
+  assert.equal(TV.leaf(X, tree, "other:3", L).glyph, "S");
+
+  const file = tree.ancestors("norma:1")[0];
+  const mix = TV.closed(X, tree, file, L);
+  assert.equal(mix.mix.total, 1, "norma/key.rs holds only Key");
+  assert.equal(mix.mix.open, 1);
+  assert.deepEqual(TV.links(X).map((l) => l.id), ["dup:norma:1|other:3"]);
+});
+
+test("panel: field rows take their kind colour; S1/S4 leads sit in a Leads list; one legend on the composition tab", () => {
+  const D = channelData();
+  const X = index(D);
+  const els = { detail: { innerHTML: "" }, findings: { innerHTML: "" }, legend: { innerHTML: "" } };
+  const P = createPanel(X, els);
+  P.showType(X.byId.get("norma:1"), { where: "", hidden: 0, depth: 1, focused: false });
+  const html = els.detail.innerHTML;
+  assert.match(html, /class="mono fld fk-prim named"/, "id is named by the S4 lead");
+  assert.match(html, /class="mono fld fk-option"/, "fee is coloured, not named");
+  assert.match(html, /<details class="leads"><summary>Leads \(1\)<\/summary>/);
+  assert.doesNotMatch(html, /Smells \(leads|Click a box/, "no smell paragraph, no prose hint");
+
+  P.legend("types");
+  assert.match(els.legend.innerHTML, /lg-sw guard-open/);
+  assert.match(els.legend.innerHTML, /lg-sw hatch/);
+  P.legend("enums");
+  assert.equal(els.legend.innerHTML, "", "other tabs draw no legend");
+});

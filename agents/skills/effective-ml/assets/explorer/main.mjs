@@ -218,6 +218,7 @@ function onBoxClick(b) {
 function setTab(tab) {
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
   store.set({ tab });
+  panel.legend(tab);
   treeFor(store.get()); // so a select() right after this acts on the new tab's tree
   current = null;
 }
@@ -274,7 +275,7 @@ document.addEventListener("click", (ev) => {
   const id = s.selected;
   if (act === "expand") expandNeighbours(id);
   if (act === "focus") { after.fit = true; store.set(s.focus === id ? { focus: null, open: null } : { focus: id, open: null }); setTimeout(() => showDetail(id)); }
-  if (act === "hide") { store.set({ hidden: new Set([...s.hidden, id]), selected: null, focus: s.focus === id ? null : s.focus }); panel.showHint("Hidden. Reset (Esc) brings everything back."); }
+  if (act === "hide") { store.set({ hidden: new Set([...s.hidden, id]), selected: null, focus: s.focus === id ? null : s.focus }); panel.showHint(); }
   if (act === "toggle") (s.open?.has(id) ? closeGroup : openGroup_)(id);
   if (act === "only") {
     after.center = id;
@@ -324,7 +325,7 @@ $("#reset").onclick = reset;
 
 $("#crate").textContent = X.multi ? `${X.crates.length} crates · ${D.types.length} types` : `${D.crate} · ${D.types.length} types`;
 if (X.multi) $("#crates").innerHTML = X.crates.map((c) => `<label><input type="checkbox" data-crate="${c}" checked> ${c}</label>`).join("");
-panel.legend();
+panel.legend(store.get().tab);
 panel.findings(false);
 panel.showHint();
 treeFor(store.get());

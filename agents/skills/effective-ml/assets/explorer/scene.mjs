@@ -32,7 +32,7 @@ export function viewOf(view, X, tree, c, L) {
       info.set(id, { role: "leaf", ...view.leaf(X, tree, id, L) });
     }
   }
-  return { children: c.children, info, edges: L.edges };
+  return { children: c.children, info, edges: L.edges, links: view.links?.(X) ?? [] };
 }
 
 /** Boxes and edge routes for a laid-out view. `from` gives entering boxes a start: where their nearest
@@ -52,6 +52,12 @@ export function toScene(view, pos, { from = new Map() } = {}) {
   }
   boxes.sort((a, b) => a.depth - b.depth);
   const edges = [];
+  // Same-concept links (dashed) are drawn only between two boxes on screen.
+  for (const l of view.links ?? []) {
+    if (!pos.has(l.from) || !pos.has(l.to)) continue;
+    const points = route(parentOf, pos, l.from, l.to);
+    if (points) edges.push({ id: l.id, from: l.from, to: l.to, points, count: 1, labels: [], width: 1, cls: ["dup"] });
+  }
   for (const e of view.edges ?? []) {
     const points = route(parentOf, pos, e.from, e.to);
     if (!points) continue;

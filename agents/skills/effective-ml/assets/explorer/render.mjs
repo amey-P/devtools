@@ -4,6 +4,10 @@
 // ancestor stood (scene `from`). Layers: containers, then edges, then leaves, so lines never hide a type.
 // Zoom sets a level of detail on the SVG: `lod-far` hides subtitles and edge counts, `lod-vfar` hides the
 // titles of types inside open containers (their container headers still read).
+// Channels (channels.mjs decides them): fill and hatch on the card, glyph top right, field strip and guard bar
+// along the foot, dashed links for the same concept.
+
+import { STRIP_STEP, STRIP_PAD, fieldClass, GUARD_ORDER } from "./channels.mjs";
 
 const d3 = window.d3;
 const MS = 380;
@@ -11,6 +15,10 @@ const MS = 380;
 export function createRenderer(svgEl, on = {}) {
   const svg = d3.select(svgEl);
   const defs = svg.append("defs");
+  // Diagonal hatch for invariants at risk; its lines take their colour from CSS (.hatch-line).
+  const hatch = defs.append("pattern").attr("id", "hatch").attr("width", 5).attr("height", 5)
+    .attr("patternUnits", "userSpaceOnUse").attr("patternTransform", "rotate(45)");
+  hatch.append("rect").attr("width", 2).attr("height", 5).attr("class", "hatch-line");
   for (const k of ["plain", "cross", "hot"]) {
     defs.append("marker").attr("id", `arrow-${k}`).attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5)
       .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto-start-reverse")
@@ -69,8 +77,10 @@ export function createRenderer(svgEl, on = {}) {
       (enter) => {
         const g = enter.append("g").attr("transform", (b) => at(b.from ?? b)).style("opacity", 0);
         g.append("rect").attr("class", "card").attr("rx", 6);
+        g.append("rect").attr("class", "hatch").attr("rx", 6).attr("pointer-events", "none");
         g.append("text").attr("class", "title").attr("x", 12).attr("y", 16);
         g.append("text").attr("class", "sub").attr("x", 12).attr("y", 30);
+        g.append("text").attr("class", "glyph").attr("y", 16);
         g.append("title");
         g.on("click", (ev, b) => { ev.stopPropagation(); on.click?.(b, ev); })
           .on("dblclick", (ev, b) => { ev.stopPropagation(); on.dblclick?.(b, ev); })
@@ -87,6 +97,9 @@ export function createRenderer(svgEl, on = {}) {
         g.select(".sub").text((b) => b.sub ?? "");
         g.select("title").text((b) => [b.title, b.sub].filter(Boolean).join("\n"));
         g.select(".card").attr("height", (b) => b.h).transition(t).attr("width", (b) => b.w);
+        g.select(".hatch").attr("width", (b) => b.w).attr("height", (b) => b.h);
+        g.select(".glyph").attr("x", (b) => b.w - 10).text((b) => b.glyph ?? "");
+        g.each(function (b) { footer(d3.select(this), b); });
         g.transition(t).style("opacity", 1).attr("transform", at);
       });
 
@@ -107,12 +120,43 @@ export function createRenderer(svgEl, on = {}) {
         // select (not selectAll) passes the new datum down to the child.
         g.select(".hit").attr("d", (e) => line(e.points));
         g.select(".line").attr("d", (e) => line(e.points));
-        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => `url(#arrow-${e.cross ? "cross" : "plain"})`);
+        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => (e.cls.includes("dup") ? null : `url(#arrow-${e.cross ? "cross" : "plain"})`));
         const mid = (e) => e.points[Math.floor(e.points.length / 2)];
         g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3).text((e) => (e.count > 1 ? `×${e.count}` : ""));
         g.select("title").text((e) => `${e.count} link${e.count > 1 ? "s" : ""}${e.labels.length ? `: ${e.labels.join(", ")}` : ""}`);
         g.style("opacity", 0).transition().delay(animate ? MS * 0.7 : 0).duration(animate ? 200 : 0).style("opacity", 1);
       });
+  }
+
+  /** The strip under a type (one cell per field, notch = pub, ↗ = read across crates) and a closed group's guard
+   *  bar (its mix of classes, hatched where invariants are at risk). Rebuilt on every draw: a few dozen boxes. */
+  function footer(g, b) {
+    g.selectAll(".footer").remove();
+    if (b.strip) {
+      const y = b.h - 9;
+      const row = g.append("g").attr("class", "footer strip");
+      b.strip.cells.forEach((c, i) => {
+        const x = STRIP_PAD + i * STRIP_STEP;
+        row.append("rect").attr("class", `cell ${fieldClass(c.kind)}`).attr("x", x).attr("y", y).attr("width", 6).attr("height", 6).attr("rx", 1);
+        if (c.pub) row.append("rect").attr("class", "notch").attr("x", x + 1.5).attr("y", y - 2).attr("width", 3).attr("height", 2);
+        if (c.cross) row.append("text").attr("class", "cross").attr("x", x + 3).attr("y", y - 4).attr("text-anchor", "middle").text("↗");
+      });
+      if (b.strip.more) row.append("text").attr("class", "more").attr("x", STRIP_PAD + b.strip.cells.length * STRIP_STEP + 4).attr("y", y + 6).text(`+${b.strip.more}`);
+    }
+    if (b.mix && b.mix.total) {
+      const row = g.append("g").attr("class", "footer bar");
+      const W = b.w - 24, y = b.h - 7, total = b.mix.total;
+      let x = 12;
+      for (const k of GUARD_ORDER) {
+        const n = b.mix[k];
+        if (!n) continue;
+        const w = (W * n) / total;
+        row.append("rect").attr("class", `bar-seg guard-${k}`).attr("x", x).attr("y", y).attr("width", w).attr("height", 4);
+        x += w;
+      }
+      if (b.mix.inv) row.append("rect").attr("class", "bar-hatch").attr("x", 12 + W - (W * b.mix.inv) / total).attr("y", y)
+        .attr("width", (W * b.mix.inv) / total).attr("height", 4).attr("fill", "url(#hatch)");
+    }
   }
 
   /** Fades all but `ids` (boxes) and the edges between them; `hotEdges` light up. null clears. */

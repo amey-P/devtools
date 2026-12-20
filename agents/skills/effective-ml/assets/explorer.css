@@ -4,6 +4,8 @@
   --crate: #f1f1ef; --folder: #f7f7f5; --file: #ffffff; --edge: #a9a9b0;
   --blocking: #d33a2c; --should: #d98a00; --consider: #3c8ad8; --smell: #9a9aa0; --cross: #d98a00;
   --added: #2e9d4f; --removed: #c0392b; --changed: #b07d00;
+  /* channels: guard fills (channels.mjs GUARD), the link colour of the same concept (dashed) */
+  --g-open: #d9534f; --g-mixed: #e0a040; --g-private: #8a8f98; --g-sealed: #4caf7a; --dup: #d98a00;
   font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -17,7 +19,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
-body { display: grid; grid-template-rows: auto 1fr auto; }
+body { display: grid; grid-template-rows: auto 1fr; }
 
 /* ---- header ---- */
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -49,7 +51,7 @@ main { display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
 #canvas:active { cursor: grabbing; }
 #empty { position: absolute; top: 40%; width: 100%; text-align: center; color: var(--muted); pointer-events: none; }
 #count { position: absolute; top: 8px; left: 10px; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
-#minimap { position: absolute; left: 10px; bottom: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; opacity: .92; }
+#minimap { position: absolute; right: 10px; bottom: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; opacity: .92; }
 #minimap .mm { fill: var(--struct); stroke: none; }
 #minimap .mm.container { fill: var(--crate); stroke: var(--line); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 #minimap .mm.leaf[class*="sev-"] { fill: var(--should); }
@@ -87,7 +89,28 @@ svg text { fill: var(--ink); pointer-events: none; }
 .box.chip .card { fill: transparent; stroke: var(--muted); stroke-dasharray: 4 3; }
 .box.chip .title { fill: var(--accent); }
 .box.private .card { stroke-dasharray: 4 3; stroke: var(--muted); }
-.box.smell .card { stroke: var(--smell); stroke-width: 2; }
+
+/* Fill = guard class (open, mixed, private, sealed; neutral for enums and aliases). Hatch = invariant at risk. */
+.box.guard-open .card { fill: var(--g-open); fill-opacity: .55; }
+.box.guard-mixed .card { fill: var(--g-mixed); fill-opacity: .55; }
+.box.guard-private .card { fill: var(--g-private); fill-opacity: .45; }
+.box.guard-sealed .card { fill: var(--g-sealed); fill-opacity: .55; }
+.box.guard-neutral .card { fill: var(--panel); }
+.box .hatch { fill: url(#hatch); display: none; }
+.box.inv .hatch { display: inline; }
+.hatch-line { fill: var(--ink); opacity: .35; }
+.box .glyph { font: 600 10px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--muted); text-anchor: end; }
+/* Field strip: one cell per field, coloured by kind; notch = pub; ↗ = read across crates. */
+.cell.fk-branded { fill: #7d9a8c; } .cell.fk-prim { fill: #4a4a52; } .cell.fk-alias { fill: #8e6bbf; }
+.cell.fk-bool { fill: #e8833a; } .cell.fk-option { fill: #f4c18a; } .cell.fk-other { fill: #cfcfd4; }
+.notch { fill: var(--ink); } .cross { font-size: 7px; fill: var(--muted); } .more { font-size: 9px; fill: var(--muted); }
+/* A closed group's guard mix along its foot. */
+.bar-seg.guard-open { fill: var(--g-open); } .bar-seg.guard-mixed { fill: var(--g-mixed); }
+.bar-seg.guard-private { fill: var(--g-private); } .bar-seg.guard-sealed { fill: var(--g-sealed); }
+.bar-seg.guard-neutral { fill: var(--line); } .bar-hatch { fill: url(#hatch); }
+/* The same concept in two places: dashed amber, no arrow. */
+.edge.dup .line { stroke: var(--dup); stroke-dasharray: 6 4; stroke-opacity: .9; }
+.edge.dup .count { display: none; }
 .box.sev-consider .card { stroke: var(--consider); stroke-width: 2.5; }
 .box.sev-should .card { stroke: var(--should); stroke-width: 2.5; }
 .box.sev-blocking .card { stroke: var(--blocking); stroke-width: 3; }
@@ -158,20 +181,22 @@ details p { margin: 6px 0 0; }
 #findings:empty { display: none; }
 
 /* ---- legend ---- */
-footer { display: flex; flex-wrap: wrap; gap: 14px; padding: 5px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; background: var(--panel); }
-footer i.sw { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 1.5px solid var(--line); }
-.sw.crate { background: var(--crate); border-width: 2px; border-color: var(--muted); }
-.sw.folder { background: var(--folder); }
-.sw.file { background: var(--file); }
-.sw.struct { background: var(--struct); }
-.sw.enum { background: var(--enum); }
-.sw.alias { background: var(--alias); }
-.sw.private { border-style: dashed; border-color: var(--muted); }
-.sw.sev-blocking { border-color: var(--blocking); border-width: 2px; }
-.sw.sev-should { border-color: var(--should); border-width: 2px; }
-.sw.sev-consider { border-color: var(--consider); border-width: 2px; }
-.sw.smell { border-color: var(--smell); border-width: 2px; }
-.sw.added { background: var(--added); }
-.sw.changed { background: var(--changed); }
-.sw.removed { background: var(--removed); }
-.sw.cross { background: var(--cross); height: 3px; border: 0; }
+/* One compact legend, bottom left of the canvas: swatches and one-word labels. */
+#legend { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: var(--muted); }
+#legend:empty { display: none; }
+#legend .lg { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#legend .lg b { font-weight: 600; color: var(--ink); min-width: 44px; }
+.lg-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); vertical-align: -1px; }
+.lg-sw.guard-open { background: var(--g-open); border-color: var(--g-open); }
+.lg-sw.guard-mixed { background: var(--g-mixed); border-color: var(--g-mixed); }
+.lg-sw.guard-private { background: var(--g-private); border-color: var(--g-private); }
+.lg-sw.guard-sealed { background: var(--g-sealed); border-color: var(--g-sealed); }
+.lg-sw.guard-neutral { background: var(--panel); }
+.lg-sw.fk-branded { background: #7d9a8c; } .lg-sw.fk-prim { background: #4a4a52; } .lg-sw.fk-alias { background: #8e6bbf; }
+.lg-sw.fk-bool { background: #e8833a; } .lg-sw.fk-option { background: #f4c18a; } .lg-sw.fk-other { background: #cfcfd4; }
+.lg-sw.hatch { background: repeating-linear-gradient(45deg, var(--ink) 0 1.5px, transparent 1.5px 4px); opacity: .6; }
+.lg-sw.sev-blocking { background: transparent; border: 2px solid var(--blocking); }
+.lg-sw.sev-should { background: transparent; border: 2px solid var(--should); }
+.lg-sw.sev-consider { background: transparent; border: 2px solid var(--consider); }
+.lg-sw.dup { background: transparent; border: 0; height: 0; border-top: 2px dashed var(--dup); width: 16px; }
+.lg-sw.nil { background: transparent; border: 0; width: auto; height: auto; }
