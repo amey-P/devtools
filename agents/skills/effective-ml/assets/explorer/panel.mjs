@@ -3,7 +3,7 @@
 // action on the selection) and data-copy attributes.
 
 import { SEV } from "./data.mjs";
-import { FIELD, GUARD_ORDER } from "./channels.mjs";
+import { FIELD, GUARD_ORDER, twinsOf } from "./channels.mjs";
 import { crateNodes } from "./views/crates.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -52,6 +52,7 @@ export function createPanel(X, els) {
     const fs = (X.findingsOf.get(t.id) ?? []).map(findingHtml).join("");
     const ss = smells.map((s) => `<li><code>${esc(s.id)}</code> ${esc(s.what)} <small class="hint">${esc(s.file)}:${s.line}</small></li>`).join("");
     const diff = X.D.diff?.[t.id];
+    const twins = twinsOf(X.D.metrics, t.id).map((w) => `<li>⧉ ${link(w.id)} <small class="hint">${w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`}</small></li>`).join("");
     els.detail.innerHTML = `
       <h2>${esc(t.name)} <span class="tag">${esc(t.kind)}</span><span class="tag">${esc(t.vis)}</span>${sevTag(X.worst(t.id))}${diff && diff !== "same" ? `<span class="tag ${diff}">${diff}</span>` : ""}</h2>
       ${where ? `<div class="crumbs">${where}</div>` : ""}
@@ -68,7 +69,7 @@ export function createPanel(X, els) {
       ${sec("Fields", fields)}${sec("Variants", variants)}${sec("Constructors", ctors)}
       ${sec("Methods", t.methods?.length ? `<li class="mono">${esc(t.methods.join(", "))}</li>` : "")}
       ${sec("Derives · impls", t.derives.length + t.impls.length ? `<li class="mono">${esc([...t.derives.map((d) => `#${d}`), ...t.impls].join("  "))}</li>` : "")}
-      ${sec("Holds", holds)}${sec("Held by", heldBy)}
+      ${sec("Twins", twins)}${sec("Holds", holds)}${sec("Held by", heldBy)}
       ${sec("Findings", fs, "div")}${smells.length ? leads(smells.length, ss) : ""}`;
   }
 
@@ -112,9 +113,19 @@ export function createPanel(X, els) {
         <td>${bar(k.map((x) => [`fk-${FIELD[x.k] ? x.k : "other"}`, x.n]))}</td>
         <td class="num">${pct(v.unbranded)}</td><td class="num">${pct(v.aliased)}</td><td class="num">${v.wildcards}</td></tr>`;
     }).join("");
-    els.detail.innerHTML = rows
+    // The types with the most state bits in scope: a bar each, and a hatch when an invariant is at risk.
+    const m = X.D.metrics?.types ?? {};
+    const inScope = (t) => !only || t.crate === only;
+    const top = (X.D.types ?? []).filter((t) => inScope(t) && (m[t.id]?.tagBits ?? 0) > 0)
+      .sort((a, b) => m[b.id].tagBits - m[a.id].tagBits || a.id.localeCompare(b.id)).slice(0, 5);
+    const max = top.length ? m[top[0].id].tagBits : 1;
+    const offenders = top.map((t) => `<tr><td>${link(t.id, t.name)}</td>
+      <td><span class="sbar"><i class="g-mixed" style="width:${((100 * m[t.id].tagBits) / max).toFixed(1)}%"></i></span></td>
+      <td class="num">${m[t.id].tagBits.toFixed(1)}${m[t.id].openInv ? ` <span class="hatch-mark" title="invariant at risk">▨</span>` : ""}</td></tr>`).join("");
+    els.detail.innerHTML = (rows
       ? `<table class="score"><thead><tr><th>crate</th><th>guard</th><th>fields</th><th>unbr.</th><th>alias</th><th>wild</th></tr></thead><tbody>${rows}</tbody></table>`
-      : "";
+      : "")
+      + (offenders ? `<h3 class="hint">most state bits</h3><table class="score off"><tbody>${offenders}</tbody></table>` : "");
   }
 
   /** Breadcrumbs for a box: each group a link. */
