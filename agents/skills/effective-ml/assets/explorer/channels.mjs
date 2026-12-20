@@ -125,7 +125,7 @@ export function twinsOf(metrics, id) {
 /** Crate pairs that share concepts, each once: {a, b, count} with a < b. Pure. */
 export function twinCrates(metrics) {
   const out = new Map();
-  for (const [id] of TWIN_CACHE.get(metrics) ?? []) {
+  for (const id of Object.keys(metrics?.types ?? {})) {
     for (const t of twinsOf(metrics, id)) {
       if (id >= t.id) continue; // each unordered pair once
       const a = metrics.types?.[id]?.crate, b = metrics.types?.[t.id]?.crate;

@@ -4,7 +4,7 @@
 
 import { buildTree } from "../tree.mjs";
 import { groupInfo } from "../scene.mjs";
-import { guardClass, kindGlyph, stripCells, reachCount, reachScale, maxReach, mixOf, dupLinks } from "../channels.mjs";
+import { guardClass, kindGlyph, stripCells, reachCount, reachScale, maxReach, mixOf, dupLinks, twinsOf } from "../channels.mjs";
 
 export const noun = "type";
 export const hubs = true;
@@ -20,9 +20,11 @@ export function leaf(X, tree, id, L) {
   const nf = X.liveFindings(id).length;
   const diff = X.D.diff?.[id];
   const max = X.D.metrics ? maxReach(X.D.types ?? [], X.D.metrics) : 1;
+  const twins = twinsOf(X.D.metrics, id);
   return {
     kind: "type",
-    title: `${t.name}${t.invariants?.length ? " ◆" : ""}`,
+    title: `${t.name}${t.invariants?.length ? " ◆" : ""}${twins.length ? " ⧉" : ""}`,
+    tip: twins.length ? `same concept in ${twins.map((w) => `${X.byId.get(w.id)?.name ?? w.id} (${w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`})`).join(", ")}` : "",
     sub: [nf && `⚑${nf}`, L.hubs.has(id) && `← ${L.indeg.get(id)}`].filter(Boolean).join(" · "),
     glyph: kindGlyph(t.kind),
     target: id,

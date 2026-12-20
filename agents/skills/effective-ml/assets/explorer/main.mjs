@@ -8,6 +8,7 @@
 
 import { index, neighbourhood } from "./data.mjs";
 import { cut, fillBudget, openGroup, close as closeIn, reveal as revealIn, refit, capFor, isChip, chipId } from "./disclose.mjs";
+import { twinsOf } from "./channels.mjs";
 import { lift, touching } from "./edges.mjs";
 import { elkGraph, layout } from "./layout.mjs";
 import { viewOf, toScene } from "./scene.mjs";
@@ -220,6 +221,27 @@ function addStubs(view, pkg) {
   }
 }
 
+/** A visible type whose twin is off screen gets a dashed link to a stub for the twin (the twin is one click away). */
+function addTwinStubs(view, c, X) {
+  const shown = new Set(view.info.keys());
+  const stubs = new Set();
+  for (const id of c.leaves) {
+    if (isChip(id) || !view.info.get(id) || view.info.get(id).kind !== "type") continue;
+    for (const w of twinsOf(X.D.metrics, id)) {
+      const at = c.rep.get(w.id) ?? w.id;
+      if (shown.has(at)) continue;
+      const sid = `twin:${w.id}`;
+      if (!stubs.has(sid)) {
+        stubs.add(sid);
+        const pct = w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`;
+        view.info.set(sid, { role: "leaf", kind: "stub", title: X.byId.get(w.id)?.name ?? w.id, sub: `twin · ${pct}`, cls: ["stub", "twin-stub"] });
+        view.children.get("root")?.push(sid);
+      }
+      view.edges.push({ id: `twinlink:${id}>${sid}`, from: id, to: sid, count: 1, labels: [], vias: [], cross: true, stub: false, cls: ["twin"], twin: false });
+    }
+  }
+}
+
 /** The type tree cut to a crate or a file: budget-filled as before, but starting from the altitude's open set. */
 async function drawTypes(s, at) {
   const t = tree;
@@ -255,6 +277,7 @@ async function drawTypes(s, at) {
   // A file shows the links of its own types only; the rest of the workspace is one click away.
   if (at.kind === "f") view.edges = touching(view.edges, (id) => id === `f:${at.id}` || t.ancestors(id).includes(`f:${at.id}`));
   if (at.kind === "c") addStubs(view, at.id);
+  addTwinStubs(view, c, X);
   current = { cut: c, lifted: L };
   $("#empty").textContent = built.empty || (view.info.size ? "" : "nothing in view: loosen the filters");
   const canvas = $("#canvas");

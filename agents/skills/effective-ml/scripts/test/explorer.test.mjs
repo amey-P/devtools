@@ -605,3 +605,9 @@ test("twins: a type's twins are the types that state its concept, most alike fir
   const crates = CHN.twinCrates(metrics);
   assert.deepEqual(crates, [{ a: "a", b: "b", count: 3 }], "three twin pairs between a and b, each counted once");
 });
+
+test("twin crates are found without a prior lookup (the view calls them cold)", async () => {
+  const CHN = await import(new URL("explorer/channels.mjs", A));
+  const metrics = { types: { "a:1": { crate: "a" }, "b:1": { crate: "b" } }, dups: { names: [{ name: "Key", ids: ["a:1", "b:1"] }] } };
+  assert.deepEqual(CHN.twinCrates(metrics), [{ a: "a", b: "b", count: 1 }]);
+});

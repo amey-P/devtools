@@ -122,6 +122,8 @@ svg text { fill: var(--ink); pointer-events: none; }
 /* The same concept in two places: dashed amber, no arrow. */
 .edge.dup .line { stroke: var(--dup); stroke-dasharray: 3 3; stroke-opacity: .3; }
 .edge.dup .count { display: none; }
+.edge.twin .line { stroke: var(--dup); stroke-dasharray: 5 3; stroke-opacity: .85; }
+.edge.twin .count { fill: var(--dup); }
 /* Crate DAG: a dependency on a vendored crate that reaches into it (a leak) is drawn in its own colour. */
 .edge.vendor .line { stroke: var(--leak); stroke-dasharray: 2 3; }
 .edge.vendor .count { fill: var(--leak); }

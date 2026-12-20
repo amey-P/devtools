@@ -4,6 +4,8 @@
 // invariants) and its field kinds. Vendor leaks (a crate reaching into a vendored crate) are a distinct edge.
 // Pure: sizes come from the caller (draw.mjs measures text).
 
+import { twinCrates } from "../channels.mjs";
+
 /** Most crate boxes the workspace view draws. The crates with the most types are kept; `hidden` counts the rest. */
 export const MAX_CRATES = 10;
 
@@ -29,10 +31,15 @@ export function crateNodes(D, max = MAX_CRATES, keep = () => true) {
 /** One edge per crate pair among the boxes drawn. Edges point from the dependant to the dependency. */
 export function crateEdges(D, nodes) {
   const ids = new Set(nodes.map((n) => n.crate));
-  return (D.metrics?.coupling ?? [])
+  const coupling = (D.metrics?.coupling ?? [])
     .filter((p) => ids.has(p.from) && ids.has(p.to) && p.from !== p.to)
     .map((p) => ({ id: `crate:${p.from}>${p.to}`, from: `crate:${p.from}`, to: `crate:${p.to}`, count: p.count, labels: [],
       vias: p.vendor ? ["vendor"] : [], cross: true, stub: false }));
+  // Crates that state the same concepts: a dashed edge labelled with the number of twin pairs between them.
+  const twins = twinCrates(D.metrics ?? {}).filter((p) => ids.has(p.a) && ids.has(p.b))
+    .map((p) => ({ id: `twin:${p.a}|${p.b}`, from: `crate:${p.a}`, to: `crate:${p.b}`, count: p.count, labels: [], vias: [],
+      cross: true, stub: false, cls: ["twin"], twin: true }));
+  return [...coupling, ...twins];
 }
 
 /** The view: the same shape the tab views return (children, info, edges), so scene.mjs draws it. */

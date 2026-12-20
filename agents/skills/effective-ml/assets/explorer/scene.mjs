@@ -64,7 +64,7 @@ export function toScene(view, pos, { from = new Map() } = {}) {
   for (const e of view.edges ?? []) {
     const points = route(parentOf, pos, e.from, e.to);
     if (!points) continue;
-    edges.push({ ...e, points, width: 1 + Math.log2(e.count), cls: [e.cross && "cross", e.stub && "stub", ...e.vias].filter(Boolean) });
+    edges.push({ ...e, points, width: 1 + Math.log2(e.count), cls: [e.cross && "cross", e.stub && "stub", ...e.vias, ...(e.cls ?? [])].filter(Boolean) });
   }
   return { boxes, edges };
 }

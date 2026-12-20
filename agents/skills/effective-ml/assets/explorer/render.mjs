@@ -100,7 +100,7 @@ export function createRenderer(svgEl, on = {}) {
       .call((g) => {
         g.select(".title").text((b) => b.title);
         g.select(".sub").text((b) => b.sub ?? "");
-        g.select("title").text((b) => [b.title, b.sub].filter(Boolean).join("\n"));
+        g.select("title").text((b) => [b.title, b.sub, b.tip].filter(Boolean).join("\n"));
         g.select(".card").attr("height", (b) => b.h).transition(t).attr("width", (b) => b.w);
         g.select(".hatch").attr("width", 6).attr("height", (b) => b.h);
         g.select(".glyph").attr("x", (b) => b.w - 10).text((b) => b.glyph ?? "");
@@ -125,11 +125,11 @@ export function createRenderer(svgEl, on = {}) {
         // select (not selectAll) passes the new datum down to the child.
         g.select(".hit").attr("d", (e) => line(e.points));
         g.select(".line").attr("d", (e) => line(e.points));
-        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => (e.cls.includes("dup") ? null : `url(#arrow-${e.cross ? "cross" : "plain"})`));
+        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => (e.cls.includes("dup") || e.cls.includes("twin") ? null : `url(#arrow-${e.cross ? "cross" : "plain"})`));
         const mid = (e) => e.points[Math.floor(e.points.length / 2)];
         // A hub (four or more links in) shows its total on the box ("← n"), not a label on every link.
-        g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3)
-          .text((e) => (e.count > 1 && !hubs.has(e.to) ? `×${e.count}` : ""));
+        g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3 + (e.twin ? 12 : 0))
+          .text((e) => (e.twin ? `⧉${e.count}` : e.count > 1 && !hubs.has(e.to) ? `×${e.count}` : ""));
         g.select("title").text((e) => `${e.count} link${e.count > 1 ? "s" : ""}${e.labels.length ? `: ${e.labels.join(", ")}` : ""}`);
         g.style("opacity", 0).transition().delay(animate ? MS * 0.7 : 0).duration(animate ? 200 : 0).style("opacity", 1);
       });
