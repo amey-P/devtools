@@ -28,12 +28,14 @@ node $SKILL_DIR/scripts/gather.mjs --diff [<base>] | --crate <name> | --path <p>
 ```
 
 Show the printed `explorer:` page with `terminal-browser open <it> --split right`, or `open <it>` where the
-terminal can't show graphics (Herdr). Every type sits in its file, folder and crate box. A node budget (fit to
-the window, or the `boxes` slider) decides how deep each part opens; links between closed boxes merge into one
-weighted link, and links into a much-shared type show on hover only. Click a closed box to open it; search
-finds types, files and folders. Link a view with `#focus=Type&depth=2&tab=enums` or
-`#open=c:norma,f:norma/bus/key.rs&budget=80`. Agents drive it through `window.explorer` (`select`, `open`,
-`close`, `setTab`, `setBudget`, `view()`).
+terminal can't show graphics (Herdr). It opens on the workspace (`#at=w`): one box per crate, laid out with the
+foundations at the bottom, one edge per crate pair stroked by its count, vendor leaks in their own colour, and
+charts beside it (primitives by crate, enum wildcard matches). Click a crate for `#at=c:<crate>` (its folders
+open, files closed, neighbour crates as dashed stubs with link counts), a file for `#at=f:<file>`, a type for
+`#at=t:<type>` (the type at the centre, holders left by depth, held types right). The breadcrumb goes back up;
+Esc or `-` steps up one level. Search (`/`) finds types, files and folders; the crates popover holds the crate
+checkboxes and filters. Link a view with `#at=t:Type&depth=2` or `#at=c:norma`. Agents drive it through
+`window.explorer` (`go("w" | "c:<crate>" | "f:<file>" | "t:<type>")`, `select`, `open`, `close`, `setBudget`, `view()`).
 
 Study `$RUN/graph/facts.md` before reading any source. Write `$RUN/invariants.md` with one row per domain
 rule: invariant · stated where · enforced by (type / constructor / runtime check / doc only) · `file:line`.
@@ -83,5 +85,5 @@ with the principle id, `file:line`, the concrete bad outcome and the smallest fi
 `gather` (scope → model → smells → graph) · `scope` · `model` (rustdoc JSON → `model.json`) · `smells` (JSONL
 leads) · `graph` (`explorer.html` + `facts.md`) · `findings` (check, merge, report, diff). The page is D3 + ELK
 (`assets/vendor/`) and one ES module per job in `assets/explorer/` (tree, disclose, edges, layout, scene,
-render, views/*), inlined by `graph`. Tests: `node --test $SKILL_DIR/scripts/test/`. Sources:
+render, charts, views/*: types for the type tree, crates for the workspace, ego for a type), inlined by `graph`. Tests: `node --test $SKILL_DIR/scripts/test/`. Sources:
 `references/sources.md`.
