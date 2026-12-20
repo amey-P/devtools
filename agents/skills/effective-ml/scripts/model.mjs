@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  die, parseArgs, readJson, writeJson, renderTy, renderVis, pathIds, primitivesIn, attrSource, attrName, INVARIANT_RE, LAW_RE,
+  die, parseArgs, readJson, writeJson, renderTy, renderVis, pathIds, primitivesIn, attrSource, attrName, INVARIANT_RE, LAW_RE, sentencesMatching,
 } from "./lib.mjs";
 
 const TOOL = "model";
@@ -63,7 +63,7 @@ function extract(doc, pkg) {
   const local = (id) => index[id] && index[id].crate_id === 0;
   const fullPath = (id) => (paths[id]?.path ?? [index[id]?.name ?? `#${id}`]).join("::");
   const where = (it) => it.span ? `${it.span.filename}:${it.span.begin[0]}` : null;
-  const invariantLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => INVARIANT_RE.test(l));
+  const invariantLines = (docs) => sentencesMatching(docs, INVARIANT_RE);
   const lawLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => LAW_RE.test(l));
 
   // Types from other crates, by full path, so a workspace graph can link crates (std and deps never match).

@@ -8,7 +8,7 @@
 // {children, info, edges}; neither knows which tab made it.
 
 import { isChip } from "./disclose.mjs";
-import { route, parents } from "./layout.mjs";
+import { route, parents, clip } from "./layout.mjs";
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -53,10 +53,13 @@ export function toScene(view, pos, { from = new Map() } = {}) {
   boxes.sort((a, b) => a.depth - b.depth);
   const edges = [];
   // Same-concept links (dashed) are drawn only between two boxes on screen.
+  // Straight, not routed: through the containers they would bundle into thick lines across the page.
+  const mid = (b) => [b.x + b.w / 2, b.y + b.h / 2];
   for (const l of view.links ?? []) {
-    if (!pos.has(l.from) || !pos.has(l.to)) continue;
-    const points = route(parentOf, pos, l.from, l.to);
-    if (points) edges.push({ id: l.id, from: l.from, to: l.to, points, count: 1, labels: [], width: 1, cls: ["dup"] });
+    const A = pos.get(l.from), B = pos.get(l.to);
+    if (!A || !B) continue;
+    const points = [clip(A, mid(B)), clip(B, mid(A))];
+    edges.push({ id: l.id, from: l.from, to: l.to, points, count: 1, labels: [], width: 1, cls: ["dup"] });
   }
   for (const e of view.edges ?? []) {
     const points = route(parentOf, pos, e.from, e.to);

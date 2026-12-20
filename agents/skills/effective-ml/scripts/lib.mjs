@@ -130,6 +130,21 @@ export function renderVis(v, ownModule) {
 }
 
 /** Words in a doc comment that state an invariant (input to `invariants.md` and S1/S6). */
+/**
+ * Whole sentences of a doc comment that match `re`. Paragraphs are joined and code fences dropped, then the text is
+ * split at sentence ends (a full stop, `!` or `?` before a capital, backtick, bracket or star), so a sentence is never
+ * cut mid-way. Duplicates are dropped. Pure.
+ */
+export function sentencesMatching(docs, re) {
+  const text = (docs ?? "").replace(/```[\s\S]*?```/g, " ").replace(/\s+/g, " ").trim();
+  const out = [];
+  for (const raw of text.split(/(?<=[.!?])\s+(?=[A-Z`(\[*_])/)) {
+    const s = raw.trim();
+    if (s && re.test(s) && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 export const INVARIANT_RE = /\b(must|never|always|invariant|guarantee[sd]?|valid(ates)?|at least|at most|non-negative|positive|finite|not NaN)\b|<=|>=|≤|≥/i;
 
 /**

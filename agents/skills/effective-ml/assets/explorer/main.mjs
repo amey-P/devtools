@@ -20,7 +20,7 @@ import { createRenderer } from "./render.mjs";
 import { createMinimap } from "./minimap.mjs";
 import { createPanel } from "./panel.mjs";
 import { createSearch } from "./search.mjs";
-import { initial, createStore, encodeHash, decodeHash, autoBudget, legibleCap } from "./state.mjs";
+import { initial, createStore, encodeHash, decodeHash, autoBudget, legibleCap, legibleBudget, MIN_LABEL_PX, LABEL_PX } from "./state.mjs";
 
 const $ = (s) => document.querySelector(s);
 const D = JSON.parse($("#data").textContent);
@@ -70,7 +70,9 @@ const lru = new Map();
 let tick = 0;
 const touch = (id) => { for (const g of [id, ...(tree?.ancestors(id) ?? [])]) lru.set(g, ++tick); };
 const viewportBudget = () => autoBudget($("#canvas").clientWidth, $("#canvas").clientHeight);
-const budgetOf = (s) => s.budget ?? viewportBudget();
+// `proven` is the largest budget a layout at this window size showed legible (measured, not estimated).
+const proven = { cap: null };
+const budgetOf = (s) => s.budget ?? Math.min(viewportBudget(), proven.cap ?? Infinity);
 const opts = (s) => ({ more: s.more, rank: X.rank, lru, cap: capFor(budgetOf(s)), protect: [s.selected, ...s.pinned].filter(Boolean) });
 
 // ---- render pipeline ------------------------------------------------------------------------------------
@@ -87,6 +89,15 @@ const minimap = createMinimap($("#minimap"), renderer);
 
 let seq = 0, lastTab = null, lastKey = null, lastPos = new Map(), current = null;
 const after = { fit: true, center: null };
+
+/** The scale fit would zoom to for this layout (renderer.fit's rule, on the new positions). */
+function fitScaleOf(pos) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const b of pos.values()) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  if (!(x1 > x0 && y1 > y0)) return null;
+  const c = $("#canvas");
+  return Math.min(1.2, (c.clientWidth - 40) / (x1 - x0), (c.clientHeight - 40) / (y1 - y0));
+}
 
 async function update() {
   let s = store.get();
@@ -126,6 +137,14 @@ async function update() {
   if (my !== seq) return; // a newer update started while ELK ran
 
   const sameTab = lastTab === s.tab;
+  // Labels must stay legible at fit: if this layout had to be shrunk below the legible scale, lay out a smaller cut.
+  const k = fitScaleOf(pos);
+  if (s.budget == null && c.size > 5 && k != null && k < MIN_LABEL_PX / LABEL_PX) {
+    proven.cap = legibleBudget(c.size, k);
+    lastKey = null;
+    store.set({ open: refit(t, s.open, budgetOf(s), opts(s)) });
+    return;
+  }
   renderer.draw(toScene(view, pos, { from: sameTab ? lastPos : new Map() }), { animate: sameTab });
   lastPos = pos;
   lastTab = s.tab;
@@ -318,7 +337,7 @@ document.addEventListener("keydown", (ev) => {
 let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (store.get().budget == null) setBudget(null); }, 250);
+  resizeTimer = setTimeout(() => { proven.cap = null; if (store.get().budget == null) setBudget(null); }, 250);
 });
 $("#fit").onclick = () => renderer.fit();
 $("#reset").onclick = reset;

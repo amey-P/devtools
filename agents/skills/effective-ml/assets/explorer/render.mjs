@@ -97,7 +97,7 @@ export function createRenderer(svgEl, on = {}) {
         g.select(".sub").text((b) => b.sub ?? "");
         g.select("title").text((b) => [b.title, b.sub].filter(Boolean).join("\n"));
         g.select(".card").attr("height", (b) => b.h).transition(t).attr("width", (b) => b.w);
-        g.select(".hatch").attr("width", (b) => b.w).attr("height", (b) => b.h);
+        g.select(".hatch").attr("width", 6).attr("height", (b) => b.h);
         g.select(".glyph").attr("x", (b) => b.w - 10).text((b) => b.glyph ?? "");
         g.each(function (b) { footer(d3.select(this), b); });
         g.transition(t).style("opacity", 1).attr("transform", at);
@@ -180,12 +180,21 @@ export function createRenderer(svgEl, on = {}) {
 
   /** Zooms to every box, or to the boxes in `ids` (a Set). */
   function fit({ animate = true, maxK = 1.2, ids = null } = {}) {
+    const k = fitScale({ maxK, ids });
+    if (k == null) return null;
     const b = bounds(ids) ?? bounds();
-    if (!b) return;
     const { w, h } = viewport();
-    const k = Math.min(maxK, (w - 40) / b.w, (h - 40) / b.h);
     const tr = d3.zoomIdentity.translate(w / 2 - k * (b.x + b.w / 2), h / 2 - k * (b.y + b.h / 2)).scale(k);
     svg.transition().duration(animate ? MS : 0).call(zoom.transform, tr);
+    return k;
+  }
+
+  /** The scale fit would use for `ids` (or every box): the layout's size against the canvas. */
+  function fitScale({ maxK = 1.2, ids = null } = {}) {
+    const b = bounds(ids) ?? bounds();
+    if (!b) return null;
+    const { w, h } = viewport();
+    return Math.min(maxK, (w - 40) / b.w, (h - 40) / b.h);
   }
 
   function center(id, { minK = 0.9 } = {}) {
@@ -203,5 +212,5 @@ export function createRenderer(svgEl, on = {}) {
     svg.transition().duration(200).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * x, h / 2 - k * y).scale(k));
   }
 
-  return { draw, highlight, fit, center, panTo, bounds, viewport, scene: () => scene, transform: () => d3.zoomTransform(svgEl) };
+  return { draw, highlight, fit, fitScale, center, panTo, bounds, viewport, scene: () => scene, transform: () => d3.zoomTransform(svgEl) };
 }

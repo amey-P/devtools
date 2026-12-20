@@ -12,7 +12,7 @@ const { cut, fillBudget, openGroup, reveal, refit, close, CAP } = await import(n
 const { lift } = await import(new URL("explorer/edges.mjs", A));
 const { elkGraph, layout, parents, route } = await import(new URL("explorer/layout.mjs", A));
 const ELK = createRequire(import.meta.url)(new URL("vendor/elk.bundled.cjs", A).pathname);
-const { decodeHash, encodeHash, initial, openChain, autoBudget, legibleCap } = await import(new URL("explorer/state.mjs", A));
+const { decodeHash, encodeHash, initial, openChain, autoBudget, legibleCap, legibleBudget, MIN_LABEL_PX, LABEL_PX } = await import(new URL("explorer/state.mjs", A));
 const { createPanel } = await import(new URL("explorer/panel.mjs", A));
 
 const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", vis: "pub",
@@ -242,6 +242,7 @@ test("legibility: the auto budget never exceeds the cap at which labels stay at 
 // ---- channels (step 8a): pure parts of the composition view ----------------------------------------------------
 const CH = await import(new URL("explorer/channels.mjs", A));
 const TV = await import(new URL("explorer/views/types.mjs", A));
+const await_scene = await import(new URL("explorer/scene.mjs", A));
 
 test("channels: fill class, glyph, strip cells, reach scale, footers, guard mix, same-concept links", () => {
   assert.equal(CH.guardClass("open"), "guard-open");
@@ -347,4 +348,44 @@ test("panel: field rows take their kind colour; S1/S4 leads sit in a Leads list;
   assert.match(els.legend.innerHTML, /lg-sw hatch/);
   P.legend("enums");
   assert.equal(els.legend.innerHTML, "", "other tabs draw no legend");
+});
+
+test("legibility is measured: a layout whose fit scale is under 11/12 shrinks until it reaches it", () => {
+  const min = MIN_LABEL_PX / LABEL_PX;
+  assert.equal(legibleBudget(63, 0.95), 63, "already legible: nothing changes");
+  assert.equal(legibleBudget(63, min), 63);
+  const shrunk = legibleBudget(63, 0.6);
+  assert.ok(shrunk < 63 && shrunk >= 5, `shrunk to ${shrunk}`);
+  // Shrinking to the budget it returns puts the layout's scale back at or above the legible scale.
+  assert.ok(0.6 * Math.sqrt(63 / shrunk) >= min - 1e-9, "the layout grows with the square root of its boxes");
+  assert.equal(legibleBudget(6, 0.01), 5, "never below five");
+  assert.equal(legibleBudget(63, null), 63);
+});
+
+test("legibility at real canvas sizes: the auto budget never exceeds the cap, and the cap shrinks for small windows", () => {
+  // The page's canvas at 1600x1000 and 1280x760 windows (header and side panel taken off).
+  for (const [w, h] of [[1220, 915], [880, 600], [1120, 680]]) {
+    const cap = legibleCap(w, h);
+    assert.ok(autoBudget(w, h) <= cap, `${w}x${h}`);
+    assert.ok(cap >= 5);
+  }
+  assert.ok(legibleCap(880, 600) < legibleCap(1220, 915));
+});
+
+test("same-concept links are straight between the two box borders, never routed through the containers", () => {
+  const SC = await_scene;
+  const view = { info: new Map(), edges: [], children: new Map([["root", ["g"]], ["g", ["a", "b"]]]),
+    links: [{ id: "dup:a|b", from: "a", to: "b" }] };
+  const pos = new Map([["g", { x: 0, y: 0, w: 400, h: 300 }], ["a", { x: 20, y: 40, w: 100, h: 40 }], ["b", { x: 260, y: 200, w: 100, h: 40 }]]);
+  const { edges } = SC.toScene(view, pos);
+  const dup = edges.find((e) => e.cls.includes("dup"));
+  assert.ok(dup, "the link is drawn");
+  assert.equal(dup.points.length, 2, "two points: no container centres in between");
+  const [p, q] = dup.points;
+  // a's centre (70,60) toward b's centre (310,220) leaves a's bottom edge at (100,80); b is entered at (280,200).
+  assert.deepEqual(p, [100, 80]);
+  assert.deepEqual(q, [280, 200]);
+  // A link to a box that is not on screen is not drawn.
+  const hidden = SC.toScene({ ...view, links: [{ id: "dup:a|z", from: "a", to: "z" }] }, pos).edges.filter((e) => e.cls.includes("dup"));
+  assert.equal(hidden.length, 0);
 });

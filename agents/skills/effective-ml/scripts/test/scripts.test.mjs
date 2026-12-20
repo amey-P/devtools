@@ -7,7 +7,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { attrName, attrSource, enumOf } from "../lib.mjs";
+import { attrName, attrSource, enumOf, sentencesMatching, INVARIANT_RE } from "../lib.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("fixtures/tiny", import.meta.url));
@@ -308,4 +308,16 @@ test("findings diff: closed, new, and blocking still open", () => {
 
   writeFileSync(after, [s("I2", "Label: Display"), s("S1", "New: thing")].join("\n") + "\n");
   assert.equal(node("findings.mjs", ["diff", before, after]).status, 1);
+});
+
+test("invariants are whole sentences, never cut mid-way", () => {
+  const doc = "`last_ltp` untouched (pre-open `ltp` is `prev_close`, noise). The price must never be negative. Plain text here.\n\nA second paragraph: it is always finite.";
+  assert.deepEqual(sentencesMatching(doc, INVARIANT_RE), [
+    "The price must never be negative.",
+    "A second paragraph: it is always finite.",
+  ]);
+  const keyed = "`last_ltp` untouched (pre-open `ltp` is `prev_close` noise and must be ignored). Next sentence.";
+  assert.deepEqual(sentencesMatching(keyed, INVARIANT_RE), ["`last_ltp` untouched (pre-open `ltp` is `prev_close` noise and must be ignored)."]);
+  assert.deepEqual(sentencesMatching("Code: ```\nmust not split\n```. Nothing here.", INVARIANT_RE), []);
+  assert.deepEqual(sentencesMatching(undefined, INVARIANT_RE), []);
 });

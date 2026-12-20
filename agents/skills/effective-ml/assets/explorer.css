@@ -5,7 +5,7 @@
   --blocking: #d33a2c; --should: #d98a00; --consider: #3c8ad8; --smell: #9a9aa0; --cross: #d98a00;
   --added: #2e9d4f; --removed: #c0392b; --changed: #b07d00;
   /* channels: guard fills (channels.mjs GUARD), the link colour of the same concept (dashed) */
-  --g-open: #d9534f; --g-mixed: #e0a040; --g-private: #8a8f98; --g-sealed: #4caf7a; --dup: #d98a00;
+  --g-open: #d9534f; --g-mixed: #e0a040; --g-private: #8a8f98; --g-sealed: #4caf7a; --dup: #6fc3d6;
   font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -96,7 +96,7 @@ svg text { fill: var(--ink); pointer-events: none; }
 .box.guard-private .card { fill: var(--g-private); fill-opacity: .45; }
 .box.guard-sealed .card { fill: var(--g-sealed); fill-opacity: .55; }
 .box.guard-neutral .card { fill: var(--panel); }
-.box .hatch { fill: url(#hatch); display: none; }
+.box .hatch { fill: url(#hatch); display: none; opacity: .8; }
 .box.inv .hatch { display: inline; }
 .hatch-line { fill: var(--ink); opacity: .35; }
 .box .glyph { font: 600 10px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--muted); text-anchor: end; }
@@ -109,7 +109,7 @@ svg text { fill: var(--ink); pointer-events: none; }
 .bar-seg.guard-private { fill: var(--g-private); } .bar-seg.guard-sealed { fill: var(--g-sealed); }
 .bar-seg.guard-neutral { fill: var(--line); } .bar-hatch { fill: url(#hatch); }
 /* The same concept in two places: dashed amber, no arrow. */
-.edge.dup .line { stroke: var(--dup); stroke-dasharray: 6 4; stroke-opacity: .45; }
+.edge.dup .line { stroke: var(--dup); stroke-dasharray: 3 3; stroke-opacity: .3; }
 .edge.dup .count { display: none; }
 .box.sev-consider .card { stroke: var(--consider); stroke-width: 2.5; }
 .box.sev-should .card { stroke: var(--should); stroke-width: 2.5; }
@@ -204,5 +204,5 @@ details p { margin: 6px 0 0; }
 .lg-sw.sev-blocking { background: transparent; border: 2px solid var(--blocking); }
 .lg-sw.sev-should { background: transparent; border: 2px solid var(--should); }
 .lg-sw.sev-consider { background: transparent; border: 2px solid var(--consider); }
-.lg-sw.dup { background: transparent; border: 0; height: 0; border-top: 2px dashed var(--dup); width: 16px; }
+.lg-sw.dup { background: transparent; border: 0; height: 0; border-top: 1px dashed var(--dup); width: 16px; }
 .lg-sw.nil { background: transparent; border: 0; width: auto; height: auto; }

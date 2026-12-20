@@ -158,6 +158,13 @@ export function legibleCap(w, h, box = MIN_LEAF) {
   return Math.max(5, Math.floor((area * PACKING) / (box.width * box.height)));
 }
 
+/** The budget a layout at `n` boxes must shrink to so its fit scale `k` reaches the legible scale. The layout's
+ *  size grows about with the square root of its boxes, so the box count goes with the square of the scale. */
+export function legibleBudget(n, k, min = MIN_LABEL_PX / LABEL_PX) {
+  if (k == null || k >= min) return n;
+  return Math.max(5, Math.floor(n * (k / min) ** 2 * 0.95));
+}
+
 /** Budget that fits the window: about one box per 16000 px², kept between 20 and 100, and never above the cap
  *  at which labels stay legible at fit. */
 export const autoBudget = (w, h) => Math.min(legibleCap(w, h), Math.max(20, Math.min(100, Math.round((w * h) / 16000))));
