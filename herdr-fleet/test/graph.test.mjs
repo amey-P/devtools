@@ -226,10 +226,10 @@ test("fits is strict: no 110% tolerance, dense fan at 870x546 scopes, small over
   for (const n of small.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1100 && n.y + n.h <= 700, `${n.id} inside view`);
 
   // Strict both ways: one pixel past the closed content size fails.
-  const justFits = layoutCanvas(tree(), [], 1600, { height: 518 });
+  const justFits = layoutCanvas(tree(), [], 1600, { height: 542 });
   assert.equal(justFits.fits, true);
-  assert.equal(layoutCanvas(tree(), [], 1600, { height: 517 }).fits, false);
-  for (const n of justFits.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 518, `${n.id} inside view`);
+  assert.equal(layoutCanvas(tree(), [], 1600, { height: 541 }).fits, false);
+  for (const n of justFits.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 542, `${n.id} inside view`);
 });
 
 test("layoutSpace: one space alone, with stubs for messages that leave it", () => {

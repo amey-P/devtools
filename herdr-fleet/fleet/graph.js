@@ -19,7 +19,7 @@
 /** @typedef {{ moved?: Record<string, { dx: number, dy: number }>, folded?: Set<string>, open?: OpenFootprint }} LayoutOpts */
 
 export const CARD_W = 252;
-export const CARD_H = 104;
+export const CARD_H = 112;
 export const HGAP = 28;
 export const VGAP = 48;
 export const PAD = 24;

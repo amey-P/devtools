@@ -38,7 +38,7 @@ test("buckets measure busy share and blocked", () => {
   assert.equal(b[7].blocked, true);
   assert.equal(b[9].busy, 0);
   assert.equal(glyph(b[5]), "⣿");
-  assert.equal(glyph(b[0]), "⡀");
+  assert.equal(glyph(b[0]), "⠀");
   assert.equal(glyph({ busy: 0, known: false }), " ");
   assert.equal(glyph({ busy: 0.3, known: true }), "⣤");
 });

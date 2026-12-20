@@ -109,8 +109,8 @@ async function capture(opts) {
     node: process.versions.node,
     seeded: state === "overview" ? SEEDS.map(({ space, status, title }) => ({ space, status, title })) : [],
     actions: state === "overview"
-      ? ["close welcome", "space.new Web worker", "space.new Docs idle", "space.new Blocked blocked", "mod.open fleet", "shot"]
-      : ["close welcome", "mod.open fleet", "shot"],
+      ? ["close welcome", "app.zoom_out twice", "space.new Web worker", "space.new Docs idle", "space.new Blocked blocked", "mod.open fleet", "shot"]
+      : ["close welcome", "app.zoom_out twice", "mod.open fleet", "shot"],
     note: "Real isolated Herdr window and real Fleet mod. Own app home, scratch XDG paths and dedicated core session; the person's window is never used.",
   };
 
@@ -120,13 +120,19 @@ async function capture(opts) {
     waitForSocket(join(appHome, "herdr-app.sock"), child, log);
     await new Promise((r) => setTimeout(r, 800));
     run("herdr-app", ["do", "overlay.close"], env);
+    // Leave room for three areas even on the default 1280px display.
+    for (let i = 0; i < 2; i++) {
+      const zoom = run("herdr-app", ["do", "app.zoom_out"], env);
+      if (zoom.status !== 0) throw new Error(`zoom failed: ${zoom.stderr || zoom.stdout}`);
+    }
     if (state === "overview") {
       for (let i = 0; i < SEEDS.length; i++) {
         const seed = SEEDS[i];
         const r = run("herdr-app", ["do", "space.new", "--name", seed.space, "--folder", "/tmp", "--argv", JSON.stringify([join(root, `${seed.script}.sh`)]), "--focus", i === 0 ? "true" : "false"], env);
         if (r.status !== 0) throw new Error(`seeding ${seed.space} failed: ${(r.stderr || r.stdout || "").trim()}`);
       }
-      await new Promise((r) => setTimeout(r, 1800));
+      // Let the blocked-agent notification clear before it can obscure the footer.
+      await new Promise((r) => setTimeout(r, 11000));
     }
     const opened = run("herdr-app", ["do", "mod.open", "--name", "fleet"], env);
     if (opened.status !== 0) throw new Error(`mod.open failed: ${(opened.stderr || opened.stdout || "").trim()}`);

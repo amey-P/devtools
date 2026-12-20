@@ -1,3 +1,4 @@
+import { viewIs } from "../chrome.mjs";
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
 import { find, textOf } from "../element.mjs";
 
@@ -14,11 +15,11 @@ export async function overview(run) {
     run.expect("filter on empty layout reports no matches", run.hasText('Nothing matches "x".'));
     await run.key("escape");
     await run.click("fleet-mode");
-    run.expect("empty fleet mode control is a no-op with OVERVIEW · AUTO", run.fleet.mode === "auto" && run.storageData.mode === undefined && run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"), { mode: run.fleet.mode, stored: run.storageData.mode ?? null, footer: run.textNorm().slice(-120) });
+    run.expect("empty fleet mode control is a no-op with Overview and Auto", run.fleet.mode === "auto" && run.storageData.mode === undefined && viewIs(run, "Overview", "Auto") && !run.hasText("Pinned"), { mode: run.fleet.mode, stored: run.storageData.mode ?? null, footer: run.textNorm().slice(-120) });
     await run.key("z");
-    run.expect("empty fleet z is a no-op with OVERVIEW · AUTO", run.fleet.mode === "auto" && run.storageData.mode === undefined && run.hasText("O V E R V I E W · A U T O"));
+    run.expect("empty fleet z is a no-op with Overview and Auto", run.fleet.mode === "auto" && run.storageData.mode === undefined && viewIs(run, "Overview", "Auto"));
     const next = run.byId("fleet-next");
-    run.expect("empty fleet-next is disabled with no-urgent tooltip and no click handler", Boolean(next) && next.__node().calls.some((c) => c[0] === "disabled" && c[1] === true) && !next.__node().handlers.some((h) => h.event === "click") && /no blocked or errored agents/.test(String(next.__node().tooltip)), next ? { tip: next.__node().tooltip, calls: next.__node().calls } : null);
+    run.expect("empty fleet-next is disabled with no-urgent tooltip and no click handler", Boolean(next) && next.__node().calls.some((c) => c[0] === "disabled" && c[1] === true) && !next.__node().handlers.some((h) => h.event === "click") && /No blocked or errored agents/.test(String(next.__node().tooltip)), next ? { tip: next.__node().tooltip, calls: next.__node().calls } : null);
   });
 
   await run.step("overview renders cards, counts, spaces and parent arrows", async () => {
@@ -34,7 +35,7 @@ export async function overview(run) {
     const webLabelText = webLabel ? norm(textOf(webLabel)) : null;
     run.expect(
       "web area label names the space, counts and branch without text glyph markers",
-      Boolean(webLabel) && typeof webLabelText === "string" && webLabelText.startsWith("W E B ") && webLabelText.endsWith("main") && !/[\u25b2\u25cb\u25b8\u25c2\u2387]/.test(webLabelText),
+      Boolean(webLabel) && typeof webLabelText === "string" && webLabelText.startsWith("web ") && webLabelText.endsWith("main") && !/[\u25b2\u25cb\u25b8\u25c2\u2387]/.test(webLabelText),
       webLabelText,
     );
     run.expect(
@@ -43,31 +44,19 @@ export async function overview(run) {
         && Boolean(find(webLabel, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("status-blocked.svg")))),
       webLabel ? webLabel.__node().calls : null,
     );
-    run.expect("header says FLEET", run.hasText("F L E E T"));
-    run.expect("header live count 03", run.hasText("03 L I V E") || run.hasText("0 3 L I V E"), run.textNorm().slice(0, 200));
-    run.expect("header blocked count 01", run.hasText("01 B L O C K E D"));
-    run.expect("header headless count 01", run.hasText("01 H E A D L E S S"));
-    run.expect("headless tag on child", run.hasText("HEADLESS"));
-    run.expect("model tag", run.hasText("OPUS"));
+    run.expect("header says Fleet", run.hasText("Fleet"));
+    run.expect("header live count 3", run.hasText("3 live"), run.textNorm().slice(0, 200));
+    run.expect("header blocked count 1", run.hasText("1 blocked"));
+    run.expect("header headless count 1", run.hasText("1 headless"));
+    run.expect("headless tag on child", Boolean(find(run.byId("card-summary-t2"), (_e,n) => n.tooltip === "More tags: Headless" && textOf(_e) === "+1 more")));
+    run.expect("model tag", run.hasText("opus"));
     run.expect("parent arrow path painted", run.host.paintPaths.some((p) => p.path.kind === "stroke" && p.path.ops.some((op) => op[0] === "cubic" && op[1] !== undefined)));
-    const emptyTray = run.byId("empty-spaces");
-    const emptyChip = run.byId("empty-space:space:s3");
-    const trayNode = emptyTray?.__node();
-    const chipNode = emptyChip?.__node();
-    const trayText = emptyTray ? norm(textOf(emptyTray)) : null;
-    run.expect(
-      "empty space chip empty-space:space:s3 is present with text scratch in the empty tray",
-      Boolean(emptyChip) && textOf(emptyChip) === "scratch" && Boolean(trayNode) && trayNode.children.includes(emptyChip) && trayText === "E M P T Y scratch",
-      { chipPresent: Boolean(emptyChip), chipText: emptyChip ? textOf(emptyChip) : null, trayText: emptyTray ? trayText : null },
-    );
-    run.expect(
-      "empty space tray sits bottom-left with chip styles",
-      Boolean(trayNode) && trayNode.styles.left === 14 && trayNode.styles.bottom === 8 && trayNode.styles.gap === 8
-        && Boolean(chipNode) && chipNode.styles.px === 7 && chipNode.styles.h === 18 && chipNode.styles.rounded === 9
-        && chipNode.styles.border === 1 && chipNode.styles.text_size === 12
-        && typeof chipNode.styles.bg === "string" && typeof chipNode.styles.border_color === "string" && typeof chipNode.styles.text_color === "string",
-      { trayStyles: trayNode?.styles ?? null, chipStyles: chipNode?.styles ?? null },
-    );
+    const note = find(run.byId("fleet-legend"), (_e, n) => n.calls.some(([k,v]) => k === "role" && v === "note"));
+    const label = "Empty spaces: scratch";
+    run.expect("empty spaces appear in the info bar with accessible full text",
+      Boolean(note) && norm(textOf(note)) === label && note.__node().tooltip === label
+        && note.__node().calls.some(([k,v]) => k === "accessibility_label" && v === label)
+        && Boolean(find(note, (_e,n) => n.calls.some(([k]) => k === "truncate"))), note?.__node().calls);
   });
 
   await run.step("full-hour folded card footer and long remote addresses fit card content", async () => {
@@ -79,22 +68,22 @@ export async function overview(run) {
       const summary = run.byId(`card-summary-${addr}`);
       if (!summary) return null;
       const inner = childrenOf(summary)[0];
-      const footer = childrenOf(inner)[3];
+      const footer = childrenOf(inner).at(-1);
       const fk = childrenOf(footer);
       const gap = nodeOf(footer).styles.gap ?? 6;
-      const contentW = (nodeOf(summary).styles.w ?? 248) - 20 - 2;
+      const contentW = (nodeOf(summary).styles.w ?? 248) - 24 - 2;
       let fixed = 0;
       const items = [];
       for (const k of fk) {
         const kn = nodeOf(k); const t = textOf(k);
         if (!t) continue;
-        const natural = est(t, kn.styles.text_size ?? 12);
+        const natural = est(t, kn.styles.text_size ?? 13);
         if (kn.styles.px || kn.styles.border) { const w = (kn.styles.px ?? 0) * 2 + (kn.styles.border ?? 0) * 2 + natural; fixed += w; items.push({ text: norm(t), w, boxed: true }); }
         else if ((kn.calls ?? []).some((c) => c[0] === "flex_1")) items.push({ text: norm(t), flex: true });
         else { const cap = Number.isFinite(kn.styles.max_w) ? kn.styles.max_w : Infinity; const w = Math.min(natural, cap); fixed += w; items.push({ text: norm(t), w, truncate: callsOf(k).includes("truncate"), tooltip: kn.tooltip ?? null, spark: callsOf(k).includes("font_family") ? kn.texts.length : undefined }); }
       }
       const gaps = gap * Math.max(0, fk.length - 1);
-      return { contentW, total: +(fixed + gaps).toFixed(1), overflow: +(fixed + gaps - contentW).toFixed(1), minW0: nodeOf(footer).styles.min_w === 0 || callsOf(footer).includes("min_w"), overflowHidden: callsOf(footer).includes("overflow_hidden"), sparkCells: [...textOf(childrenOf(footer)[0])].filter((ch) => ch !== " ").length, status: items.find((x) => /working|idle|blocked|unknown/.test(x.text || "")) };
+      return { contentW, total: +(fixed + gaps).toFixed(1), overflow: +(fixed + gaps - contentW).toFixed(1), minW0: nodeOf(footer).styles.min_w === 0 || callsOf(footer).includes("min_w"), overflowHidden: callsOf(footer).includes("overflow_hidden"), sparkCells: [...textOf(childrenOf(footer)[0])].filter((ch) => ch !== " ").length, status: items.find((x) => /Working|Idle|Blocked|Unknown/.test(x.text || "")) };
     };
     const now = Date.now();
     const full = (await import("../fixtures.mjs")).overview();
@@ -109,10 +98,10 @@ export async function overview(run) {
     await run.key("space");
     await run.key("escape");
     const unfolded = footerAudit("t1");
-    run.expect("full-hour folded card footer fits 226px content with 12 spark cells, min_w0/overflow_hidden and truncating tooltipped status",
-      Boolean(folded) && folded.overflow <= 0.5 && folded.sparkCells === 12 && folded.minW0 && folded.overflowHidden && Boolean(folded.status?.truncate) && Boolean(folded.status?.tooltip),
+    run.expect("full-hour folded card footer fits 222px content with a responsive spark, min_w0/overflow_hidden and tooltipped status",
+      Boolean(folded) && folded.overflow <= 0.5 && folded.sparkCells >= 6 && folded.sparkCells < 16 && folded.minW0 && folded.overflowHidden &&  Boolean(folded.status?.tooltip),
       { folded });
-    run.expect("full-hour unfolded card footer fits 226px content with 16 spark cells and min_w0/overflow_hidden",
+    run.expect("full-hour unfolded card footer fits 222px content with 16 spark cells and min_w0/overflow_hidden",
       Boolean(unfolded) && unfolded.overflow <= 0.5 && unfolded.sparkCells === 16 && unfolded.minW0 && unfolded.overflowHidden,
       { unfolded });
 
@@ -147,13 +136,13 @@ export async function overview(run) {
       const row = childrenOf(inner)[0];
       const rk = childrenOf(row);
       const gap = nodeOf(row).styles.gap ?? 6;
-      const contentW = (nodeOf(summary).styles.w ?? 248) - 20 - 2;
+      const contentW = (nodeOf(summary).styles.w ?? 248) - 24 - 2;
       let fixed = 0;
       const items = [];
       for (const k of rk) {
         const kn = nodeOf(k); const t = textOf(k);
         if (t) {
-          const natural = est(t, kn.styles.text_size ?? 12);
+          const natural = est(t, kn.styles.text_size ?? 13);
           const cap = Number.isFinite(kn.styles.max_w) ? kn.styles.max_w : Infinity;
           const eff = Math.min(natural, cap);
           const flex1 = (kn.calls ?? []).some((c) => c[0] === "flex_1");
@@ -181,7 +170,7 @@ export async function overview(run) {
     await run.resize(520, 300);
     run.expect("space rail visible", Boolean(run.byId("fleet-rail")));
     run.expect("rail row for web", Boolean(run.byId("rail-space:s1")));
-    run.expect("footer says space", run.hasText("S P A C E"));
+    run.expect("footer says space", viewIs(run, "Space", "Auto"));
     run.expect("both spaces present in rail", Boolean(run.byId("rail-space:s2")));
 
     await run.resize(1100, 700);
@@ -189,7 +178,7 @@ export async function overview(run) {
     run.expect("resize back removes the rail", !run.byId("fleet-rail"));
     run.expect("area labels return after resize back", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     run.expect("cards return after resize back", Boolean(run.byId("card-t1")) && Boolean(run.byId("card-t2")) && Boolean(run.byId("card-t3")));
-    run.expect("footer shows overview auto after resize back", run.hasText("O V E R V I E W · A U T O"));
+    run.expect("footer shows overview auto after resize back", viewIs(run, "Overview", "Auto"));
     run.expect(
       "resize back writes no view storage",
       !("space" in run.storageData) && !("mode" in run.storageData) && !("spacePans" in run.storageData) && !("pan" in run.storageData),

@@ -71,9 +71,9 @@ export function buckets(list, now, n = 60, step = 60000) {
 // Braille columns filling from the bottom: none, ⣀, ⣤, ⣶, ⣿.
 const LEVELS = ["⠀", "⣀", "⣤", "⣶", "⣿"];
 
-/** One braille glyph for a bucket. Unknown time is blank; known idle time is a floor of dots. @param {{ busy: number, known: boolean }} b */
+/** One braille glyph for a bucket. Unknown time is blank; the blank braille cell reserves the idle floor. @param {{ busy: number, known: boolean }} b */
 export function glyph(b) {
   if (!b.known) return " ";
-  if (b.busy <= 0) return "⡀";
+  if (b.busy <= 0) return LEVELS[0];
   return LEVELS[Math.max(1, Math.min(4, Math.ceil(b.busy * 4)))];
 }

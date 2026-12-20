@@ -1,11 +1,12 @@
+import { viewIs } from "../chrome.mjs";
 // Scenario recipe for the Fleet headless driver. Uses Run steps/expect so artifacts stay traceable.
 import { find, nodeOf, textOf } from "../element.mjs";
 
 const S1 = "space:s1";
 const S2 = "space:s2";
-// Fleet layout geometry (documented in features/space-scope.md): header 38, footer 26, rail 184.
-const HEADER = 38;
-const FOOTER = 26;
+// Fleet layout geometry (documented in features/space-scope.md): frame 1, header 44, footer 40, rail 184.
+const HEADER = 44;
+const FOOTER = 40;
 const RAIL_W = 184;
 
 function norm(s) {
@@ -36,10 +37,10 @@ function expectRail(run, selected, label) {
     rows.every(({ row }) => row !== null),
     rows.map(({ space, row }) => ({ space, present: Boolean(row), row })),
   );
-  const on = rows.find(({ row }) => row && row.weight === 700 && row.bg !== null);
+  const on = rows.find(({ row }) => row && row.weight === 500 && row.bg !== null);
   run.expect(
     `${label}: selected rail row is ${selected}`,
-    Boolean(on) && on.space === selected && on.row.weight === 700 && on.row.bg !== null,
+    Boolean(on) && on.space === selected && on.row.weight === 500 && on.row.bg !== null,
     { selected, rows },
   );
   for (const { space, row } of rows) {
@@ -135,11 +136,11 @@ function legendRowH(run) {
 }
 
 function scopedViewport(run, width, height) {
-  return { w: width - RAIL_W, h: height - HEADER - FOOTER - legendRowH(run) };
+  return { w: Math.max(274, width - 2 - RAIL_W), h: height - 2 - HEADER - FOOTER - legendRowH(run) };
 }
 
 function canvasHeight(run, height) {
-  return height - HEADER - FOOTER - legendRowH(run);
+  return height - 2 - HEADER - FOOTER - legendRowH(run);
 }
 
 function nodeContains(rootEl, pred) {
@@ -208,11 +209,11 @@ function expectLegendStructure(run, width, height, label) {
       && rowH >= 24 && (ln.styles.w ?? 0) <= width + 1e-6 && (ln.styles.px ?? 0) >= 12,
     { styles: ln.styles, calls: (ln.calls ?? []).map((c) => String(c[0])) });
   const canvasH = canvasHeight(run, height);
-  const legendTopInWindow = height - FOOTER - rowH;
+  const legendTopInWindow = height - 2 - FOOTER - rowH;
   run.expect(`${label}: canvas viewport ends exactly where the legend row begins`,
     Math.abs((HEADER + canvasH) - legendTopInWindow) < 1e-6,
     { header: HEADER, canvasH, legendTopInWindow, rowH, height });
-  return { rowH, canvasH, canvasW: width, box: { left: 0, right: width, top: legendTopInWindow, bottom: height - FOOTER } };
+  return { rowH, canvasH, canvasW: width, box: { left: 0, right: width, top: legendTopInWindow, bottom: height - 2 - FOOTER } };
 }
 
 function expectCardsInsideViewport(run, ids, viewport, label) {
@@ -312,26 +313,26 @@ export async function spaceScope(run) {
       s2Row,
     );
     run.expect(
-      "auto scope: EMPTY section lists scratch and scratch has no rail row",
-      railText.includes("E M P T Y scratch") && !run.byId("rail-space:s3"),
+      "auto scope: Empty section lists scratch and scratch has no rail row",
+      railText.includes("Empty scratch") && !run.byId("rail-space:s3"),
       { railText },
     );
     const s1RowEl = run.byId(`rail-${S1}`);
     run.expect("auto scope: selected rail row marks selection, rollup, blocked count and branch with SVG icons, not text glyphs",
       Boolean(s1RowEl) && !/[\u25b2\u25cb\u25b8\u25c2\u2387]/.test(s1Row.text)
-        && Boolean(find(s1RowEl, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("chevron-right.svg"))))
+        && !find(s1RowEl, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("chevron-right.svg")))
         && Boolean(find(s1RowEl, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("status-blocked.svg"))))
         && Boolean(find(s1RowEl, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("branch.svg")))),
       s1Row);
     expectCards(run, ["card-t10", "card-t11", "card-t12"], "auto scope");
-    run.expect("footer shows space auto", run.hasText("S P A C E · A U T O"));
+    run.expect("footer shows space auto", viewIs(run, "Space", "Auto"));
     expectStorage(run, "auto scope", { space: null, mode: null });
 
     const overviewRow = run.byId("rail-overview");
     run.expect(
       "rail has an overview row with icon-only marker, text, tooltip, role, label, tab stop and 24px target",
       Boolean(overviewRow)
-        && norm(textOf(overviewRow)) === "overview"
+        && norm(textOf(overviewRow)) === "All spaces"
         && !/[\u25b2\u25cb\u25b8\u25c2\u2387]/.test(norm(textOf(overviewRow)))
         && overviewRow.__node().tooltip === "Show all spaces (z)"
         && overviewRow.__node().styles.min_h >= 24
@@ -344,7 +345,7 @@ export async function spaceScope(run) {
     await run.click("rail-overview");
     const overviewAction = run.current.actions.at(-1);
     run.expect("rail-overview pins the overview mode even when it does not fit",
-      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && run.hasText("O V E R V I E W · P I N N E D")
+      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && viewIs(run, "Overview", "Pinned")
         && overviewAction.delta.runs.length === 0 && overviewAction.delta.closed.length === 0,
       { ids: run.view().ids, runs: overviewAction.delta.runs, closed: overviewAction.delta.closed });
     expectCards(run, ["card-t10", "card-t11", "card-t12", "card-t13", "card-t14", "card-t15"], "after rail-overview pins overview");
@@ -352,12 +353,12 @@ export async function spaceScope(run) {
     await run.coldReopen();
     await run.resize(620, 320);
     run.expect("cold reopen keeps the rail-overview pinned overview mode",
-      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && run.hasText("O V E R V I E W · P I N N E D"),
+      !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && viewIs(run, "Overview", "Pinned"),
       run.view().ids);
     expectStorage(run, "after rail-overview cold reopen", { space: null, mode: "overview" });
     await run.key("z");
     run.expect("z returns rail-overview pinned mode to auto scoped with the rail",
-      Boolean(run.byId("fleet-rail")) && run.hasText("S P A C E · A U T O"), run.view().ids);
+      Boolean(run.byId("fleet-rail")) && viewIs(run, "Space", "Auto"), run.view().ids);
     expectRail(run, S1, "after z from rail-overview pinned overview");
     expectStorage(run, "after z from rail-overview pinned overview", { space: null, mode: "auto" });
   });
@@ -398,7 +399,7 @@ export async function spaceScope(run) {
     await run.click("rail-space:s2");
     expectRail(run, S2, "after rail click s2");
     expectCards(run, ["card-t13", "card-t14", "card-t15"], "after rail click s2");
-    run.expect("footer shows space auto after rail click", run.hasText("S P A C E · A U T O"));
+    run.expect("footer shows space auto after rail click", viewIs(run, "Space", "Auto"));
     expectStorage(run, "after rail click s2", { space: S2, mode: null });
 
     await run.key("]");
@@ -418,14 +419,14 @@ export async function spaceScope(run) {
     run.expect("rail hidden while overview is pinned", !run.byId("fleet-rail"));
     run.expect("area labels visible while overview is pinned", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     expectCards(run, ["card-t10", "card-t11", "card-t12", "card-t13", "card-t14", "card-t15"], "after first z (pinned overview)");
-    run.expect("footer shows overview pinned", run.hasText("O V E R V I E W · P I N N E D"));
+    run.expect("footer shows overview pinned", viewIs(run, "Overview", "Pinned"));
     expectStorage(run, "after first z", { space: S2, mode: "overview" });
 
     await run.key("z");
     run.expect("rail visible again after second z", Boolean(run.byId("fleet-rail")));
     expectRail(run, S2, "after second z");
     expectCards(run, ["card-t13", "card-t14", "card-t15"], "after second z");
-    run.expect("footer shows space auto and no pinned", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
+    run.expect("footer shows space auto and no pinned", viewIs(run, "Space", "Auto") && !run.hasText("Pinned"));
     expectStorage(run, "after second z", { space: S2, mode: "auto" });
   });
 
@@ -450,14 +451,14 @@ export async function spaceScope(run) {
     expectRail(run, S1, "after label double-click Web");
     expectCards(run, ["card-t1", "card-t2"], "after label double-click Web");
     run.expect("docs card absent after choosing Web", !run.byId("card-t3"));
-    run.expect("footer shows space pinned after label double-click", run.hasText("S P A C E · P I N N E D"));
+    run.expect("footer shows space pinned after label double-click", viewIs(run, "Space", "Pinned"));
     expectStorage(run, "after label double-click Web", { mode: "space" });
 
     await run.coldReopen();
     expectRail(run, S1, "after cold reopen (chosen Web persisted)");
     expectCards(run, ["card-t1", "card-t2"], "after cold reopen (chosen Web persisted)");
     run.expect("docs card still absent after cold reopen", !run.byId("card-t3"));
-    run.expect("footer still shows space pinned after cold reopen", run.hasText("S P A C E · P I N N E D"));
+    run.expect("footer still shows space pinned after cold reopen", viewIs(run, "Space", "Pinned"));
     expectStorage(run, "after cold reopen", { space: S1, mode: "space" });
   });
 
@@ -468,21 +469,21 @@ export async function spaceScope(run) {
     await run.resize(1100, 700);
     run.expect("fresh overview is unscoped with area labels", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     expectCards(run, ["card-t1", "card-t2", "card-t3"], "fresh overview before z");
-    run.expect("footer shows overview auto before z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    run.expect("footer shows overview auto before z", viewIs(run, "Overview", "Auto") && !run.hasText("Pinned"));
     expectStorage(run, "fresh overview before z", { space: null, mode: null });
 
     await run.key("z");
     run.expect("rail appears after z from the unscoped overview", Boolean(run.byId("fleet-rail")));
     expectRail(run, S1, "after z from the unscoped overview");
     expectCards(run, ["card-t1", "card-t2"], "after z from the unscoped overview");
-    run.expect("footer shows space pinned after z from overview", run.hasText("S P A C E · P I N N E D"));
+    run.expect("footer shows space pinned after z from overview", viewIs(run, "Space", "Pinned"));
     expectStorage(run, "after z from the unscoped overview", { space: null, mode: "space" });
 
     await run.key("z");
     run.expect("rail gone after second z", !run.byId("fleet-rail"));
     run.expect("area labels return after second z", Boolean(run.byId("area-space:s1")) && Boolean(run.byId("area-space:s2")));
     expectCards(run, ["card-t1", "card-t2", "card-t3"], "after second z");
-    run.expect("footer shows overview auto after second z", run.hasText("O V E R V I E W · A U T O") && !run.hasText("P I N N E D"));
+    run.expect("footer shows overview auto after second z", viewIs(run, "Overview", "Auto") && !run.hasText("Pinned"));
     expectStorage(run, "after second z", { space: null, mode: "auto" });
   });
 
@@ -494,13 +495,13 @@ export async function spaceScope(run) {
     run.expect("rail present before choosing a space", Boolean(run.byId("fleet-rail")));
     expectRail(run, S1, "auto scope on fresh crossSpace");
     expectCards(run, ["card-t1", "card-t2"], "auto scope on fresh crossSpace (web)");
-    run.expect("footer shows space auto on fresh crossSpace", run.hasText("S P A C E · A U T O"));
+    run.expect("footer shows space auto on fresh crossSpace", viewIs(run, "Space", "Auto"));
     expectStorage(run, "auto scope on fresh crossSpace", { space: null, mode: null });
 
     await run.click("rail-space:s1");
     expectRail(run, S1, "after rail click on the already-shown web row");
     expectCards(run, ["card-t1", "card-t2"], "after rail click on web");
-    run.expect("footer shows space auto after rail click on web", run.hasText("S P A C E · A U T O"));
+    run.expect("footer shows space auto after rail click on web", viewIs(run, "Space", "Auto"));
     expectStorage(run, "after rail click on web", { space: S1, mode: null });
 
     await run.coldReopen();
@@ -508,7 +509,7 @@ export async function spaceScope(run) {
     await run.resize(620, 320);
     expectRail(run, S1, "after cold reopen (chosen web persisted)");
     expectCards(run, ["card-t1", "card-t2"], "after cold reopen (chosen web persisted)");
-    run.expect("footer shows space auto after cold reopen", run.hasText("S P A C E · A U T O"));
+    run.expect("footer shows space auto after cold reopen", viewIs(run, "Space", "Auto"));
     run.expect("stub chip for t1 -> t4", Boolean(run.byId("stub-t1-t4")));
 
     await run.click("stub-t1-t4");
@@ -516,7 +517,7 @@ export async function spaceScope(run) {
     expectRail(run, S2, "after stub jump");
     expectCards(run, ["card-t3"], "after stub jump (docs with t4 open)");
     run.expect("t4 card shows its open dossier and web cards are absent", run.isOpen("t4") && !run.byId("card-t1") && !run.byId("card-t2"), run.view().ids);
-    run.expect("footer shows space auto and not pinned after stub jump", run.hasText("S P A C E · A U T O") && !run.hasText("P I N N E D"));
+    run.expect("footer shows space auto and not pinned after stub jump", viewIs(run, "Space", "Auto") && !run.hasText("Pinned"));
     expectStorage(run, "after stub jump", { space: S2, mode: null });
     expectSpacePans(run, undefined, "after stub jump (scoped dossier reveal is transient)");
     const stubDelta = run.current.actions.filter((a) => a.action === "click" && a.id === "stub-t1-t4").at(-1)?.delta;
@@ -561,7 +562,7 @@ export async function spaceScope(run) {
     await run.key("z");
     expectRail(run, S1, "after pinning web with z");
     expectCards(run, ["card-t1", "card-t2"], "after pinning web with z");
-    run.expect("footer shows space pinned after z", run.hasText("S P A C E · P I N N E D"));
+    run.expect("footer shows space pinned after z", viewIs(run, "Space", "Pinned"));
     expectStorage(run, "after pinning web with z", { space: null, mode: "space" });
     expectSpacePans(run, undefined, "after pinning web with z");
     run.expect("pinned web has outbound stub t1 -> t4", Boolean(run.byId("stub-t1-t4")));
@@ -569,7 +570,7 @@ export async function spaceScope(run) {
     await run.click("stub-t1-t4");
     run.expect("stub jump opens t4 dossier in docs", run.isOpen("t4"), run.view().ids);
     expectRail(run, S2, "after stub jump to docs");
-    run.expect("stub jump keeps footer SPACE · PINNED", run.hasText("S P A C E · P I N N E D"));
+    run.expect("stub jump keeps footer Space and Pinned", viewIs(run, "Space", "Pinned"));
     expectStorage(run, "after stub jump to docs", { space: S2, mode: "space" });
     expectSpacePans(run, undefined, "after stub jump to docs");
     const linkId = msgToId(run, "t4");
@@ -581,8 +582,8 @@ export async function spaceScope(run) {
     expectRail(run, S1, "after msgto link to t1");
     expectCards(run, ["card-t2"], "after msgto link to t1 (t1 open, t2 closed)");
     run.expect(
-      "msgto link keeps footer SPACE · PINNED unchanged",
-      run.hasText("S P A C E · P I N N E D") && !run.hasText("S P A C E · A U T O"),
+      "msgto link keeps footer Space and Pinned unchanged",
+      viewIs(run, "Space", "Pinned") && !viewIs(run, "Space", "Auto"),
       run.textNorm().slice(-120),
     );
     expectStorage(run, "after msgto link to t1", { space: S1, mode: "space" });
@@ -596,7 +597,7 @@ export async function spaceScope(run) {
     await run.key("m");
     const mToT4 = run.current.actions.at(-1).delta;
     run.expect("m from pinned t1 jumps to message peer t4 across spaces and keeps pinned mode",
-      run.isOpen("t4") && run.fleet.sel === "t4" && run.hasText("S P A C E · P I N N E D"),
+      run.isOpen("t4") && run.fleet.sel === "t4" && viewIs(run, "Space", "Pinned"),
       { sel: run.fleet.sel, open: run.isOpen("t4"), footer: run.textNorm().slice(-120) });
     expectRail(run, S2, "after m from pinned t1 to t4");
     expectStorage(run, "after m from pinned t1 to t4", { space: S2, mode: "space" });
@@ -607,7 +608,7 @@ export async function spaceScope(run) {
 
     await run.key("m");
     run.expect("m from t4 returns to t1 in web while staying pinned",
-      run.isOpen("t1") && run.fleet.sel === "t1" && run.hasText("S P A C E · P I N N E D") && run.storageData.space === JSON.stringify(S1),
+      run.isOpen("t1") && run.fleet.sel === "t1" && viewIs(run, "Space", "Pinned") && run.storageData.space === JSON.stringify(S1),
       { sel: run.fleet.sel, open: run.isOpen("t1"), space: run.storageData.space });
     expectRail(run, S1, "after m from t4 back to t1");
     expectStorage(run, "after m from t4 back to t1", { space: S1, mode: "space" });
@@ -624,7 +625,7 @@ export async function spaceScope(run) {
       run.view().ids,
     );
     const clean = planePos(run);
-    run.expect("fresh crossSpace overview is centered at x=14 before edge selection", clean.x === 14 && clean.y > 0, clean);
+    run.expect("fresh crossSpace overview is centered at x=13 before edge selection", clean.x === 13 && clean.y > 0, clean);
     run.expect("fresh crossSpace overview has no stored pan", run.storageData.pan === undefined, { pan: run.storageData.pan ?? null });
 
     await run.click("edge-t1-t4");
@@ -682,7 +683,7 @@ export async function spaceScope(run) {
     const labels = chipNode.children.filter((c) => typeof c !== "string").filter((c) => !nodeOf(c).texts.join("").startsWith("×"));
     run.expect("every dynamic stub label truncates with min_w 0 and carries a full tooltip", labels.length >= 2 && labels.every((l) => nodeOf(l).calls.some((c) => c[0] === "min_w" && c[1] === 0) && nodeOf(l).calls.some((c) => c[0] === "truncate") && Boolean(nodeOf(l).tooltip)), labels.map((l) => ({ text: nodeOf(l).texts.join(""), tip: nodeOf(l).tooltip })));
     const planePosNow = planePos(run);
-    const canvasW = 620 - RAIL_W;
+    const canvasW = 620 - 2 - RAIL_W;
     const countText = chipNode.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c).texts.join("")).find((t) => t.startsWith("×"));
     run.expect("stub chip max width stays in the scoped canvas from the plane origin and the xN count renders",
       planePosNow.x + chipNode.styles.left >= 0 && planePosNow.x + chipNode.styles.left + chipNode.styles.max_w <= canvasW - 20 + 1e-6 && Boolean(countText),
@@ -706,7 +707,7 @@ export async function spaceScope(run) {
     expectRail(run, S2, "after strict click on area-space:s2");
     expectCards(run, ["card-t3"], "after strict click on area-space:s2");
     run.expect("strict click on area label opens docs with space pinned and no host effect",
-      run.fleet.mode === "space" && run.fleet.space === S2 && run.hasText("S P A C E · P I N N E D") && d.runs.length === 0 && d.closed.length === 0,
+      run.fleet.mode === "space" && run.fleet.space === S2 && viewIs(run, "Space", "Pinned") && d.runs.length === 0 && d.closed.length === 0,
       { mode: run.fleet.mode, space: run.fleet.space, runs: d.runs, closed: d.closed, footer: run.textNorm().slice(-120) });
     expectStorage(run, "after strict click on area-space:s2", { space: S2, mode: "space" });
   });
@@ -733,7 +734,7 @@ export async function spaceScope(run) {
           run.expect(`${label}: stub chip exists`, Boolean(chip), run.view().ids);
           if (!chip) continue;
           const n = nodeOf(chip);
-          const canvasW = w - RAIL_W;
+          const canvasW = Math.max(274, w - 2 - RAIL_W);
           const canvasH = canvasHeight(run, h);
           const screenLeft = plane.x + n.styles.left;
           const screenRight = screenLeft + n.styles.max_w;
@@ -765,8 +766,8 @@ export async function spaceScope(run) {
     for (const [w, h] of [[620, 320], [520, 300], [420, 300]]) {
       const cases = [
         { name: "message", fixture: crossSpace(), status: null },
-        { name: "empty", fixture: overview(), status: "no messages seen yet" },
-        { name: "poll failure", fixture: crossSpace(), status: "poll failed · retrying", pollFail: true },
+        { name: "empty", fixture: overview(), status: "No messages seen yet" },
+        { name: "poll failure", fixture: crossSpace(), status: "Poll failed · retrying", pollFail: true },
       ];
       for (const c of cases) {
         if (c.pollFail) setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
@@ -799,7 +800,7 @@ export async function spaceScope(run) {
             && card.top < structure.box.bottom - HEADER && card.bottom > structure.box.top - HEADER;
         }) : [];
         run.expect(`${label}: flow legend row below the canvas overlaps no home card or dossier`,
-          visibleOverlaps.length === 0 && cards.every((card) => card.left >= 0 && card.right <= (w - RAIL_W) + 1e-6),
+          visibleOverlaps.length === 0 && cards.every((card) => card.left >= 0 && card.right <= (Math.max(274, w - 2 - RAIL_W)) + 1e-6),
           { structure, visibleOverlaps, cards, plane, canvasH });
       }
     }
@@ -807,24 +808,24 @@ export async function spaceScope(run) {
 
   run.storage.api.clear();
   await run.step("tall and dense scoped homes top-anchor, 0 uses closed-layout home while open, long space names truncate", async () => {
-    // Tall space: wide at 620x320 has three 104px roots in one 232px canvas viewport.
+    // Tall space: wide at 620x320 has three 112px roots in one 206px canvas viewport.
     await run.startFresh(wide());
     await run.resize(620, 320);
     const tallViewport = scopedViewport(run, 620, 320);
     const tallHeading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === "web");
     run.expect("tall scoped home shows the space heading at the top inside the canvas width",
-      Boolean(tallHeading) && (nodeOf(tallHeading).styles.max_w ?? 0) <= tallViewport.w - 40 + 1e-6 && norm(textOf(tallHeading)).startsWith("W E B"),
+      Boolean(tallHeading) && (nodeOf(tallHeading).styles.max_w ?? 0) <= tallViewport.w - 40 + 1e-6 && norm(textOf(tallHeading)).startsWith("web"),
       { heading: tallHeading ? { styles: nodeOf(tallHeading).styles, text: norm(textOf(tallHeading)) } : null, viewport: tallViewport });
     const tallTop = cardScreenBoxes(run, ["card-t10"])[0];
     run.expect("tall scoped home anchors at the top so the top/root card is fully visible",
       Boolean(tallTop) && tallTop.top >= 0 && tallTop.bottom <= tallViewport.h + 1e-6,
       { top: tallTop, viewport: tallViewport, plane: planePos(run) });
 
-    // Dense fan wraps to fit the scoped canvas width at 620 (436px canvas) and 520 (336px canvas).
+    // Dense fan wraps to fit the scoped canvas width at 620 (434px canvas) and 520 (334px canvas).
     for (const [w, h] of [[620, 320], [520, 300]]) {
       await run.startFresh(denseFan());
       await run.resize(w, h);
-      const canvasW = w - RAIL_W;
+      const canvasW = Math.max(274, w - 2 - RAIL_W);
       const canvasH = canvasHeight(run, h);
       const label = `denseFan scoped at ${w}x${h}`;
       const ids = ["p", ...Array.from({ length: 9 }, (_, i) => `k${i}`)];
@@ -885,7 +886,7 @@ export async function spaceScope(run) {
     await run.click(`rail-space:s2`);
     const heading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === longSpace);
     const headingName = heading ? find(heading, (_e, n) => n.tooltip === longSpace && n.calls.some((c) => c[0] === "truncate")) : null;
-    const scopedW = 620 - RAIL_W;
+    const scopedW = 620 - 2 - RAIL_W;
     run.expect("scoped long space heading is width-constrained, truncates its name and carries the full-name tooltip",
       Boolean(heading) && nodeOf(heading).styles.max_w <= scopedW - 40 + 1e-6 && Boolean(headingName) && headingName.__node().tooltip === longSpace
         && Boolean(find(heading, (_e, n) => n.tooltip === longBranch)),
@@ -918,7 +919,7 @@ export async function spaceScope(run) {
     await run.resize(1400, 900);
     const area = run.byId("area-space:pi/s1");
     run.expect("remote-only overview area carries pi · web prefix in text/tooltip/a11y",
-      Boolean(area) && norm(textOf(area)).startsWith("P I · W E B") && String(area.__node().tooltip).includes("pi · web")
+      Boolean(area) && norm(textOf(area)).startsWith("pi · web") && String(area.__node().tooltip).includes("pi · web")
         && area.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("pi · web")),
       area ? { text: norm(textOf(area)), tip: area.__node().tooltip, calls: area.__node().calls } : null);
     await run.key("z");
@@ -926,21 +927,21 @@ export async function spaceScope(run) {
     const heading = find(run.root, (_e, n) => n.styles?.left === 20 && n.styles?.top === 12 && n.tooltip === "pi · web");
     run.expect("remote-only scoped heading/rail keep pi · web prefix and pluralize 1 agent",
       Boolean(rail) && norm(textOf(rail)).startsWith("pi · web") && rail.__node().tooltip === "pi · web / remote-main"
-        && rail.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · web, 1 agent, 1 blocked")
-        && Boolean(heading) && norm(textOf(heading)).includes("P I · W E B"),
+        && rail.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "Space pi · web, 1 agent, 1 blocked")
+        && Boolean(heading) && norm(textOf(heading)).includes("pi · web"),
       { rail: rail ? { text: norm(textOf(rail)), tip: rail.__node().tooltip, calls: rail.__node().calls } : null, heading: heading ? norm(textOf(heading)) : null });
 
     await run.startFresh(remoteOnlyUnplaced());
     await run.resize(1100, 700);
     const ua = run.byId("area-space:?:pi");
     run.expect("remote-only unplaced area carries pi · unplaced prefix",
-      Boolean(ua) && norm(textOf(ua)).startsWith("P I · U N P L A C E D") && String(ua.__node().tooltip).includes("pi · unplaced")
+      Boolean(ua) && norm(textOf(ua)).startsWith("pi · unplaced") && String(ua.__node().tooltip).includes("pi · unplaced")
         && ua.__node().calls.some((c) => c[0] === "accessibility_label" && String(c[1]).includes("pi · unplaced")),
       ua ? { text: norm(textOf(ua)), tip: ua.__node().tooltip } : null);
     await run.key("z");
     const ur = run.byId("rail-space:?:pi");
     run.expect("remote-only unplaced rail carries pi · unplaced prefix and 1 agent a11y",
-      Boolean(ur) && ur.__node().tooltip === "pi · unplaced" && ur.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "space pi · unplaced, 1 agent"),
+      Boolean(ur) && ur.__node().tooltip === "pi · unplaced" && ur.__node().calls.some((c) => c[0] === "accessibility_label" && c[1] === "Space pi · unplaced, 1 agent"),
       ur ? { text: norm(textOf(ur)), tip: ur.__node().tooltip, calls: ur.__node().calls } : null);
   });
 
@@ -968,7 +969,7 @@ export async function spaceScope(run) {
       Boolean(merged) && !run.byId("stub-t2-t4"),
       { ids: run.view().ids });
     run.expect("parent and folded child messages to t4 dedupe into one x2 chip with the latest text",
-      Boolean(merged) && norm(textOf(merged)).includes("t4") && norm(textOf(merged)).includes("×2")
+      Boolean(merged) && norm(textOf(merged)).includes("docs pi") && norm(textOf(merged)).includes("×2")
         && String(merged.__node().tooltip).startsWith("t1 → t4 · 2 · last:") && String(merged.__node().tooltip).includes("Child status?"),
       merged ? { text: norm(textOf(merged)), tip: merged.__node().tooltip } : null);
   });

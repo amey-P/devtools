@@ -95,7 +95,7 @@ function narrowDossierMetrics(run, id) {
   const actionRow = kids[kids.length - 1];
   const pad = lastCall(dor, "p") ?? 14;
   const gap = dor.styles.gap ?? 5;
-  const headerH = 24 + (header?.styles.pb ?? 9) + (lastCall(header ?? {}, "mb") ?? 4) + 1;
+  const headerH = 28 + (header?.styles.pb ?? 9) + (lastCall(header ?? {}, "mb") ?? 4) + 1;
   const rowGap = actionRow?.styles.gap ?? 6;
   const pt = actionRow?.styles.pt ?? 10;
   const contentW = (dor.styles.w ?? 0) - pad * 2 - 2;
@@ -119,12 +119,12 @@ function narrowDossierMetrics(run, id) {
   if (used > 0) rows++;
   const btnH = acts.length ? Math.max(...acts.map((a) => a.styles.h ?? 26)) : 0;
   const actionH = rows > 0 ? rows * btnH + (rows - 1) * rowGap + pt : 0;
-  const minContent = pad * 2 + gap * 2 + headerH + actionH;
+  const minContent = 3 + pad * 2 + gap * 2 + headerH + actionH;
   const bodyH = (dor.styles.max_h ?? 0) - minContent;
   return { w: dor.styles.w, cap: dor.styles.max_h, pad, gap, headerH, actionH, rows, btnH, minContent, bodyH, contentW, acts: acts.map((a) => ({ id: a.id, w: actW(a), h: a.styles.h, text: (a.texts ?? []).join("") })) };
 }
 
-/** Stacked message row metrics at dossier widths <= 240. */
+/** Stacked message row metrics at dossier widths <= 252. */
 function stackedMessageMetrics(run, id) {
   const dor = run.byId(`card-dossier-${id}`)?.__node();
   if (!dor) return null;
@@ -221,13 +221,13 @@ function railRowInfo(run, spaceId) {
   const headerKids = childrenOf(header);
   const name = headerKids.find((c) => nodeOf(c).styles.font_weight !== undefined);
   // Count order is name -> total -> blocked icon/count, so blocked (when present) is last.
-  const count = headerKids.length >= 5 ? headerKids[headerKids.length - 2] : headerKids[headerKids.length - 1];
-  const blocked = headerKids.length >= 5 ? headerKids[headerKids.length - 1] : null;
+  const count = headerKids.length >= 4 ? headerKids[headerKids.length - 2] : headerKids[headerKids.length - 1];
+  const blocked = headerKids.length >= 4 ? headerKids[headerKids.length - 1] : null;
   const branch = kids.find((c) => c !== header && norm(textOf(c)).length > 0);
   const n = nodeOf(row);
   const labelCall = (n.calls ?? []).find((c) => c[0] === "accessibility_label");
   return {
-    selected: name ? nodeOf(name).styles.font_weight === 700 && (n.styles.bg ?? null) !== null : false,
+    selected: name ? nodeOf(name).styles.font_weight === 500 && (n.styles.bg ?? null) !== null : false,
     marker: null,
     name: name ? norm(textOf(name)) : null,
     weight: name ? nodeOf(name).styles.font_weight : null,
@@ -248,7 +248,7 @@ function expectRailRow(run, spaceId, expected, label) {
   run.expect(
     `${label}: rail row rail-${spaceId} selected state is ${wantSelected}`,
     row.selected === wantSelected
-      && row.weight === (wantSelected ? 700 : 400)
+      && row.weight === (wantSelected ? 500 : 400)
       && (wantSelected ? row.bg !== null : row.bg === null),
     { actual: row, expected: { selected: wantSelected } },
   );
@@ -467,16 +467,16 @@ export async function dossier(run) {
     await run.clickCard("card-t1");
     expectNoRunsOrClose(run, "opening a card");
     run.expect("open card for t1", run.isOpen("t1"));
-    run.expect("working state", run.hasText("W O R K I N G"));
+    run.expect("working state", run.hasText("Working"));
     const t1OpenText = normText(run.byId("card-dossier-t1"));
-    run.expect("agent line has model and effort", t1OpenText.includes("M O D E L opus") && t1OpenText.includes("E F F O R T high"), t1OpenText);
+    run.expect("agent line has model and effort", t1OpenText.includes("Model opus") && t1OpenText.includes("Effort high"), t1OpenText);
     run.expect("task from argv", run.hasText("Implement the verification skill carefully"));
     run.expect("cwd tilde-shortened", run.hasText("~/app"));
     run.expect("child link present", Boolean(run.byId("go-t1-t2")));
     run.expect("focus button", Boolean(run.byId("act-focus-t1")));
     run.expect("peek button", Boolean(run.byId("act-peek-t1")));
     run.expect("pin button for a pane agent", Boolean(run.byId("act-pin-t1")));
-    run.expect("unpinned pin button says pin ⇧p", plainText(textOf(run.byId("act-pin-t1"))) === "PIN⇧P", textOf(run.byId("act-pin-t1")));
+    run.expect("unpinned pin button says pin ⇧p", plainText(textOf(run.byId("act-pin-t1"))) === "Pin⇧P", textOf(run.byId("act-pin-t1")));
     run.expect("fold button for an agent with children", Boolean(run.byId("act-fold-t1")));
     run.expect("no keep button for a pane agent", !run.byId("act-keep-t1"));
     run.expect("dossier header closes it back", Boolean(run.byId("open-head-t1")));
@@ -545,7 +545,7 @@ export async function dossier(run) {
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "child link");
     run.expect("child dossier open", run.isOpen("t2"));
-    run.expect("parent field names t1 and its working state", run.hasText("t1 Claude Code working"));
+    run.expect("parent field names t1 and its working state", run.hasText("Claude Code t1 Working"));
     run.expect("parent backlink present", Boolean(run.byId("go-t2-t1")));
     run.expect("parent backlink has click handler", hasClickHandler(run, "go-t2-t1"));
     await run.click("go-t2-t1");
@@ -578,11 +578,11 @@ export async function dossier(run) {
     run.expect("post-keep dossier has no keep button", !run.byId("act-keep-t2"));
     run.expect("post-keep dossier gains pin button with click handler", Boolean(run.byId("act-pin-t2")) && hasClickHandler(run, "act-pin-t2"));
     run.expect("post-keep dossier shows pane session and task flags without headless",
-      normText(run.byId("card-dossier-t2")).includes("S E S S I O N pane")
-      && normText(run.byId("card-dossier-t2")).includes("TASK SENT")
+      normText(run.byId("card-dossier-t2")).includes("Session pane")
+      && normText(run.byId("card-dossier-t2")).includes("Task sent")
       && !normText(run.byId("card-dossier-t2")).includes("headless"),
       normText(run.byId("card-dossier-t2")));
-    run.expect("post-keep header has no headless count", !run.hasText("H E A D L E S S") && run.hasText("03 L I V E"), run.textNorm().slice(0, 240));
+    run.expect("post-keep header has no headless count", !run.hasText("headless") && run.hasText("3 live"), run.textNorm().slice(0, 240));
   });
 
   await run.step("peek and pin dispatch exact host commands without closing Fleet", async () => {
@@ -625,9 +625,9 @@ export async function dossier(run) {
       { fixtureChanges: Object.keys(pinned.fixtureChanges), runs: pinned.runs, closed: pinned.closed });
     await run.clickCard("card-t1");
     run.expect("pinned dossier open", run.isOpen("t1"));
-    run.expect("dossier flags include PINNED", run.hasText("PINNED"));
+    run.expect("dossier flags include Pinned", run.hasText("Pinned"));
     const pinBtn = run.byId("act-pin-t1");
-    run.expect("pinned action button says unpin ⇧p", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "UNPIN⇧P", pinBtn ? textOf(pinBtn) : null);
+    run.expect("pinned action button says unpin ⇧p", Boolean(pinBtn) && plainText(textOf(pinBtn)) === "Unpin⇧P", pinBtn ? textOf(pinBtn) : null);
     await run.click("act-pin-t1");
     expectExactRuns(run, "unpin", [{ cmd: "terminal.pin", args: { terminal: "t1", pinned: false } }]);
     await run.key("p", { shift: true });
@@ -662,7 +662,7 @@ export async function dossier(run) {
     run.expect("precondition: folded t1 hides child after cold reopen", !run.byId("card-t2") && storedArray(run, "folded")?.includes("t1"), run.storageData.folded);
     await run.clickCard("card-t1");
     const before = run.byId("act-fold-t1");
-    run.expect("fold control says unfold for folded t1", Boolean(before) && plainText(textOf(before)) === "UNFOLD␣", before ? textOf(before) : null);
+    run.expect("fold control says unfold for folded t1", Boolean(before) && plainText(textOf(before)) === "UnfoldSpace", before ? textOf(before) : null);
     await run.click("act-fold-t1");
     const unfold = expectNoRunsOrClose(run, "unfold");
     const after = typeof unfold.storageChanges.folded?.after === "string" ? JSON.parse(unfold.storageChanges.folded.after) : null;
@@ -670,7 +670,7 @@ export async function dossier(run) {
     run.expect("storageData folded no longer includes t1", !(storedArray(run, "folded") ?? []).includes("t1"), run.storageData.folded);
     run.expect("child card visible after unfold", Boolean(run.byId("card-t2")));
     const afterBtn = run.byId("act-fold-t1");
-    run.expect("fold control says fold again after unfold", Boolean(afterBtn) && plainText(textOf(afterBtn)) === "FOLD␣", afterBtn ? textOf(afterBtn) : null);
+    run.expect("fold control says fold again after unfold", Boolean(afterBtn) && plainText(textOf(afterBtn)) === "FoldSpace", afterBtn ? textOf(afterBtn) : null);
     await run.coldReopen();
     await run.resize(1200, 800);
     run.expect("cold reopen keeps the agent unfolded", Boolean(run.byId("card-t2")));
@@ -686,22 +686,22 @@ export async function dossier(run) {
     run.expect("progress fixture dossier open", run.isOpen("t1"));
     const t1Text = normText(run.byId("card-dossier-t1"));
     const meter63 = `${"⣿".repeat(8)}${"⣀".repeat(4)}`;
-    run.expect("progress field label shown", t1Text.includes("P R O G R E S S"), t1Text);
+    run.expect("progress field label shown", t1Text.includes("Progress"), t1Text);
     run.expect("progress meter and percentage shown", t1Text.includes(meter63) && t1Text.includes("63%"), { meter63, text: t1Text });
-    run.expect("agent line shows permission mode", t1Text.includes("M O D E L opus") && t1Text.includes("E F F O R T high") && t1Text.includes("P E R M I S S I O N acceptEdits"), t1Text);
+    run.expect("agent line shows permission mode", t1Text.includes("Model opus") && t1Text.includes("Effort high") && t1Text.includes("Permission acceptEdits"), t1Text);
     await run.click("go-t1-t2");
     expectNoRunsOrClose(run, "child link for permission tag");
     const t2Text = normText(run.byId("card-dossier-t2"));
     run.expect("blocked permission child shows permission reason", t2Text.includes("permission"), t2Text);
     const alertT2 = normText(run.byId("open-alert-t2"));
     const headT2 = normText(run.byId("open-head-t2"));
-    run.expect("blocked alert row does not repeat the header state word when a reason is present", alertT2.includes("permission") && !alertT2.includes("B L O C K E D") && headT2.includes("B L O C K E D"), { alertT2, headT2 });
+    run.expect("blocked callout pairs the state title with its reason", alertT2.includes("permission") && alertT2 === "Blocked permission" && headT2.includes("Blocked"), { alertT2, headT2 });
     await run.click("open-head-t2");
     await run.key("f");
     run.expect("f shows finished t4 card", Boolean(run.byId("card-t4")));
     await run.clickCard("card-t4");
     const t4Text = normText(run.byId("card-dossier-t4"));
-    run.expect("ended dossier shows ended state and killed reason", t4Text.includes("E N D E D") && t4Text.includes("killed · exit 137"), t4Text);
+    run.expect("ended dossier shows ended state and killed reason", t4Text.includes("Ended") && t4Text.includes("killed · exit 137"), t4Text);
     run.expect("ended dossier shows reason and exit code", t4Text.includes("killed · exit 137"), t4Text);
     run.expect("ended dossier disables focus/peek and omits keep/pin",
       !hasClickHandler(run, "act-focus-t4")
@@ -724,8 +724,8 @@ export async function dossier(run) {
         if (!b) return false;
         const text = plainText(textOf(b));
         const label = (callArgs(b.__node(), "accessibility_label")[0]?.[0] ?? "");
-        return b.__node().tooltip === "agent ended (not live)" && !/[↵␣⇧]/.test(text) && !/[↵␣⇧]/.test(label)
-          && (id === "act-focus-t4" ? text === "FOCUS" : text === "PEEK");
+        return b.__node().tooltip === "Agent ended (not live)" && !/[↵␣⇧]/.test(text) && !/[↵␣⇧]/.test(label)
+          && (id === "act-focus-t4" ? text === "Focus" : text === "Peek");
       }),
       ["act-focus-t4", "act-peek-t4"].map((id) => ({ id, text: run.byId(id) ? plainText(textOf(run.byId(id))) : null, tip: run.byId(id)?.__node().tooltip ?? null, calls: run.byId(id)?.__node().calls ?? null })));
   });
@@ -750,34 +750,34 @@ export async function dossier(run) {
       });
     expectVisibleCards(run, ["card-pi/t5", "card-pi/t7", "card-pi/t8", "card-t1", "card-t3", "card-t5"], "remote/unplaced overview");
     run.expect("header counts six live, one blocked, two working, three headless",
-      run.hasText("06 L I V E")
-      && run.hasText("01 B L O C K E D")
-      && run.hasText("02 W O R K I N G")
-      && run.hasText("03 H E A D L E S S"),
+      run.hasText("6 live")
+      && run.hasText("1 blocked")
+      && run.hasText("2 working")
+      && run.hasText("3 headless"),
       run.textNorm().slice(0, 260));
-    run.expect("local web area label shows exact count and branch", normText(run.byId("area-space:s1")) === "W E B 1 main", normText(run.byId("area-space:s1")));
-    run.expect("docs area label shows exact count and branch", normText(run.byId("area-space:s2")) === "D O C S 1 docs", normText(run.byId("area-space:s2")));
-    run.expect("local unplaced area label shows exact count", normText(run.byId("area-space:?:")) === "U N P L A C E D 1", normText(run.byId("area-space:?:")));
-    run.expect("remote box area label shows pi prefix, count, blocked and branch", normText(run.byId("area-space:pi/s9")) === "P I · B O X 2 1 remote-main", normText(run.byId("area-space:pi/s9")));
-    run.expect("remote unplaced area label shows pi prefix and count", normText(run.byId("area-space:?:pi")) === "P I · U N P L A C E D 1", normText(run.byId("area-space:?:pi")));
+    run.expect("local web area label shows exact count and branch", normText(run.byId("area-space:s1")) === "web 1 main", normText(run.byId("area-space:s1")));
+    run.expect("docs area label shows exact count and branch", normText(run.byId("area-space:s2")) === "docs 1 docs", normText(run.byId("area-space:s2")));
+    run.expect("local unplaced area label shows exact count", normText(run.byId("area-space:?:")) === "unplaced 1", normText(run.byId("area-space:?:")));
+    run.expect("remote box area label shows pi prefix, count, blocked and branch", normText(run.byId("area-space:pi/s9")) === "pi · box 2 1 remote-main", normText(run.byId("area-space:pi/s9")));
+    run.expect("remote unplaced area label shows pi prefix and count", normText(run.byId("area-space:?:pi")) === "pi · unplaced 1", normText(run.byId("area-space:?:pi")));
 
     await run.resize(640, 360);
     run.expect("small window scopes and shows the rail", Boolean(run.byId("fleet-rail")) && !run.byId("area-space:s1"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "auto scope chooses blocked remote box");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "Space pi · box, 2 agents, 1 blocked" }, "auto scope chooses blocked remote box");
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "auto scope remote box membership");
 
     await run.click("rail-space:s1");
     expectNoRunsOrClose(run, "rail click web");
-    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "space web, 1 agent" }, "web rail selection");
-    expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "web rail selection (remote box unselected)");
+    expectRailRow(run, "space:s1", { selected: true, name: "web", count: "1", branch: "main", tooltip: "web / main", a11yLabel: "Space web, 1 agent" }, "web rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: false, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "Space pi · box, 2 agents, 1 blocked" }, "web rail selection (remote box unselected)");
     expectVisibleCards(run, ["card-t1"], "web membership");
     const outStub = run.byId("stub-t1-t3");
     const inStub = run.byId("stub-t1-pi/t7");
     run.expect("web has outbound stub t1->t3 and inbound remote stub pi/t7->t1", Boolean(outStub) && Boolean(inStub), { out: Boolean(outStub), inbound: Boolean(inStub) });
     run.expect("outbound stub tooltip names t1->t3 and message", outStub?.__node().tooltip === "t1 → t3 · 1 · last: Local handoff", outStub?.__node().tooltip ?? null);
-    run.expect("outbound stub chip shows far id, docs space and count", normText(outStub).includes("t3") && normText(outStub).includes("D O C S") && normText(outStub).includes("×1"), normText(outStub));
+    run.expect("outbound stub chip shows far id, docs space and count", outStub.__node().tooltip.includes("t3") && normText(outStub).includes("docs") && normText(outStub).includes("×1"), normText(outStub));
     run.expect("inbound stub tooltip names qualified pi/t7->t1 and message", inStub?.__node().tooltip === "pi/t7 → t1 · 1 · last: Remote hello", inStub?.__node().tooltip ?? null);
-    run.expect("inbound stub chip shows qualified far id, remote box space and count", normText(inStub).includes("pi/t7") && normText(inStub).includes("P I · B O X") && normText(inStub).includes("×1"), normText(inStub));
+    run.expect("inbound stub chip shows qualified far id, remote box space and count", inStub.__node().tooltip.includes("pi/t7") && normText(inStub).includes("pi · box") && normText(inStub).includes("×1"), normText(inStub));
     const webPaint = currentPaint(run, "web stubs");
     const webDashed = strokeSubpaths(webPaint).filter((sp) => sp.dash !== null);
     run.expect("web has exactly two dashed stub curves", webDashed.length === 2, webDashed.map((sp) => ({ start: sp.start, end: subpathEnd(sp), dash: sp.dash })));
@@ -799,7 +799,7 @@ export async function dossier(run) {
     run.expect("local unplaced space has no stubs", idsWithPrefix(run, "stub-").length === 0 && strokeSubpaths(currentPaint(run, "local unplaced")).every((sp) => sp.dash === null), idsWithPrefix(run, "stub-"));
 
     await run.click("rail-space:pi/s9");
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "remote box rail selection");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "Space pi · box, 2 agents, 1 blocked" }, "remote box rail selection");
     run.expect("rail row text orders name -> total count -> blocked -> branch", normText(run.byId("rail-space:pi/s9")) === "pi · box 2 1 remote-main", normText(run.byId("rail-space:pi/s9")));
     expectVisibleCards(run, ["card-pi/t7", "card-pi/t8"], "remote box membership");
     const remoteIn = run.byId("stub-pi/t7-pi/t5");
@@ -807,10 +807,10 @@ export async function dossier(run) {
     run.expect("remote box has inbound qualified stub pi/t5->pi/t7", Boolean(remoteIn) && remoteIn.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteIn?.__node().tooltip ?? null);
     run.expect("remote box has outbound qualified stub pi/t7->t1", Boolean(remoteBoxOut) && remoteBoxOut.__node().tooltip === "pi/t7 → t1 · 1 · last: Remote hello", remoteBoxOut?.__node().tooltip ?? null);
     run.expect("remote inbound chip shows qualified far id, remote unplaced label and count",
-      normText(remoteIn).includes("pi/t5") && normText(remoteIn).includes("P I · U N P L A C E D") && normText(remoteIn).includes("×1"),
+      remoteIn.__node().tooltip.includes("pi/t5") && normText(remoteIn).includes("pi · unplaced") && normText(remoteIn).includes("×1"),
       normText(remoteIn));
     run.expect("remote outbound chip shows far t1, web label and count",
-      normText(remoteBoxOut).includes("t1") && normText(remoteBoxOut).includes("W E B") && normText(remoteBoxOut).includes("×1"),
+      remoteBoxOut.__node().tooltip.includes("t1") && normText(remoteBoxOut).includes("web") && normText(remoteBoxOut).includes("×1"),
       normText(remoteBoxOut));
     const boxPaint = currentPaint(run, "remote box geometry");
     expectParentCurveGeometry(run, boxPaint, { parentCardId: "card-pi/t7", childCardId: "card-pi/t8", label: "remote parent arrow" });
@@ -823,14 +823,14 @@ export async function dossier(run) {
     expectNoRunsOrClose(run, "open remote child dossier");
     run.expect("qualified child dossier open-pi/t8", run.isOpen("pi/t8"));
     run.expect("qualified parent backlink id is go-pi/t8-pi/t7", Boolean(run.byId("go-pi/t8-pi/t7")) && hasClickHandler(run, "go-pi/t8-pi/t7"));
-    run.expect("qualified parent field names pi/t7 and its working state", run.hasText("pi/t7 Claude Code working"));
+    run.expect("qualified parent field names pi/t7 and its working state", run.hasText("Claude Code pi/t7 Working"));
     await run.click("go-pi/t8-pi/t7");
     expectNoRunsOrClose(run, "qualified parent backlink");
     run.expect("qualified parent link opens open-pi/t7", run.isOpen("pi/t7") && !run.isOpen("pi/t8"));
     run.expect("qualified child link id is go-pi/t7-pi/t8", Boolean(run.byId("go-pi/t7-pi/t8")) && hasClickHandler(run, "go-pi/t7-pi/t8"));
 
     await run.click("rail-space:?:pi");
-    expectRailRow(run, "space:?:pi", { selected: true, name: "pi · unplaced", count: "1", a11yLabel: "space pi · unplaced, 1 agent" }, "remote unplaced rail selection");
+    expectRailRow(run, "space:?:pi", { selected: true, name: "pi · unplaced", count: "1", a11yLabel: "Space pi · unplaced, 1 agent" }, "remote unplaced rail selection");
     expectVisibleCards(run, ["card-pi/t5"], "remote unplaced membership");
     const remoteOut = run.byId("stub-pi/t5-pi/t7");
     run.expect("remote unplaced has outbound qualified stub pi/t5->pi/t7", Boolean(remoteOut) && remoteOut.__node().tooltip === "pi/t5 → pi/t7 · 1 · last: From unplaced", remoteOut?.__node().tooltip ?? null);
@@ -843,7 +843,7 @@ export async function dossier(run) {
     await run.click("stub-t1-pi/t7");
     expectNoRunsOrClose(run, "remote stub chip jump");
     run.expect("remote stub jump selects qualified far agent pi/t7", run.isOpen("pi/t7"));
-    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "space pi · box, 2 agents, 1 blocked" }, "after remote stub jump");
+    expectRailRow(run, "space:pi/s9", { selected: true, name: "pi · box", count: "2", blocked: "1", branch: "remote-main", tooltip: "pi · box / remote-main", a11yLabel: "Space pi · box, 2 agents, 1 blocked" }, "after remote stub jump");
     expectVisibleCards(run, ["card-pi/t8"], "after remote stub jump (pi/t7 open, pi/t8 card)");
     run.expect("remote stub jump persists chosen space", run.storageData.space === JSON.stringify("space:pi/s9"), run.storageData.space);
   });
@@ -856,11 +856,11 @@ export async function dossier(run) {
     await run.resize(1100, 700);
     await run.clickCard("card-t1");
     const close = run.byId("open-close-t1");
-    run.expect("visible dossier close control open-close-t1 exists", Boolean(close) && close.__node().tooltip === "close dossier (esc)", close ? close.__node().tooltip : null);
+    run.expect("visible dossier close control open-close-t1 exists", Boolean(close) && close.__node().tooltip === "Close (Esc)", close ? close.__node().tooltip : null);
     run.expect("close control shows the close icon and 24px target", Boolean(close) && close.__node().styles.w >= 24 && close.__node().styles.h >= 24 && Boolean(find(close, (_e, n) => n.calls.some((c) => c[0] === "src" && String(c[1]).includes("close.svg")))), close ? close.__node().styles : null);
     run.expect("close control exposes button role, label and tab stop", Boolean(close) && hasCall(close, "role", "button") && hasCall(close, "accessibility_label") && hasCall(close, "tab_stop", true), close ? close.__node().calls : null);
     const head = run.byId("open-head-t1");
-    run.expect("open-head has left mouse_down stop, tooltip, button semantics, focus ring and tab stop", Boolean(head) && Boolean(findHandler(head, "mouse_down", "left")) && head.__node().tooltip === "close dossier (esc)" && hasCall(head, "role", "button") && hasCall(head, "accessibility_label") && hasCall(head, "tab_stop", true) && hasFocusCall(nodeOf(head)), head ? { tip: head.__node().tooltip, handlers: head.__node().handlers.map((h) => h.event), calls: head.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
+    run.expect("open-head has left mouse_down stop, tooltip, button semantics, focus ring and tab stop", Boolean(head) && Boolean(findHandler(head, "mouse_down", "left")) && head.__node().tooltip === "Close (Esc)" && hasCall(head, "role", "button") && hasCall(head, "accessibility_label") && hasCall(head, "tab_stop", true) && hasFocusCall(nodeOf(head)), head ? { tip: head.__node().tooltip, handlers: head.__node().handlers.map((h) => h.event), calls: head.__node().calls.map((c) => [String(c[0]), typeof c[1] === "function" ? "fn" : c[1]]) } : null);
     await run.mouseDown("open-head-t1", { clickCount: 2 });
     await run.mouseUp();
     expectNoRunsOrClose(run, "header double-click press/release");
@@ -905,15 +905,15 @@ export async function dossier(run) {
       : t));
     await run.startFresh(f);
     await run.resize(1100, 700);
-    const titleEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 14);
-    const lineEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 13);
-    const templateTag = find(run.byId("card-summary-t1"), (_e, n) => n.tooltip === longTemplate);
+    const titleEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 15);
+    const lineEl = find(run.byId("card-summary-t1"), (_e, n) => n.styles.text_size === 14);
+    const templateTag = find(run.byId("card-summary-t1"), (_e, n) => n.tooltip?.includes(longTemplate));
     run.expect("card title tooltip carries the full name", Boolean(titleEl) && titleEl.__node().tooltip === longName, titleEl ? titleEl.__node().tooltip : null);
     run.expect("card now line tooltip carries the full text", Boolean(lineEl) && lineEl.__node().tooltip === longLine, lineEl ? lineEl.__node().tooltip : null);
     run.expect("card template tag tooltip carries the full template", Boolean(templateTag), run.byId("card-summary-t1") ? run.byId("card-summary-t1").__node().calls : null);
     run.expect("area branch tooltip carries the full branch", Boolean(find(run.byId("area-space:s1"), (_e, n) => n.tooltip === longBranch)), run.byId("area-space:s1") ? run.byId("area-space:s1").__node().calls : null);
     await run.clickCard("card-t1");
-    const headName = find(run.byId("open-head-t1"), (_e, n) => n.styles.text_size === 16);
+    const headName = find(run.byId("open-head-t1"), (_e, n) => n.styles.text_size === 18);
     run.expect("dossier header name tooltip carries the full name", Boolean(headName) && headName.__node().tooltip === longName, headName ? headName.__node().tooltip : null);
   });
 
@@ -956,7 +956,7 @@ export async function dossier(run) {
     run.expect("normal viewport keeps a 460px dossier", dossierNode()?.styles.w === 460, dossierNode()?.styles);
     for (const [w, h] of [[620, 320], [520, 300], [420, 300], [400, 300]]) {
       await run.resize(w, h);
-      const canvasW = w - 184;
+      const canvasW = Math.max(274, w - 2 - 184);
       const plane = run.byId("fleet-canvas").__node().children.find((c) => typeof c !== "string").__node();
       const card = run.byId("card-t1")?.__node();
       const dossier = dossierNode();
@@ -965,7 +965,7 @@ export async function dossier(run) {
       run.expect(`at ${w}x${h} the dossier uses the full available width capped at 460`, Boolean(dossier) && dossier.styles.w === Math.min(460, canvasW - 24), { canvasW, w: dossier?.styles.w });
       run.expect(`at ${w}x${h} the dossier screen bounds sit inside the canvas`, Boolean(card) && plane.styles.left + card.styles.left >= 0 && plane.styles.left + card.styles.left + card.styles.w <= canvasW + 1e-6, { plane: { x: plane.styles.left, y: plane.styles.top }, card: card?.styles, canvasW });
       const legendH = run.byId("fleet-legend")?.__node()?.styles.h ?? 24;
-      run.expect(`at ${w}x${h} the dossier height is capped below the flow legend row and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 38 - 26 - legendH - 16 + 1e-6, { max_h: dossier?.styles.max_h, h, legendH });
+      run.expect(`at ${w}x${h} the dossier height is capped below the flow legend row and its body scrolls`, Boolean(dossier) && dossier.styles.max_h <= h - 2 - 44 - 40 - legendH - 16 + 1e-6, { max_h: dossier?.styles.max_h, h, legendH });
       const body = run.byId("open-body-t1");
       run.expect(`at ${w}x${h} the dossier body is the vertical scroll container and stops wheel propagation`,
         Boolean(body) && nodeOf(body).calls.some((c) => c[0] === "overflow_y_scrollbar")
@@ -979,7 +979,7 @@ export async function dossier(run) {
       const closeEl = run.byId("open-close-t1");
       run.expect(`at ${w}x${h} close control stays a 24x24 target`, Boolean(closeEl) && nodeOf(closeEl).styles.w >= 24 && nodeOf(closeEl).styles.h >= 24, closeEl ? nodeOf(closeEl).styles : null);
       const legendEl = run.byId("fleet-legend");
-      const canvasH = h - 38 - 26 - legendH;
+      const canvasH = h - 2 - 44 - 40 - legendH;
       const dossierScreen = card ? { left: plane.styles.left + card.styles.left, top: plane.styles.top + card.styles.top, right: plane.styles.left + card.styles.left + (dossier?.styles.w ?? 0), bottom: plane.styles.top + card.styles.top + (dossier?.styles.max_h ?? 0) } : null;
       run.expect(`at ${w}x${h} dossier clears the flow legend row and canvas bottom with action buttons inside the capped box`,
         Boolean(legendEl) && !find(run.byId("fleet-canvas"), (_e, n) => n.id === "fleet-legend")
@@ -989,23 +989,12 @@ export async function dossier(run) {
       if (w <= 420) {
         const head = run.byId("open-head-t1");
         const headNode = head?.__node();
-        const innerW = (dossier?.styles.w ?? 0) - 28;
-        const headKids = headNode ? headNode.children.filter((c) => typeof c !== "string").map((c) => nodeOf(c)) : [];
-        const nameNode = headKids.find((k) => k.styles.text_size === 16);
-        const gap = headNode?.styles.gap ?? 8;
-        const fixed = headKids.filter((k) => k !== nameNode).reduce((sum, k) => {
-          if (k.styles.w) return sum + k.styles.w;
-          const text = (k.texts ?? []).join("");
-          if (text) return sum + [...text].reduce((wsum, ch) => wsum + (ch === "\u200a" ? 0.16 : ch === " " ? 0.32 : 0.6) * (k.styles.text_size ?? 12), 0);
-          return sum;
-        }, 0) + gap * Math.max(0, headKids.length - 1);
-        run.expect(`at ${w}x${h} compact dossier header hides program icon and short id so the name keeps usable width`,
-          Boolean(headNode) && Boolean(nameNode) && nameNode.calls.some((c) => c[0] === "flex_1") && nameNode.calls.some((c) => c[0] === "min_w" && c[1] === 0)
-            && headKids.some((k) => (k.texts ?? []).join("") === "Claude Code")
-            && !headKids.some((k) => (k.texts ?? []).join("") === "t1")
-            && !headKids.some((k) => k.tag === "image")
-            && innerW - fixed >= 48,
-          { innerW, fixed, remaining: innerW - fixed, kids: headKids.map((k) => ({ tag: k.tag, text: (k.texts ?? []).join(""), styles: k.styles })) });
+        const innerW = dossier.styles.w - 14 - 28 - 4;
+        const name = find(head, (_e, n) => n.tooltip === "Claude Code");
+        const state = find(head, (_e, n) => n.tooltip === "Working · t1");
+        run.expect(`at ${w}x${h} compact dossier keeps a single name line and status with address tooltip`,
+          childrenOf(head).length === 1 && Boolean(state && name) && innerW - 14 - 8 >= 48
+          && name.__node().calls.some(([k]) => k === "truncate") && name.__node().styles.min_w === 0, headNode.styles);
       }
     }
     await run.resize(520, 300);
@@ -1043,7 +1032,7 @@ export async function dossier(run) {
       const dossier = nodeOf(run.byId("card-dossier-t2"));
       const innerW = (dossier.styles?.w ?? 0) - 28;
       const rows = idsWithPrefix(run, "msg-t2-").map((id) => run.byId(id).__node());
-      if (dossier.styles?.w <= 240) {
+      if (dossier.styles?.w <= 252) {
         // Cycle-4 V-C4-05: narrow scoped message rows stack vertically so the body gets the full column.
         const stacked = stackedMessageMetrics(run, "t2");
         run.expect(`at ${w}x${h} narrow dossier stacks message rows with full-width body text and 24px recipient targets`,
@@ -1083,7 +1072,7 @@ export async function dossier(run) {
 
   // Clear carried log/space storage so this independent fresh-start step begins empty; startFresh clears again.
   run.storage.api.clear();
-  await run.step("dossier body rows, truncation heading and PERMISSION label fit at 400/420/520/620/1100", async () => {
+  await run.step("dossier body rows, truncation heading and Permission label fit at 400/420/520/620/1100", async () => {
     const est = (text, size = 11, k = 0.62) => { let w = 0; for (const ch of String(text)) w += (ch === "\u200a" ? 0.17 : ch === " " ? 0.34 : k) * size; return w; };
     const callsOf = (el) => (nodeOf(el).calls ?? []).map((c) => String(c[0]));
     const rawOf = (el) => { const out = []; const walk = (e) => { const n = nodeOf(e); for (const t of n.texts) out.push(t); for (const c of n.children) if (typeof c !== "string") walk(c); }; walk(el); return out.join(""); };
@@ -1097,10 +1086,9 @@ export async function dossier(run) {
       const activity = run.byId(`open-activity-${addr}`);
       if (activity) {
         const ak = childrenOf(activity);
-        const labelText = ak[0] ? rawOf(ak[0]) : "";
-        const sparkText = ak[1] ? rawOf(ak[1]) : "";
-        const gap = nodeOf(activity).styles.gap ?? 8;
-        const total = est(labelText, nodeOf(ak[0]).styles.text_size ?? 11) + gap + est(sparkText, nodeOf(ak[1]).styles.text_size ?? 12);
+        const sparkText = ak[0] ? rawOf(ak[0]) : "";
+        const row = find(dEl, (_e, n) => n.children.includes(activity));
+        const total = nodeOf(childrenOf(row)[0]).styles.w + nodeOf(row).styles.gap + [...sparkText].length * 0.62 * nodeOf(ak[0]).styles.text_size;
         out.rows.activity = { sparkChars: [...sparkText].length, totalW: +total.toFixed(1), contentW, fits: total <= contentW + 0.5, constrained: nodeOf(activity).styles.min_w === 0 || callsOf(activity).includes("min_w") };
       }
       const progress = run.byId(`open-progress-${addr}`);
@@ -1156,8 +1144,8 @@ export async function dossier(run) {
         if (a.rows.progress) run.expect(`${name} at ${w}: progress row fits 400/420/520/620/1100 content`, a.rows.progress.fits && a.rows.progress.meterChars >= 4 && a.rows.progress.meterChars <= 12, a.rows.progress);
         if (a.rows.messagesHeading) run.expect(`${name} at ${w}: message heading with truncation label fits content`, a.rows.messagesHeading.fits, a.rows.messagesHeading);
         if (name === "dossierFields") {
-          const perm = a.labels.find((l) => l.text.includes("P E R M I S S I O N"));
-          run.expect(`dossierFields at ${w}: PERMISSION label cell fits or truncates with tooltip without overlap`, Boolean(perm) && (perm.fits || perm.constrained) && perm.w <= a.contentW, { perm, contentW: a.contentW });
+          const perm = a.labels.find((l) => l.text.includes("Permission"));
+          run.expect(`dossierFields at ${w}: Permission label cell fits or truncates with tooltip without overlap`, Boolean(perm) && (perm.fits || perm.constrained) && perm.w <= a.contentW, { perm, contentW: a.contentW });
           run.expect(`dossierFields at ${w}: all kv labels fit or are constrained with tooltip inside content`, a.labels.every((l) => (l.fits || l.constrained) && l.w <= a.contentW), a.labels);
         }
         await run.key("escape");
@@ -1165,7 +1153,7 @@ export async function dossier(run) {
     }
     // Long dossier flag tags shrink/truncate inside the dossier content width with the full flag tooltip.
     const longReason = "waiting on a very long permission approval description that will not fit in the dossier content width";
-    const fullFlag = `task not sent: ${longReason}`;
+    const fullFlag = `Task not sent: ${longReason}`;
     const flagFx = overview();
     flagFx.terminals = flagFx.terminals.map((t) => (t.address === "t1" ? { ...t, first_message: { sent: false, reason: longReason } } : t));
     await run.startFresh(flagFx);
@@ -1192,7 +1180,7 @@ export async function dossier(run) {
     const flagTag = flagTags[0];
     run.expect("long dossier flag tag shrinks/truncates to content width with full flag tooltip",
       Boolean(flagTag) && flagTag.shrink && flagTag.truncate && Number.isFinite(flagTag.maxW) && flagTag.maxW <= contentW
-        && String(flagTag.tooltip) === fullFlag && flagTag.text.endsWith("…"),
+        && String(flagTag.tooltip) === fullFlag && flagTag.text === fullFlag,
       { contentW, flagTags });
     await run.key("escape");
   });
@@ -1229,16 +1217,16 @@ export async function dossier(run) {
           for (const c of n.children) if (typeof c !== "string") walk(c);
         };
         walk(legend);
-        const summary = statuses.find((s) => [s.text, s.label, s.tooltip].some((v) => v.includes("poll failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("message capture failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("scanning messages")));
+        const summary = statuses.find((s) => [s.text, s.label, s.tooltip].some((v) => v.includes("Poll failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("Message capture failed · retrying")) && [s.text, s.label, s.tooltip].some((v) => v.includes("Scanning messages")));
         const dor = nodeOf(run.byId(`card-dossier-${id}`));
-        const canvasH = h - 38 - 26 - legendH;
+        const canvasH = h - 2 - 44 - 40 - legendH;
         const actionsInside = m && m.acts.every((a) => Boolean(run.byId(a.id)));
         run.expect(`${name} at ${w}x${h} with 3 statuses: legend <=44px, combined status has role/label/tooltip, body >=40px (or >0 at 520), actions inside cap/canvas and no legend overlap`,
           legendH <= 44.01 && Boolean(summary) && Boolean(m) && m.minContent <= m.cap + 0.5 && (w === 520 ? m.bodyH > 0 : m.bodyH >= 40) && dor.styles.max_h <= canvasH - 16 + 1e-6 && actionsInside,
           { legendH, statuses, summary: Boolean(summary), metrics: m, maxH: dor.styles.max_h, canvasH });
         if (w === 520) {
           const focusEl = run.byId(`act-focus-${id}`);
-          run.expect("520 dossier uses compact actions under stacked statuses", Boolean(focusEl) && plainText(textOf(focusEl)) === "FOCUS", focusEl ? plainText(textOf(focusEl)) : null);
+          run.expect("520 dossier uses compact actions under stacked statuses", Boolean(focusEl) && plainText(textOf(focusEl)) === "Focus", focusEl ? plainText(textOf(focusEl)) : null);
         }
         cleanup();
         await run.key("escape");
@@ -1254,12 +1242,12 @@ export async function dossier(run) {
     run.expect("dense fan overview shows web with no rail and no docs area", !run.byId("fleet-rail") && Boolean(run.byId("area-space:s1")) && !run.byId("area-space:s2"));
     expectVisibleCards(run, ["card-k0", "card-k1", "card-k2", "card-k3", "card-k4", "card-k5", "card-k6", "card-k7", "card-k8", "card-p"], "dense fan overview");
     run.expect("dense fan header counts ten live, three blocked, one working, nine headless",
-      run.hasText("10 L I V E")
-      && run.hasText("03 B L O C K E D")
-      && run.hasText("01 W O R K I N G")
-      && run.hasText("09 H E A D L E S S"),
+      run.hasText("10 live")
+      && run.hasText("3 blocked")
+      && run.hasText("1 working")
+      && run.hasText("9 headless"),
       run.textNorm().slice(0, 260));
-    run.expect("web area label shows exact dense fan count and blocked count", normText(run.byId("area-space:s1")) === "W E B 10 3 main", normText(run.byId("area-space:s1")));
+    run.expect("web area label shows exact dense fan count and blocked count", normText(run.byId("area-space:s1")) === "web 10 3 main", normText(run.byId("area-space:s1")));
     const paint = currentPaint(run, "dense fan");
     const childIds = Array.from({ length: 9 }, (_, i) => `card-k${i}`);
     const rows = expectWrappedFanGeometry(run, paint, { parentCardId: "card-p", childCardIds: childIds, label: "dense fan" });

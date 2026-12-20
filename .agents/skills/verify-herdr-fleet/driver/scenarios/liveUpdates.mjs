@@ -1,5 +1,6 @@
+import { toggleIs } from "../chrome.mjs";
 // Scenario recipe for live updates, finished agents, controllable host replies and activity.
-import { nodeOf, textOf } from "../element.mjs";
+import { find, nodeOf, textOf } from "../element.mjs";
 
 const BASE_TIME = 1_700_000_000_000;
 
@@ -55,7 +56,7 @@ export async function liveUpdates(run) {
     );
     run.expect("failed poll leaves no finished extras", run.fleet.extra.length === 0, run.fleet.extra);
     run.expect("older finished card is hidden by default", !run.byId("card-t8"));
-    run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed poll shows poll failed status and not the neutral empty legend", run.hasText("Poll failed · retrying") && !run.hasText("No messages seen yet"), run.textNorm().slice(-240));
     const statusNodes = [];
     const walkLegend = (e) => {
       const n = nodeOf(e);
@@ -64,7 +65,7 @@ export async function liveUpdates(run) {
     };
     walkLegend(run.byId("fleet-legend"));
     run.expect("capture status row exposes role=status and an accessibility label with its full text",
-      statusNodes.some((s) => s.text.includes("poll failed · retrying") && String(s.label).includes("poll failed · retrying")), statusNodes);
+      statusNodes.some((s) => s.text.includes("Poll failed · retrying") && String(s.label).includes("Poll failed · retrying")), statusNodes);
 
     host.clearHcHook("ls");
     let fired = 0;
@@ -81,7 +82,7 @@ export async function liveUpdates(run) {
     );
     run.expect("timer poll notifies the view", poll.notify >= 1, { notify: poll.notify });
     run.expect("recovered poll brings finished t8 into extra", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
-    run.expect("recovered poll clears the poll failed status", !run.hasText("poll failed · retrying"), run.textNorm().slice(-240));
+    run.expect("recovered poll clears the poll failed status", !run.hasText("Poll failed · retrying"), run.textNorm().slice(-240));
     run.expect("older card still hidden until f", !run.byId("card-t8"));
 
     host.setHcHook("ls", () => ({ code: 1, stdout: "", stderr: "core busy" }));
@@ -91,14 +92,14 @@ export async function liveUpdates(run) {
     });
     run.expect("failed poll after success fires one 10s timer", fired === 1, fired);
     run.expect("failed poll after a success retains last-known finished extras", run.fleet.extra.some((t) => t.address === "t8"), run.fleet.extra);
-    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("poll failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed poll after a success shows poll failed status and not the neutral empty legend", run.hasText("Poll failed · retrying") && !run.hasText("No messages seen yet"), run.textNorm().slice(-240));
     run.expect("older card still hidden while poll is degraded", !run.byId("card-t8"));
     host.clearHcHook("ls");
     await run.act("fireTimer", { ms: 10000 }, async () => {
       fired = await host.fireTimers(10000);
       await run.render();
     });
-    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("poll failed · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
+    run.expect("second recovery clears poll failed and keeps finished extras", fired === 1 && !run.hasText("Poll failed · retrying") && run.fleet.extra.some((t) => t.address === "t8"), { fired, text: run.textNorm().slice(-240), extra: run.fleet.extra });
 
     await run.key("f");
     const toggle = run.current.actions.at(-1);
@@ -108,7 +109,7 @@ export async function liveUpdates(run) {
       run.byId("card-t8") ? textOf(run.byId("card-t8")) : null,
     );
     run.expect("f persists finished=true", run.storageData.finished === "true", run.storageData.finished);
-    run.expect("footer says finished on", run.hasText("finished on"), run.textNorm().slice(-200));
+    run.expect("footer shows Finished checked", toggleIs(run, "finished", true), run.textNorm().slice(-200));
     run.expect(
       "f action changes the finished storage flag (plus history for newly shown t8)",
       Boolean(toggle.delta.storageChanges.finished)
@@ -117,7 +118,7 @@ export async function liveUpdates(run) {
     );
     await run.key("f");
     run.expect("second f hides the older card", !run.byId("card-t8"));
-    run.expect("second f persists finished=false", run.storageData.finished === "false", run.storageData.finished);
+    run.expect("second f unchecks Finished and persists false", toggleIs(run, "finished", false) && run.storageData.finished === "false", run.storageData.finished);
   });
 
   run.storage.api.clear();
@@ -146,11 +147,11 @@ export async function liveUpdates(run) {
     run.expect("ending is stamped in the stored ended map", endedAfter.t2 === endedAt, endedAfter);
     run.expect("recent ended card t2 stays visible", Boolean(run.byId("card-t2")));
     run.expect(
-      "ended card carries its EXITED reason tag",
-      norm(textOf(run.byId("card-t2"))).includes("EXITED"),
+      "ended card carries its Exited reason tag",
+      norm(textOf(run.byId("card-t2"))).includes("Exited"),
       run.byId("card-t2") ? textOf(run.byId("card-t2")) : null,
     );
-    run.expect("header counts one ended agent", run.hasText("01 E N D E D"), run.textNorm().slice(0, 200));
+    run.expect("header counts one ended agent", run.hasText("1 ended"), run.textNorm().slice(0, 200));
 
     await run.clickCard("card-t2");
     const openAction = run.current.actions.at(-1);
@@ -162,7 +163,7 @@ export async function liveUpdates(run) {
     const dossier = run.byId("card-dossier-t2");
     run.expect("ended dossier card-dossier-t2 is open", Boolean(dossier) && run.isOpen("t2"));
     const dt = norm(textOf(dossier));
-    run.expect("ended dossier shows ended state", dt.includes("E N D E D"), dt);
+    run.expect("ended dossier shows ended state", dt.includes("Ended"), dt);
     run.expect("ended dossier shows reason and exit code", dt.includes("exited · exit 0"), dt);
 
     for (const id of ["act-focus-t2", "act-peek-t2"]) {
@@ -170,7 +171,7 @@ export async function liveUpdates(run) {
       run.expect(`${id} exists on the ended dossier`, Boolean(b));
       run.expect(`${id} has no click handler`, b ? clickHandlers(b).length === 0 : false, b ? clickHandlers(b).map((h) => h.event) : null);
       run.expect(`${id} explains the disabled ended state with a tooltip and drops active shortcut glyphs`,
-        Boolean(b) && nodeOf(b).tooltip === "agent ended (not live)" && !/[↵␣⇧]/.test(norm(textOf(b))),
+        Boolean(b) && nodeOf(b).tooltip === "Agent ended (not live)" && !/[↵␣⇧]/.test(norm(textOf(b))),
         b ? { tip: nodeOf(b).tooltip, text: norm(textOf(b)) } : null);
       let error = null;
       try { await run.click(id); } catch (e) { error = String(e?.message ?? e); }
@@ -202,7 +203,7 @@ export async function liveUpdates(run) {
       Boolean(run.byId("card-t2")) && Boolean(run.byId("card-t8")),
       { t2: Boolean(run.byId("card-t2")), t8: Boolean(run.byId("card-t8")) },
     );
-    run.expect("f on shows finished on and stores the flag", run.hasText("finished on") && run.storageData.finished === "true");
+    run.expect("f checks Finished and stores the flag", toggleIs(run, "finished", true) && run.storageData.finished === "true");
     await run.key("f");
     run.expect("f off hides both ended cards again", !run.byId("card-t2") && !run.byId("card-t8"));
 
@@ -231,7 +232,7 @@ export async function liveUpdates(run) {
     run.expect("all reads remain pending before resolution", pending.length === 3, pending.map((p) => p.address));
     run.expect("no message edge before the delayed response", !run.byId("edge-t2-t1") && !run.byId("edge-t1-t2"));
     run.expect("no stored message log before the delayed response", run.storageData.log === undefined, run.storageData.log);
-    run.expect("pending delayed read shows a scanning cue instead of the neutral empty legend", run.hasText("scanning messages") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("pending delayed read shows a scanning cue instead of the neutral empty legend", run.hasText("Scanning messages") && !run.hasText("No messages seen yet"), run.textNorm().slice(-240));
 
     await run.act("resolveRead", { address: "t1" }, async () => {
       const idx = pending.findIndex((p) => p.address === "t1");
@@ -258,7 +259,7 @@ export async function liveUpdates(run) {
 
     for (const p of pending.splice(0)) p.resolve({ code: 0, stdout: "", stderr: "" });
     await run.render();
-    run.expect("draining pending reads clears the scanning cue", !run.hasText("scanning messages") && !run.hasText("message capture failed · retrying"), run.textNorm().slice(-240));
+    run.expect("draining pending reads clears the scanning cue", !run.hasText("Scanning messages") && !run.hasText("Message capture failed · retrying"), run.textNorm().slice(-240));
     host.clearHcHook();
   });
 
@@ -279,7 +280,7 @@ export async function liveUpdates(run) {
     });
     await run.startFresh(f);
     await run.resize(1100, 700);
-    run.expect("failed read reports message capture failed and not the neutral empty legend", run.hasText("message capture failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("failed read reports message capture failed and not the neutral empty legend", run.hasText("Message capture failed · retrying") && !run.hasText("No messages seen yet"), run.textNorm().slice(-240));
     run.expect("failed read did not draw the message edge", !run.byId("edge-t1-t2") && !run.byId("edge-t2-t1"), run.view().ids);
     const countT2 = () => host.state.hcCalls.filter((a) => a[0] === "read" && a[1] === "t2").length;
     run.expect("first t2 read failed once", countT2() === 1, host.state.hcCalls.filter((a) => a[0] === "read"));
@@ -288,7 +289,7 @@ export async function liveUpdates(run) {
     host.clock.advance(1000);
     await run.act("fireRetryTimer1", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
     run.expect("first bounded-backoff retry issues the second t2 read and fails", countT2() === 2 && t2Attempts === 2, { count: countT2(), t2Attempts });
-    run.expect("still degraded after the second failure", run.hasText("message capture failed · retrying"), run.textNorm().slice(-240));
+    run.expect("still degraded after the second failure", run.hasText("Message capture failed · retrying"), run.textNorm().slice(-240));
     host.clock.advance(1000);
     await run.act("fireRetryTimer2", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
     run.expect("second failure backs off instead of retrying every second", countT2() === 2, { count: countT2(), t2Attempts });
@@ -296,7 +297,7 @@ export async function liveUpdates(run) {
     await run.act("fireRetryTimer3", { ms: 1000 }, async () => { await host.fireTimers(1000); await run.render(); });
     run.expect("third timer retry succeeds without a turn advance", countT2() === 3 && t2Attempts === 3, { count: countT2(), t2Attempts });
     run.expect("recovered read draws the message edge and stores the log", Boolean(run.byId("edge-t1-t2") || run.byId("edge-t2-t1")) && String(run.storageData.log ?? "").includes("Retry hello"), { ids: run.view().ids, log: run.storageData.log });
-    run.expect("recovered read clears the failure status", !run.hasText("message capture failed · retrying") && !run.hasText("no messages seen yet"), run.textNorm().slice(-240));
+    run.expect("recovered read clears the failure status", !run.hasText("Message capture failed · retrying") && !run.hasText("No messages seen yet"), run.textNorm().slice(-240));
     run.expect("the failed read recovered on the same turn value", run.fleet.turns.t2 === 2, run.fleet.turns);
     host.clearHcHook();
   });
@@ -375,6 +376,9 @@ export async function liveUpdates(run) {
     await run.startFresh(fixtures.liveUpdates());
     const initialRuns = sparkRuns(run.byId("card-t1"));
     const initialText = initialRuns.map((r) => r.text).join("");
+    run.expect("busy cells use working ink", initialRuns.some((r) => r.color === run.fleet.tokens.working), initialRuns);
+    const idle = find(run.byId("card-summary-t3"), (_e, n) => n.styles.h === 2 && n.styles.bg === run.fleet.tokens.border);
+    run.expect("known idle time has a quiet two-pixel floor", Boolean(idle) && nodeOf(idle).calls.some(([k]) => k === "w_full"), idle?.__node().styles);
     const hist0 = jsonStore(run.storageData.history);
     run.expect("initial card spark renders braille cells", /[\u2800-\u28ff]/.test(initialText), initialText);
     run.expect(
@@ -411,7 +415,7 @@ export async function liveUpdates(run) {
     run.expect("spark changes again after blocked time elapses", afterTimeText !== afterStatusText, { afterStatusText, afterTimeText });
     run.expect(
       "spark draws blocked time in the blocked color",
-      afterTime.some((r) => r.color === host.state.theme.blocked),
+      afterTime.some((r) => r.color === run.fleet.tokens.blocked),
       afterTime,
     );
     const histAfter = jsonStore(run.storageData.history);

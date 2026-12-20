@@ -211,7 +211,7 @@ async function checkShim() {
       const run = new Run({ fleet: Fleet, outDir: join(tmp, "out"), workDir: join(tmp, "work"), fixtureName: "overview", fixture: overview() });
       await run.init();
       const card = Boolean(run.byId("card-t1"));
-      const header = run.hasText("F L E E T");
+      const header = run.hasText("Fleet");
       say(card && header, `harness smoke render (card t1: ${card}, header: ${header})`);
     } finally {
       rmSync(tmp, { recursive: true, force: true });

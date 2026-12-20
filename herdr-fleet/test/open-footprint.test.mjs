@@ -207,20 +207,20 @@ const bigFleet = () => {
 };
 
 test("fits is strict and computed from the closed layout near and beyond the threshold", () => {
-  // Closed content height + MARGIN is 518 at 1600 wide. At exactly 518 every area/card fits;
+  // Closed content height + MARGIN is 542 at 1600 wide. At exactly 542 every area/card fits;
   // opening t1 pushes its area far past the view, but fits must stay true.
-  const closed = layoutCanvas(tree(), [], 1600, { height: 518 });
+  const closed = layoutCanvas(tree(), [], 1600, { height: 542 });
   assert.equal(closed.fits, true);
-  for (const a of closed.areas) assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= 1600 && a.y + a.h <= 518, `${a.id} inside view`);
-  for (const n of closed.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 518, `${n.id} inside view`);
-  const opened = layoutCanvas(tree(), [], 1600, { height: 518, open: { id: "t1", h: 800 } });
-  assert.ok(Math.max(...opened.areas.map((a) => a.y + a.h + MARGIN)) > 518, "expanded areas exceed the view");
+  for (const a of closed.areas) assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.w <= 1600 && a.y + a.h <= 542, `${a.id} inside view`);
+  for (const n of closed.nodes) assert.ok(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1600 && n.y + n.h <= 542, `${n.id} inside view`);
+  const opened = layoutCanvas(tree(), [], 1600, { height: 542, open: { id: "t1", h: 800 } });
+  assert.ok(Math.max(...opened.areas.map((a) => a.y + a.h + MARGIN)) > 542, "expanded areas exceed the view");
   assert.equal(opened.fits, true, "opening never flips fits");
 
-  // One pixel short fails strictly; the old 110% tolerance accepted 518 <= 569.8.
-  const closedBelow = layoutCanvas(tree(), [], 1600, { height: 517 });
+  // One pixel short fails strictly; the old 110% tolerance accepted 542 <= 595.1.
+  const closedBelow = layoutCanvas(tree(), [], 1600, { height: 541 });
   assert.equal(closedBelow.fits, false);
-  assert.equal(layoutCanvas(tree(), [], 1600, { height: 517, open: { id: "t1", h: 300 } }).fits, false);
+  assert.equal(layoutCanvas(tree(), [], 1600, { height: 541, open: { id: "t1", h: 300 } }).fits, false);
 
   const big = bigFleet();
   const bigClosed = layoutCanvas(big, [], 1600, { height: 900 });

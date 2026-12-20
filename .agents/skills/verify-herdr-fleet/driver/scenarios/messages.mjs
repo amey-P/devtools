@@ -43,13 +43,13 @@ export async function messages(run) {
   await run.step("empty log shows the no-messages legend, message edges hide it", async () => {
     await run.startFresh(overview());
     await run.resize(1100, 700);
-    run.expect("empty log legend shows no messages seen yet", run.hasText("no messages seen yet"));
+    run.expect("empty log legend shows No messages seen yet", run.hasText("No messages seen yet"));
     const emptyEdges = run.view().ids.filter((id) => id.startsWith("edge-"));
     run.expect("empty log has no message edge ids", emptyEdges.length === 0, emptyEdges);
 
     await run.startFresh(fixture);
     await run.resize(1100, 700);
-    run.expect("message legend hides the no-messages note once edges exist", !run.hasText("no messages seen yet"));
+    run.expect("message legend hides the no-messages note once edges exist", !run.hasText("No messages seen yet"));
     const edgeIds = run.view().ids.filter((id) => id.startsWith("edge-"));
     run.expect("messages fixture shows both message edge ids", edgeIds.includes("edge-t1-t2") && edgeIds.includes("edge-t2-t1"), edgeIds);
   });
@@ -99,7 +99,7 @@ export async function messages(run) {
 
   await run.step("dossier lists messages and the recipient link selects the other agent", async () => {
     await run.clickCard("card-t2");
-    run.expect("message log heading", run.hasText("M E S S A G E S · 2"));
+    run.expect("message log heading", run.hasText("Messages · 2"));
     run.expect("message text shown", run.hasText(MESSAGE_TEXT));
     expectMessageRows(run, "t2", T2_DOSSIER_ROWS, "dossier");
     const link = findMsgTo(run);
@@ -217,7 +217,7 @@ export async function messages(run) {
     run.expect("opposite edge t1->t2 remains x1", msgEdge ? textOf(msgEdge) === "×1" : false, msgEdge ? textOf(msgEdge) : null);
     run.expect("opposite edge t1->t2 keeps its original tooltip", msgEdge?.__node().tooltip === MESSAGE_TOOLTIP, msgEdge?.__node().tooltip ?? null);
 
-    run.expect("t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    run.expect("t1 dossier heading shows three messages", run.hasText("Messages · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "new message dossier");
 
     await run.coldReopen();
@@ -250,7 +250,7 @@ export async function messages(run) {
     run.expect("cold reopen storage keeps the original hc note", coldNote?.about === "t2" && coldNote?.to === "t1" && coldNote?.text === NOTE_TEXT, coldNote ?? null);
 
     await run.clickCard("card-t1");
-    run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("M E S S A G E S · 3"));
+    run.expect("cold reopen t1 dossier heading shows three messages", run.hasText("Messages · 3"));
     expectMessageRows(run, "t1", T1_DOSSIER_ROWS_GROWN, "cold reopen after new message");
   });
 
@@ -328,14 +328,14 @@ export async function messages(run) {
     );
 
     await run.clickCard("card-t2");
-    run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("M E S S A G E S · 1 0"));
+    run.expect("ten-message dossier heading counts all 10 stored messages", run.hasText("Messages · 10"));
     expectMessageRows(run, "t2", TEN_MESSAGE_CAP_ROWS, "ten-message cap");
     const rows = messageRows(run, "t2");
     const dossierText = norm(textOf(run.byId("card-dossier-t2")));
     const hiddenIndicator = dossierText.match(/\+\d+|\bmore\b|\bhidden\b/i);
     run.expect(
-      "ten-message dossier shows the latest 8 of 10 truncation label",
-      dossierText.includes("M E S S A G E S · 1 0") && dossierText.includes("latest 8 of 10"),
+      "ten-message dossier shows the Latest 8 of 10 truncation label",
+      dossierText.includes("Messages · 10") && dossierText.includes("Latest 8 of 10"),
       { dossierText },
     );
     run.expect(
@@ -422,7 +422,9 @@ function messageRows(run, addr) {
         const iconEl = an.children.find((c) => typeof c !== "string");
         const srcCall = iconEl?.__node().calls?.find((c) => c[0] === "src");
         const icon = srcCall ? String(srcCall[1]).split("/").pop().replace(/\.svg$/, "") : "";
-        arrow = `${icon} ${textOf(arrowEl)}`.trim();
+        const peer = an.tooltip;
+        run.expect("peer name visible with address in tooltip", textOf(arrowEl) === peer.split(" ").slice(1).join(" "), peer);
+        arrow = `${icon} ${peer}`.trim();
       }
       rows.push({ id: n.id, arrowId, arrow, text: rowEl ? textOf(rowEl) : null });
     }

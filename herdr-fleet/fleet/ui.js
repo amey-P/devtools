@@ -50,7 +50,7 @@ export const alpha = (color, a) => `#${String(color).slice(1, 7)}${Math.round(Ma
 export const heading = (t, s) => div().flex_none().text_size(FS.label).font_weight(FW.medium).text_color(t.muted).whitespace_nowrap().child(s);
 
 /** A keycap: the key a control answers to, quiet and mono. @param {Theme} t @param {string} k */
-export const keycap = (t, k) => div().flex_none().h(18).px(4).flex().items_center().rounded(3).border(1).border_color(t.hairline)
+export const keycap = (t, k) => div().flex_none().h(18).px(4).flex().items_center().rounded(R.control).border(1).border_color(t.hairline)
   .font_family(FONT.mono).text_size(FS.caption).text_color(t.dim).whitespace_nowrap().child(k);
 
 /** A pill for the one tag that is a state (a blocked or error kind); other tags are plain text. @param {Theme} t @param {string} s @param {string} status @param {{ tip?: string, maxW?: number }} [o] */
@@ -142,19 +142,19 @@ export function meter(pct, cells = 12) {
 /**
  * A button: sans sentence-case label, optional leading icon and trailing keycap; it stops the press
  * so the window doesn't drag. Button role, accessible label, tab stop when enabled, disabled state
- * and no click handler when off, 28px target, a 3:1 border, and a 2px focus ring.
+ * and no click handler when off, 28px target, a 3:1 border, and a focus outline.
  * `primary` fills it with the theme's solid pair: use it for one action per panel.
  * @param {Theme} t @param {string} id @param {string} text @param {() => void} act @param {boolean} [on] @param {string | null} [ico]
- * @param {{ key?: string | null, primary?: boolean, compact?: boolean, tip?: string }} [o]
+ * @param {{ key?: string | null, primary?: boolean, compact?: boolean, inactive?: boolean, tip?: string }} [o]
  */
 export function button(t, id, text, act, on = true, ico = null, o = {}) {
   const primary = Boolean(o.primary) && on;
   const color = primary ? (t.primaryText ?? t.background) : on ? t.foreground : t.dim;
   return div().id(id).flex_none().px(o.compact ? 6 : 10).h(28).min_h(28).flex().items_center().gap(6).border(1).rounded(R.control)
-    .border_color(primary ? (t.primary ?? t.foreground) : on ? t.border : t.hairline)
-    .when(primary, (e) => e.bg(t.primary ?? t.foreground))
+    .border_color(on ? t.border : t.hairline)
+    .when(primary, (e) => e.bg(t.primary))
     .text_size(FS.label).font_weight(FW.medium).text_color(color).whitespace_nowrap()
-    .role("button").accessibility_label(o.key ? `${text} (${o.key})` : text).disabled(!on)
+    .when(!o.inactive, (e) => e.role("button").accessibility_label(o.key ? `${text} (${o.key})` : text)).disabled(!on)
     .when(Boolean(o.tip), (e) => e.tooltip(o.tip))
     .when(Boolean(ico), (e) => e.child(ic(ico, 12, color)))
     .when(Boolean(text), (e) => e.child(text))
@@ -162,7 +162,7 @@ export function button(t, id, text, act, on = true, ico = null, o = {}) {
     .when(on, (e) => e.cursor_pointer()
       .hover((s) => (primary ? s.opacity(0.9) : s.bg(t.hover)))
       .active((s) => s.opacity(0.8))
-      .focus((s) => s.border_color(t.focus ?? t.foreground))
+      .focus((s) => s.border_color(t.focus))
       .transition("opacity", FAST)
       .tab_stop(true)
       .on_click((_e, cx) => { cx.stop_propagation(); act(); }))
@@ -175,17 +175,22 @@ export const tilde = (p, home) => (p && home && p.startsWith(home) ? `~${p.slice
 /**
  * A braille activity strip: `cols` columns over the last hour, taller where the agent worked.
  * Busy time draws in the working hue, blocked time in the blocked hue, the idle floor in a quiet
- * line color. Runs of one color make one span each.
+ * border color. Runs of one color make one span each.
  * @param {Theme} t @param {[number, string][] | undefined} list @param {number} now @param {number} cols
  */
 export function spark(t, list, now, cols, dim = false) {
-  /** @type {{ color: import("gpui-kit").Color, text: string }[]} */
+  /** @type {{ color: import("gpui-kit").Color, text: string, idle: boolean }[]} */
   const runs = [];
   for (const x of buckets(list, now, cols, 3600000 / cols)) {
-    const color = dim ? t.hairline : x.blocked ? t.blocked : x.busy > 0 ? (t.working ?? t.foreground) : (t.lineDim ?? t.dim);
+    const color = dim ? t.lineDim : x.blocked ? t.blocked : x.busy > 0 ? t.working : t.border;
+    const idle = x.known && !x.busy;
     const ch = cell(x);
-    if (runs.at(-1)?.color === color) runs.at(-1).text += ch;
-    else runs.push({ color, text: ch });
+    if (runs.at(-1)?.color === color && runs.at(-1).idle === idle) runs.at(-1).text += ch;
+    else runs.push({ color, text: ch, idle });
   }
-  return h_flex().flex_none().font_family(term()).text_size(FS.caption).tooltip("Last hour: busy, blocked and idle time").children(runs.map((r) => div().font_family(term()).text_color(r.color).whitespace_nowrap().child(r.text)));
+  // A short rule spans exactly the known idle columns. Leave unknown time blank.
+  return h_flex().flex_none().font_family(term()).text_size(FS.caption).tooltip("Last hour: busy, blocked and idle time")
+    .children(runs.map((r) => div().font_family(term()).text_color(r.color).whitespace_nowrap()
+      .when(r.idle, (e) => e.relative().child(div().absolute().bottom(2).left(0).w_full().h(2).bg(r.color)))
+      .child(r.text)));
 }
