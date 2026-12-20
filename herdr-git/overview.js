@@ -10,7 +10,7 @@ import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { run, spaces, panes } from "herdr";
 import { ICON, ago, alpha, plural, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
-import { isBaseBranch } from "./load.js";
+import { baseLabel } from "./load.js";
 import { agentsByWorktree, sortWorktrees, attention, totals } from "./worktrees.js";
 
 /** @import { Theme, WorktreeSummary, Worktree, Operation } from "./types" */
@@ -121,13 +121,6 @@ function chip(text, color, icon = null) {
 }
 
 /**
- * The base branch's short name: "origin/main" → "main".
- * @param {string} ref
- * @returns {string}
- */
-const shortBase = (ref) => ref.replace(/^[^/]+\//, "");
-
-/**
  * The rail color for an attention rank.
  * @param {number} rank
  * @param {WorktreeSummary} w
@@ -171,7 +164,6 @@ function card(g, w, agents, t) {
   const rank = attention(w, agents), rail = rankColor(rank, w, t);
   const dirty = (s?.changes.size ?? 0), conflicts = s?.conflicts.length ?? 0;
   const branch = w.branch ?? (w.head ? `@ ${w.head.slice(0, 7)}` : "?");
-  const isBase = isBaseBranch(w.branch, w.base?.ref ?? null);
 
   const line1 = h_flex().h(20).gap(7).items_center().min_w(0)
     .when(agents.length > 0, (e) => e.child(h_flex().flex_none().gap(3).children(agents.slice(0, 4).map((a) => agentGlyph(a, t)))))
@@ -180,13 +172,13 @@ function card(g, w, agents, t) {
     .when(here, (e) => e.child(chip("here", t.accent)))
     .when(Boolean(w.op), (e) => e.child(chip(opShort(w.op), t.blocked)))
     .when(conflicts > 0, (e) => e.child(chip(plural(conflicts, "conflict"), t.ansi1)))
-    .when(Boolean(w.base) && !isBase && (w.base.ahead > 0 || w.base.behind > 0), (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(10.5)
+    .when(Boolean(w.base) && (w.base.ahead > 0 || w.base.behind > 0), (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(10.5)
       .when(w.base.ahead > 0, (e) => e.child(div().text_color(t.ansi2).child(`↑${compact(w.base.ahead)}`)))
       .when(w.base.behind > 0, (e) => e.child(div().text_color(t.blocked).child(`↓${compact(w.base.behind)}`)))
-      .child(div().text_color(t.dim).child(shortBase(w.base.ref)))))
+      .child(div().text_color(t.dim).child(w.base.ref))))
     .when(Boolean(s?.upstream) && ((s?.ahead ?? 0) > 0 || (s?.behind ?? 0) > 0), (e) => e.child(chip(
       [s.ahead ? `↑${s.ahead}` : "", s.behind ? `↓${s.behind}` : ""].filter(Boolean).join(" ") + " remote", t.ansi4)))
-    .when(Boolean(s) && !s?.upstream && !isBase && Boolean(w.branch), (e) => e.child(div().flex_none().text_size(10).italic().text_color(alpha(t.dim, "bb")).child("local only")))
+    .when(Boolean(s) && !s?.upstream && Boolean(w.branch), (e) => e.child(div().flex_none().text_size(10).italic().text_color(alpha(t.dim, "bb")).child("local only")))
     .when(w.locked, (e) => e.child(chip("locked", t.dim)))
     .when(w.prunable, (e) => e.child(chip("missing", t.ansi1)))
     .child(div().id(`ov-open-${w.path}`).size(20).flex_none().rounded(5).flex().items_center().justify_center().cursor_pointer()
@@ -234,7 +226,10 @@ export function overview(g, t) {
     .child(v_flex().min_w(0).gap(1)
       .child(h_flex().gap(6).items_center().min_w(0)
         .child(div().text_size(14).font_semibold().truncate().child(name))
-        .when(Boolean(g.base), (e) => e.child(div().flex_none().px(5).h(15).flex().items_center().rounded(4).bg(t.raised).text_size(9.5).font_medium().text_color(t.muted).child(`vs ${g.base}`))))
+        .child(div().id("base-picker").h(24).px(6).flex().items_center().min_w(0).rounded(4).cursor_pointer()
+          .role("button").tab_stop(true).focus(st => st.border_1().border_color(t.accent)).hover(st => st.bg(t.hover))
+          .tooltip(baseLabel(g.base)).on_click((_e, cx) => { g.picking = !g.picking; cx.notify(); })
+          .child(div().truncate().child(baseLabel(g.base) + " ▾"))))
       .child(div().text_size(11).text_color(sum.blocked || sum.conflicted ? t.blocked : t.dim).truncate().child(facts.join(" · "))))
     .child(div().flex_1())
     .when(stashes > 0, (e) => e.child(h_flex().flex_none().px(7).h(20).gap(4).items_center().rounded(10).bg(alpha(t.ansi5, "1f")).text_color(t.ansi5).text_size(11).font_medium()
@@ -244,6 +239,14 @@ export function overview(g, t) {
       .on_click((_e, cx) => g.refresh(cx))
       .child(g.loading ? "…" : svg(ICON("refresh")).size(14)));
 
+  if (g.picking) {
+    const choices = [null, ...g.refs.branches.map(b => b.name)];
+    return v_flex().size_full().child(header).child(v_flex().id("base-options").flex_1().min_h(0).overflow_y_scrollbar().px(12)
+      .children(choices.map((name, i) => div().id(`base-${i}`).h(30).flex_none().px(8).flex().items_center().cursor_pointer()
+        .role("button").tab_stop(true).hover(st => st.bg(t.hover)).focus(st => st.border_1().border_color(t.accent))
+        .on_click((_e, cx) => g.chooseBase(name, cx))
+        .child((name === g.choice ? "✓ " : "") + (name ?? "Automatic")))));
+  }
   const body = div().flex_1().min_h(0).relative();
   if (!list.length) return v_flex().size_full().child(header).child(body.child(g.empty(t, g.loading ? "Reading worktrees…" : "No worktrees", "")));
   return v_flex().size_full().child(header)

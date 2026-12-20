@@ -21,7 +21,7 @@ export interface Status {
   /** null when detached. */
   branch: string | null;
   /** null before the first commit. */
-  oid: string | null;
+  oid: Oid | null;
   upstream: string | null;
   ahead: number;
   behind: number;
@@ -217,13 +217,16 @@ export interface Insight {
   recent: RecentCommit[];
   /** Upstream commits HEAD doesn't have, newest first. */
   incoming: RecentCommit[];
-  /** HEAD against the base branch, null when there is none. */
-  base: BaseDelta | null;
 }
 
-/** A checkout against the base branch (loadBase()). */
+export type Oid = string & { readonly __oid: unique symbol };
+export type Base =
+  | { kind: "none"; reason: "missing" | "invalid" }
+  | { kind: "resolved"; ref: string; name: string; oid: Oid; source: "config" | "local" | "remote-fallback" | "picker" };
+export type Range = { base: Oid; head: Oid };
+export type Mode = "current" | "all" | "ahead";
 export interface BaseDelta {
-  /** The base branch, e.g. "origin/main". */
+  range: Range;
   ref: string;
   /** Commits on HEAD that the base doesn't have. */
   ahead: number;
@@ -242,12 +245,12 @@ export type WorktreeSummary = Worktree & (
   | { kind: "read"; status: Status; tip: Tip | null; op: Operation | null; base: BaseDelta | null; error: string | null }
 );
 export interface Tip { subject: string; at: number }
-export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; all: boolean; since: boolean };
+export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; mode: Mode | "auto"; choice: string | null };
 type Current = { status: Status | null; op: Operation | null; delta: BaseDelta | null };
-export type Page = { refs: RefsState; base: string | null } & (
+export type Page = { refs: RefsState; base: Base } & (
   | { kind: "overview"; rows: WorktreeSummary[] }
   | (Current & { kind: "sidebar"; insight: Insight | null })
-  | (Current & { kind: "detail"; commits: Commit[] })
+  | (Current & { kind: "detail"; mode: Mode; commits: Commit[] })
 );
 export type Read<T> = { kind: "ok"; value: T } | { kind: "failed"; error: string };
 export type Scan<T> = Read<T> | { kind: "stale"; value: T; error: string };

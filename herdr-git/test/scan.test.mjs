@@ -7,7 +7,7 @@ const oid = "a".repeat(40);
 const list = (name) => `worktree /${name}\0HEAD ${oid}\0branch refs/heads/${name}\0\0`;
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const failed = { code: 128, stdout: "", stderr: "permission denied" };
-const request = { surface: "window", drill: false, all: false, since: false };
+const request = { surface: "window", drill: false, mode: "auto", choice: null };
 function runners({ worktrees = ok(list("main") + list("task")), bad, read = async () => null } = {}) {
   const calls = [];
   const gitAt = async (path, args) => {

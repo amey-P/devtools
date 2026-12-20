@@ -185,19 +185,6 @@ test("worktrees: left-right counts", async () => {
   assert.equal(parseLeftRight("fatal: bad revision"), null);
 });
 
-test("loadBase: config, then origin/HEAD, then main/master/trunk", async () => {
-  const { loadBase } = await import("../load.js");
-  const git = (table) => async (args) => {
-    const hit = table[args.join(" ")];
-    return hit != null ? { code: 0, stdout: hit, stderr: "" } : { code: 1, stdout: "", stderr: "" };
-  };
-  assert.equal(await loadBase(git({ "config --get herdr.base": "develop\n", "symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n" })), "develop");
-  assert.equal(await loadBase(git({ "symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n" })), "origin/main");
-  assert.equal(await loadBase(git({ "rev-parse --verify --quiet refs/heads/master": "abc\n" })), "master");
-  assert.equal(await loadBase(git({})), null);
-  assert.equal(await loadBase(async () => { throw new Error("offline"); }), null);
-});
-
 test("pool runs everything, a few at a time", async () => {
   const { pool } = await import("../load.js");
   let live = 0, peak = 0;
@@ -229,7 +216,7 @@ test("agentsByWorktree: deepest worktree wins, other machines and plain shells d
 
 test("attention and order: conflicts, blocked, done, dirty, ahead, clean", async () => {
   const { attention, sortWorktrees, totals } = await import("../worktrees.js");
-  const st = (records = "") => parseStatus("# branch.head x\0# branch.oid a\0" + records);
+  const st = (records = "") => parseStatus("# branch.head x\0# branch.oid aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0" + records);
   const wt = (path, o = {}) => ({ path, head: "a", branch: path, bare: false, detached: false, locked: false, prunable: false, dirty: null,
     gitDir: null, status: st(), add: 0, del: 0, base: { ref: "main", ahead: 0, behind: 0 }, tip: { subject: "", at: 0 }, op: null, error: null, ...o });
   const list = [

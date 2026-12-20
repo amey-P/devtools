@@ -4,7 +4,7 @@ import { v_flex, h_flex, Scrollbar, HoverCard } from "gpui-base";
 import { run } from "herdr";
 import { ICON, ago, alpha, plural, palette, hashOf, initials, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
-import { changeTotals, isBaseBranch } from "./load.js";
+import { changeTotals } from "./load.js";
 import { agentsFor, agentRow } from "./overview.js";
 import { totals } from "./worktrees.js";
 
@@ -38,20 +38,6 @@ function where(g) {
   if (repo.kind === "linked") return { name: repoName(repo.commonDir), sub: base(repo.root) };
   return { name: repoName(repo.root), sub: null };
 }
-
-/**
- * HEAD against the base branch, unless HEAD is the base branch.
- * @param {Git} g
- * @returns {BaseDelta | null}
- */
-function delta(g) {
-  const d = g.insight?.base, b = g.head.branch;
-  if (!d || isBaseBranch(b, d.ref)) return null;
-  return d;
-}
-
-/** @param {string} ref "origin/main" → "main" */
-const shortBase = (ref) => ref.replace(/^[^/]+\//, "");
 
 /**
  * Agents whose terminals are in this worktree (a worktree nested inside it keeps its own).
@@ -137,7 +123,7 @@ function lineBranch(g, t, open, chevron = true) {
  * @returns {Element}
  */
 function lineDetail(g, t) {
-  const d = delta(g);
+  const d = g.baseDelta;
   const line = detailText(g, t);
   return d ? line.child(baseMark(d, t)) : line;
 }
@@ -179,7 +165,7 @@ function baseMark(d, t) {
     .when(d.ahead > 0, (e) => e.child(div().text_color(t.ansi2).child(`↑${compact(d.ahead)}`)))
     .when(d.behind > 0, (e) => e.child(div().text_color(t.blocked).child(`↓${compact(d.behind)}`)))
     .when(!d.ahead && !d.behind, (e) => e.child(div().text_color(alpha(t.ansi2, "bb")).child("=")))
-    .child(div().text_color(t.dim).child(shortBase(d.ref)));
+    .child(div().text_color(t.dim).child(d.ref));
 }
 
 /**
@@ -290,10 +276,10 @@ function railDelta(g, t) {
  * @returns {Element | null}
  */
 function railBase(g, t) {
-  const d = delta(g);
+  const d = g.baseDelta;
   if (!d || (!d.ahead && !d.behind)) return null;
   return v_flex().flex_none().items_center().text_size(9)
-    .child(div().text_color(t.dim).child(shortBase(d.ref).slice(0, 4)))
+    .child(div().text_color(t.dim).child(d.ref))
     .when(d.ahead > 0, (e) => e.child(div().text_color(alpha(t.ansi2, "cc")).child(`↑${compact(d.ahead)}`)))
     .when(d.behind > 0, (e) => e.child(div().text_color(alpha(t.blocked, "cc")).child(`↓${compact(d.behind)}`)));
 }
