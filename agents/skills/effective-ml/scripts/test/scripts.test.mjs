@@ -101,6 +101,19 @@ test("graph: findings and a before-model overlay the explorer", () => {
   assert.notEqual(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "x"), "--findings", "nope.json"]).status, 0);
 });
 
+test("graph: several crate models make one workspace view with cross-crate edges", () => {
+  const other = { crate: "app", types: [{ ...type("Stats"), id: "1", name: "Book", path: "app::Book",
+    fields: [{ name: "price", ty: "Money", vis: "pub", refs: [], ext: ["tiny::Money"], prims: [] }] }], edges: [] };
+  writeFileSync(join(run, "app.json"), JSON.stringify(other));
+  ok(node("graph.mjs", [join(run, "model.json"), join(run, "app.json"), "--out", join(run, "ws")]));
+  const data = embedded(readFileSync(join(run, "ws/explorer.html"), "utf8"));
+  assert.deepEqual(data.crates, ["tiny", "app"]);
+  const id = (n) => data.types.find((t) => t.name === n).id;
+  assert.equal(id("Book"), "app:1");
+  assert.ok(data.edges.some((e) => e.from === id("Book") && e.to === id("Money") && e.cross));
+  assert.match(readFileSync(join(run, "ws/facts.md"), "utf8"), /`app::Book` → `tiny::Money` \(field: price, across crates\)/);
+});
+
 test("gather: scope to explorer in one command", () => {
   const out = join(run, "gathered");
   const r = ok(node("gather.mjs", ["--path", ".", "--no-clippy", "--run", out]));

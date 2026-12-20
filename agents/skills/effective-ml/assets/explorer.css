@@ -71,3 +71,6 @@ details p { margin: 6px 0 0; }
 #findings:empty { display: none; }
 footer { display: flex; flex-wrap: wrap; gap: 14px; padding: 5px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; background: var(--panel); }
 footer i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 2px solid transparent; }
+#crates { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); padding-left: 10px; border-left: 1px solid var(--line); }
+#crates:empty { display: none; }
+#crates label { cursor: pointer; user-select: none; }

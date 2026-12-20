@@ -9,6 +9,7 @@
   const SIGIL = { pub: "+", private: "−" };
 
   const byId = new Map(D.types.map((t) => [t.id, t]));
+  const multi = (D.crates ?? []).length > 1;
   const group = (xs, key) => xs.reduce((m, x) => (key(x) != null && (m.get(key(x)) ?? m.set(key(x), []).get(key(x))).push(x), m), new Map());
   const findingsOf = group(D.findings, (f) => f.owner);
   const smellsOf = group(D.smells, (s) => s.owner);
@@ -26,8 +27,8 @@
 
   // ---- state --------------------------------------------------------------------------------------------
   const S = { tab: "types", pinned: new Set(), hidden: new Set(), focus: null, depth: 1, selected: null, showVetoed: false,
-    f: { private: false, struct: true, enum: true, alias: true, flagged: false } };
-  const passes = (t) => S.f[t.kind] !== false && (S.f.private || t.vis !== "private") && (!S.f.flagged || flagged(t.id));
+    f: { private: false, struct: true, enum: true, alias: true, flagged: false }, crates: new Set(D.crates ?? []) };
+  const passes = (t) => (!multi || S.crates.has(t.crate)) && S.f[t.kind] !== false && (S.f.private || t.vis !== "private") && (!S.f.flagged || flagged(t.id));
 
   function shownSet() {
     let base;
@@ -76,6 +77,7 @@
         "target-arrow-color": C.line, "arrow-scale": 0.8, label: "data(label)", "font-size": 9, color: C.muted,
         "text-rotation": "autorotate", "text-background-color": C.panel, "text-background-opacity": 0.8, "text-background-padding": 1, "min-zoomed-font-size": 7 } },
       { selector: "edge.alias", style: { "line-style": "dashed" } },
+      { selector: "edge.cross", style: { "line-color": C.should, "target-arrow-color": C.should, width: 1.6 } },
       { selector: "edge.shares", style: { "target-arrow-shape": "none" } },
       { selector: "edge.tree", style: { "curve-style": "taxi", "taxi-direction": "downward", "taxi-turn": "100%", "target-arrow-shape": "none", "source-endpoint": "0 50%", "target-endpoint": "-50% 0" } },
       { selector: ".faded", style: { opacity: 0.15 } },
@@ -87,7 +89,7 @@
   function typeNode(t, shown) {
     const hidden = neighbours(t.id).filter((n) => !shown.has(n)).length;
     const nf = (findingsOf.get(t.id) ?? []).filter(live).length;
-    const label = `${t.name}${t.invariants?.length ? " ◆" : ""}${nf ? `  ⚑${nf}` : ""}${hidden ? `  +${hidden}` : ""}`;
+    const label = `${t.name}${multi ? `\n${t.crate}` : ""}${t.invariants?.length ? " ◆" : ""}${nf ? `  ⚑${nf}` : ""}${hidden ? `  +${hidden}` : ""}`;
     const cls = [t.kind, t.vis === "private" && "private", worst(t.id), !worst(t.id) && smellsOf.has(t.id) && "smell", D.diff?.[t.id]];
     return { group: "nodes", data: { id: t.id, type: t.id, label }, classes: cls.filter(Boolean).join(" ") };
   }
@@ -97,7 +99,7 @@
     if (S.tab === "types") {
       for (const id of shown) els.push(typeNode(byId.get(id), shown));
       for (const e of D.edges) if (shown.has(e.from) && shown.has(e.to)) {
-        els.push({ group: "edges", data: { id: `${e.from}>${e.to}>${e.via}`, source: e.from, target: e.to, label: e.label === "=" ? "" : e.label }, classes: e.via });
+        els.push({ group: "edges", data: { id: `${e.from}>${e.to}>${e.via}`, source: e.from, target: e.to, label: e.label === "=" ? "" : e.label }, classes: `${e.via}${e.cross ? " cross" : ""}` });
       }
     } else if (S.tab === "enums") {
       const enums = [...shown].map((id) => byId.get(id)).filter((t) => t.kind === "enum");
@@ -237,7 +239,7 @@
     const hidden = neighbours(t.id).filter((n) => !lastShown.has(n)).length;
     const sec = (title, body, tag = "ul class=rows") => (body ? `<h3>${title}</h3><${tag}>${body}</${tag.split(" ")[0]}>` : "");
     $("#detail").innerHTML = `
-      <h2>${esc(t.name)} <span class="tag">${esc(t.kind)}</span><span class="tag">${esc(t.vis)}</span>${sevTag(worst(t.id))}${D.diff?.[t.id] && D.diff[t.id] !== "same" ? `<span class="tag ${D.diff[t.id]}">${D.diff[t.id]}</span>` : ""}</h2>
+      <h2>${esc(t.name)} ${multi ? `<span class="tag">${esc(t.crate)}</span>` : ""}<span class="tag">${esc(t.kind)}</span><span class="tag">${esc(t.vis)}</span>${sevTag(worst(t.id))}${D.diff?.[t.id] && D.diff[t.id] !== "same" ? `<span class="tag ${D.diff[t.id]}">${D.diff[t.id]}</span>` : ""}</h2>
       <div class="mono path">${esc(t.path)}${t.kind === "alias" ? ` = ${esc(t.target)}` : ""}</div>
       ${t.doc ? `<p class="doc">${esc(t.doc)}</p>` : ""}${at(t.at)}
       <div class="actions">
@@ -293,6 +295,7 @@
       ...(D.findings.length ? [sw("transparent", C.blocking, "blocking"), sw("transparent", C.should, "should"), sw("transparent", C.consider, "consider")] : []),
       ...(D.smells.length ? [sw("transparent", C.smell, "smell only")] : []),
       ...(D.diff ? [sw(C.added, C.added, "added"), sw(C.changed, C.changed, "changed"), sw(C.removed, C.removed, "removed")] : []),
+      ...(multi ? [`<span><i style="background:${C.should};height:3px"></i>link across crates</span>`] : []),
       "<span>◆ invariant in docs · ⚑ findings · +n hidden neighbours · A → B: A holds B · double-click: expand</span>",
     ].join("");
   }
@@ -316,7 +319,7 @@
     paintMatches();
   }
   function paintMatches() {
-    $("#matches").innerHTML = matches.map((t, i) => `<li class="${i === cursor ? "sel" : ""}" data-go="${esc(t.id)}">${esc(t.name)} <small>${esc(t.kind)} · ${esc(t.vis)}</small></li>`).join("");
+    $("#matches").innerHTML = matches.map((t, i) => `<li class="${i === cursor ? "sel" : ""}" data-go="${esc(t.id)}">${esc(t.name)} <small>${multi ? `${esc(t.crate)} · ` : ""}${esc(t.kind)} · ${esc(t.vis)}</small></li>`).join("");
   }
   function pick(id) {
     $("#search").value = ""; matches = []; paintMatches(); $("#search").blur();
@@ -396,6 +399,7 @@
     }
     if (ev.target.dataset.act === "vetoed") { S.showVetoed = ev.target.checked; findingsPanel(); }
     if (ev.target.dataset.f) { S.f[ev.target.dataset.f] = ev.target.checked; render(); }
+    if (ev.target.dataset.crate) { S.crates[ev.target.checked ? "add" : "delete"](ev.target.dataset.crate); render(); }
     if (ev.target.id === "search") search();
   });
   $("#search").addEventListener("keydown", (ev) => {
@@ -413,7 +417,10 @@
   $("#fit").onclick = () => cy.fit(undefined, 30);
   $("#reset").onclick = reset;
 
-  $("#crate").textContent = `${D.crate} · ${D.types.length} types`;
+  $("#crate").textContent = multi ? `${D.crates.length} crates · ${D.types.length} types` : `${D.crate} · ${D.types.length} types`;
+  if (multi) {
+    $("#crates").innerHTML = D.crates.map((c) => `<label><input type="checkbox" data-crate="${esc(c)}" checked> ${esc(c)}</label>`).join("");
+  }
   readHash();
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
   legend();

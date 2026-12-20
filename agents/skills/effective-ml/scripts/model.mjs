@@ -64,12 +64,14 @@ function extract(doc) {
   const invariantLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => INVARIANT_RE.test(l));
   const lawLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => LAW_RE.test(l));
 
+  // Types from other crates, by full path, so a workspace graph can link crates (std and deps never match).
+  const extern = (t) => [...new Set(pathIds(t).filter((id) => !local(id) && paths[id]?.path).map((id) => paths[id].path.join("::")))];
   const modOf = (id) => "::" + (paths[id]?.path ?? []).slice(1, -1).join("::");
   const field = (fid, owner) => {
     const f = index[fid];
     const t = f.inner.struct_field;
     return { name: f.name, ty: renderTy(t), vis: renderVis(f.visibility, modOf(owner)), refs: pathIds(t).filter(local).map(String),
-      prims: primitivesIn(t), at: where(f) };
+      ext: extern(t), prims: primitivesIn(t), at: where(f) };
   };
   const fieldsOf = (kind, owner) => {
     if (kind === "unit" || kind === "plain" || kind == null) return [];
@@ -108,6 +110,7 @@ function extract(doc) {
     if (kind === "type_alias") {
       t.target = renderTy(it.inner.type_alias.type);
       t.refs = pathIds(it.inner.type_alias.type).filter(local).map(String);
+      t.ext = extern(it.inner.type_alias.type);
       t.prims = primitivesIn(it.inner.type_alias.type);
     }
     if (kind === "struct") t.fields = fieldsOf(it.inner.struct.kind, id);

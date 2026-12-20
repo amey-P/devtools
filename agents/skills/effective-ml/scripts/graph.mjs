@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // graph.mjs: model.json → an interactive explorer for people and a text fact sheet for agents.
 //
-//   node graph.mjs <model.json> --out <dir> [--smells smells.jsonl] [--findings final.json] [--before old-model.json]
+//   node graph.mjs <model.json>... --out <dir> [--smells smells.jsonl] [--findings final.json] [--before old-model.json,...]
+//
+// Several models (one per crate) make one workspace view: types are keyed by crate, and a field whose type
+// lives in another crate in view becomes an edge between the crates.
 //
 // Writes <dir>/explorer.html (one offline file: Cytoscape, the page script and the data inlined) and
 // <dir>/facts.md (type table, composition edges, enum states, primitive fan-in). --smells and --findings
@@ -15,19 +18,19 @@ import { die, parseArgs, readJson, readJsonl, writeText, BARE } from "./lib.mjs"
 const TOOL = "graph";
 const ASSETS = new URL("../assets/", import.meta.url);
 const args = parseArgs(process.argv.slice(2));
-const [modelPath] = args._;
-if (!modelPath || !args.out) {
-  die(TOOL, "usage: graph.mjs <model.json> --out <dir> [--smells F.jsonl] [--findings final.json] [--before old-model.json]");
+if (!args._.length || !args.out) {
+  die(TOOL, "usage: graph.mjs <model.json>... --out <dir> [--smells F.jsonl] [--findings final.json] [--before old-model.json,...]");
 }
 
-const model = readJson(modelPath);
 const opt = (p, read) => (p ? (existsSync(p) ? read(p) : die(TOOL, `no such file: ${p}`)) : null);
+const model = combine(args._.map((p) => opt(p, readJson)));
 const smells = opt(args.smells, readJsonl) ?? [];
 const findings = opt(args.findings, readJson)?.findings ?? [];
-const before = opt(args.before, readJson);
+const before = args.before ? combine(args.before.split(",").map((p) => opt(p, readJson))) : null;
+const multi = model.crates.length > 1;
 
 const byName = new Map();
-for (const t of model.types) if (!byName.has(t.name)) byName.set(t.name, t);
+for (const t of model.types) (byName.get(t.name) ?? byName.set(t.name, []).get(t.name)).push(t);
 const isType = new Set(model.types.map((t) => t.id));
 const typeEdges = dedupeEdges(model.edges.filter((e) => isType.has(e.from) && isType.has(e.to)));
 const prims = primitiveFanIn();
@@ -35,12 +38,38 @@ const prims = primitiveFanIn();
 writeText(join(args.out, "facts.md"), facts());
 writeText(join(args.out, "explorer.html"), explorer());
 
+/** Merges per-crate models: ids become `<crate>:<id>`, and `ext` paths that name a type in view become edges. */
+function combine(models) {
+  const types = [], edges = [];
+  for (const m of models) {
+    const key = (id) => `${m.crate}:${id}`;
+    const fix = (f) => ({ ...f, refs: (f.refs ?? []).map(key) });
+    for (const t of m.types) {
+      types.push({ ...t, id: key(t.id), crate: m.crate, refs: t.refs?.map(key), fields: t.fields.map(fix),
+        variants: t.variants.map((v) => ({ ...v, fields: v.fields.map(fix) })) });
+    }
+    for (const e of m.edges) edges.push({ ...e, from: key(e.from), to: key(e.to) });
+  }
+  // Re-exports make the path in a dependent crate differ from the defining one; crate + name is the fallback.
+  const byPath = new Map(types.map((t) => [t.path, t.id]));
+  const byCrateName = new Map();
+  for (const t of types) { const k = `${t.crate}::${t.name}`; byCrateName.set(k, byCrateName.has(k) ? null : t.id); }
+  const resolve = (p) => byPath.get(p) ?? byCrateName.get(`${p.split("::")[0]}::${p.split("::").pop()}`);
+  for (const t of types) {
+    const add = (paths, via, label) => { for (const p of paths ?? []) { const to = resolve(p); if (to && to !== t.id) edges.push({ from: t.id, to, via, label, cross: true }); } };
+    for (const f of t.fields) add(f.ext, "field", f.name);
+    for (const v of t.variants) for (const f of v.fields) add(f.ext, "variant", v.name);
+    add(t.ext, "alias", "=");
+  }
+  return { crate: models.map((m) => m.crate).join(" + "), crates: models.map((m) => m.crate), types, edges };
+}
+
 /** One edge per (from, to, via), labels joined: `Order -field-> Money` once, labelled `limit`. */
 function dedupeEdges(edges) {
   const m = new Map();
   for (const e of edges) {
     const k = `${e.from}|${e.to}|${e.via}`;
-    if (!m.has(k)) m.set(k, { from: e.from, to: e.to, via: e.via, labels: [] });
+    if (!m.has(k)) m.set(k, { from: e.from, to: e.to, via: e.via, cross: !!e.cross, labels: [] });
     if (e.label && !m.get(k).labels.includes(e.label)) m.get(k).labels.push(e.label);
   }
   return [...m.values()].map(({ labels, ...e }) => ({ ...e, label: labels.join(", ") }));
@@ -60,7 +89,8 @@ function primitiveFanIn() {
     for (const [f, at] of fields) {
       for (const p of f.prims) if (BARE.has(p)) add(p, null, at, t.id);
       for (const a of aliases) {
-        if (new RegExp(`\\b${a.name}\\b`).test(f.ty)) for (const p of a.prims ?? []) if (BARE.has(p)) add(p, a.id, at, t.id);
+        const holds = a.crate === t.crate ? new RegExp(`\\b${a.name}\\b`).test(f.ty) : (f.ext ?? []).includes(a.path);
+        if (holds) for (const p of a.prims ?? []) if (BARE.has(p)) add(p, a.id, at, t.id);
       }
     }
   }
@@ -70,7 +100,9 @@ function primitiveFanIn() {
 /** The type a finding or smell is about: a type named by `hint`, else the nearest type above file:line. */
 function ownerOf(file, line, hint) {
   const name = hint?.split("::")[0]?.replace(/<.*$/, "");
-  if (name && byName.has(name)) return byName.get(name).id;
+  const sameFile = (t) => t.at && (file.endsWith(t.at.replace(/:\d+$/, "")) || t.at.replace(/:\d+$/, "").endsWith(file));
+  const named = byName.get(name) ?? [];
+  if (named.length) return (named.find(sameFile) ?? named[0]).id;
   let best = null;
   for (const t of model.types) {
     if (!t.at) continue;
@@ -100,6 +132,7 @@ function explorer() {
   const diff = diffTypes();
   const data = {
     crate: model.crate,
+    crates: model.crates,
     types: [...model.types, ...(diff?.removed ?? [])].map(({ methods = [], attrs, ...t }) => ({ ...t, methods: methods.map((m) => m.name) })),
     edges: typeEdges,
     prims,
@@ -111,13 +144,14 @@ function explorer() {
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${model.crate} · data model</title>
+<title>${multi ? "workspace" : model.crate} · data model</title>
 <style>${asset("explorer.css")}</style></head>
 <body>
 <header>
   <strong id="crate"></strong>
   <nav id="tabs"><button data-tab="types" class="on">Composition</button><button data-tab="enums">Enum states</button><button data-tab="prims">Primitives</button></nav>
   <div id="search-box"><input id="search" placeholder="Find a type  ( / )" autocomplete="off"><ul id="matches"></ul></div>
+  <div id="crates"></div>
   <div id="filters">
     <label><input type="checkbox" data-f="private"> private</label>
     <label><input type="checkbox" data-f="struct" checked> struct</label>
@@ -140,23 +174,23 @@ function explorer() {
 }
 
 function facts() {
-  const name = new Map(model.types.map((t) => [t.id, t.name]));
+  const name = new Map(model.types.map((t) => [t.id, multi ? `${t.crate}::${t.name}` : t.name]));
   const row = (t) => {
     const pub = t.fields.filter((f) => f.vis === "pub").length;
     const ctor = t.ctors.map((c) => `${c.name}→${c.ret.startsWith("Result") ? "Result" : c.ret.startsWith("Option") ? "Option" : "Self"}`).join(", ");
     const shape = t.kind === "struct" ? `${pub}/${t.fields.length}` : t.kind === "enum" ? `${t.variants.length} variants` : t.target;
-    return `| \`${t.name}\` | ${t.kind} ${t.vis} | ${shape} | ${ctor || "—"} | ${t.invariants.length ? "doc" : "—"} | ${[...t.derives, ...t.impls].join(" ") || "—"} | ${t.at ?? ""} |`;
+    return `| \`${t.name}\` |${multi ? ` ${t.crate} |` : ""} ${t.kind} ${t.vis} | ${shape} | ${ctor || "—"} | ${t.invariants.length ? "doc" : "—"} | ${[...t.derives, ...t.impls].join(" ") || "—"} | ${t.at ?? ""} |`;
   };
   const payload = (v) => v.fields.map((f) => (/^\d+$/.test(f.name) ? f.ty : `${f.name}: ${f.ty}`)).join(", ");
   return [
     `# Data model: \`${model.crate}\``, "",
     `${model.types.length} types. pub fields = pub/all. Invariant "doc" = the doc comment states one.`, "",
     "## Types", "",
-    "| Type | Kind | pub fields / shape | Constructors | Invariant | Derives + impls | Where |",
-    "|---|---|---|---|---|---|---|",
+    `| Type |${multi ? " Crate |" : ""} Kind | pub fields / shape | Constructors | Invariant | Derives + impls | Where |`,
+    `|---|${multi ? "---|" : ""}---|---|---|---|---|---|`,
     ...model.types.map(row), "",
     "## Composition (A → B: A holds B)", "",
-    ...typeEdges.map((e) => `- \`${name.get(e.from)}\` → \`${name.get(e.to)}\` (${e.via}${e.label && e.label !== "=" ? `: ${e.label}` : ""})`), "",
+    ...typeEdges.map((e) => `- \`${name.get(e.from)}\` → \`${name.get(e.to)}\` (${e.via}${e.label && e.label !== "=" ? `: ${e.label}` : ""}${e.cross ? ", across crates" : ""})`), "",
     "## Enum states", "",
     ...model.types.filter((t) => t.kind === "enum")
       .map((t) => `- \`${t.name}\`: ${t.variants.map((v) => (v.fields.length ? `${v.name}(${payload(v)})` : v.name)).join(" · ")}`), "",
