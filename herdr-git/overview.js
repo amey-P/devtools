@@ -73,7 +73,7 @@ export function agentColor(status, t) {
 }
 
 /**
- * The agent's program glyph with its status dot; working pulses.
+ * The agent's program glyph with its status dot.
  * @param {PaneInfo} a
  * @param {Theme} t
  * @param {number} [size]
@@ -85,8 +85,7 @@ export function agentGlyph(a, t, size = 16) {
     : div().text_size(size * 0.55).font_bold().text_color(t.muted).child((a.program?.name ?? "?").slice(0, 1).toUpperCase());
   return div().relative().size(size).flex_none().rounded(4).flex().items_center().justify_center().bg(t.raised)
     .child(glyph)
-    .child(div().absolute().right(-2).bottom(-2).size(7).rounded_full().bg(color).border(1.5).border_color(t.surface)
-      .when(a.status === "working", (e) => e.loop("opacity", { from: 0.35, to: 1, period: 1400 })));
+    .child(div().absolute().right(-2).bottom(-2).size(7).rounded_full().bg(color).border(1.5).border_color(t.surface));
 }
 
 /**
@@ -248,7 +247,7 @@ export function overview(g, t) {
     .child(div().id("ov-refresh").size(26).flex_none().rounded(7).flex().items_center().justify_center().cursor_pointer()
       .text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Refresh (r)")
       .on_click((_e, cx) => g.refresh(cx))
-      .child(g.loading || g.overviewLoading ? svg(ICON("spinner")).size(14).spin(900) : svg(ICON("refresh")).size(14)));
+      .child(g.loading || g.overviewLoading ? "…" : svg(ICON("refresh")).size(14)));
 
   const body = div().flex_1().min_h(0).relative();
   if (!list.length) return v_flex().size_full().child(header).child(body.child(g.empty(t, g.overviewLoading ? "Reading worktrees…" : "No worktrees", "")));

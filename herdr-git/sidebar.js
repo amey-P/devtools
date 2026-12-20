@@ -1,28 +1,10 @@
-// Git as a section of the sidebar (see herdr-minimal's layout: the `git` block
-// shares the sidebar's height with the space tree, so its top edge, where this
-// strip sits, is the sidebar's vertical middle). It keeps to what's worth a
-// glance; the rest lives in the full view. The strip is two lines: branch and
-// cleanliness, an operation in progress, the change count and ahead/behind the
-// upstream; then the repo (and worktree), the last commit or what's changed, and
-// where HEAD stands against the base branch. A click grows the body below it in
-// place (a height transition, remembered across restarts): an operation banner,
-// the working tree's files, the agents working here, recent and incoming
-// commits, and one row summing up the other worktrees that opens the overview
-// (overview.js). Colors mean the same thing everywhere: accent is HEAD; green
-// staged, ahead, unpushed, clean; amber modified, behind, incoming; red
-// conflicts; blue untracked. The strip lights up when the workspace or the repo
-// changes in a way worth noticing (pulse.js). Narrower than NARROW the section
-// is a rail: the glyph over a column of small marks (operation, ahead/behind,
-// the changes as an upright bar, lines changed, against the base branch, last
-// commit's age) with the strip as a hover card. The graph button (or
-// ctrl-shift-g) opens the full view as a window.
+// Two-line Git sidebar with an expandable body and a narrow icon rail.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, HoverCard } from "gpui-base";
 import { run } from "herdr";
 import { ICON, ago, alpha, plural, palette, hashOf, initials, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
 import { dirtyCount, changeTotals, isBaseBranch } from "./load.js";
-import { pulseColor } from "./pulse.js";
 import { agentsFor, agentRow } from "./overview.js";
 import { totals } from "./worktrees.js";
 
@@ -39,11 +21,6 @@ const LIST_MAX = 8 * 24;       // the status card's file list, at most
 /** @typedef {import("gpui-shell").TransitionPolicy} Policy */
 /** @type {Policy} */ const FADE = { duration: 180, easing: "ease-out" };
 /** @type {Policy} */ const EXPAND = { duration: 260, easing: "ease-in-out" };
-/** @type {Policy} */ const BAR = { duration: 360, easing: "ease-out" };
-/** @type {Policy} */ const GLOW_IN = { duration: 140, easing: "ease-out" };
-/** @type {Policy} */ const GLOW_OUT = { duration: 1100, easing: "ease-in-out" };
-/** @type {Policy} */ const LEAVE = { duration: 110, easing: "ease-in" };
-/** @type {Policy} */ const ENTER = { duration: 280, easing: "ease-out" };
 
 /** Opens (or, pressed again, closes) the full git view as a window. */
 const openFull = () => run("mod.open", { name: "git" });
@@ -111,8 +88,7 @@ function stateColor(g, t) {
  */
 function glyph(g, t) {
   return div().relative().size(18).flex_none().flex().items_center().justify_center()
-    .child(g.loading && !g.repo ? svg(ICON("spinner")).size(13).spin(900).text_color(t.muted)
-      : svg(ICON("branch")).size(14).text_color(g.repo ? t.accent : t.dim))
+    .child(svg(ICON("branch")).size(14).text_color(g.repo ? t.accent : t.dim))
     .child(div().absolute().right(-2).bottom(-1).size(7).rounded_full().bg(stateColor(g, t)).border(1.5).border_color(t.surface));
 }
 
@@ -146,7 +122,6 @@ function lineBranch(g, t, open, chevron = true) {
     .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(g.repo ? t.foreground : t.dim).when(Boolean(g.repo), (e) => e.font_medium()).child(m.branch))
     .when(Boolean(m.op), (e) => e.child(h_flex().flex_none().px(4).h(15).gap(3).items_center().rounded(4)
       .bg(alpha(t.blocked, "26")).text_color(t.blocked).text_size(9.5).font_bold()
-      .child(div().size(5).rounded_full().bg(t.blocked).loop("opacity", { from: 0.3, to: 1, period: 1400 }))
       .child(m.op)))
     .when(m.dirty > 0, (e) => e.child(div().flex_none().text_size(11).text_color(conflicts ? t.ansi1 : t.blocked).child(`${m.dirty}±`)))
     .when(m.ahead > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`↑${m.ahead}`)))
@@ -208,25 +183,19 @@ function baseMark(d, t) {
 }
 
 /**
- * The strip: two lines on a card, a glow layer over it, and the content
- * dimmed and lowered while a workspace switch is loading.
+ * Two lines for the current checkout.
  * @param {Git} g
  * @param {Theme} t
  * @param {boolean} open
  * @returns {Element}
  */
 function strip(g, t, open) {
-  const glow = pulseColor(g.glowKind, t), on = g.glowOn, leaving = g.switching;
   return div().id("git-strip").relative().h(STRIP - 8).flex_none().mx(6).my(4).rounded(9).overflow_hidden().cursor_pointer()
     .bg(t.surface).border_1().border_color(open ? t.border : alpha(t.border, "aa"))
     .hover((st) => st.border_color(alpha(t.accent, "55")))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); g.toggleOpen(cx); })
-    .child(div().id("git-glow").absolute().inset_0().rounded(9).bg(alpha(glow, "26")).border_1().border_color(alpha(glow, "99"))
-      .opacity(on ? 1 : 0).transition("opacity", on ? GLOW_IN : GLOW_OUT))
     .child(v_flex().id("git-lines").relative().px(8).pt(6).gap(2)
-      .top(leaving ? 4 : 0).opacity(leaving ? 0.3 : 1)
-      .transition("top", leaving ? LEAVE : ENTER).transition("opacity", leaving ? LEAVE : ENTER)
       .child(lineBranch(g, t, open)).child(lineDetail(g, t)));
 }
 
@@ -254,7 +223,6 @@ function railOp(g, t) {
   const [name, step] = op.split(" ");
   return v_flex().flex_none().px(3).py(2).gap(1).items_center().rounded(4).bg(alpha(t.blocked, "26")).text_color(t.blocked)
     .child(h_flex().gap(2).items_center()
-      .child(div().size(4).rounded_full().bg(t.blocked).loop("opacity", { from: 0.3, to: 1, period: 1400 }))
       .child(div().text_size(8.5).font_bold().child(name)))
     .when(Boolean(step), (e) => e.child(div().text_size(9).child(step)));
 }
@@ -294,7 +262,7 @@ function railChanges(g, t) {
   if (!total) return div().flex_none().w(3).h(10).rounded(2).bg(alpha(t.ansi2, "55"));
   const last = groups.map((x) => x.n > 0).lastIndexOf(true);
   const segs = groups.map((x, i) => div().id(`rail-bar-${x.id}`).flex_none().w(3).h(`${(x.n / total) * 100}%`)
-    .pb(x.n > 0 && i < last ? 2 : 0).transition("height", BAR)
+    .pb(x.n > 0 && i < last ? 2 : 0)
     .child(div().size_full().rounded(2).bg(x.color)));
   return v_flex().flex_none().gap(3).items_center()
     .child(v_flex().w(3).h(36).overflow_hidden().children(segs))
@@ -344,7 +312,7 @@ function railAge(g, t) {
 }
 
 /**
- * The rail (narrow sidebar): the glyph, ringed while it glows, and under it a
+ * The rail (narrow sidebar): the glyph above a
  * column of small marks: an operation in progress, ahead/behind, the changes as
  * an upright bar with their count, lines added/removed, ahead/behind the base
  * branch and the last commit's age. Marks with nothing to say are
@@ -354,23 +322,17 @@ function railAge(g, t) {
  * @returns {Element}
  */
 function rail(g, t) {
-  const glow = pulseColor(g.glowKind, t), on = g.glowOn;
   const tile = div().relative().size(28).flex_none().rounded(7).flex().items_center().justify_center().bg(t.surface)
-    .child(div().id("git-rail-glow").absolute().inset_0().rounded(7).bg(alpha(glow, "26")).border(1.5).border_color(glow)
-      .opacity(on ? 1 : 0).transition("opacity", on ? GLOW_IN : GLOW_OUT))
     .child(glyph(g, t));
   const marks = g.repo
     ? [railOp(g, t), railSync(g, t), railChanges(g, t), railDelta(g, t), railBase(g, t), railAge(g, t)]
     : [];
-  const leaving = g.switching;
   const column = v_flex().id("git-rail").w(36).flex_none().items_center().gap(8).py(8).rounded(9).cursor_pointer()
     .hover((st) => st.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); openFull(); })
     .child(tile)
     .child(v_flex().id("git-rail-marks").relative().items_center().gap(8)
-      .top(leaving ? 4 : 0).opacity(leaving ? 0.3 : 1)
-      .transition("top", leaving ? LEAVE : ENTER).transition("opacity", leaving ? LEAVE : ENTER)
       .children(marks.filter((m) => m !== null)));
   return h_flex().w_full().flex_none().justify_center().pt(4)
     .child(HoverCard.new("git-rail-card").anchor("left_center").open_delay(250).close_delay(200)
@@ -407,7 +369,7 @@ function head(g, t) {
     .when(Boolean(sub), (e) => e.child(div().flex_none().max_w(90).truncate().px(4).h(14).flex().items_center().rounded(4).bg(t.raised).text_size(9.5).text_color(t.muted).child(sub)))
     .child(div().flex_1())
     .child(button("git-graph", svg(ICON("branch")).size(12), "Commit graph (ctrl-shift-g)", openFull, t))
-    .child(button("git-refresh", g.loading ? svg(ICON("spinner")).size(12).spin(900) : svg(ICON("refresh")).size(12), "Refresh", (cx) => g.refresh(cx), t));
+    .child(button("git-refresh", g.loading ? div().child("…") : svg(ICON("refresh")).size(12), "Refresh", (cx) => g.refresh(cx), t));
 }
 
 /**

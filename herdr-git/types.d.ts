@@ -214,10 +214,6 @@ export interface Insight {
   recent: RecentCommit[];
   /** Upstream commits HEAD doesn't have, newest first. */
   incoming: RecentCommit[];
-  /** Commits per day for the last 14 days, oldest first (the last is today). */
-  activity: number[];
-  /** Commits reachable from HEAD. */
-  total: number;
   /** HEAD against the base branch, null when there is none. */
   base: BaseDelta | null;
 }

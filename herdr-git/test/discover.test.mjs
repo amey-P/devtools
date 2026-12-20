@@ -124,27 +124,19 @@ test("tip: last commit subject and time", async () => {
   assert.equal(parseTip(""), null);
 });
 
-test("pulse: what lights the strip up", async () => {
-  const { substantial, snapshot } = await import("../pulse.js");
-  const base = { gitDir: "/r/.git", branch: "main", oid: "a", op: null, conflicts: 0, dirty: 0, ahead: 0, behind: 0 };
-  const at = (/** @type {object} */ o) => ({ ...base, ...o });
-  assert.equal(substantial(base, base), null);
-  assert.equal(substantial(base, at({ gitDir: "/s/.git" })), "switch");
-  assert.equal(substantial(base, at({ branch: "dev" })), "switch");
-  assert.equal(substantial(base, at({ op: "rebase" })), "alert");
-  assert.equal(substantial(base, at({ conflicts: 1, dirty: 1 })), "alert");
-  assert.equal(substantial(base, at({ oid: "b" })), "commit");
-  assert.equal(substantial(base, at({ ahead: 1 })), "sync");
-  assert.equal(substantial(base, at({ dirty: 1 })), "change");          // clean → dirty
-  assert.equal(substantial(at({ dirty: 2 }), at({ dirty: 3 })), null);  // one more file saved
-  assert.equal(substantial(at({ dirty: 2 }), at({ dirty: 7 })), "change");
-  const s = snapshot({ repo: { gitDir: "/r/.git" }, head: { branch: "main", oid: "a" }, op: null,
-    status: { conflicts: [], staged: [1], modified: [1, 2], untracked: [], ahead: 2, behind: 0 } });
-  assert.equal(s.dirty, 3); assert.equal(s.ahead, 2);
+test("sidebar reads recent history without traversing lifetime or activity history", async () => {
+  const { loadInsight } = await import("../load.js");
+  const requests = [];
+  const info = await loadInsight(async (args) => {
+    requests.push(args);
+    return { code: 0, stdout: "abc1234\x1fAda\x1fa@b\x1f100\x1fSubject", stderr: "" };
+  }, null);
+  assert.equal(info.recent[0].subject, "Subject");
+  assert.equal(requests.length, 1);
 });
 
-test("sidebar extras: describe, recent, day buckets, remote names", async () => {
-  const { parseDescribe, parseRecent, bucketDays } = await import("../load.js");
+test("sidebar extras: describe, recent, remote names", async () => {
+  const { parseDescribe, parseRecent } = await import("../load.js");
   const { shortRemote } = await import("../paths.js");
   assert.deepEqual(parseDescribe("v1.2-5-gabc1234\n"), { tag: "v1.2", since: 5 });
   assert.deepEqual(parseDescribe("release-2024-01-0-g0f0f0f0"), { tag: "release-2024-01", since: 0 });
@@ -154,14 +146,6 @@ test("sidebar extras: describe, recent, day buckets, remote names", async () => 
   assert.equal(rec.length, 2);
   assert.deepEqual(rec[0], { hash: "abc1234", author: "Ada", email: "ada@x", at: 1700000000, subject: "fix: a thing", unpushed: false });
   assert.equal(rec[1].subject, "");
-
-  const noon = new Date(2026, 10, 14, 12).getTime() / 1000;
-  const days = bucketDays([noon, noon - 3600, noon - 86400, noon - 13 * 86400, noon - 20 * 86400], noon, 14);
-  assert.equal(days.length, 14);
-  assert.equal(days[13], 2);
-  assert.equal(days[12], 1);
-  assert.equal(days[0], 1);
-  assert.equal(days.reduce((a, b) => a + b, 0), 4);
 
   assert.equal(shortRemote("git@github.com:o/r.git"), "github.com/o/r");
   assert.equal(shortRemote("https://user@github.com/o/r/"), "github.com/o/r");

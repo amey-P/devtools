@@ -399,26 +399,7 @@ export function parseRecent(text) {
 }
 
 /**
- * Commits per local calendar day for the last `days` days, oldest first (the last is today).
- * @param {number[]} times seconds since the epoch
- * @param {number} nowSec
- * @param {number} [days]
- * @returns {number[]}
- */
-export function bucketDays(times, nowSec, days = 14) {
-  const out = new Array(days).fill(0);
-  const today = new Date(nowSec * 1000); today.setHours(0, 0, 0, 0);
-  const start = today.getTime() / 1000;
-  for (const t of times) {
-    const back = t >= start ? 0 : Math.ceil((start - t) / 86400);
-    if (back < days) out[days - 1 - back]++;
-  }
-  return out;
-}
-
-/**
- * What the sidebar shows beyond the status: recent and incoming commits, the
- * last two weeks' activity and the commit count. Every read falls back to empty.
+ * Recent commits and optional incoming history for the sidebar.
  * @param {RunIn} git
  * @param {Status | null} status
  * @param {string | null} [baseRef] the branch to count ahead/behind against
@@ -427,11 +408,9 @@ export function bucketDays(times, nowSec, days = 14) {
 export async function loadInsight(git, status, baseRef = null) {
   /** @param {string[]} args */
   const out = (args) => git(args).then((r) => (r.code === 0 ? r.stdout : ""), () => "");
-  const [recent, incoming, times, total, lr] = await Promise.all([
+  const [recent, incoming, lr] = await Promise.all([
     out(["log", "-n", "6", `--format=${RECENT_FORMAT}`, "HEAD"]),
     status?.behind ? out(["log", "-n", "4", `--format=${RECENT_FORMAT}`, "HEAD..@{u}"]) : Promise.resolve(""),
-    out(["log", "--since=14.days.ago", "--format=%ct", "HEAD"]),
-    out(["rev-list", "--count", "HEAD"]),
     baseRef ? out(["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]) : Promise.resolve(""),
   ]);
   const counts = parseLeftRight(lr);
@@ -440,8 +419,6 @@ export async function loadInsight(git, status, baseRef = null) {
   return {
     recent: rec,
     incoming: parseRecent(incoming),
-    activity: bucketDays(lines(times).map(Number).filter(Boolean), Date.now() / 1000),
-    total: Number(total.trim()) || 0,
     base: baseRef && counts ? { ref: baseRef, ...counts } : null,
   };
 }

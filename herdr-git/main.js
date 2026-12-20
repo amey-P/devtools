@@ -13,12 +13,10 @@ import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, lo
 import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
-import { snapshot, substantial } from "./pulse.js";
 import { overview, ordered, openWorktree } from "./overview.js";
 import { createNav } from "./nav.js";
 
 /** @import { Commit, Detail, NumStat, Ref, Status, Theme, Repo, RefsState, Operation, ExecResult, Insight, WorktreeSummary, BaseDelta } from "./types" */
-/** @import { Snapshot, Pulse } from "./pulse.js" */
 /** @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 /** @import { Props } from "gpui-shell" */
 
@@ -82,14 +80,6 @@ export default class Git extends View {
     try { this.open = localStorage.getItem("open") === "1"; } catch { /* storage unavailable */ }
     /** The body is drawn (open, or still easing shut). */
     this.bodyShown = this.open;
-    /** The strip's glow: its kind (kept while it fades) and whether it is lit. @type {Pulse | null} */
-    this.glowKind = null;
-    this.glowOn = false;
-    this.glowGen = 0;
-    /** A workspace switch is loading: the strip's lines dim until it lands. */
-    this.switching = false;
-    /** What the strip showed after the last settled refresh. @type {Snapshot | null} */
-    this.lastSnap = null;
     // The block used to grow with layout.resize, and Herdr saved that size.
     // It now shares the sidebar by weight: clear any saved px.
     if (inSidebar() && props()?.block) run("layout.resize", { id: props().block, weight: 1 });
@@ -292,18 +282,6 @@ export default class Git extends View {
     cx.notify();
   }
 
-  /**
-   * Lights the strip up in a pulse's color, then lets it fade.
-   * @param {Pulse} kind
-   * @param {Context} cx
-   */
-  flash(kind, cx) {
-    this.glowKind = kind; this.glowOn = true;
-    const gen = ++this.glowGen;
-    cx.timer.after(kind === "switch" ? 600 : 800, (cx) => { if (this.glowGen === gen) { this.glowOn = false; cx.notify(); } });
-    cx.notify();
-  }
-
   /** The commit details panel's height. */
   detailsHeight() { return Math.min(260, this.size.height * 0.38); }
 
@@ -410,13 +388,12 @@ export default class Git extends View {
     if (this.loading) { this.again = this.again === "all" || level === "all" ? "all" : "status"; return; }
     const { candidates, on } = this.loc(), context = this.key();
     if (context !== this.context) {
-      // Not on the first load: that's the view appearing, not the workspace changing.
-      if (this.context !== undefined) this.switching = true;
       this.context = context; level = "all";
     }
-    if (!candidates.length) { this.reset(); this.error = "No folder"; this.switching = false; return; }
+    if (!candidates.length) { this.reset(); this.error = "No folder"; return; }
     if (!this.repo) level = "all";
     this.loading = true;
+    cx.notify();
     cx.spawn(async (cx) => {
       try {
         /** @type {Repo} */
@@ -490,22 +467,9 @@ export default class Git extends View {
       } catch (e) { if (this.key() === context) this.error = String(e.message ?? e); }
       finally {
         this.loading = false; cx.notify();
-        // Settled (no follow-up queued, still the same place): glow if it changed enough.
-        if (!this.again && this.key() === context) this.settle(cx);
         if (this.again) { const l = this.again; this.again = null; this.refresh(cx, l); }
       }
     });
-  }
-
-  /**
-   * After a refresh lands: ends a switch, and compares with what was shown before.
-   * @param {Context} cx
-   */
-  settle(cx) {
-    const now = snapshot(this), before = this.lastSnap;
-    const kind = this.switching ? "switch" : before ? substantial(before, now) : null;
-    this.lastSnap = now; this.switching = false;
-    if (kind && inSidebar()) this.flash(kind, cx);
   }
 
   /**
@@ -631,7 +595,7 @@ export default class Git extends View {
       .child(div().id("git-refresh").size(26).flex_none().rounded(7).flex().items_center().justify_center().cursor_pointer()
         .text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.refresh(cx))
-        .child(this.loading ? svg(ICON("spinner")).size(14).spin(900) : svg(ICON("refresh")).size(14)));
+        .child(this.loading ? "…" : svg(ICON("refresh")).size(14)));
   }
 
   /**
@@ -645,7 +609,6 @@ export default class Git extends View {
     const conflicts = this.status?.conflicts.length ?? 0;
     return h_flex().mx(12).mb(8).h(30).px(10).gap(8).flex_none().items_center().rounded(8)
       .bg(alpha(t.blocked, "1a")).border_1().border_color(alpha(t.blocked, "44")).text_size(11.5)
-      .child(div().size(7).flex_none().rounded_full().bg(t.blocked).loop("opacity", { from: 0.35, to: 1, period: 1400 }))
       .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(opLabel(op)))
       .when(op.step != null && op.total != null, (e) => e.child(div().flex_none().text_color(t.blocked).font_medium().child(`${op.step}/${op.total}`)))
       .when(conflicts > 0, (e) => e.child(div().flex_none().text_color(t.ansi1).child(`${conflicts} conflict${conflicts === 1 ? "" : "s"}`)));
@@ -786,7 +749,6 @@ export default class Git extends View {
     const dot = (size) => div().absolute().left(cx0 - size / 2).top(MID - size / 2).size(size).rounded_full();
     if (commit.wip) return cell.child(dot(12).border(2).border_dashed().border_color(t.muted).bg(t.background));
     if (commit.head) return cell
-      .child(dot(22).bg(alpha(color, "40")).loop("opacity", { from: 0.25, to: 0.9, period: 2000 }))
       .child(dot(13).bg(color).border(2).border_color(t.background))
       .child(dot(5).bg(t.background));
     if (row.merge) return cell.child(dot(10).bg(t.background).border(2).border_color(color));
@@ -915,7 +877,7 @@ export default class Git extends View {
         .child(v_flex().id("git-detail").absolute().inset_0().overflow_y_scroll().px(16).py(10).gap(8)
           .child(div().text_size(13).font_semibold().child(subject))
           .when(Boolean(body), (e) => e.child(div().text_size(12).text_color(t.muted).child(body)))
-          .when(Boolean(d.loading), (e) => e.child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim).child(svg(ICON("spinner")).size(12).spin(900)).child("Loading…")))
+          .when(Boolean(d.loading), (e) => e.child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim).child("Loading…")))
           .when(Boolean(d.files), (e) => e.child(this.files(d.files, commit, t))))
         .child(Scrollbar.vertical("git-detail").absolute().inset_0()));
   }
