@@ -71,7 +71,7 @@ Default to immutable values and pure functions, but use mutation when it is clea
 
 ## How this fits with other skills
 
-`reader.md` (next to this file) collects every related principle from the skills on this machine: pstack's type-system, model-the-domain, boundary, reader-load, encode-lessons, subtract, root-cause and test principles, typescript-best-practices, create-formal-verification-skill, rust-production-audit and amey-mode. It groups them under these nine lessons. Read it when a rule here seems to clash with another skill. The conflicts it settles:
+`reader.md` (next to this file) collects every related principle from the skills on this machine: pstack's type-system, model-the-domain, boundary, reader-load, encode-lessons, subtract, root-cause and test principles, typescript-best-practices, create-formal-verification-skill and rust-production-audit, plus a few house rules of this skill. It groups them under these nine lessons. Read it when a rule here seems to clash with another skill. The conflicts it settles:
 
 - **How much to brand:** wrap a primitive when meanings collide or it carries an invariant, not every primitive (lesson 8 over rust-production-audit 1.1).
 - **`#[non_exhaustive]`:** only for consumers you don't control. In a closed workspace it disables lesson 4 downstream.

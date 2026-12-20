@@ -19,7 +19,6 @@ Every principle about types, domain modelling and static checking found in the s
 | create-formal-verification-skill | `…/pstack/0.15.51/skills/create-formal-verification-skill/SKILL.md` |
 | poteto-mode (principle index) | `…/pstack/0.15.51/skills/poteto-mode/SKILL.md` |
 | rust-production-audit | `~/.claude/plugins/synced/<id>/rust-production-audit/skills/rust-production-audit/SKILL.md` |
-| amey-mode | `~/.claude/skills/amey-mode/SKILL.md` |
 
 I left out skills that only mention one of these words in passing (arena, poteto-help, the AWS skills, deep-research), and the trashed copy of rust-production-audit.
 
@@ -30,7 +29,7 @@ I left out skills that only mention one of these words in passing (arena, poteto
 - **effective-ml:** code is read far more than it is written. Name types after domain nouns, spell out return types in public APIs, and use `Option`/`Result` you can see instead of sentinel values. Test: can a reviewer tell what is legal from the signature alone?
 - **minimize-reader-load:** reader load has two separate axes: layers to trace between question and answer, and hidden or mutable state to hold in your head. Collapse wrappers with one caller and adapters with no second implementation. Shrink state scope: return values over mutation, locals over fields, fields over module state, module state over globals. Derive values instead of keeping copies in sync. Name an invariant once at the boundary, not in every consumer. Test: can a new reader answer "where does X come from?" and "what can change X?" in under 30 seconds?
 - **typescript-best-practices:** pass objects, not positional arguments, so the argument order explains itself (skip this on hot paths).
-- **amey-mode:** state the reason for every key, field, prefix, option and variant right next to it in the design. Each one needs a consumer you can name.
+- **effective-ml (house rule):** state the reason for every key, field, prefix, option and variant right next to it in the design. Each one needs a consumer you can name.
 - **rust-production-audit 5.1:** every public item has a `///` doc comment, and non-trivial items have an example.
 
 ## 2. Create uniform interfaces
@@ -74,7 +73,7 @@ The point every skill on the list agrees on.
 - **type-system-discipline:** external data is untyped until parsed. JSON, RPC payloads, CLI args, config, environment variables and database rows go through a parse function at the boundary that returns the typed model.
 - **typescript-best-practices:** `unknown`, not `any`, for external data. No `as` casts before validation. A type guard must verify what it claims ("a lying guard is worse than `as`").
 - **rust-production-audit 1.3 / 1.4 / 2.1-2.4:** parse, don't validate: fallible constructors at the boundary, infallible code inside. No `unwrap()`/`expect()` outside tests or true invariants, and `expect("reason")` if it can't be avoided. `thiserror` for domain errors, `anyhow` only in the application shell. Every error implements `Error` + `Display` + `Debug`. No `?` chains that lose context. No `panic!` in library code.
-- **amey-mode:** fail at startup. Refuse to start on stale or missing inputs and exit with a code that names the cause. Don't degrade silently.
+- **effective-ml (house rule):** fail at startup. Refuse to start on stale or missing inputs and exit with a code that names the cause. Don't degrade silently.
 
 ## 7. Avoid boilerplate
 
@@ -89,7 +88,7 @@ The point every skill on the list agrees on.
 - **model-the-domain:** "Do not force it. Keep boring code when the shape is clear, local, and unlikely to grow, and distrust an abstraction that adds indirection without removing branches or invalid states."
 - **typescript-best-practices:** simplest total type. Constructive modelling is "not a wish for refinement types".
 - **subtract-before-you-add:** remove complexity first. Design for observed usage, not speculative edge cases. No speculative validators, parsers or guards.
-- **amey-mode:** every key, field and type variant needs a consumer you can name today. "Might be useful later" is not a consumer. Leave room in the model for later cases, but build only the current one.
+- **effective-ml (house rule):** every key, field and type variant needs a consumer you can name today. "Might be useful later" is not a consumer. Leave room in the model for later cases, but build only the current one.
 
 ## 9. Don't be puritanical about purity
 
