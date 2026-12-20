@@ -23,6 +23,8 @@ export function createNav(seed, { cap = 50 } = {}) {
       if (list.length > cap) list.shift();
       i = list.length - 1;
     },
+    /** @param {Entry} entry */
+    replace(entry) { list[i] = entry; },
     back() {
       if (i <= 0) return null;
       return list[--i];

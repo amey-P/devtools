@@ -34,12 +34,12 @@ export function agentsByWorktree(paths, panes, spaces, on) {
   return out;
 }
 
-/** @param {import("./types").Status} status */
-export function conflictSummary(status) {
+/** @param {import("./types").Status} status @param {boolean} [includeCount] */
+export function conflictSummary(status, includeCount = true) {
   const files = status.conflicts;
   if (!files.length) return "";
   const paths = files.slice(0, 2).map(f => f.path).join(" · ");
-  return plural(files.length, "conflict") + " · " + paths + (files.length > 2 ? ` +${files.length - 2}` : "");
+  return (includeCount ? plural(files.length, "conflict") + " · " : "") + paths + (files.length > 2 ? ` +${files.length - 2}` : "");
 }
 
 /** @param {import("./types").Operation} operation */
@@ -93,4 +93,47 @@ export function totals(list, agents) {
     }
   }
   return { count: list.length, dirty, conflicted, blocked, working };
+}
+
+/** @typedef {ReturnType<typeof sortWorktrees>[number]} DisplayRow */
+/** @typedef {{selected: string | null, expanded: string | null, frozen: string[] | null, needsOnly: boolean, density: "auto" | "compact" | "relaxed"}} Review */
+/** @returns {Review} */
+export function newReview() {
+  return { selected: null, expanded: null, frozen: null, needsOnly: false, density: "auto" };
+}
+
+/** @param {number} count @param {number} width @param {Review["density"]} [override] */
+export function density(count, width, override = "auto") {
+  if (width < 680) return "relaxed";
+  return override === "auto" ? (count >= 6 ? "compact" : "relaxed") : override;
+}
+
+/** Reconcile selection after filtering or removal. Keep the displayed sequence for input.
+ * @param {WorktreeSummary[]} list @param {Map<string, {status: string | null}[]>} agents
+ * @param {Review} review @param {DisplayRow[]} [previous] */
+export function reviewList(list, agents, review, previous = []) {
+  const all = sortWorktrees(list, agents);
+  if (review.frozen) {
+    const rank = new Map(review.frozen.map((p, i) => [p, i]));
+    all.sort((a, b) => (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity));
+    review.frozen = all.map(w => w.path);
+  }
+  const needs = all.filter(w => priority[w.attention] <= priority.unknown);
+  const rows = review.needsOnly ? needs : all;
+  if (!rows.some(w => w.path === review.selected)) {
+    const old = previous.findIndex(w => w.path === review.selected);
+    review.selected = rows[Math.max(0, Math.min(rows.length - 1, old))]?.path ?? null;
+  }
+  if (!rows.some(w => w.path === review.expanded)) review.expanded = null;
+  return { rows, needs: needs.length, total: totals(list, agents) };
+}
+
+/** @param {DisplayRow[]} rows @param {Review} review @param {number} delta */
+export function moveReview(rows, review, delta) {
+  if (!rows.length) return -1;
+  review.frozen ??= rows.map(w => w.path);
+  const index = rows.findIndex(w => w.path === review.selected);
+  const next = Math.max(0, Math.min(rows.length - 1, index + delta));
+  review.selected = rows[next].path;
+  return next;
 }

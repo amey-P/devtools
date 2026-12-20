@@ -14,7 +14,8 @@ import { scan, settle } from "./scan.js";
 import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
-import { overview, ordered, openWorktree } from "./overview.js";
+import { overview, openWorktree } from "./overview.js";
+import { moveReview, newReview } from "./worktrees.js";
 import { createNav } from "./nav.js";
 
 /** @import { Commit, Detail, NumStat, Ref, Theme, Repo, Operation, ExecResult, WorktreeSummary, Scan, Page, Mode } from "./types" */
@@ -55,7 +56,7 @@ const opLabel = (op) => {
   return verb + what;
 };
 
-/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, mode: Mode | "auto", choice: string | null }} NavEntry */
+/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, mode: Mode | "auto", choice: string | null, review: import("./worktrees.js").Review }} NavEntry */
 
 export default class Git extends View {
   /**
@@ -64,6 +65,7 @@ export default class Git extends View {
    */
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    this.overviewScroll = ScrollHandle.new();
     this.statusScroll = ScrollHandle.new();
     this.scroll = VirtualListScrollHandle.new();
     this.size = inSidebar() ? { width: 248, height: 320 } : { width: 600, height: 800 };
@@ -99,9 +101,10 @@ export default class Git extends View {
     this.quiet = 0;
     /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
     this.pendingSel = undefined;
-    this.restoring = false;
-    /** @type {string | null} the overview card j/k is on */
-    this.overviewSel = null;
+    this.review = newReview();
+    this.revealSelection = false;
+    /** @type {import("./worktrees.js").DisplayRow[]} */
+    this.displayed = [];
     this.reset();
     if (checking()) return;
     this.refresh(cx);
@@ -117,7 +120,7 @@ export default class Git extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "focus") this.handle.focus();
-        else if (c === "refresh") this.refresh(cx);
+        else if (c === "refresh") this.refreshOrder(cx);
         else if (c === "next") this.view === "overview" ? this.moveCard(1) : this.move(1, cx);
         else if (c === "prev") this.view === "overview" ? this.moveCard(-1) : this.move(-1, cx);
         else if (c === "close") { this.sel = null; this.detail = null; this.mark(); }
@@ -129,7 +132,7 @@ export default class Git extends View {
   }
 
   /** The page as a history entry. @returns {NavEntry} */
-  entry() { return { view: this.view, target: this.target, sel: this.sel, mode: this.mode, choice: this.choice }; }
+  entry() { return { view: this.view, target: this.target, sel: this.sel, mode: this.mode, choice: this.choice, review: { ...this.review } }; }
   /** Records the current page in the history (a user-driven change; not while restoring). */
   mark() { if (this.nav && !this.quiet) this.nav.push(this.entry()); }
 
@@ -148,8 +151,7 @@ export default class Git extends View {
     if (target && this.refs?.worktrees.length && !this.refs.worktrees.some((w) => samePath(w.path, target.path) && !w.prunable)) {
       view = "overview"; target = null; sel = null;
     }
-    if (view === "overview" && target === null && this.target) this.overviewSel = this.target.path;
-    this.restoring = target !== null;
+    this.review = { ...e.review };
     this.view = view; this.target = target;
     this.mode = e.mode; this.choice = e.choice;
     this.sel = null; this.detail = null;
@@ -163,7 +165,7 @@ export default class Git extends View {
   applyPending(cx) {
     const s = this.pendingSel;
     if (s === undefined) return;
-    this.pendingSel = undefined; this.restoring = false;
+    this.pendingSel = undefined;
     this.quiet++;
     try {
       if (s && this.commits.some((c) => c.hash === s)) this.select(s, cx, { toggle: false, reveal: true });
@@ -190,6 +192,7 @@ export default class Git extends View {
   /** @param {string | null} name @param {Context} cx */
   chooseBase(name, cx) {
     this.picking = false;
+    this.handle.focus();
     this.choice = name;
     this.mark();
     this.refresh(cx);
@@ -209,12 +212,14 @@ export default class Git extends View {
    */
   drill(w, cx, focus = "status") {
     if (w.kind !== "read") return;
-    this.overviewSel = w.path;
+    this.review.selected = w.path;
+    this.review.frozen ??= this.displayed.map(row => row.path);
+    this.nav?.replace(this.entry());
     this.revealConflicts = focus === "conflicts";
     this.target = { path: w.path, on: this.on };
     this.view = "detail";
     this.mode = "auto";
-    this.sel = null; this.detail = null; this.pendingSel = undefined; this.restoring = false;
+    this.sel = null; this.detail = null; this.pendingSel = undefined;
     this.mark();
     this.handle.focus();
     this.refresh(cx);
@@ -227,9 +232,10 @@ export default class Git extends View {
   back(cx) {
     if (inSidebar()) return;
     const was = this.target;
+    this.handle.focus();
     this.target = null; this.mode = "auto"; this.sel = null; this.detail = null;
-    this.view = "overview"; this.pendingSel = undefined; this.restoring = false;
-    if (was) this.overviewSel = was.path;
+    this.view = "overview"; this.pendingSel = undefined;
+    if (was) this.review.selected = was.path;
     this.mark();
     this.refresh(cx);
     cx.notify();
@@ -240,10 +246,24 @@ export default class Git extends View {
    * @param {number} delta
    */
   moveCard(delta) {
-    const { list } = ordered(this);
-    if (!list.length) return;
-    const i = list.findIndex((w) => w.path === this.overviewSel);
-    this.overviewSel = list[Math.max(0, Math.min(list.length - 1, i < 0 ? 0 : i + delta))].path;
+    const index = moveReview(this.displayed, this.review, delta);
+    if (index >= 0) this.overviewScroll.scroll_to_item(index);
+  }
+
+  /** @param {Context} cx */
+  refreshOrder(cx) {
+    this.review.frozen = null;
+    this.revealSelection = true;
+    this.refresh(cx);
+  }
+
+  /** @param {WorktreeSummary} w @param {Context} cx */
+  toggleRow(w, cx) {
+    this.handle.focus();
+    this.review.selected = w.path;
+    this.review.expanded = this.review.expanded === w.path ? null : w.path;
+    this.moveCard(0);
+    cx.notify();
   }
 
   /**
@@ -401,7 +421,7 @@ export default class Git extends View {
         const found = await discoverFirst(candidates, (args, cwd) => exec("git", args, { cwd, on }), p => readTextFile(p, { on }));
         if (!current()) return;
         if (!found && this.target) {
-          this.restoring = false; this.pendingSel = undefined;
+          this.pendingSel = undefined;
           this.target = null; this.view = "overview"; this.mode = "auto"; this.again = "all";
           return;
         }
@@ -414,7 +434,7 @@ export default class Git extends View {
         const key = JSON.stringify([on, repo.commonDir]);
         if (this.repoKey && this.repoKey !== key) {
           this.choice = null; this.picking = false; this.mode = "auto";
-          this.nav = null; this.overviewSel = null; this.pendingSel = undefined;
+          this.nav = null; this.review = newReview(); this.displayed = []; this.pendingSel = undefined;
           if (!current()) { this.again = "all"; return; }
         }
         this.repoKey = key;
@@ -429,9 +449,7 @@ export default class Git extends View {
         this.watch(repo, cx);
         this.view = result.value.kind === "overview" ? "overview" : "detail";
         if (!inSidebar() && !this.nav) this.nav = createNav(this.entry());
-        if (result.value.kind === "overview") {
-          if (!this.overview.some(w => w.path === this.overviewSel)) this.overviewSel = ordered(this).list[0]?.path ?? null;
-        } else if (result.value.kind === "detail") {
+        if (result.value.kind === "detail") {
           if (this.revealConflicts) {
             this.revealConflicts = false;
             if (this.status?.conflicts.length) {
@@ -938,20 +956,22 @@ export default class Git extends View {
     const root = v_flex().id("git").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
       .when(!inSidebar(), (e) => e.on_mouse_down("back", (_e, cx) => this.step("back", cx)).on_mouse_down("forward", (_e, cx) => this.step("forward", cx)))
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .on_size_change((size, cx) => { const zoom = Number(settings().zoom) || 1; this.size = { width: size.width / zoom, height: size.height / zoom }; cx.notify(); })
       .on_key_down((e, cx) => {
         const k = e.key;
-        if (this.view === "overview" && !inSidebar()) {
+        if (this.page?.kind === "overview") {
           if (this.picking) {
             if (k === "escape") { this.picking = false; cx.notify(); cx.stop_propagation(); }
             return;
           }
-          const pick = () => ordered(this).list.find((w) => w.path === this.overviewSel);
+          const pick = () => this.displayed.find((w) => w.path === this.review.selected);
           if (k === "down" || k === "j") this.moveCard(1);
           else if (k === "up" || k === "k") this.moveCard(-1);
+          else if (k === "space" || k === " ") { const w = pick(); if (w) this.toggleRow(w, cx); }
+          else if (k === "escape") this.review.expanded = null;
           else if (k === "enter") { const w = pick(); if (w) this.drill(w, cx); }
           else if (k === "o") { const w = pick(); if (w?.kind === "read") openWorktree(this.on, w); }
-          else if (k === "r") this.refresh(cx);
+          else if (k === "r") this.refreshOrder(cx);
           else return;
           cx.notify(); cx.stop_propagation(); return;
         }

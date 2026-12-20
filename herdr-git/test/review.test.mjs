@@ -28,3 +28,38 @@ test("operations and blocked agents never inflate conflict counts or lose priori
   assert.deepEqual(sortWorktrees(list, agents).map(w => w.path),
     ["conflict", "merge", "blocked", "unknown", "ahead", "here"]);
 });
+
+test("density uses the entire checkout count, enforces narrow wrapping and honours overrides", async () => {
+  const { density } = await import("../worktrees.js");
+  assert.equal(density(5, 780), "relaxed");
+  assert.equal(density(6, 780), "compact");
+  assert.equal(density(17, 620), "relaxed");
+  assert.equal(density(12, 780, "relaxed"), "relaxed");
+  assert.equal(density(2, 780, "compact"), "compact");
+});
+
+test("j/k walks the rendered order while agent status changes and filtering retains the nearest path", async () => {
+  const { reviewList, moveReview } = await import("../worktrees.js");
+  const list = [row("c"), row("b"), row("a")];
+  const agents = new Map([["c", [{ status: "blocked" }]]]);
+  const state = { selected: null, frozen: null, needsOnly: false };
+  const page = reviewList(list, agents, state);
+  assert.deepEqual(page.rows.map(w => w.path), ["c","a","b"]);
+  assert.equal(state.selected, "c");
+  assert.equal(moveReview(page.rows, state, 1), 1);
+  assert.equal(state.selected, "a");
+  agents.clear();
+  agents.set("b", [{ status: "blocked" }]);
+  const refreshed = reviewList(list, agents, state);
+  assert.deepEqual(refreshed.rows.map(w => w.path), ["c","a","b"]);
+  moveReview(refreshed.rows, state, 1);
+  assert.equal(state.selected, "b");
+  moveReview(refreshed.rows, state, -1);
+  assert.equal(state.selected, "a");
+  state.needsOnly = true;
+  const filtered = reviewList(list, agents, state);
+  assert.deepEqual(filtered.rows.map(w => w.path), ["b"]);
+  assert.equal(state.selected, "b");
+  assert.equal(filtered.needs, 1);
+  assert.equal(filtered.total.count, 3);
+});
