@@ -169,7 +169,8 @@ export function createPanel(X, els) {
       const sw = (cls, text) => `<span><i class="lg-sw ${cls}"></i>${text}</span>`;
       els.legend.innerHTML = `<span class="lg"><b>guard</b>${["open", "mixed", "private", "sealed"].map((g) => sw(`guard-${g}`, g)).join("")}</span>
         <span class="lg"><b>fields</b>${["branded", "prim", "alias", "bool", "option", "other"].map((k) => sw(`fk-${k}`, k)).join("")}</span>
-        <span class="lg"><b>link</b>${sw("dup", "uses")}${sw("leak", "vendor leak")}</span>`;
+        <span class="lg"><b>link</b>${sw("dup", "same concept")}${sw("leak", "vendor leak")}</span>
+        <span class="lg"><b>link</b>${sw("twin", "twins")}</span>`;
       return;
     }
     if (tab !== "types") { els.legend.innerHTML = ""; return; }
@@ -180,7 +181,8 @@ export function createPanel(X, els) {
       row("fields", ["branded", "prim", "alias", "bool", "option", "other"].map((k) => sw(`fk-${k}`, k))),
       row("risk", [sw("hatch", "invariant")]),
       row("border", [sw("sev-blocking", "blocking"), sw("sev-should", "should"), sw("sev-consider", "consider")]),
-      row("link", [sw("dup", "same")]),
+      row("link", [sw("dup", "twin")]),
+      row("mark", [`<span>⧉ has a twin</span>`, `<span>◆ invariant</span>`]),
       row("kind", [`<span>S struct</span>`, `<span>E enum</span>`, `<span>= alias</span>`]),
     ].join("");
   }

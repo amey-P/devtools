@@ -228,6 +228,7 @@ details p { margin: 6px 0 0; }
 .lg-sw.sev-blocking { background: transparent; border: 2px solid var(--blocking); }
 .lg-sw.sev-should { background: transparent; border: 2px solid var(--should); }
 .lg-sw.sev-consider { background: transparent; border: 2px solid var(--consider); }
+.lg-sw.twin { background: transparent; border: 0; height: 0; border-top: 1px dashed var(--dup); width: 16px; }
 .lg-sw.dup { background: transparent; border: 0; height: 0; border-top: 1px dashed var(--dup); width: 16px; }
 .lg-sw.leak { background: transparent; border: 0; height: 0; border-top: 2px dotted var(--leak); width: 16px; }
 .lg-sw.nil { background: transparent; border: 0; width: auto; height: auto; }
