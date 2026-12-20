@@ -36,3 +36,11 @@ export function lift(edges, rep, { hub = HUB, keep = new Set(), canHub = () => t
   const indeg = new Map([...sources].map(([id, s]) => [id, s.size]));
   return { edges: list, internal, hubs, indeg };
 }
+
+/**
+ * The lifted edges that touch something inside a file (`inside(id)`): a file's view shows its own relations, not
+ * every link between the rest of the workspace. Pure.
+ */
+export function touching(edges, inside) {
+  return edges.filter((e) => inside(e.from) || inside(e.to));
+}

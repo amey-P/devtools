@@ -585,3 +585,10 @@ test("crate counts are the types a reader can see under the filters, the same co
   assert.deepEqual(hidden, [["alpha", 0], ["beta", 1]], "T0 is hidden in each crate, so it is not counted");
   assert.equal(CR.crateNodes(D, 10, (t) => t.name !== "T0").nodes[0].mix.total, 0);
 });
+
+test("a file's view keeps the links that touch its own boxes", async () => {
+  const { touching } = await import(new URL("explorer/edges.mjs", A));
+  const inside = (id) => id.startsWith("f:x") || id === "x:1";
+  const edges = [{ from: "x:1", to: "y:1" }, { from: "y:1", to: "z:1" }, { from: "f:xfile", to: "z:2" }];
+  assert.deepEqual(touching(edges, inside), [{ from: "x:1", to: "y:1" }, { from: "f:xfile", to: "z:2" }]);
+});

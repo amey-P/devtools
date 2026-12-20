@@ -8,7 +8,7 @@
 
 import { index, neighbourhood } from "./data.mjs";
 import { cut, fillBudget, openGroup, close as closeIn, reveal as revealIn, refit, capFor, isChip, chipId } from "./disclose.mjs";
-import { lift } from "./edges.mjs";
+import { lift, touching } from "./edges.mjs";
 import { elkGraph, layout } from "./layout.mjs";
 import { viewOf, toScene } from "./scene.mjs";
 import * as typesTab from "./views/types.mjs";
@@ -231,6 +231,8 @@ async function drawTypes(s, at) {
   const my = ++seq;
   const L = lift(built.edges, c.rep, { canHub: (id) => !!t.get(id)?.leaf });
   const view = viewOf(typesTab, X, t, c, L);
+  // A file shows the links of its own types only; the rest of the workspace is one click away.
+  if (at.kind === "f") view.edges = touching(view.edges, (id) => id === `f:${at.id}` || t.ancestors(id).includes(`f:${at.id}`));
   if (at.kind === "c") addStubs(view, at.id);
   current = { cut: c, lifted: L };
   $("#empty").textContent = built.empty || (view.info.size ? "" : "nothing in view: loosen the filters");
