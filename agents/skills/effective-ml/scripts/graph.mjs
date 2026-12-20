@@ -6,14 +6,17 @@
 // Several models (one per crate) make one workspace view: types are keyed by crate, and a field whose type
 // lives in another crate in view becomes an edge between the crates.
 //
-// Writes <dir>/explorer.html (one offline file: Cytoscape, the page script and the data inlined) and
+// Writes <dir>/explorer.html (one offline file: D3, ELK, the page modules under assets/explorer/ and the data
+// inlined; each crate ⊃ folder ⊃ file ⊃ type nests, and a node budget decides how deep it opens) and
 // <dir>/facts.md (type table, composition edges, enum states, primitive fan-in). --smells and --findings
 // overlay leads and findings on their types; --before marks types added, removed or changed since that model.
-// Open a focused view with explorer.html#focus=Order&depth=2&tab=enums.
+// Open a view with explorer.html#focus=Order&depth=2&tab=enums or #open=c:norma,f:norma/key.rs&budget=80.
 
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
 import { die, parseArgs, readJson, readJsonl, writeText, BARE } from "./lib.mjs";
+import { buildTree } from "../assets/explorer/tree.mjs";
 
 const TOOL = "graph";
 const ASSETS = new URL("../assets/", import.meta.url);
@@ -141,6 +144,7 @@ function explorer() {
     diff: diff && diff.status,
   };
   const asset = (f) => readFileSync(new URL(f, ASSETS), "utf8");
+  const inline = (text) => text.replace(/<\/script/gi, "<\\/script");
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -150,7 +154,7 @@ function explorer() {
 <header>
   <strong id="crate"></strong>
   <nav id="tabs"><button data-tab="types" class="on">Composition</button><button data-tab="enums">Enum states</button><button data-tab="prims">Primitives</button></nav>
-  <div id="search-box"><input id="search" placeholder="Find a type  ( / )" autocomplete="off"><ul id="matches"></ul></div>
+  <div id="search-box"><input id="search" placeholder="Find a type, file or folder  ( / )" autocomplete="off"><ul id="matches"></ul></div>
   <div id="crates"></div>
   <div id="filters">
     <label><input type="checkbox" data-f="private"> private</label>
@@ -160,17 +164,39 @@ function explorer() {
     <label><input type="checkbox" data-f="flagged"> flagged only</label>
   </div>
   <span class="grow"></span>
-  <button id="fit" title="Fit to screen">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
+  <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="10" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
+  <button id="fit" title="Fit to screen (f)">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
 </header>
-<main><div id="cy"></div>
-<aside><section id="detail"><p class="hint">Click a type to see it. Double-click to expand its neighbours.</p></section>
-<section id="findings"></section></aside></main>
+<main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><svg id="minimap"></svg></div>
+<aside><section id="detail"></section><section id="findings"></section></aside></main>
 <footer id="legend"></footer>
 <script id="data" type="application/json">${json}</script>
-<script>${asset("cytoscape.min.js")}</script>
-<script>${asset("explorer.js")}</script>
+<script>${inline(asset("vendor/d3.min.js"))}</script>
+<script>${inline(asset("vendor/elk.bundled.cjs"))}</script>
+<script type="importmap">${JSON.stringify({ imports: modules() })}</script>
+<script type="module">import "em/main";</script>
 </body></html>
 `;
+}
+
+/** Every page module as `em/<name>` → a data: URL, its relative imports rewritten to `em/` specifiers, so the
+ *  page stays one offline file of real ES modules. */
+function modules() {
+  const dir = fileURLToPath(new URL("explorer/", ASSETS));
+  const out = {};
+  const walk = (sub) => {
+    for (const f of readdirSync(join(dir, sub), { withFileTypes: true })) {
+      const rel = sub ? `${sub}/${f.name}` : f.name;
+      if (f.isDirectory()) { walk(rel); continue; }
+      if (!f.name.endsWith(".mjs")) continue;
+      const src = readFileSync(join(dir, rel), "utf8").replace(/(from\s+|import\s+)"(\.{1,2}\/[^"]+)\.mjs"/g,
+        (_, kw, spec) => `${kw}"em/${posix.normalize(posix.join(posix.dirname(rel), spec))}"`);
+      const name = `em/${rel.replace(/\.mjs$/, "")}`;
+      out[name] = `data:text/javascript;base64,${Buffer.from(`${src}\n//# sourceURL=${name}.mjs\n`).toString("base64")}`;
+    }
+  };
+  walk("");
+  return out;
 }
 
 function facts() {
@@ -182,13 +208,29 @@ function facts() {
     return `| \`${t.name}\` |${multi ? ` ${t.crate} |` : ""} ${t.kind} ${t.vis} | ${shape} | ${ctor || "—"} | ${t.invariants.length ? "doc" : "—"} | ${[...t.derives, ...t.impls].join(" ") || "—"} | ${t.at ?? ""} |`;
   };
   const payload = (v) => v.fields.map((f) => (/^\d+$/.test(f.name) ? f.ty : `${f.name}: ${f.ty}`)).join(", ");
+  // The same crate ⊃ folder ⊃ file tree the explorer nests, so agents and people navigate one map.
+  const tree = buildTree(model.types);
+  const layoutLines = [];
+  const order = new Map();
+  const walk = (id, indent) => {
+    for (const c of tree.get(id).children) {
+      const n = tree.get(c);
+      if (n.kind === "type") { order.set(c, order.size); continue; }
+      layoutLines.push(`${"  ".repeat(indent)}- \`${n.label}\` · ${n.size} type${n.size === 1 ? "" : "s"}${n.kind === "file" ? `: ${n.children.map((t) => tree.get(t).label).join(", ")}` : ""}`);
+      walk(c, indent + 1);
+    }
+  };
+  walk(tree.root, 0);
+  const ordered = [...model.types].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9));
   return [
     `# Data model: \`${model.crate}\``, "",
     `${model.types.length} types. pub fields = pub/all. Invariant "doc" = the doc comment states one.`, "",
-    "## Types", "",
+    "## Layout (crate / folder / file: types in source order)", "",
+    ...layoutLines, "",
+    "## Types (in layout order)", "",
     `| Type |${multi ? " Crate |" : ""} Kind | pub fields / shape | Constructors | Invariant | Derives + impls | Where |`,
     `|---|${multi ? "---|" : ""}---|---|---|---|---|---|`,
-    ...model.types.map(row), "",
+    ...ordered.map(row), "",
     "## Composition (A → B: A holds B)", "",
     ...typeEdges.map((e) => `- \`${name.get(e.from)}\` → \`${name.get(e.to)}\` (${e.via}${e.label && e.label !== "=" ? `: ${e.label}` : ""}${e.cross ? ", across crates" : ""})`), "",
     "## Enum states", "",

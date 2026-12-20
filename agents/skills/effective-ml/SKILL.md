@@ -28,8 +28,12 @@ node $SKILL_DIR/scripts/gather.mjs --diff [<base>] | --crate <name> | --path <p>
 ```
 
 Show the printed `explorer:` page with `terminal-browser open <it> --split right`, or `open <it>` where the
-terminal can't show graphics (Herdr). The page holds everything you can click: types, neighbours, search,
-enum states, primitive fan-in. Link a view with `#focus=Type&depth=2&tab=enums`.
+terminal can't show graphics (Herdr). Every type sits in its file, folder and crate box. A node budget (fit to
+the window, or the `boxes` slider) decides how deep each part opens; links between closed boxes merge into one
+weighted link, and links into a much-shared type show on hover only. Click a closed box to open it; search
+finds types, files and folders. Link a view with `#focus=Type&depth=2&tab=enums` or
+`#open=c:norma,f:norma/key.rs&budget=80`. Agents drive it through `window.explorer` (`select`, `open`,
+`close`, `setTab`, `setBudget`, `view()`).
 
 Study `$RUN/graph/facts.md` before reading any source. Write `$RUN/invariants.md` with one row per domain
 rule: invariant · stated where · enforced by (type / constructor / runtime check / doc only) · `file:line`.
@@ -77,5 +81,7 @@ with the principle id, `file:line`, the concrete bad outcome and the smallest fi
 ## Scripts
 
 `gather` (scope → model → smells → graph) · `scope` · `model` (rustdoc JSON → `model.json`) · `smells` (JSONL
-leads) · `graph` (`explorer.html` + `facts.md`) · `findings` (check, merge, report, diff). Tests:
-`node --test $SKILL_DIR/scripts/test/`. Sources: `references/sources.md`.
+leads) · `graph` (`explorer.html` + `facts.md`) · `findings` (check, merge, report, diff). The page is D3 + ELK
+(`assets/vendor/`) and one ES module per job in `assets/explorer/` (tree, disclose, edges, layout, scene,
+render, views/*), inlined by `graph`. Tests: `node --test $SKILL_DIR/scripts/test/`. Sources:
+`references/sources.md`.

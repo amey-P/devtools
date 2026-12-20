@@ -71,6 +71,13 @@ test("graph: offline explorer with embedded data, and a text fact sheet", () => 
   const html = readFileSync(join(run, "graph/explorer.html"), "utf8");
   assert.doesNotMatch(html, /<script[^>]+src=/, "no external scripts");
   assert.doesNotMatch(html, /<link[^>]+href=/, "no external styles");
+  const map = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/s)[1]).imports;
+  for (const m of ["em/main", "em/tree", "em/disclose", "em/edges", "em/layout", "em/render", "em/views/types"]) {
+    assert.match(map[m] ?? "", /^data:text\/javascript;base64,/, m);
+  }
+  const main = Buffer.from(map["em/main"].split(",")[1], "base64").toString();
+  assert.doesNotMatch(main, /from "\.\.?\//, "relative imports are rewritten to em/ specifiers");
+  assert.match(html, /import "em\/main"/);
   const data = embedded(html);
   const id = (n) => data.types.find((t) => t.name === n).id;
   assert.deepEqual(data.types.find((t) => t.name === "Side").variants.map((v) => v.name), ["Buy", "Sell"]);
