@@ -105,7 +105,7 @@ function addTwinStubs(X, boxes, pos, edges) {
         if (stubs.size >= TWIN_STUBS) continue;
         const x = right + EGO.gap * 5, y = top + stubs.size * (EGO.boxH + EGO.gap);
         const pct = w.jaccard == null ? "same name" : `${Math.round(w.jaccard * 100)}% fields`;
-        const s = { id: `twin:${w.id}`, role: "leaf", kind: "stub", title: X.byId.get(w.id)?.name ?? w.id, sub: `twin · ${pct}`,
+        const s = { id: `twin:${w.id}`, role: "leaf", kind: "stub", title: X.byId.get(w.id)?.name ?? w.id, sub: `${X.byId.get(w.id)?.crate ?? ""} · twin · ${pct}`,
           x, y, w: EGO.boxW, h: EGO.boxH, depth: 0, cls: ["stub", "twin-stub"], target: w.id, glyph: "" };
         stubs.set(w.id, s);
         boxes.push(s);
