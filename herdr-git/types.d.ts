@@ -25,6 +25,8 @@ export interface Status {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Unique Git paths. Group arrays below are projections of the same entries. */
+  changes: ReadonlyMap<string, readonly FileChange[]>;
   staged: FileChange[];
   modified: FileChange[];
   untracked: FileChange[];
@@ -165,8 +167,8 @@ export interface Worktree {
   detached: boolean;
   locked: boolean;
   prunable: boolean;
-  /** Changed tracked files, null when not read. */
-  dirty: number | null;
+  /** Presence only, including untracked paths. Null when not read. */
+  dirty: boolean | null;
 }
 
 /** One `git stash list` entry. */

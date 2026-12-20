@@ -10,7 +10,7 @@ import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { run, spaces, panes } from "herdr";
 import { ICON, ago, alpha, plural, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
-import { dirtyCount, isBaseBranch } from "./load.js";
+import { isBaseBranch } from "./load.js";
 import { agentsByWorktree, sortWorktrees, attention, totals } from "./worktrees.js";
 
 /** @import { Theme, WorktreeSummary, Worktree, Operation } from "./types" */
@@ -169,7 +169,7 @@ function changeBar(w, t) {
 function card(g, w, agents, t) {
   const s = w.status, here = samePath(w.path, g.repo?.root), selected = g.overviewSel === w.path;
   const rank = attention(w, agents), rail = rankColor(rank, w, t);
-  const dirty = dirtyCount(s), conflicts = s?.conflicts.length ?? 0;
+  const dirty = (s?.changes.size ?? 0), conflicts = s?.conflicts.length ?? 0;
   const branch = w.branch ?? (w.head ? `@ ${w.head.slice(0, 7)}` : "?");
   const isBase = isBaseBranch(w.branch, w.base?.ref ?? null);
 

@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { norm, base, dir, join, samePath, within, resolve, repoName } from "../paths.js";
 import { discover } from "../discover.js";
-import { parseWorktrees, parseBranches, parseTrack, classifyChange, loadOperation } from "../load.js";
+import { parseStatus, parseWorktrees, parseBranches, parseTrack, classifyChange, loadOperation } from "../load.js";
 
 test("paths: windows and posix", () => {
   assert.equal(norm("C:\\Users\\a\\repo\\"), "C:/Users/a/repo");
@@ -280,14 +280,14 @@ test("agentsByWorktree: deepest worktree wins, other machines and plain shells d
 
 test("attention and order: conflicts, blocked, done, dirty, ahead, clean, merged", async () => {
   const { attention, sortWorktrees, totals } = await import("../worktrees.js");
-  const st = (o = {}) => ({ branch: "x", oid: "a", upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [], ...o });
+  const st = (records = "") => parseStatus("# branch.head x\0# branch.oid a\0" + records);
   const wt = (path, o = {}) => ({ path, head: "a", branch: path, bare: false, detached: false, locked: false, prunable: false, dirty: null,
     gitDir: null, status: st(), add: 0, del: 0, base: { ref: "main", ahead: 0, behind: 0 }, merged: false, fresh: false, tip: { subject: "", at: 0 }, op: null, error: null, ...o });
   const list = [
     wt("merged", { merged: true }),
     wt("clean"),
     wt("ahead", { base: { ref: "main", ahead: 2, behind: 0 } }),
-    wt("dirty", { status: st({ modified: [{ path: "a", code: "M" }] }) }),
+    wt("dirty", { status: st("1 .M N... 100644 100644 100644 a b a\0") }),
     wt("done"),
     wt("blocked"),
     wt("rebasing", { op: { op: "rebase", step: 1, total: 2, branch: null, onto: null } }),
@@ -303,5 +303,5 @@ test("attention and order: conflicts, blocked, done, dirty, ahead, clean, merged
   assert.equal(sortWorktrees(list, agents, "merged")[0].path, "merged");
   assert.deepEqual(totals(list, agents), { count: 8, dirty: 1, conflicted: 1, blocked: 1, working: 1 });
   // Sidebar rows carry a dirty count instead of a status.
-  assert.equal(totals([{ path: "a", dirty: 3, prunable: false }, { path: "b", dirty: 0, prunable: false }], new Map()).dirty, 1);
+  assert.equal(totals([{ path: "a", dirty: true, prunable: false }, { path: "b", dirty: false, prunable: false }], new Map()).dirty, 1);
 });

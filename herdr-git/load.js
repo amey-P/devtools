@@ -15,8 +15,18 @@ const lines = (text) => text.split(/\r?\n/).filter(Boolean);
 
 /** @param {string} text @returns {Status} */
 export function parseStatus(text) {
+  /** @type {Map<string, import("./types").FileChange[]>} */
+  const changes = new Map();
   /** @type {Status} */
-  const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [] };
+  const out = { changes, branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [] };
+  /** @param {"staged"|"modified"|"untracked"|"conflicts"} group @param {string} path @param {string} code */
+  function record(group, path, code) {
+    const file = { path, code };
+    const entries = changes.get(path) ?? [];
+    entries.push(file);
+    changes.set(path, entries);
+    out[group].push(file);
+  }
   const parts = text.split("\0");
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
@@ -33,10 +43,10 @@ export function parseStatus(text) {
     if (f[0] === "1" || f[0] === "2") {
       const xy = f[1], path = f.slice(f[0] === "1" ? 8 : 9).join(" ");
       if (f[0] === "2") i++; // the original path follows as its own entry
-      if (xy[0] !== ".") out.staged.push({ path, code: xy[0] });
-      if (xy[1] !== ".") out.modified.push({ path, code: xy[1] });
-    } else if (f[0] === "u") out.conflicts.push({ path: f.slice(10).join(" "), code: "U" });
-    else if (f[0] === "?") out.untracked.push({ path: line.slice(2), code: "?" });
+      if (xy[0] !== ".") record("staged", path, xy[0]);
+      if (xy[1] !== ".") record("modified", path, xy[1]);
+    } else if (f[0] === "u") record("conflicts", f.slice(10).join(" "), "U");
+    else if (f[0] === "?") record("untracked", line.slice(2), "?");
   }
   return out;
 }
@@ -148,8 +158,8 @@ export function parseLog(text, /** @type {string[]} */ remotes, /** @type {strin
   });
 }
 
-/** @param {Status} s @returns {number} */
-export const dirtyCount = (s) => (s ? s.staged.length + s.modified.length + s.untracked.length + s.conflicts.length : 0);
+/** @param {"all"|"normal"} mode */
+export const statusArgs = (mode) => ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=" + mode, "--no-renames"];
 
 /**
  * Lines added and removed across staged, modified and conflicted files (untracked have no counts).
@@ -173,7 +183,7 @@ export function changeTotals(s) {
 export async function loadStatus(repo, git) {
   if (!repo.root) return null;
   const [st, staged, unstaged] = await Promise.all([
-    git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames"]),
+    git(statusArgs("all")),
     git(["diff", "--cached", "--numstat", "-z", "--no-renames"]),
     git(["diff", "--numstat", "-z", "--no-renames"]),
   ]);
@@ -238,8 +248,8 @@ export async function loadRefs(repo, git, gitAt) {
   // Dirty counts for the other checkouts (a few at a time).
   await pool(worktrees.filter((w) => !w.bare && !w.prunable && !samePath(w.path, repo.root)).slice(0, MAX_WORKTREES), async (w) => {
     try {
-      const r = await gitAt(w.path, ["status", "--porcelain", "-z", "--untracked-files=no"]);
-      if (r.code === 0) w.dirty = r.stdout.split("\0").filter(Boolean).length;
+      const r = await gitAt(w.path, statusArgs("normal"));
+      if (r.code === 0) w.dirty = parseStatus(r.stdout).changes.size > 0;
     } catch { /* unreachable folder: leave unknown */ }
   });
   return {
@@ -334,7 +344,7 @@ export async function loadWorktreeSummary(w, repo, baseRef, gitAt, read) {
   // A main checkout's .git is a folder (reading it fails): its git dir is the shared one.
   out.gitDir = parseGitFile(gitFile, w.path) ?? repo.commonDir;
   const [st, num, lr, tip, op] = await Promise.all([
-    run(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--no-renames"]),
+    run(statusArgs("all")),
     run(["diff", "--numstat", "-z", "--no-renames", "HEAD"]),
     baseRef ? run(["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]) : Promise.resolve(null),
     run(["log", "-1", "--format=%s%x1f%ct", "HEAD"]),
@@ -349,7 +359,7 @@ export async function loadWorktreeSummary(w, repo, baseRef, gitAt, read) {
   if (baseRef && counts) out.base = { ref: baseRef, ...counts };
   out.tip = tip.code === 0 ? parseTip(tip.stdout) : null;
   out.op = op;
-  out.merged = Boolean(out.base && !isBaseBranch(w.branch, baseRef) && out.base.ahead === 0 && out.status && dirtyCount(out.status) === 0);
+  out.merged = Boolean(out.base && !isBaseBranch(w.branch, baseRef) && out.base.ahead === 0 && out.status && out.status.changes.size === 0);
   // Nothing the base lacks also describes a branch nobody has committed to yet
   // (an agent's new worktree). Its reflog has only the "branch: Created from" line.
   if (out.merged) {

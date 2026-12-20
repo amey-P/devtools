@@ -9,7 +9,7 @@ import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, th
 import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
-import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange, dirtyCount } from "./load.js";
+import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange } from "./load.js";
 import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
@@ -420,7 +420,7 @@ export default class Git extends View {
         if (level === "status") {
           const status = await loadStatus(repo, git);
           if (this.key() !== context) return;
-          const wasDirty = this.commits[0]?.wip ?? false, dirty = dirtyCount(status) > 0;
+          const wasDirty = this.commits[0]?.wip ?? false, dirty = (status?.changes.size ?? 0) > 0;
           this.status = status;
           // HEAD moved or the WIP row appears/disappears: the history changes too.
           if (status?.oid !== this.head.oid || dirty !== wasDirty) { this.again = "all"; return; }
@@ -442,7 +442,7 @@ export default class Git extends View {
           delta = counts ? { ref: baseRef, ...counts } : null;
         }
         const since = this.since && baseRef ? baseRef : null;
-        const commits = this.awake ? await loadLog(repo, git, { all: this.all, since, oid, dirty: dirtyCount(status), remotes: Object.keys(refs.remotes) }) : [];
+        const commits = this.awake ? await loadLog(repo, git, { all: this.all, since, oid, dirty: (status?.changes.size ?? 0), remotes: Object.keys(refs.remotes) }) : [];
         if (this.key() !== context) return;
 
         const sameHistory = this.graph && this.commits.length === commits.length && this.commits.every((c, i) => c.hash === commits[i].hash && c.parents.join() === commits[i].parents.join());
@@ -631,7 +631,7 @@ export default class Git extends View {
       h_flex().h(24).px(10).gap(8).items_center().text_size(12).rounded(6)
         .child(div().flex_none().text_color(t.accent).font_medium().child(w.branch ?? (w.head ? w.head.slice(0, 7) : "?")))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(base(w.path)))
-        .when((w.dirty ?? 0) > 0, (e) => e.child(div().text_size(10.5).text_color(t.blocked).child(`${w.dirty} changed`)))
+        .when(Boolean(w.dirty), (e) => e.child(div().text_size(10.5).text_color(t.blocked).child("Changes")))
         .when(w.locked, (e) => e.child(div().text_size(10.5).text_color(t.dim).child("locked"))))));
   }
 
@@ -649,7 +649,7 @@ export default class Git extends View {
       { id: "modified", label: "Changes", color: t.blocked, files: s.modified },
       { id: "untracked", label: "Untracked", color: t.ansi4, files: s.untracked },
     ].filter((g) => g.files.length);
-    const total = groups.reduce((n, g) => n + g.files.length, 0);
+    const total = s.changes.size;
     const card = v_flex().mx(12).mb(10).flex_none().rounded(10).bg(t.surface).border_1().border_color(t.border).overflow_hidden();
     if (!total) {
       this.statusH = 50;
@@ -772,7 +772,7 @@ export default class Git extends View {
       .when(selected, (e) => e.child(div().absolute().left(0).top(4).w(2).h(ROW - 8).rounded(1).bg(t.accent)))
       .child(this.graphCell(commit, t, pal, width));
     if (commit.wip) {
-      const s = this.status, n = s.staged.length + s.modified.length + s.untracked.length + s.conflicts.length;
+      const s = this.status, n = s.changes.size;
       return r.child(div().flex_1().min_w(0).truncate().text_size(12).italic().text_color(t.muted).child("Uncommitted changes"))
         .child(div().px(6).h(17).flex().items_center().rounded(5).bg(alpha(t.blocked, "1f")).text_color(t.blocked).text_size(10.5).child(`${n} changed`));
     }

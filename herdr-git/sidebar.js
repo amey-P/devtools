@@ -4,7 +4,7 @@ import { v_flex, h_flex, Scrollbar, HoverCard } from "gpui-base";
 import { run } from "herdr";
 import { ICON, ago, alpha, plural, palette, hashOf, initials, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
-import { dirtyCount, changeTotals, isBaseBranch } from "./load.js";
+import { changeTotals, isBaseBranch } from "./load.js";
 import { agentsFor, agentRow } from "./overview.js";
 import { totals } from "./worktrees.js";
 
@@ -77,7 +77,7 @@ function stateColor(g, t) {
   const s = g.status;
   if (!g.repo) return t.dim;
   if (s?.conflicts.length) return t.ansi1;
-  return dirtyCount(s) ? t.blocked : t.ansi2;
+  return (s?.changes.size ?? 0) ? t.blocked : t.ansi2;
 }
 
 /**
@@ -103,7 +103,7 @@ function summary(g) {
     : g.repo.kind === "bare" ? `${repoName(g.repo.commonDir)} (bare)`
     : h.branch ?? (h.oid ? `@ ${h.oid.slice(0, 7)}` : "no commits yet");
   const opText = op ? (op.op === "cherry-pick" ? "PICK" : op.op.slice(0, 3).toUpperCase()) + (op.step != null && op.total != null ? ` ${op.step}/${op.total}` : "") : null;
-  return { branch, op: opText, dirty: dirtyCount(s), ahead: s?.ahead ?? 0, behind: s?.behind ?? 0 };
+  return { branch, op: opText, dirty: (s?.changes.size ?? 0), ahead: s?.ahead ?? 0, behind: s?.behind ?? 0 };
 }
 
 /**
@@ -149,7 +149,7 @@ function lineDetail(g, t) {
  * @returns {Element}
  */
 function detailText(g, t) {
-  const repo = g.repo, s = g.status, dirty = dirtyCount(s);
+  const repo = g.repo, s = g.status, dirty = (s?.changes.size ?? 0);
   const line = h_flex().h(15).pl(25).gap(5).items_center().text_size(11).min_w(0);
   if (!repo) return line.child(div().flex_1().min_w(0).truncate().text_color(t.dim)
     .child(g.loading ? "" : "cd into a repo in this tab"));
@@ -266,7 +266,7 @@ function railChanges(g, t) {
     .child(div().size_full().rounded(2).bg(x.color)));
   return v_flex().flex_none().gap(3).items_center()
     .child(v_flex().w(3).h(36).overflow_hidden().children(segs))
-    .child(div().text_size(10).font_medium().text_color(s.conflicts.length ? t.ansi1 : t.blocked).child(compact(total)));
+    .child(div().text_size(10).font_medium().text_color(s.conflicts.length ? t.ansi1 : t.blocked).child(compact(s.changes.size)));
 }
 
 /**
@@ -488,7 +488,7 @@ function summaryRow(g, agents, t) {
   const list = g.refs.worktrees.filter((w) => !w.bare);
   if (list.length < 2 && g.repo?.kind !== "bare") return null;
   // refs has no dirty count for this worktree (it has the full status): take it from there.
-  const rows = list.map((w) => (samePath(w.path, g.repo?.root) ? { ...w, dirty: dirtyCount(g.status) } : w));
+  const rows = list.map((w) => (samePath(w.path, g.repo?.root) ? { ...w, dirty: g.status ? g.status.changes.size > 0 : null } : w));
   const sum = totals(rows, agents);
   return h_flex().id("git-worktrees").h(SUMMARY - 8).mx(12).mb(8).px(10).gap(7).flex_none().items_center().rounded(8).cursor_pointer()
     .bg(t.surface).border_1().border_color(sum.blocked > 0 ? alpha(t.blocked, "55") : t.border)

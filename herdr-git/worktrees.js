@@ -1,7 +1,6 @@
 // Which agents work in which worktree, and which worktree needs you first.
 // Pure (no herdr imports, callers pass panes() and spaces()) so it can be tested in Node.
 import { norm, samePath, within } from "./paths.js";
-import { dirtyCount } from "./load.js";
 
 /** @import { WorktreeSummary } from "./types" */
 /** @import { PaneInfo, SpaceInfo } from "herdr" */
@@ -47,7 +46,7 @@ export function attention(w, agents) {
   if (w.op || (w.status?.conflicts.length ?? 0) > 0) return 0;
   if (agents.some((a) => a.status === "blocked")) return 1;
   if (agents.some((a) => a.status === "done")) return 2;
-  if (dirtyCount(w.status) > 0) return 3;
+  if ((w.status?.changes.size ?? 0) > 0) return 3;
   if (w.merged) return 6;
   if ((w.base?.ahead ?? 0) > 0) return 4;
   return 5;
@@ -70,15 +69,14 @@ export function sortWorktrees(list, agents, current) {
 
 /**
  * Totals for the overview header and the sidebar's summary row.
- * @param {{ path: string, dirty?: number | null, status?: import("./types").Status | null, op?: unknown, prunable: boolean }[]} list
+ * @param {{ path: string, dirty?: boolean | null, status?: import("./types").Status | null, op?: unknown, prunable: boolean }[]} list
  * @param {Map<string, { status: string | null }[]>} agents
  * @returns {{ count: number, dirty: number, conflicted: number, blocked: number, working: number }}
  */
 export function totals(list, agents) {
   let dirty = 0, conflicted = 0, blocked = 0, working = 0;
   for (const w of list) {
-    const n = w.status ? dirtyCount(w.status) : w.dirty ?? 0;
-    if (n > 0) dirty++;
+    if (w.status ? w.status.changes.size > 0 : w.dirty) dirty++;
     if (w.op || (w.status?.conflicts.length ?? 0) > 0) conflicted++;
     for (const a of agents.get(w.path) ?? []) {
       if (a.status === "blocked") blocked++;
