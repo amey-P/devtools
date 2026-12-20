@@ -4,7 +4,7 @@
 // `props().folder` when given. Works in ordinary checkouts, linked worktrees,
 // submodules and bare repos, locally or on a space's machine.
 import { View, div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { checking, spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand, window as hostWindow } from "herdr";
 import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
@@ -64,6 +64,7 @@ export default class Git extends View {
    */
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    this.statusScroll = ScrollHandle.new();
     this.scroll = VirtualListScrollHandle.new();
     this.size = inSidebar() ? { width: 248, height: 320 } : { width: 600, height: 800 };
     /** @type {Mode | "auto"} */
@@ -204,9 +205,12 @@ export default class Git extends View {
    * Opens one worktree in full. History starts at what it has that the base lacks.
    * @param {WorktreeSummary} w
    * @param {Context} cx
+   * @param {"conflicts" | "status"} [focus]
    */
-  drill(w, cx) {
+  drill(w, cx, focus = "status") {
     if (w.kind !== "read") return;
+    this.overviewSel = w.path;
+    this.revealConflicts = focus === "conflicts";
     this.target = { path: w.path, on: this.on };
     this.view = "detail";
     this.mode = "auto";
@@ -428,6 +432,13 @@ export default class Git extends View {
         if (result.value.kind === "overview") {
           if (!this.overview.some(w => w.path === this.overviewSel)) this.overviewSel = ordered(this).list[0]?.path ?? null;
         } else if (result.value.kind === "detail") {
+          if (this.revealConflicts) {
+            this.revealConflicts = false;
+            if (this.status?.conflicts.length) {
+              this.folded.conflicts = false;
+              this.statusScroll.scroll_to_item(0);
+            }
+          }
           const commits = result.value.commits;
           this.graph = layout(commits);
           this.lane = this.graph.cols <= 8 ? 14 : this.graph.cols <= 16 ? 12 : 10;
@@ -680,7 +691,7 @@ export default class Git extends View {
     const max = maxList || Math.max(90, this.size.height * (this.detail ? 0.2 : 0.34));
     this.statusH = 50 + Math.min(height + 8, max) + 12;
     return card.child(summary).child(div().h(Math.min(height + 8, max)).relative().border_t(1).border_color(t.border)
-      .child(v_flex().id("git-status-list").absolute().inset_0().overflow_y_scroll().p(4).children(rows))
+      .child(v_flex().id("git-status-list").track_scroll(this.statusScroll).absolute().inset_0().overflow_y_scroll().p(4).children(rows))
       .child(Scrollbar.vertical("git-status-list").absolute().inset_0()));
   }
 

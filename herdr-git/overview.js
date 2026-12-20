@@ -11,7 +11,7 @@ import { run, spaces, panes } from "herdr";
 import { ICON, ago, alpha, plural, compact } from "./ui.js";
 import { base, samePath, repoName } from "./paths.js";
 import { baseLabel } from "./load.js";
-import { agentsByWorktree, sortWorktrees, attention, totals } from "./worktrees.js";
+import { agentsByWorktree, sortWorktrees, conflictSummary, stateLabel, totals } from "./worktrees.js";
 
 /** @import { Theme, WorktreeSummary, Worktree, Operation } from "./types" */
 /** @import { Color, Element } from "gpui-kit" */
@@ -42,21 +42,10 @@ export function agentsFor(g, paths) {
 /**
  * The overview's cards in display order (also what j/k walk).
  * @param {Git} g
- * @returns {{ list: WorktreeSummary[], agents: Map<string, PaneInfo[]> }}
  */
 export function ordered(g) {
   const agents = agentsFor(g, g.overview.map((w) => w.path));
-  return { list: sortWorktrees(g.overview, agents, g.repo?.root ?? null), agents };
-}
-
-/**
- * An operation's short form: "REB 2/5", "MERGE", "PICK".
- * @param {Operation} op
- * @returns {string}
- */
-export function opShort(op) {
-  const name = op.op === "cherry-pick" ? "PICK" : op.op === "merge" ? "MERGE" : op.op.slice(0, 3).toUpperCase();
-  return name + (op.step != null && op.total != null ? ` ${op.step}/${op.total}` : "");
+  return { list: sortWorktrees(g.overview, agents), agents };
 }
 
 /**
@@ -121,48 +110,18 @@ function chip(text, color, icon = null) {
 }
 
 /**
- * The rail color for an attention rank.
- * @param {number} rank
- * @param {WorktreeSummary} w
- * @param {Theme} t
- * @returns {Color}
- */
-function rankColor(rank, w, t) {
-  if (w.prunable || w.error) return t.ansi1;
-  return [t.ansi1, t.blocked, t.ansi2, t.blocked, t.ansi2, alpha(t.ansi2, "55"), t.border][rank] ?? t.border;
-}
-
-/**
- * The changes by kind as a thin bar; clean, one quiet segment.
- * @param {WorktreeSummary} w
- * @param {Theme} t
- * @returns {Element}
- */
-function changeBar(w, t) {
-  const s = w.status;
-  const groups = [
-    { color: t.ansi1, n: s?.conflicts.length ?? 0 },
-    { color: t.ansi2, n: s?.staged.length ?? 0 },
-    { color: t.blocked, n: s?.modified.length ?? 0 },
-    { color: t.ansi4, n: s?.untracked.length ?? 0 },
-  ].filter((x) => x.n > 0);
-  const bar = h_flex().w(56).h(4).flex_none().gap(2).rounded(2).overflow_hidden();
-  if (!groups.length) return bar.child(div().size_full().rounded(2).bg(s ? alpha(t.ansi2, "40") : t.border));
-  return bar.children(groups.map((x) => div().h_full().rounded(2).bg(x.color).flex_basis(0).flex_grow(x.n)));
-}
-
-/**
  * One worktree's card.
  * @param {Git} g
- * @param {WorktreeSummary} w
+ * @param {ReturnType<typeof sortWorktrees>[number]} w
  * @param {PaneInfo[]} agents
  * @param {Theme} t
  * @returns {Element}
  */
 function card(g, w, agents, t) {
   const s = w.status, here = samePath(w.path, g.repo?.root), selected = g.overviewSel === w.path;
-  const rank = attention(w, agents), rail = rankColor(rank, w, t);
-  const dirty = (s?.changes.size ?? 0), conflicts = s?.conflicts.length ?? 0;
+  const rail = w.attention === "conflict" || w.error ? t.ansi1 :
+    w.attention === "operation" || w.attention === "blocked" ? t.blocked : t.border;
+  const conflict = s ? conflictSummary(s) : "";
   const branch = w.branch ?? (w.head ? `@ ${w.head.slice(0, 7)}` : "?");
 
   const line1 = h_flex().h(20).gap(7).items_center().min_w(0)
@@ -170,8 +129,6 @@ function card(g, w, agents, t) {
     .child(div().flex_none().max_w(260).truncate().text_size(13).font_semibold().text_color(here ? t.accent : t.foreground).child(branch))
     .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(base(w.path)))
     .when(here, (e) => e.child(chip("here", t.accent)))
-    .when(Boolean(w.op), (e) => e.child(chip(opShort(w.op), t.blocked)))
-    .when(conflicts > 0, (e) => e.child(chip(plural(conflicts, "conflict"), t.ansi1)))
     .when(Boolean(w.base) && (w.base.ahead > 0 || w.base.behind > 0), (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(10.5)
       .when(w.base.ahead > 0, (e) => e.child(div().text_color(t.ansi2).child(`↑${compact(w.base.ahead)}`)))
       .when(w.base.behind > 0, (e) => e.child(div().text_color(t.blocked).child(`↓${compact(w.base.behind)}`)))
@@ -187,11 +144,13 @@ function card(g, w, agents, t) {
       .on_click((_e, cx) => { cx.stop_propagation(); if (w.kind === "read") openWorktree(g.on, w); })
       .child(svg(ICON("worktree")).size(11)));
 
-  const line2 = h_flex().h(16).gap(7).items_center().text_size(11).min_w(0);
-  if (w.error) line2.child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(w.error));
+  const line2 = h_flex().h(24).gap(7).items_center().text_size(12).min_w(0);
+  if (conflict) line2.child(div().id(`conflicts-${w.path}`).h(24).min_w(0).truncate().cursor_pointer()
+    .role("button").tab_stop(true).tooltip(conflict).text_color(t.ansi1)
+    .on_click((_e, cx) => { cx.stop_propagation(); g.drill(w, cx, "conflicts"); }).child(conflict));
+  else if (w.error) line2.child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(w.error));
   else line2
-    .child(changeBar(w, t))
-    .child(div().flex_none().text_color(dirty ? (conflicts ? t.ansi1 : t.blocked) : t.dim).child(dirty ? plural(dirty, "file") : "clean"))
+    .child(div().flex_none().text_color(w.op ? t.blocked : t.foreground).child(stateLabel(w)))
     .child(div().flex_none().text_color(t.dim).child("·"))
     .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.tip?.subject ?? "no commits yet"))
     .when(Boolean(w.tip?.at), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(w.tip.at))));
@@ -200,7 +159,7 @@ function card(g, w, agents, t) {
     .bg(selected ? t.selected : t.surface).border_1().border_color(selected ? alpha(t.accent, "66") : t.border)
     .hover((st) => st.border_color(alpha(t.accent, "55")))
     .on_click((_e, cx) => { g.overviewSel = w.path; g.drill(w, cx); })
-    .child(div().absolute().left(6).top(10).bottom(10).w(3).rounded(2).bg(rail))
+    .child(div().absolute().left(6).top(10).bottom(10).w(2).rounded(2).bg(rail))
     .child(line1).child(line2)
     .when(agents.length > 0, (e) => e.child(v_flex().pt(2).gap(1).children(agents.map((a, i) => agentRow(a, t, `ov-ag-${w.path}-${i}`)))));
 }
@@ -217,7 +176,7 @@ export function overview(g, t) {
   const repo = g.repo;
   const name = repo ? repoName(repo.commonDir) : "Git";
   const stashes = g.refs.stashes.length;
-  const facts = [plural(sum.count, "worktree"), sum.dirty ? `${sum.dirty} dirty` : "", sum.conflicted ? `${sum.conflicted} need attention` : "",
+  const facts = [plural(sum.count, "worktree"), sum.dirty ? `${sum.dirty} dirty` : "", sum.conflicted ? plural(sum.conflicted, "conflict") : "",
     sum.blocked ? `${plural(sum.blocked, "agent")} blocked` : "", sum.working ? `${sum.working} working` : ""].filter(Boolean);
   const header = h_flex().h(52).flex_none().px(16).gap(10).items_center()
     .child(div().size(28).flex_none().rounded(8).flex().items_center().justify_center()

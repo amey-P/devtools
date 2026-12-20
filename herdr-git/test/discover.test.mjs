@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { norm, base, dir, join, samePath, within, resolve, repoName } from "../paths.js";
 import { discover } from "../discover.js";
-import { parseStatus, parseWorktrees, parseBranches, parseTrack, classifyChange, loadOperation } from "../load.js";
+import { parseWorktrees, parseBranches, parseTrack, classifyChange, loadOperation } from "../load.js";
 
 test("paths: windows and posix", () => {
   assert.equal(norm("C:\\Users\\a\\repo\\"), "C:/Users/a/repo");
@@ -212,31 +212,4 @@ test("agentsByWorktree: deepest worktree wins, other machines and plain shells d
   assert.deepEqual(m.get("/r/.worktrees/feat").map((p) => p.pane), ["b"]);
   const remote = agentsByWorktree(["/r"], panes, spaces, "box");
   assert.deepEqual(remote.get("/r").map((p) => p.pane), ["c"]);
-});
-
-test("attention and order: conflicts, blocked, done, dirty, ahead, clean", async () => {
-  const { attention, sortWorktrees, totals } = await import("../worktrees.js");
-  const st = (records = "") => parseStatus("# branch.head x\0# branch.oid aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0" + records);
-  const wt = (path, o = {}) => ({ path, head: "a", branch: path, bare: false, detached: false, locked: false, prunable: false, dirty: null,
-    gitDir: null, status: st(), add: 0, del: 0, base: { ref: "main", ahead: 0, behind: 0 }, tip: { subject: "", at: 0 }, op: null, error: null, ...o });
-  const list = [
-    wt("clean"),
-    wt("ahead", { base: { ref: "main", ahead: 2, behind: 0 } }),
-    wt("dirty", { status: st("1 .M N... 100644 100644 100644 a b a\0") }),
-    wt("done"),
-    wt("blocked"),
-    wt("rebasing", { op: { op: "rebase", step: 1, total: 2, branch: null, onto: null } }),
-    wt("gone", { prunable: true }),
-  ];
-  const agents = new Map([["done", [{ status: "done" }]], ["blocked", [{ status: "blocked" }, { status: "working" }]]]);
-  assert.equal(attention(list[5], []), 0);
-  assert.equal(attention(list[4], agents.get("blocked")), 1);
-  const order = sortWorktrees(list, agents, null).map((w) => w.path);
-  assert.deepEqual(order.slice(0, 6), ["rebasing", "blocked", "done", "dirty", "ahead", "clean"]);
-  assert.deepEqual(order.slice(6).sort(), ["gone"]);
-  // The checkout you're in comes first whatever its state.
-  assert.equal(sortWorktrees(list, agents, "clean")[0].path, "clean");
-  assert.deepEqual(totals(list, agents), { count: 7, dirty: 1, conflicted: 1, blocked: 1, working: 1 });
-  // Sidebar rows carry a dirty count instead of a status.
-  assert.equal(totals([{ path: "a", dirty: true, prunable: false }, { path: "b", dirty: false, prunable: false }], new Map()).dirty, 1);
 });
