@@ -36,7 +36,7 @@ export function agentsByWorktree(paths, panes, spaces, on) {
 /**
  * How much a worktree needs you, lower first: 0 conflicts or an operation in
  * progress, 1 an agent blocked, 2 an agent done, 3 uncommitted changes, 4 commits
- * the base lacks, 5 clean, 6 merged, missing or unreadable.
+ * the base lacks, 5 clean, 6 missing or unreadable.
  * @param {WorktreeSummary} w
  * @param {{ status: string | null }[]} agents
  * @returns {number}
@@ -47,7 +47,6 @@ export function attention(w, agents) {
   if (agents.some((a) => a.status === "blocked")) return 1;
   if (agents.some((a) => a.status === "done")) return 2;
   if ((w.status?.changes.size ?? 0) > 0) return 3;
-  if (w.merged) return 6;
   if ((w.base?.ahead ?? 0) > 0) return 4;
   return 5;
 }

@@ -5,25 +5,23 @@
 // submodules and bare repos, locally or on a space's machine.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand, window as hostWindow } from "herdr";
+import { checking, spaces, panes, focused, props, run, exec, readTextFile, watchFolder, theme, settings, nextCommand, window as hostWindow } from "herdr";
 import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
-import { READ, LIMIT, parseNumstat, parseLeftRight, isBaseBranch, loadStatus, loadHead, loadTip, loadRefs, loadOperation, loadLog, loadInsight, loadBase, loadOverview, classifyChange } from "./load.js";
+import { READ, LIMIT, parseNumstat, isBaseBranch, loadStatus, classifyChange } from "./load.js";
+import { scan, settle } from "./scan.js";
 import { norm, base, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, alpha, palette, hashOf, initials, ago } from "./ui.js";
 import { sidebar } from "./sidebar.js";
 import { overview, ordered, openWorktree } from "./overview.js";
 import { createNav } from "./nav.js";
 
-/** @import { Commit, Detail, NumStat, Ref, Status, Theme, Repo, RefsState, Operation, ExecResult, Insight, WorktreeSummary, BaseDelta } from "./types" */
+/** @import { Commit, Detail, NumStat, Ref, Theme, Repo, Operation, ExecResult, WorktreeSummary, Scan, Page } from "./types" */
 /** @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 /** @import { Props } from "gpui-shell" */
 
 const US = "\x1f";
-/** @type {RefsState} */
-const NO_REFS = { branches: [], worktrees: [], stashes: [], remotes: {}, tag: null, tagSince: 0 };
-
 /**
  * Folders to look for a repo in, best first, and the machine to run git on.
  * A worktree drilled into from the overview wins; then the focused terminal;
@@ -72,8 +70,6 @@ export default class Git extends View {
     /** @type {Record<string, boolean>} */
     this.folded = {};
     try { this.folded = JSON.parse(localStorage.getItem("folded") ?? "{}") ?? {}; } catch { /* storage unavailable */ }
-    // The sidebar section never shows history, so it never loads the log.
-    this.awake = !inSidebar();
     this.statusH = 0;
     /** The sidebar body is open; remembered per copy. */
     this.open = false;
@@ -87,7 +83,7 @@ export default class Git extends View {
     this.pending = null;
     /** The window's page: every worktree, or one in full. Decided on the first load. @type {"overview" | "detail"} */
     this.view = "detail";
-    this.viewChosen = inSidebar();
+    this.generation = 0;
     /** The worktree drilled into from the overview (else the focused terminal's is shown). @type {{ path: string, on: string | null } | null} */
     this.target = null;
     /** Back/forward history, seeded once the first load has chosen the view (window only). @type {ReturnType<typeof createNav<NavEntry>> | null} */
@@ -99,25 +95,19 @@ export default class Git extends View {
     this.restoring = false;
     /** History shows only what HEAD has that the base branch doesn't. */
     this.since = false;
-    /** @type {WorktreeSummary[]} */
-    this.overview = [];
-    this.overviewLoading = false;
     /** @type {string | null} the overview card j/k is on */
     this.overviewSel = null;
-    /** The branch worktrees are compared with. @type {string | null} */
-    this.base = null;
-    /** HEAD against it. @type {BaseDelta | null} */
-    this.baseDelta = null;
     this.reset();
+    if (checking()) return;
     this.refresh(cx);
     // The watch covers local repos; this timer covers remote ones and anything it missed.
     // These three poll only while the window is visible; the gate timer does one full refresh on return.
     this.gate = createGate();
     cx.timer.every(2000, (cx) => { if (this.gate.step(hostWindow()?.visible ?? false) === "resume") this.refresh(cx); });
-    cx.timer.every(10000, (cx) => { if (!this.gate.paused) this.refresh(cx, this.watched.length ? "status" : "all"); });
-    cx.timer.every(30000, (cx) => { if (!this.gate.paused) this.refresh(cx); });
-    // File edits in the other worktrees aren't watched: poll them while the overview shows.
-    cx.timer.every(8000, (cx) => { if (!this.gate.paused && this.view === "overview") this.reloadOverview(cx); });
+    cx.timer.every(10000, (cx) => {
+      if (!this.gate.paused) this.refresh(cx, this.view === "overview" || !this.watched.length ? "all" : "status");
+    });
+    cx.timer.every(30000, (cx) => { if (!this.gate.paused && this.view !== "overview") this.refresh(cx); });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -150,7 +140,7 @@ export default class Git extends View {
     if (!e) return;
     let { view, target, sel } = e;
     // A worktree that's gone lands on the overview.
-    if (target && this.refs.worktrees.length && !this.refs.worktrees.some((w) => samePath(w.path, target.path) && !w.prunable)) {
+    if (target && this.refs?.worktrees.length && !this.refs.worktrees.some((w) => samePath(w.path, target.path) && !w.prunable)) {
       view = "overview"; target = null; sel = null;
     }
     if (view === "overview" && target === null && this.target) this.overviewSel = this.target.path;
@@ -186,7 +176,7 @@ export default class Git extends View {
 
   /** There is more than one checkout to choose from. */
   hasOverview() {
-    if (inSidebar() || !this.repo) return false;
+    if (inSidebar() || !this.repo || !this.refs) return false;
     return this.repo.kind === "bare" || this.refs.worktrees.filter((w) => !w.bare).length > 1;
   }
 
@@ -196,7 +186,7 @@ export default class Git extends View {
    * @param {Context} cx
    */
   drill(w, cx) {
-    if (w.prunable) return;
+    if (w.kind !== "read") return;
     const isBase = isBaseBranch(w.branch, w.base?.ref ?? null);
     this.target = { path: w.path, on: this.on };
     this.view = "detail";
@@ -234,30 +224,6 @@ export default class Git extends View {
   }
 
   /**
-   * Rereads every worktree's summary for the overview (the window only).
-   * @param {Context} cx
-   */
-  reloadOverview(cx) {
-    if (inSidebar() || !this.repo) return;
-    if (this.overviewLoading) { this.overviewAgain = true; return; }
-    this.overviewLoading = true;
-    const repo = this.repo, on = this.on, baseRef = this.base, context = this.key();
-    const { git, gitAt, read } = this.runners(repo, on);
-    cx.spawn(async (cx) => {
-      try {
-        const list = await loadOverview(repo, baseRef, git, gitAt, read);
-        if (this.key() !== context) return;
-        this.overview = list;
-        if (!list.some((w) => w.path === this.overviewSel)) this.overviewSel = repo.root ?? list[0]?.path ?? null;
-      } catch { /* keep what's shown */ }
-      finally {
-        this.overviewLoading = false; cx.notify();
-        if (this.overviewAgain) { this.overviewAgain = false; this.reloadOverview(cx); }
-      }
-    });
-  }
-
-  /**
    * Folds or unfolds a section, remembered per copy.
    * @param {string} id
    * @param {boolean} folded
@@ -291,30 +257,30 @@ export default class Git extends View {
     /** @type {Repo | null} */
     this.repo = null;
     /** @type {string | null} */
-    this.root = null;
-    /** @type {string | null} */
     this.on = null;
-    /** @type {string | null} */
-    this.error = null;
-    /** @type {Status | null} */
-    this.status = null;
-    /** @type {{ branch: string | null, oid: string | null }} */
-    this.head = { branch: null, oid: null };
-    /** @type {RefsState} */
-    this.refs = NO_REFS;
-    /** @type {Operation | null} */
-    this.op = null;
-    this.commits = /** @type {Commit[]} */ ([]);
+    /** @type {Scan<Page> | null} */
+    this.result = null;
     this.graph = null;
-    this.sel = null; this.detail = null; this.loaded = false;
-    /** @type {{ subject: string, at: number } | null} */
-    this.tip = null;
-    /** @type {Insight | null} */
-    this.insight = null;
+    this.sel = null; this.detail = null;
     /** @type {string[]} */
     this.watched = this.watched ?? [];
     this.unwatch();
   }
+
+  get page() { return this.result?.kind === "failed" ? null : this.result?.value; }
+  get loaded() { return Boolean(this.page); }
+  get error() { return this.result && this.result.kind !== "ok" ? this.result.error : null; }
+  get refs() { return this.page?.refs; }
+  get overview() { return this.page?.kind === "overview" ? this.page.rows : []; }
+  get commits() { return this.page?.kind === "detail" ? this.page.commits : []; }
+  get status() { return this.page?.kind === "overview" ? null : this.page?.status; }
+  /** @returns {{branch: string | null, oid: string | null}} */
+  get head() { return this.status ?? { branch: null, oid: null }; }
+  get op() { return this.page?.kind === "overview" ? null : this.page?.op; }
+  get base() { return this.page?.base; }
+  get baseDelta() { return this.page?.kind === "overview" ? null : this.page?.delta; }
+  get insight() { return this.page?.kind === "sidebar" ? this.page.insight : null; }
+  get tip() { return this.insight?.recent[0]; }
 
   /** Stops the folder watches (each loop ends at its next wake-up). */
   unwatch() { this.watchGen = (this.watchGen ?? 0) + 1; this.watched = []; }
@@ -385,89 +351,70 @@ export default class Git extends View {
    * @param {"status" | "all"} [level]
    */
   refresh(cx, level = "all") {
-    if (this.loading) { this.again = this.again === "all" || level === "all" ? "all" : "status"; return; }
     const { candidates, on } = this.loc(), context = this.key();
     if (context !== this.context) {
-      this.context = context; level = "all";
+      this.context = context;
+      this.generation++;
+      this.reset();
+      level = "all";
     }
-    if (!candidates.length) { this.reset(); this.error = "No folder"; return; }
-    if (!this.repo) level = "all";
+    if (this.loading) { this.again = this.again === "all" || level === "all" ? "all" : "status"; return; }
+    if (!candidates.length) { this.result = { kind: "failed", error: "No folder" }; return; }
+    const generation = this.generation;
+    const current = () => this.generation === generation && this.key() === context;
     this.loading = true;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        /** @type {Repo} */
-        let repo = this.repo;
-        if (level === "all") {
-          /** @type {(args: string[], cwd: string) => Promise<ExecResult>} */
-          const probe = (args, cwd) => exec("git", args, { cwd, on });
-          const found = await discoverFirst(candidates, probe, (p) => readTextFile(p, { on }));
-          if (this.key() !== context) return;
-          if (!found && this.restoring) {
-            // A restored worktree that's gone: land on the overview instead of the error.
-            this.restoring = false; this.pendingSel = undefined;
-            this.target = null; this.view = "overview"; this.since = false; this.again = "all";
-            return;
-          }
-          if (!found) { this.reset(); this.error = "Not a git repository"; this.cwd = candidates[0]; return; }
-          repo = found.repo;
-          // Another repo: start clean. The same one (focus moved within it): keep what's shown.
-          if (!this.repo || !samePath(this.repo.commonDir, repo.commonDir) || this.on !== on) this.overview = [];
-          if (!this.repo || !samePath(this.repo.gitDir, repo.gitDir) || this.on !== on) this.reset();
-        }
-        const { git, gitAt, read } = this.runners(repo, on);
-
-        if (level === "status") {
-          const status = await loadStatus(repo, git);
-          if (this.key() !== context) return;
-          const wasDirty = this.commits[0]?.wip ?? false, dirty = (status?.changes.size ?? 0) > 0;
-          this.status = status;
-          // HEAD moved or the WIP row appears/disappears: the history changes too.
-          if (status?.oid !== this.head.oid || dirty !== wasDirty) { this.again = "all"; return; }
+        const page = this.page;
+        if (level === "status" && this.result?.kind === "ok" && page && page.kind !== "overview" && page.status) {
+          const status = await loadStatus(this.repo, this.runners(this.repo, on).git);
+          if (!current()) return;
+          if (status.oid !== page.status.oid || status.branch !== page.status.branch ||
+              Boolean(status.changes.size) !== Boolean(page.status.changes.size)) { this.again = "all"; return; }
+          this.result = { kind: "ok", value: { ...page, status } };
           return;
         }
-
-        const [status, refs, op, head, tip, baseRef] = await Promise.all([
-          loadStatus(repo, git), loadRefs(repo, git, gitAt).catch(() => NO_REFS), loadOperation(repo, read), repo.root ? null : loadHead(git),
-          loadTip(git).catch(/** @returns {null} */ () => null), loadBase(git).catch(/** @returns {null} */ () => null),
-        ]);
-        const oid = status ? status.oid : head?.oid ?? null;
-        // The sidebar's extras; the window doesn't draw them.
-        const insight = inSidebar() && oid ? await loadInsight(git, status, baseRef) : null;
-        /** @type {BaseDelta | null} */
-        let delta = insight?.base ?? null;
-        if (!inSidebar() && baseRef && oid) {
-          const lr = await git(["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]).catch(/** @returns {null} */ () => null);
-          const counts = lr?.code === 0 ? parseLeftRight(lr.stdout) : null;
-          delta = counts ? { ref: baseRef, ...counts } : null;
+        const found = await discoverFirst(candidates, (args, cwd) => exec("git", args, { cwd, on }), p => readTextFile(p, { on }));
+        if (!current()) return;
+        if (!found && this.target) {
+          this.restoring = false; this.pendingSel = undefined;
+          this.target = null; this.view = "overview"; this.since = false; this.again = "all";
+          return;
         }
-        const since = this.since && baseRef ? baseRef : null;
-        const commits = this.awake ? await loadLog(repo, git, { all: this.all, since, oid, dirty: (status?.changes.size ?? 0), remotes: Object.keys(refs.remotes) }) : [];
-        if (this.key() !== context) return;
-
-        const sameHistory = this.graph && this.commits.length === commits.length && this.commits.every((c, i) => c.hash === commits[i].hash && c.parents.join() === commits[i].parents.join());
-        this.repo = repo; this.root = repo.root ?? repo.commonDir; this.on = on;
-        this.status = status; this.refs = refs; this.op = op; this.tip = tip; this.insight = insight;
-        this.base = baseRef; this.baseDelta = delta;
-        // The window's first page: the overview when there's more than one checkout.
-        if (!this.viewChosen) { this.viewChosen = true; if (this.hasOverview()) this.view = "overview"; if (!inSidebar() && !this.nav) this.nav = createNav(this.entry()); }
-        this.head = status ? { branch: status.branch, oid: status.oid } : head;
-        this.error = null; this.loaded = true;
-        if (!sameHistory) {
-          this.graph = layout(commits);
-          const L = this.graph.cols <= 8 ? 14 : this.graph.cols <= 16 ? 12 : 10;
-          this.lane = L; this.graphWidth = this.graph.cols * L + 12;
+        if (!found) {
+          this.reset(); this.cwd = candidates[0];
+          this.result = { kind: "failed", error: "Not a git repository" };
+          return;
         }
-        this.commits = commits;
-        this.commits.forEach((c, i) => { c.row = this.graph.rows[i]; });
-        if (this.sel && !commits.some((c) => c.hash === this.sel)) { this.sel = null; this.detail = null; }
-        this.applyPending(cx);
+        const { repo } = found;
+        if (this.repo && (!samePath(repo.gitDir, this.repo.gitDir) || !samePath(repo.commonDir, this.repo.commonDir))) this.reset();
+        const result = await scan(this.runners(repo, on), repo, {
+          surface: inSidebar() ? "sidebar" : "window", drill: Boolean(this.target), all: this.all, since: this.since,
+        });
+        if (!current()) return;
+        this.result = settle(this.result, result);
+        if (result.kind === "failed") return;
+        this.repo = repo; this.on = on;
         this.watch(repo, cx);
-        if (this.view === "overview") this.reloadOverview(cx);
-      } catch (e) { if (this.key() === context) this.error = String(e.message ?? e); }
-      finally {
-        this.loading = false; cx.notify();
-        if (this.again) { const l = this.again; this.again = null; this.refresh(cx, l); }
+        this.view = result.value.kind === "overview" ? "overview" : "detail";
+        if (!inSidebar() && !this.nav) this.nav = createNav(this.entry());
+        if (result.value.kind === "overview") {
+          if (!this.overview.some(w => w.path === this.overviewSel)) this.overviewSel = ordered(this).list[0]?.path ?? null;
+        } else if (result.value.kind === "detail") {
+          const commits = result.value.commits;
+          this.graph = layout(commits);
+          this.lane = this.graph.cols <= 8 ? 14 : this.graph.cols <= 16 ? 12 : 10;
+          commits.forEach((c, i) => { c.row = this.graph.rows[i]; });
+          if (this.sel && !commits.some(c => c.hash === this.sel)) { this.sel = null; this.detail = null; }
+          this.applyPending(cx);
+        }
+      } catch (e) {
+        if (current()) this.result = settle(this.result, { kind: "failed", error: String(e.message ?? e) });
+      } finally {
+        this.loading = false;
+        if (this.again) { const next = this.again; this.again = null; this.refresh(cx, next); }
+        cx.notify();
       }
     });
   }
@@ -486,19 +433,20 @@ export default class Git extends View {
     if (!commit || commit.wip) { this.detail = commit ? { hash, wip: true } : null; cx.notify(); return; }
     this.detail = { hash, loading: true };
     const { git } = this.runners(this.repo, this.on);
+    const generation = this.generation;
     cx.spawn(async (cx) => {
       const [body, files] = await Promise.all([
         git(["show", "-s", "--format=%B%x1f%ad%x1f%cn", "--date=format:%a %d %b %Y · %H:%M", hash]),
         git(["show", "--numstat", "--format=", "--diff-merges=first-parent", "-z", "--no-renames", hash]),
       ]);
-      if (this.sel !== hash) return;
+      if (this.sel !== hash || this.generation !== generation) return;
       const [message, date, committer] = body.stdout.split(US);
       const stats = parseNumstat(files.stdout);
       const list = Object.entries(stats).map(([path, s]) => ({ path, ...s }));
       this.detail = { hash, message: (message ?? "").trim(), date: (date ?? "").trim(), committer: (committer ?? "").trim(), files: list };
       cx.notify();
       const present = await this.presentFiles(list.map((f) => f.path));
-      if (this.sel !== hash || this.detail?.hash !== hash) return;
+      if (this.generation !== generation || this.sel !== hash || this.detail?.hash !== hash) return;
       this.detail = { ...this.detail, present };
       cx.notify();
     });
@@ -565,7 +513,7 @@ export default class Git extends View {
     const name = repo ? repoName(repo.kind === "bare" ? repo.commonDir : repo.root) : "Git";
     const branch = repo ? (h.branch ?? (h.oid ? `detached @ ${h.oid.slice(0, 7)}` : "no commits yet")) : null;
     const kind = repo?.kind === "linked" ? "worktree" : repo?.kind === "main" ? null : repo?.kind;
-    const stashes = this.refs.stashes.length;
+    const stashes = this.refs?.stashes.length ?? 0;
     const d = this.baseDelta, onBase = isBaseBranch(h.branch, d?.ref ?? null);
     return h_flex().h(52).flex_none().px(16).gap(10).items_center()
       .when(this.hasOverview(), (e) => e.child(div().id("git-back").h(26).px(8).flex_none().rounded(7).flex().items_center().gap(4).cursor_pointer()
@@ -582,7 +530,7 @@ export default class Git extends View {
         .when(Boolean(branch), (e) => e.child(h_flex().gap(5).items_center().text_size(11).min_w(0)
           .child(div().text_color(t.accent).font_medium().truncate().child(branch))
           .when(Boolean(s?.upstream), (e) => e.child(div().text_color(t.dim).truncate().child(`⟶ ${s.upstream}`)))
-          .when(!s?.upstream && Boolean(this.refs.tag), (e) => e.child(div().text_color(t.dim).truncate().child(this.refs.tag))))))
+          .when(!s?.upstream && Boolean(this.refs?.tag), (e) => e.child(div().text_color(t.dim).truncate().child(this.refs.tag))))))
       .child(div().flex_1())
       .when(Boolean(d) && !onBase && (d.ahead > 0 || d.behind > 0), (e) => e.child(h_flex().flex_none().h(20).px(7).gap(5).items_center().rounded(10).bg(t.raised).text_size(11)
         .tooltip(`Against ${d.ref}: ${d.ahead} ahead, ${d.behind} behind`)
@@ -954,7 +902,7 @@ export default class Git extends View {
    * @returns {Element}
    */
   render(cx) {
-    if (this.key() !== this.context) this.refresh(cx);
+    if (!checking() && this.key() !== this.context) this.refresh(cx);
     const t = theme();
     const root = v_flex().id("git").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
@@ -967,7 +915,7 @@ export default class Git extends View {
           if (k === "down" || k === "j") this.moveCard(1);
           else if (k === "up" || k === "k") this.moveCard(-1);
           else if (k === "enter") { const w = pick(); if (w) this.drill(w, cx); }
-          else if (k === "o") { const w = pick(); if (w) openWorktree(this.on, w); }
+          else if (k === "o") { const w = pick(); if (w?.kind === "read") openWorktree(this.on, w); }
           else if (k === "r") this.refresh(cx);
           else return;
           cx.notify(); cx.stop_propagation(); return;
@@ -981,9 +929,15 @@ export default class Git extends View {
         else return;
         cx.stop_propagation();
       });
+    if (this.error && this.error !== "Not a git repository" && this.error !== "No folder") {
+      root.child(div().id("git-retry").h(28).px(12).flex_none().text_color(t.ansi1).cursor_pointer()
+        .tooltip(this.error).on_click((_e, cx) => this.refresh(cx))
+        .child(h_flex().gap(6).items_center().child("Retry").child(div().min_w(0).truncate()
+          .child((this.page ? "Stale · " : "") + this.error))));
+    }
     if (inSidebar()) return root.bg(t.chrome).child(sidebar(this, t));
-    if (this.view === "overview" && this.repo) return root.child(overview(this, t));
-    if (!this.root) {
+    if (this.page?.kind === "overview") return root.child(overview(this, t));
+    if (!this.page) {
       return root.child(this.header(t)).child(div().flex_1().relative().child(
         this.loading || !this.error ? this.empty(t, "Reading repository…", "")
           : this.empty(t, this.error, this.error === "Not a git repository" ? `${this.cwd ?? "This folder"} isn't inside a git repo. cd into one in this tab's terminal.` : "")));

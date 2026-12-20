@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseStatus, loadRefs } from "../load.js";
+import { parseStatus } from "../load.js";
 
 const header = "# branch.oid " + "a".repeat(40) + "\0# branch.head plan/serve\0";
 
@@ -16,12 +16,4 @@ test("a staged deletion and untracked replacement share a path", () => {
   assert.equal(s.changes.size, 1);
   assert.equal(s.staged[0].code, "D");
   assert.equal(s.untracked[0].path, "notes");
-});
-
-test("untracked-only siblings count as dirty, empty siblings as clean", async () => {
-  const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
-  const refs = await loadRefs({root: "/r", commonDir: "/r/.git"},
-    async args => ok(args[0] === "worktree" ? "worktree /one\0\0worktree /two\0\0" : ""),
-    async (path, args) => ok(header + (path === "/one" && args.includes("--untracked-files=normal") ? "? folder/\0" : "")));
-  assert.deepEqual(refs.worktrees.map(w => w.dirty), [true, false]);
 });

@@ -187,24 +187,19 @@ function card(g, w, agents, t) {
     .when(Boolean(s?.upstream) && ((s?.ahead ?? 0) > 0 || (s?.behind ?? 0) > 0), (e) => e.child(chip(
       [s.ahead ? `↑${s.ahead}` : "", s.behind ? `↓${s.behind}` : ""].filter(Boolean).join(" ") + " remote", t.ansi4)))
     .when(Boolean(s) && !s?.upstream && !isBase && Boolean(w.branch), (e) => e.child(div().flex_none().text_size(10).italic().text_color(alpha(t.dim, "bb")).child("local only")))
-    .when(w.merged, (e) => e.child(chip("merged", t.ansi2, "check")))
-    .when(w.fresh && !isBase, (e) => e.child(chip("no commits yet", t.dim)))
     .when(w.locked, (e) => e.child(chip("locked", t.dim)))
     .when(w.prunable, (e) => e.child(chip("missing", t.ansi1)))
     .child(div().id(`ov-open-${w.path}`).size(20).flex_none().rounded(5).flex().items_center().justify_center().cursor_pointer()
       .text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Open in a space")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); openWorktree(g.on, w); })
+      .on_click((_e, cx) => { cx.stop_propagation(); if (w.kind === "read") openWorktree(g.on, w); })
       .child(svg(ICON("worktree")).size(11)));
 
   const line2 = h_flex().h(16).gap(7).items_center().text_size(11).min_w(0);
   if (w.error) line2.child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(w.error));
-  else if (w.prunable) line2.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child("folder is gone · git worktree prune removes it"));
   else line2
     .child(changeBar(w, t))
     .child(div().flex_none().text_color(dirty ? (conflicts ? t.ansi1 : t.blocked) : t.dim).child(dirty ? plural(dirty, "file") : "clean"))
-    .when(w.add > 0, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.ansi2).child(`+${compact(w.add)}`)))
-    .when(w.del > 0, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.ansi1).child(`−${compact(w.del)}`)))
     .child(div().flex_none().text_color(t.dim).child("·"))
     .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.tip?.subject ?? "no commits yet"))
     .when(Boolean(w.tip?.at), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(w.tip.at))));
@@ -247,10 +242,10 @@ export function overview(g, t) {
     .child(div().id("ov-refresh").size(26).flex_none().rounded(7).flex().items_center().justify_center().cursor_pointer()
       .text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Refresh (r)")
       .on_click((_e, cx) => g.refresh(cx))
-      .child(g.loading || g.overviewLoading ? "…" : svg(ICON("refresh")).size(14)));
+      .child(g.loading ? "…" : svg(ICON("refresh")).size(14)));
 
   const body = div().flex_1().min_h(0).relative();
-  if (!list.length) return v_flex().size_full().child(header).child(body.child(g.empty(t, g.overviewLoading ? "Reading worktrees…" : "No worktrees", "")));
+  if (!list.length) return v_flex().size_full().child(header).child(body.child(g.empty(t, g.loading ? "Reading worktrees…" : "No worktrees", "")));
   return v_flex().size_full().child(header)
     .child(h_flex().h(26).flex_none().px(16).gap(8).items_center().border_t(1).border_color(t.border).text_size(10.5).text_color(t.dim)
       .child(div().font_semibold().text_color(t.muted).child("WORKTREES"))

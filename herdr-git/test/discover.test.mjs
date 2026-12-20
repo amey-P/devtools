@@ -179,13 +179,8 @@ test("compact keeps counts to four characters", async () => {
 
 // ── Worktree overview ────────────────────────────────────────────────────
 
-test("worktrees: .git file, left-right counts", async () => {
-  const { parseGitFile, parseLeftRight } = await import("../load.js");
-  assert.equal(parseGitFile("gitdir: /r/.git/worktrees/feat\n", "/w/feat"), "/r/.git/worktrees/feat");
-  assert.equal(parseGitFile("gitdir: ../r/.git/worktrees/x\r\n", "/w/x"), "/w/r/.git/worktrees/x");
-  assert.equal(parseGitFile("gitdir: C:\\r\\.git\\worktrees\\x", "C:/w/x"), "C:/r/.git/worktrees/x");
-  assert.equal(parseGitFile(null, "/w"), null);
-  assert.equal(parseGitFile("not a pointer", "/w"), null);
+test("worktrees: left-right counts", async () => {
+  const { parseLeftRight } = await import("../load.js");
   assert.deepEqual(parseLeftRight("12\t3\n"), { behind: 12, ahead: 3 });
   assert.equal(parseLeftRight("fatal: bad revision"), null);
 });
@@ -201,52 +196,6 @@ test("loadBase: config, then origin/HEAD, then main/master/trunk", async () => {
   assert.equal(await loadBase(git({ "rev-parse --verify --quiet refs/heads/master": "abc\n" })), "master");
   assert.equal(await loadBase(git({})), null);
   assert.equal(await loadBase(async () => { throw new Error("offline"); }), null);
-});
-
-test("loadWorktreeSummary: status, lines, base delta, a rebase in that worktree", async () => {
-  const { loadWorktreeSummary } = await import("../load.js");
-  const repo = { kind: "main", root: "/r", gitDir: "/r/.git", commonDir: "/r/.git", superproject: null, linked: false };
-  const status = "# branch.oid abc\0# branch.head feat\0# branch.upstream origin/feat\0# branch.ab +1 -0\0"
-    + "1 .M N... 100644 100644 100644 a b src/a.js\0u UU N... 1 1 1 1 a b c src/b.js\0? new.txt\0";
-  const out = { "status": status, "diff": "3\t1\tsrc/a.js\0" + "2\t0\tsrc/b.js\0", "rev-list": "4\t2\n", "log": "wip: thing\x1f1700000000\n" };
-  const calls = [];
-  const gitAt = async (path, args) => { calls.push(path); return { code: 0, stdout: out[args[0]] ?? "", stderr: "" }; };
-  const files = { "/w/feat/.git": "gitdir: /r/.git/worktrees/feat\n", "/r/.git/worktrees/feat/rebase-merge/msgnum": "2\n", "/r/.git/worktrees/feat/rebase-merge/end": "5\n" };
-  const read = async (p) => files[p] ?? null;
-  const w = { path: "/w/feat", head: "abc", branch: "feat", bare: false, detached: false, locked: false, prunable: false, dirty: null };
-  const s = await loadWorktreeSummary(w, repo, "main", gitAt, read);
-  assert.ok(calls.every((p) => p === "/w/feat"));
-  assert.equal(s.gitDir, "/r/.git/worktrees/feat");
-  assert.equal(s.status.modified.length, 1);
-  assert.equal(s.status.conflicts.length, 1);
-  assert.equal(s.status.untracked.length, 1);
-  assert.deepEqual([s.add, s.del], [5, 1]);
-  assert.deepEqual(s.base, { ref: "main", behind: 4, ahead: 2 });
-  assert.equal(s.tip.subject, "wip: thing");
-  assert.equal(s.op?.op, "rebase");
-  assert.equal(s.op?.step, 2);
-  assert.equal(s.merged, false);
-
-  // Clean, nothing the base lacks: merged. The main checkout's .git is a folder: the shared git dir.
-  const clean = { "status": "# branch.oid abc\0# branch.head done\0", "diff": "", "rev-list": "7\t0\n", "log": "x\x1f1\n",
-    "reflog": "merge done: Fast-forward\nbranch: Created from main\n" };
-  const m = await loadWorktreeSummary({ ...w, path: "/w/done", branch: "done" }, repo, "main",
-    async (_p, args) => ({ code: 0, stdout: clean[args[0]] ?? "", stderr: "" }), async () => { throw new Error("EISDIR"); });
-  assert.equal(m.gitDir, "/r/.git");
-  assert.ok(m.merged);
-  assert.equal(m.fresh, false);
-  // Same counts, but the branch was only ever created: an agent's new worktree, not a merged one.
-  const fresh = await loadWorktreeSummary({ ...w, path: "/w/new", branch: "new" }, repo, "main",
-    async (_p, args) => ({ code: 0, stdout: args[0] === "reflog" ? "branch: Created from main\n" : clean[args[0]] ?? "", stderr: "" }), async () => null);
-  assert.equal(fresh.merged, false);
-  assert.ok(fresh.fresh);
-  // The base branch itself is never "merged".
-  const b = await loadWorktreeSummary({ ...w, branch: "main" }, repo, "origin/main",
-    async (_p, args) => ({ code: 0, stdout: clean[args[0]] ?? "", stderr: "" }), async () => null);
-  assert.equal(b.merged, false);
-  // Missing folders aren't read.
-  const gone = await loadWorktreeSummary({ ...w, prunable: true }, repo, "main", async () => { throw new Error("no"); }, async () => null);
-  assert.equal(gone.status, null);
 });
 
 test("pool runs everything, a few at a time", async () => {
@@ -278,13 +227,12 @@ test("agentsByWorktree: deepest worktree wins, other machines and plain shells d
   assert.deepEqual(remote.get("/r").map((p) => p.pane), ["c"]);
 });
 
-test("attention and order: conflicts, blocked, done, dirty, ahead, clean, merged", async () => {
+test("attention and order: conflicts, blocked, done, dirty, ahead, clean", async () => {
   const { attention, sortWorktrees, totals } = await import("../worktrees.js");
   const st = (records = "") => parseStatus("# branch.head x\0# branch.oid a\0" + records);
   const wt = (path, o = {}) => ({ path, head: "a", branch: path, bare: false, detached: false, locked: false, prunable: false, dirty: null,
-    gitDir: null, status: st(), add: 0, del: 0, base: { ref: "main", ahead: 0, behind: 0 }, merged: false, fresh: false, tip: { subject: "", at: 0 }, op: null, error: null, ...o });
+    gitDir: null, status: st(), add: 0, del: 0, base: { ref: "main", ahead: 0, behind: 0 }, tip: { subject: "", at: 0 }, op: null, error: null, ...o });
   const list = [
-    wt("merged", { merged: true }),
     wt("clean"),
     wt("ahead", { base: { ref: "main", ahead: 2, behind: 0 } }),
     wt("dirty", { status: st("1 .M N... 100644 100644 100644 a b a\0") }),
@@ -294,14 +242,14 @@ test("attention and order: conflicts, blocked, done, dirty, ahead, clean, merged
     wt("gone", { prunable: true }),
   ];
   const agents = new Map([["done", [{ status: "done" }]], ["blocked", [{ status: "blocked" }, { status: "working" }]]]);
-  assert.equal(attention(list[6], []), 0);
-  assert.equal(attention(list[5], agents.get("blocked")), 1);
+  assert.equal(attention(list[5], []), 0);
+  assert.equal(attention(list[4], agents.get("blocked")), 1);
   const order = sortWorktrees(list, agents, null).map((w) => w.path);
   assert.deepEqual(order.slice(0, 6), ["rebasing", "blocked", "done", "dirty", "ahead", "clean"]);
-  assert.deepEqual(order.slice(6).sort(), ["gone", "merged"]);
+  assert.deepEqual(order.slice(6).sort(), ["gone"]);
   // The checkout you're in comes first whatever its state.
-  assert.equal(sortWorktrees(list, agents, "merged")[0].path, "merged");
-  assert.deepEqual(totals(list, agents), { count: 8, dirty: 1, conflicted: 1, blocked: 1, working: 1 });
+  assert.equal(sortWorktrees(list, agents, "clean")[0].path, "clean");
+  assert.deepEqual(totals(list, agents), { count: 7, dirty: 1, conflicted: 1, blocked: 1, working: 1 });
   // Sidebar rows carry a dirty count instead of a status.
   assert.equal(totals([{ path: "a", dirty: true, prunable: false }, { path: "b", dirty: false, prunable: false }], new Map()).dirty, 1);
 });

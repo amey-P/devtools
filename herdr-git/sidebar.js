@@ -75,7 +75,7 @@ function agentsHere(g) {
  */
 function stateColor(g, t) {
   const s = g.status;
-  if (!g.repo) return t.dim;
+  if (!g.status) return t.dim;
   if (s?.conflicts.length) return t.ansi1;
   return (s?.changes.size ?? 0) ? t.blocked : t.ansi2;
 }
@@ -490,6 +490,7 @@ function summaryRow(g, agents, t) {
   // refs has no dirty count for this worktree (it has the full status): take it from there.
   const rows = list.map((w) => (samePath(w.path, g.repo?.root) ? { ...w, dirty: g.status ? g.status.changes.size > 0 : null } : w));
   const sum = totals(rows, agents);
+  const unknown = rows.filter(w => w.dirty == null).length;
   return h_flex().id("git-worktrees").h(SUMMARY - 8).mx(12).mb(8).px(10).gap(7).flex_none().items_center().rounded(8).cursor_pointer()
     .bg(t.surface).border_1().border_color(sum.blocked > 0 ? alpha(t.blocked, "55") : t.border)
     .hover((st) => st.border_color(alpha(t.accent, "55"))).tooltip("All worktrees (ctrl-shift-g)")
@@ -498,6 +499,7 @@ function summaryRow(g, agents, t) {
     .child(svg(ICON("worktree")).size(12).flex_none().text_color(t.muted))
     .child(div().flex_none().text_size(11.5).font_medium().text_color(t.foreground).child(plural(sum.count, "worktree")))
     .child(h_flex().flex_1().min_w(0).gap(6).items_center().text_size(10.5)
+      .when(unknown > 0, e => e.child(String(unknown) + " unknown"))
       .when(sum.dirty > 0, (e) => e.child(div().flex_none().text_color(t.blocked).child(`${sum.dirty} dirty`)))
       .when(sum.blocked > 0, (e) => e.child(div().flex_none().text_color(t.blocked).font_medium().child(`${sum.blocked} blocked`)))
       .when(sum.working > 0, (e) => e.child(div().flex_none().text_color(t.accent).child(`${sum.working} working`))))

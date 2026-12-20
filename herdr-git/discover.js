@@ -29,9 +29,12 @@ export async function discover(cwd, git, read) {
   let relative = false;
   // git < 2.31 has no --path-format: --git-common-dir may then be relative to cwd.
   if (r.code !== 0 && /path-format/.test(r.stderr)) { r = await git(["rev-parse", ...PROBE], cwd); relative = true; }
-  if (r.code !== 0) return null;
+  if (r.code !== 0) {
+    if (/not a git repository/i.test(r.stderr)) return null;
+    throw new Error(r.stderr.trim() || "Repository discovery failed");
+  }
   const out = lines(r.stdout);
-  if (out.length < 5) return null;
+  if (out.length < 5) throw new Error("Incomplete repository information");
   const [bareS, inWtS, , gitDirRaw, commonRaw] = out;
   const gitDir = norm(gitDirRaw);
   const commonDir = relative ? resolve(commonRaw, cwd) : norm(commonRaw);
@@ -46,7 +49,7 @@ export async function discover(cwd, git, read) {
   }
   if (inWorkTree) {
     const t = await git(["rev-parse", "--show-toplevel", "--show-superproject-working-tree"], cwd);
-    if (t.code !== 0) return null;
+    if (t.code !== 0) throw new Error(t.stderr.trim() || "Cannot read checkout root");
     const [top, superproject] = lines(t.stdout);
     repo.root = norm(top);
     repo.superproject = superproject ? norm(superproject) : null;

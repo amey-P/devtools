@@ -160,6 +160,7 @@ export interface Branch {
 
 /** One checkout from `git worktree list`. */
 export interface Worktree {
+  primary: boolean;
   path: string;
   head: string | null;
   branch: string | null;
@@ -230,21 +231,23 @@ export interface BaseDelta {
   behind: number;
 }
 
-/** One checkout as the worktree overview shows it (loadWorktreeSummary()). */
-export interface WorktreeSummary extends Worktree {
-  /** Its own git dir (…/.git/worktrees/<name>, or the shared one for the main checkout). */
-  gitDir: string | null;
-  status: Status | null;
-  /** Lines added and removed against HEAD, staged and not. */
-  add: number;
-  del: number;
-  base: BaseDelta | null;
-  /** On a branch with nothing the base lacks and a clean tree: done, safe to remove. */
-  merged: boolean;
-  /** No commits of its own yet (a branch just made for an agent), dirty or not. */
-  fresh: boolean;
-  tip: { subject: string; at: number } | null;
-  op: Operation | null;
-  /** Why it couldn't be read. */
-  error: string | null;
+export interface Runners {
+  git: RunIn;
+  gitAt: (path: string, args: string[]) => Promise<ExecResult>;
+  read: ReadFile;
 }
+
+export type WorktreeSummary = Worktree & (
+  | { kind: "unreadable" | "missing" | "unscanned"; error: string; status?: never; tip?: never; op?: never; base?: never }
+  | { kind: "read"; status: Status; tip: Tip | null; op: Operation | null; base: BaseDelta | null; error: string | null }
+);
+export interface Tip { subject: string; at: number }
+export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; all: boolean; since: boolean };
+type Current = { status: Status | null; op: Operation | null; delta: BaseDelta | null };
+export type Page = { refs: RefsState; base: string | null } & (
+  | { kind: "overview"; rows: WorktreeSummary[] }
+  | (Current & { kind: "sidebar"; insight: Insight | null })
+  | (Current & { kind: "detail"; commits: Commit[] })
+);
+export type Read<T> = { kind: "ok"; value: T } | { kind: "failed"; error: string };
+export type Scan<T> = Read<T> | { kind: "stale"; value: T; error: string };
