@@ -562,3 +562,17 @@ test("scorecard: every crate as a row of bars and numbers; the crate view shows 
   assert.equal((els.detail.innerHTML.match(/<tr data-at=/g) ?? []).length, 1);
   assert.doesNotMatch(els.detail.innerHTML, /<p|sentence|hint/);
 });
+
+test("regression: a cut's child lists are copies; adding stub boxes under the root leaves the tree alone and the next cut runs (layout crash at small budgets)", () => {
+  const D = workspace();
+  const tree = buildTree(D.types, index(D));
+  const open = new Set(["c:crate0", "c:crate1", ...tree.nodes.keys()].filter((id) => tree.isGroup(id)));
+  for (const cap of [6, 24]) {
+    const c = cut(tree, open, { cap });
+    const rootKids = tree.get(tree.root).children.slice();
+    c.children.get(tree.root).push("stub:crate9"); // what the crate view does with its neighbour stubs
+    assert.deepEqual(tree.get(tree.root).children, rootKids, `cap ${cap}: the tree's root children are unchanged`);
+    assert.doesNotThrow(() => cut(tree, open, { cap }), `cap ${cap}: the next cut walks only real nodes`);
+    assert.equal(cut(tree, open, { cap }).size, c.size);
+  }
+});

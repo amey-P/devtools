@@ -44,7 +44,7 @@ export function cut(tree, open, { more = new Set(), cap = CAP, rank = () => 0, p
     }
     kids.forEach(walk);
     if (chip) leaves.push(chip);
-    children.set(id, chip ? [...kids, chip] : kids);
+    children.set(id, chip ? [...kids, chip] : [...kids]); // a copy: callers add to it (stubs), the tree must not change
   };
   walk(tree.root);
   return { leaves, containers, rep, children, chips, size: leaves.length + containers.length };
