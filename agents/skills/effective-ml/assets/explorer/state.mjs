@@ -51,21 +51,42 @@ export function encodeHash(s, nameOf) {
   return p.toString().replace(/%2C/g, ",").replace(/%3A/g, ":").replace(/%2F/g, "/");
 }
 
-/** Hash → state patch. `find(text)` turns a type name, `crate::Name` or id back into an id (or null). */
+/**
+ * Hash → state patch, plus `unknown`: the ids the hash names that the page doesn't have (a type that was renamed
+ * or removed since the link was made). `find(text)` turns a type name, `crate::Name` or id back into an id (or
+ * null). Group ids (`c:`, `d:`, `f:`) can't be checked without the tree, so they pass through; unknown ids are
+ * dropped from the patch.
+ */
 export function decodeHash(hash, find) {
   const p = new URLSearchParams(hash.replace(/^#/, ""));
   const out = {};
+  const unknown = [];
   const list = (k) => (p.get(k) ? new Set(p.get(k).split(",").filter(Boolean)) : null);
+  const known = (set) => {
+    if (!set) return null;
+    const ids = new Set();
+    for (const x of set) {
+      const id = /^[cdf]:/.test(x) ? x : find(x);
+      if (id) ids.add(id); else unknown.push(x);
+    }
+    return ids;
+  };
   if (TABS.includes(p.get("tab"))) out.tab = p.get("tab");
-  if (list("open")) out.open = list("open");
-  if (list("more")) out.more = list("more");
-  const focus = p.get("focus") && find(p.get("focus"));
+  if (list("open")) out.open = known(list("open"));
+  if (list("more")) out.more = known(list("more"));
+  const named = (k) => {
+    if (!p.get(k)) return null;
+    const id = find(p.get(k));
+    if (!id) unknown.push(p.get(k));
+    return id;
+  };
+  const focus = named("focus");
   if (focus) { out.focus = focus; out.depth = Number(p.get("depth")) || 1; out.selected = focus; }
-  const sel = p.get("select") && find(p.get("select"));
+  const sel = named("select");
   if (sel) out.selected = sel;
   const budget = Number(p.get("budget"));
   if (budget > 0) out.budget = budget;
-  return out;
+  return { ...out, unknown };
 }
 
 /** Budget that fits the window: about one box per 16000 px² (labels stay readable at fit), kept between 20 and 100. */

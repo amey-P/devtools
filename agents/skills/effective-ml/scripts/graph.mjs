@@ -10,7 +10,7 @@
 // inlined; each crate ⊃ folder ⊃ file ⊃ type nests, and a node budget decides how deep it opens) and
 // <dir>/facts.md (type table, composition edges, enum states, primitive fan-in). --smells and --findings
 // overlay leads and findings on their types; --before marks types added, removed or changed since that model.
-// Open a view with explorer.html#focus=Order&depth=2&tab=enums or #open=c:norma,f:norma/key.rs&budget=80.
+// Open a view with explorer.html#focus=Order&depth=2&tab=enums or #open=c:norma,f:norma/bus/key.rs&budget=80.
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -41,22 +41,27 @@ const prims = primitiveFanIn();
 writeText(join(args.out, "facts.md"), facts());
 writeText(join(args.out, "explorer.html"), explorer());
 
-/** Merges per-crate models: ids become `<crate>:<id>`, and `ext` paths that name a type in view become edges. */
+/**
+ * Merges per-crate models: crates are labelled by cargo package (`norma-py`), ids become `<package>:<id>`, and
+ * `ext` paths that name a type in view become edges. Paths keep the lib name (`_norma::Key`), so `lib` is the key
+ * for resolving them.
+ */
 function combine(models) {
   const types = [], edges = [];
   for (const m of models) {
-    const key = (id) => `${m.crate}:${id}`;
+    const pkg = m.package ?? m.crate;
+    const key = (id) => `${pkg}:${id}`;
     const fix = (f) => ({ ...f, refs: (f.refs ?? []).map(key) });
     for (const t of m.types) {
-      types.push({ ...t, id: key(t.id), crate: m.crate, refs: t.refs?.map(key), fields: t.fields.map(fix),
+      types.push({ ...t, id: key(t.id), crate: pkg, lib: m.crate, refs: t.refs?.map(key), fields: t.fields.map(fix),
         variants: t.variants.map((v) => ({ ...v, fields: v.fields.map(fix) })) });
     }
     for (const e of m.edges) edges.push({ ...e, from: key(e.from), to: key(e.to) });
   }
-  // Re-exports make the path in a dependent crate differ from the defining one; crate + name is the fallback.
+  // Re-exports make the path in a dependent crate differ from the defining one; lib + name is the fallback.
   const byPath = new Map(types.map((t) => [t.path, t.id]));
   const byCrateName = new Map();
-  for (const t of types) { const k = `${t.crate}::${t.name}`; byCrateName.set(k, byCrateName.has(k) ? null : t.id); }
+  for (const t of types) { const k = `${t.lib}::${t.name}`; byCrateName.set(k, byCrateName.has(k) ? null : t.id); }
   const resolve = (p) => byPath.get(p) ?? byCrateName.get(`${p.split("::")[0]}::${p.split("::").pop()}`);
   for (const t of types) {
     const add = (paths, via, label) => { for (const p of paths ?? []) { const to = resolve(p); if (to && to !== t.id) edges.push({ from: t.id, to, via, label, cross: true }); } };
@@ -64,7 +69,8 @@ function combine(models) {
     for (const v of t.variants) for (const f of v.fields) add(f.ext, "variant", v.name);
     add(t.ext, "alias", "=");
   }
-  return { crate: models.map((m) => m.crate).join(" + "), crates: models.map((m) => m.crate), types, edges };
+  const crates = models.map((m) => m.package ?? m.crate);
+  return { crate: crates.join(" + "), crates, types, edges };
 }
 
 /** One edge per (from, to, via), labels joined: `Order -field-> Money` once, labelled `limit`. */
@@ -167,7 +173,7 @@ function explorer() {
   <div id="budget-box" title="How many boxes the view may hold before it closes groups"><label>boxes <input id="budget" type="range" min="10" max="250" step="5"></label><span id="budget-n"></span><button data-act="auto">auto</button></div>
   <button id="fit" title="Fit to screen (f)">Fit</button><button id="reset" title="Back to the start (Esc)">Reset</button>
 </header>
-<main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><svg id="minimap"></svg></div>
+<main><div id="stage"><svg id="canvas"></svg><div id="empty"></div><span id="count"></span><div id="notice" hidden></div><svg id="minimap"></svg></div>
 <aside><section id="detail"></section><section id="findings"></section></aside></main>
 <footer id="legend"></footer>
 <script id="data" type="application/json">${json}</script>

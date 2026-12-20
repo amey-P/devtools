@@ -10,7 +10,7 @@ const payload = (v) => v.fields.map((f) => (/^\d+$/.test(f.name) ? f.ty : `${f.n
 const HINT = `<p class="hint">Click a box to see it: a closed group opens, a type shows its fields. Double-click a type to bring in its neighbours.</p>`;
 
 export function createPanel(X, els) {
-  const name = (id) => X.byId.get(id)?.name ?? id;
+  const name = (id) => X.nameOf(id);
   const link = (id, label = name(id)) => `<span class="link" data-go="${esc(id)}">${esc(label)}</span>`;
   const at = (loc) => (loc ? `<div class="at"><code class="path">${esc(loc)}</code><button data-copy="${esc(loc)}">copy</button></div>` : "");
   const sevTag = (s) => (s ? `<span class="tag ${s}">${s}</span>` : "");

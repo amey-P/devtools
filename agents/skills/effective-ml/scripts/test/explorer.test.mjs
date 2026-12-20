@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const A = new URL("../../assets/", import.meta.url);
 const { index } = await import(new URL("explorer/data.mjs", A));
@@ -11,6 +12,8 @@ const { cut, fillBudget, openGroup, reveal, refit, close, CAP } = await import(n
 const { lift } = await import(new URL("explorer/edges.mjs", A));
 const { elkGraph, layout, parents, route } = await import(new URL("explorer/layout.mjs", A));
 const ELK = createRequire(import.meta.url)(new URL("vendor/elk.bundled.cjs", A).pathname);
+const { decodeHash, encodeHash } = await import(new URL("explorer/state.mjs", A));
+const { createPanel } = await import(new URL("explorer/panel.mjs", A));
 
 const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", vis: "pub",
   fields: [], variants: [], invariants: [], derives: [], impls: [], ctors: [], ...extra });
@@ -49,6 +52,42 @@ test("tree: source paths, nesting, compact folders, rollups", () => {
   assert.equal(crate.size, 4);
   assert.equal(crate.worst, "blocking");
   assert.equal(tree.get("d:k/x").size, 2);
+  assert.equal(crate.flags, 1, "one live finding on a type: one ⚑");
+
+  const smelly = index({ types, edges: [], findings: [], smells: [{ owner: "k:2", id: "S1", what: "x", file: "f.rs", line: 1 }] });
+  const leads = buildTree(types, smelly);
+  assert.equal(leads.get("c:k").flags, 0, "smell leads never produce a ⚑");
+  assert.equal(leads.get("f:k/a/b/c.rs").flags, 0);
+});
+
+test("explorer: a link names the crate when the name is not unique; hash decoding reports unknown ids", () => {
+  const D = { types: [type("norma", 1, "Key", "norma/src/key.rs:1"), type("other", 2, "Key", "other/src/key.rs:1"),
+    type("norma", 3, "Quote", "norma/src/quote.rs:1")], edges: [{ from: "norma:3", to: "norma:1", via: "field", label: "k" }],
+  findings: [], smells: [], prims: [] };
+  const X = index(D);
+  assert.equal(X.nameOf("norma:3"), "Quote", "a unique name stays bare");
+  assert.equal(X.nameOf("norma:1"), "norma::Key");
+  assert.equal(X.find("other::Key"), "other:2");
+  assert.equal(X.find("Quote"), "norma:3");
+
+  const els = { detail: { innerHTML: "" }, findings: { innerHTML: "" }, legend: { innerHTML: "" } };
+  createPanel(X, els).showType(X.byId.get("norma:3"), { where: "", hidden: 0, depth: 1, focused: false });
+  assert.match(els.detail.innerHTML, /data-go="norma:1">norma::Key</);
+
+  const patch = decodeHash("#focus=Quote&depth=2&open=c:norma,zz:9,norma:1&more=Nope&select=other::Key", X.find);
+  assert.equal(patch.focus, "norma:3");
+  assert.equal(patch.depth, 2);
+  assert.equal(patch.selected, "other:2");
+  assert.deepEqual(patch.open, new Set(["c:norma", "norma:1"]), "unknown ids are dropped from the open set");
+  assert.deepEqual(patch.more, new Set());
+  assert.deepEqual(patch.unknown, ["zz:9", "Nope"]);
+  assert.match(encodeHash({ tab: "types", open: null, more: new Set(), focus: "norma:3", depth: 2, selected: "norma:3" }, X.nameOf), /focus=Quote/);
+  assert.deepEqual(decodeHash("", X.find).unknown, []);
+});
+
+test("explorer: the minimap is hidden below 1400 px", () => {
+  const css = readFileSync(new URL("explorer.css", A), "utf8");
+  assert.match(css, /@media \(max-width: 1399px\)\s*\{\s*#minimap\s*\{\s*display: none;\s*\}\s*\}/);
 });
 
 test("disclose: the budget fills breadth-first and is never passed", () => {

@@ -43,5 +43,9 @@ Each principle in `lenses/` gives its source on its last line. This file says wh
 
 ## Vendored
 
-`assets/cytoscape.min.js` is Cytoscape.js 3.35.1 (MIT, © The Cytoscape Consortium; licence in
-`assets/cytoscape.LICENSE`), inlined into `explorer.html` so the page works offline.
+The explorer is drawn with two vendored libraries, both inlined into `explorer.html` so the page works offline:
+
+- `assets/vendor/d3.min.js` is D3 v7.9.2 (ISC, © Mike Bostock; licence in `assets/vendor/d3.LICENSE`): the SVG
+  rendering, zoom and minimap.
+- `assets/vendor/elk.bundled.cjs` is ELK (Eclipse Layout Kernel, via elkjs; EPL-2.0, licence in
+  `assets/vendor/elk.LICENSE.md`): the layered and nested box layout.

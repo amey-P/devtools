@@ -7,6 +7,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { attrName, attrSource } from "../lib.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("fixtures/tiny", import.meta.url));
@@ -30,6 +31,46 @@ before(() => {
 });
 
 const type = (name) => model.types.find((t) => t.name === name);
+
+test("attrs: every rustdoc attribute shape renders to its source text", () => {
+  assert.equal(attrSource("#[non_exhaustive]"), "#[non_exhaustive]", "older rustdoc: text already");
+  assert.equal(attrSource("non_exhaustive"), "#[non_exhaustive]", "older rustdoc: bare name");
+  assert.equal(attrSource({ non_exhaustive: null }), "#[non_exhaustive]");
+  assert.equal(attrSource({ other: "#[doc(hidden)]" }), "#[doc(hidden)]");
+  assert.equal(attrSource({ other: "inline" }), "#[inline]");
+  assert.equal(attrSource({ must_use: { reason: "check the result" } }), '#[must_use = "check the result"]');
+  assert.equal(attrSource({ must_use: null }), "#[must_use]");
+  assert.equal(attrSource({ deprecated: { since: null, note: null } }), "#[deprecated]");
+  assert.equal(attrSource({ deprecated: { since: "1.2", note: "use Y" } }), '#[deprecated(since = "1.2", note = "use Y")]');
+  assert.equal(attrName(attrSource({ non_exhaustive: null })), "non_exhaustive");
+  assert.equal(attrName("#[derive(Debug)]"), "derive");
+});
+
+test("model: attrs are text, package is the cargo name, object-form attrs from newer rustdoc render", () => {
+  assert.equal(model.package, "tiny");
+  assert.equal(model.crate, "tiny");
+  assert.ok(model.types.every((t) => t.attrs.every((a) => typeof a === "string" && a.startsWith("#["))), "no [object Object]");
+  assert.equal(type("Side").nonExhaustive, false);
+  assert.equal(type("Side").mustUse, false);
+
+  // Newer rustdoc writes attributes as objects: rewrite the fixture's JSON that way and extract again.
+  const doc = JSON.parse(readFileSync(join(run, "target/doc/tiny.json"), "utf8"));
+  const named = (n) => Object.values(doc.index).find((it) => it.crate_id === 0 && it.name === n);
+  named("Side").attrs = [{ non_exhaustive: null }];
+  named("Ohlc").attrs = [{ must_use: { reason: "a range is useless unchecked" } }, { other: "#[doc(hidden)]" }];
+  const json = join(run, "newer.json");
+  writeFileSync(json, JSON.stringify(doc));
+  ok(node("model.mjs", ["--rustdoc-json", json, "--package", "norma-py", "--out", join(run, "newer-model.json")]));
+  const m = JSON.parse(readFileSync(join(run, "newer-model.json"), "utf8"));
+  const t2 = (n) => m.types.find((t) => t.name === n);
+  assert.equal(m.package, "norma-py");
+  assert.equal(m.crate, "tiny", "the rustdoc crate name stays the lib name");
+  assert.equal(t2("Side").nonExhaustive, true);
+  assert.deepEqual(t2("Side").attrs, ["#[non_exhaustive]"]);
+  assert.equal(t2("Ohlc").mustUse, true);
+  assert.deepEqual(t2("Ohlc").attrs, ['#[must_use = "a range is useless unchecked"]', "#[doc(hidden)]"]);
+  assert.equal(t2("Stats").nonExhaustive, false);
+});
 const has = (id, subject) => smells.filter((s) => s.id === id && s.what.includes(subject));
 
 test("model: fields, visibility, aliases, constructors, impls", () => {
@@ -71,6 +112,7 @@ test("graph: offline explorer with embedded data, and a text fact sheet", () => 
   const html = readFileSync(join(run, "graph/explorer.html"), "utf8");
   assert.doesNotMatch(html, /<script[^>]+src=/, "no external scripts");
   assert.doesNotMatch(html, /<link[^>]+href=/, "no external styles");
+  assert.match(html, /<div id="notice" hidden><\/div>/, "the notice the page shows for unknown hash ids");
   const map = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/s)[1]).imports;
   for (const m of ["em/main", "em/tree", "em/disclose", "em/edges", "em/layout", "em/render", "em/views/types"]) {
     assert.match(map[m] ?? "", /^data:text\/javascript;base64,/, m);
@@ -119,6 +161,18 @@ test("graph: several crate models make one workspace view with cross-crate edges
   assert.equal(id("Book"), "app:1");
   assert.ok(data.edges.some((e) => e.from === id("Book") && e.to === id("Money") && e.cross));
   assert.match(readFileSync(join(run, "ws/facts.md"), "utf8"), /`app::Book` → `tiny::Money` \(field: price, across crates\)/);
+});
+
+test("graph: crates are labelled by cargo package; the lib name still resolves paths", () => {
+  const lib = { crate: "_norma", package: "norma-py", types: [{ ...type("Stats"), id: "1", name: "Bid", path: "_norma::Bid",
+    fields: [{ name: "price", ty: "Money", vis: "pub", refs: [], ext: ["tiny::Money"], prims: [] }] }], edges: [] };
+  writeFileSync(join(run, "norma.json"), JSON.stringify(lib));
+  ok(node("graph.mjs", [join(run, "model.json"), join(run, "norma.json"), "--out", join(run, "pkg")]));
+  const data = embedded(readFileSync(join(run, "pkg/explorer.html"), "utf8"));
+  assert.deepEqual(data.crates, ["tiny", "norma-py"]);
+  assert.ok(data.types.some((t) => t.id === "norma-py:1" && t.crate === "norma-py"));
+  assert.ok(data.edges.some((e) => e.from === "norma-py:1" && e.cross));
+  assert.match(readFileSync(join(run, "pkg/facts.md"), "utf8"), /`norma-py::Bid` → `tiny::Money` \(field: price, across crates\)/);
 });
 
 test("gather: scope to explorer in one command", () => {

@@ -27,19 +27,23 @@ const D = JSON.parse($("#data").textContent);
 const X = index(D);
 const elk = new window.ELK();
 
-// Types are named by their name where it is unique, else crate::name, else id.
-const nameCount = new Map();
-for (const t of D.types) nameCount.set(t.name, (nameCount.get(t.name) ?? 0) + 1);
-const nameOf = (id) => {
-  const t = X.byId.get(id);
-  if (!t) return id;
-  return nameCount.get(t.name) === 1 ? t.name : `${t.crate}::${t.name}`;
-};
-const find = (text) => (X.byId.has(text) ? text
-  : D.types.find((t) => `${t.crate}::${t.name}` === text)?.id ?? D.types.find((t) => t.name === text)?.id ?? null);
+const { nameOf, find } = X;
 
-const store = createStore({ ...initial(X.crates), ...decodeHash(location.hash, find) });
+const { unknown, ...fromHash } = decodeHash(location.hash, find);
+const store = createStore({ ...initial(X.crates), ...fromHash });
 const panel = createPanel(X, { detail: $("#detail"), findings: $("#findings"), legend: $("#legend") });
+if (unknown.length) say(`unknown: ${unknown.join(", ")}`);
+
+/** A one-line notice over the canvas; the × hides it. Text is set as text, never as HTML. */
+function say(text) {
+  const box = $("#notice");
+  box.replaceChildren();
+  const span = Object.assign(document.createElement("span"), { textContent: text });
+  const close = Object.assign(document.createElement("button"), { textContent: "×", title: "Dismiss" });
+  close.onclick = () => { box.hidden = true; };
+  box.append(span, close);
+  box.hidden = false;
+}
 
 // ---- derived: which types, which tree ------------------------------------------------------------------
 const passes = (s) => (t) => (!X.multi || s.crates.has(t.crate)) && s.f[t.kind] !== false && (s.f.private || t.vis !== "private")
@@ -247,7 +251,7 @@ function syncControls(s) {
 // ---- wiring ---------------------------------------------------------------------------------------------
 const search = createSearch($("#search"), $("#matches"), {
   entries: () => [
-    ...types.map((t) => ({ id: t.id, name: t.name, hint: `${X.multi ? `${t.crate} · ` : ""}${t.kind} · ${t.vis}` })),
+    ...types.map((t) => ({ id: t.id, name: nameOf(t.id), hint: `${X.multi ? `${t.crate} · ` : ""}${t.kind} · ${t.vis}` })),
     ...[...tree.nodes.values()].filter((n) => tree.isGroup(n.id)).map((n) => ({ id: n.id, name: n.label, hint: `${n.kind} · ${tree.pathOf(n.id)}` })),
   ],
   pick: (id) => { if (!tree.get(id)) setTab("types"); select(id, { center: true }); },

@@ -15,7 +15,10 @@ const groupBy = (xs, key) => {
   return m;
 };
 
-/** Lookups over the payload. `worst` is the most severe live finding on a type; `flagged` = finding or smell. */
+/**
+ * Lookups over the payload. `worst` is the most severe live finding on a type. `hasFinding` (the ⚑ mark) is true
+ * for a live finding only; `flagged` also counts smell leads, for the "flagged only" filter and the ranking.
+ */
 export function index(D) {
   const byId = new Map(D.types.map((t) => [t.id, t]));
   const findingsOf = groupBy(D.findings ?? [], (f) => f.owner);
@@ -23,7 +26,8 @@ export function index(D) {
   const live = (f) => f.verdict !== "veto";
   const liveFindings = (id) => (findingsOf.get(id) ?? []).filter(live);
   const worst = (id) => liveFindings(id).map((f) => f.severity).sort((a, b) => SEV[a] - SEV[b])[0] ?? null;
-  const flagged = (id) => liveFindings(id).length > 0 || smellsOf.has(id);
+  const hasFinding = (id) => liveFindings(id).length > 0;
+  const flagged = (id) => hasFinding(id) || smellsOf.has(id);
 
   const out = groupBy(D.edges, (e) => e.from);
   const into = groupBy(D.edges, (e) => e.to);
@@ -40,9 +44,22 @@ export function index(D) {
   /** Which types to keep when a file shows only some: worst finding, then flagged, then most connected. */
   const rank = (a, b) => (SEV[worst(a)] ?? 9) - (SEV[worst(b)] ?? 9) || flagged(b) - flagged(a) || degree(b) - degree(a);
 
+  // Types are named by their name where it is unique, else crate::name (crates are cargo packages).
+  const nameCount = new Map();
+  for (const t of D.types) nameCount.set(t.name, (nameCount.get(t.name) ?? 0) + 1);
+  const nameOf = (id) => {
+    const t = byId.get(id);
+    if (!t) return id;
+    return nameCount.get(t.name) === 1 ? t.name : `${t.crate}::${t.name}`;
+  };
+
+  /** Text → id: an id, `crate::Name` or a unique name (what a hash or a person typed). */
+  const find = (text) => (byId.has(text) ? text
+    : D.types.find((t) => `${t.crate}::${t.name}` === text)?.id ?? D.types.find((t) => t.name === text)?.id ?? null);
+
   const crates = D.crates?.length ? D.crates : [...new Set(D.types.map((t) => t.crate))];
-  return { D, byId, findingsOf, smellsOf, live, liveFindings, worst, flagged, out, into, neighbours, degree, rank,
-    crates, multi: crates.length > 1 };
+  return { D, byId, findingsOf, smellsOf, live, liveFindings, worst, hasFinding, flagged, out, into, neighbours, degree, rank,
+    nameOf, find, crates, multi: crates.length > 1 };
 }
 
 /** Type ids within `depth` hops of `id`, keeping only types `passes` accepts. */

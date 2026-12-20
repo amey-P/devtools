@@ -16,7 +16,7 @@ export function build(X, types) {
   const inView = new Set(enums.map((t) => t.id));
   for (const t of enums) {
     const crate = add(`c:${t.crate}`, "crate", t.crate, "root").id;
-    add(t.id, "enum", t.name, crate, { ownWorst: X.worst(t.id), ownFlag: X.flagged(t.id), type: t.id });
+    add(t.id, "enum", t.name, crate, { ownWorst: X.worst(t.id), ownFlag: X.hasFinding(t.id), type: t.id });
     for (const v of t.variants) {
       const vid = `${t.id}::${v.name}`;
       add(vid, "variant", v.name, t.id, { leaf: true, payload: clip(payload(v)), type: t.id });

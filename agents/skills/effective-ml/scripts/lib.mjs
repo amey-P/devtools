@@ -72,6 +72,31 @@ function renderArgs(args) {
   return parts.length ? `<${parts.join(", ")}>` : "";
 }
 
+/**
+ * One rustdoc attribute as the source text it came from. Older rustdoc wrote strings ("#[must_use]",
+ * "non_exhaustive"); newer rustdoc writes objects: {other: "<text>"}, {non_exhaustive: null},
+ * {must_use: {reason: "…"}}, {deprecated: {since, note}}. Rendering them all gives the lenses the same text.
+ */
+export function attrSource(a) {
+  if (typeof a === "string") return a.startsWith("#") ? a : `#[${a}]`;
+  const [name] = Object.keys(a ?? {});
+  if (name === undefined) return "#[?]";
+  const v = a[name];
+  if (name === "other") return typeof v === "string" ? attrSource(v) : "#[other]";
+  if (v == null || v === true) return `#[${name}]`;
+  if (typeof v === "string") return `#[${name} = "${v}"]`;
+  if (name === "must_use") return v.reason ? `#[must_use = "${v.reason}"]` : "#[must_use]";
+  if (typeof v === "object") {
+    const parts = Object.entries(v).filter(([, x]) => x != null && x !== false)
+      .map(([k, x]) => (typeof x === "string" ? `${k} = "${x}"` : x === true ? k : `${k} = ${JSON.stringify(x)}`));
+    return `#[${name}${parts.length ? `(${parts.join(", ")})` : ""}]`;
+  }
+  return `#[${name} = ${JSON.stringify(v)}]`;
+}
+
+/** The attribute's name from its rendered text: `#[non_exhaustive]` → `non_exhaustive`. */
+export const attrName = (text) => text.match(/^#\[\s*([\w:]+)/)?.[1] ?? null;
+
 /** Every resolved_path id a type mentions, recursively (for edges between local types). */
 export function pathIds(t, acc = []) {
   if (t == null || typeof t !== "object") return acc;

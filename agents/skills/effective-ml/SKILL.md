@@ -32,7 +32,7 @@ terminal can't show graphics (Herdr). Every type sits in its file, folder and cr
 the window, or the `boxes` slider) decides how deep each part opens; links between closed boxes merge into one
 weighted link, and links into a much-shared type show on hover only. Click a closed box to open it; search
 finds types, files and folders. Link a view with `#focus=Type&depth=2&tab=enums` or
-`#open=c:norma,f:norma/key.rs&budget=80`. Agents drive it through `window.explorer` (`select`, `open`,
+`#open=c:norma,f:norma/bus/key.rs&budget=80`. Agents drive it through `window.explorer` (`select`, `open`,
 `close`, `setTab`, `setBudget`, `view()`).
 
 Study `$RUN/graph/facts.md` before reading any source. Write `$RUN/invariants.md` with one row per domain

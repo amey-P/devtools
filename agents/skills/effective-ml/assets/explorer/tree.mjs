@@ -2,7 +2,8 @@
 //
 // A tree is nodes under "root": groups (which open and close) and leaves. The composition tab nests
 // crate ⊃ folder ⊃ file ⊃ type, from each type's source span; the other tabs build their own trees
-// (views/enums.mjs, views/prims.mjs) with `makeTree`. Every group rolls up `size` (leaves under it), `flags`
+// (views/enums.mjs, views/prims.mjs) with `makeTree`. Every group rolls up `size` (leaves under it), `flags` (⚑:
+// types with a live finding; smell leads never count)
 // and `worst` (most severe finding), which the disclosure policy and the labels read.
 //
 // Composition ids: "c:<crate>", "d:<crate>/<dir>", "f:<crate>/<file>", and each type's own id. A folder with a
@@ -35,8 +36,8 @@ export function nodes() {
   return { m, add };
 }
 
-/** Composition tree for `types` (already filtered). `stats`: `worst(id)`, `flagged(id)` per type. */
-export function buildTree(types, { worst = () => null, flagged = () => false } = {}) {
+/** Composition tree for `types` (already filtered). `stats`: `worst(id)` and `hasFinding(id)` per type. */
+export function buildTree(types, { worst = () => null, hasFinding = () => false } = {}) {
   const { m, add } = nodes();
   for (const t of types) {
     const crate = add(`c:${t.crate}`, "crate", t.crate, ROOT).id;
@@ -45,7 +46,7 @@ export function buildTree(types, { worst = () => null, flagged = () => false } =
     let at = crate;
     for (let i = 0; i < parts.length - 1; i++) at = add(`d:${t.crate}/${parts.slice(0, i + 1).join("/")}`, "folder", parts[i], at).id;
     const f = add(`f:${t.crate}/${file}`, "file", parts.at(-1), at).id;
-    add(t.id, "type", t.name, f, { leaf: true, line: lineOf(t.at), ownWorst: worst(t.id), ownFlag: flagged(t.id) });
+    add(t.id, "type", t.name, f, { leaf: true, line: lineOf(t.at), ownWorst: worst(t.id), ownFlag: hasFinding(t.id) });
   }
   compact(m);
   const rank = { crate: 0, folder: 1, file: 2, type: 3 };

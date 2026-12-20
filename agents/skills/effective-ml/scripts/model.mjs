@@ -2,7 +2,7 @@
 // model.mjs: one crate's data model as plain facts, from rustdoc JSON.
 //
 //   node model.mjs --crate <name> [--manifest-path <Cargo.toml>] --out <model.json>
-//   node model.mjs --rustdoc-json <file> --out <model.json>     (reuse an existing rustdoc JSON)
+//   node model.mjs --rustdoc-json <file> [--package <name>] --out <model.json>   (reuse an existing rustdoc JSON)
 //
 // Builds rustdoc JSON on stable with RUSTC_BOOTSTRAP=1, private items included. Exit 2 on a build failure or
 // an unsupported rustdoc format_version (set EFFECTIVE_ML_ANY_FORMAT=1 to try anyway).
@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  die, parseArgs, readJson, writeJson, renderTy, renderVis, pathIds, primitivesIn, INVARIANT_RE, LAW_RE,
+  die, parseArgs, readJson, writeJson, renderTy, renderVis, pathIds, primitivesIn, attrSource, attrName, INVARIANT_RE, LAW_RE,
 } from "./lib.mjs";
 
 const TOOL = "model";
@@ -28,12 +28,13 @@ if (!args.out || !(args.crate || args["rustdoc-json"])) {
   die(TOOL, "usage: model.mjs --crate <name> [--manifest-path P] --out <model.json> | --rustdoc-json F --out <model.json>");
 }
 
-const doc = readJson(args["rustdoc-json"] ?? build(args.crate, args["manifest-path"]));
+const built = args["rustdoc-json"] ? { path: args["rustdoc-json"], package: args.package } : build(args.crate, args["manifest-path"]);
+const doc = readJson(built.path);
 if (!SUPPORTED_FORMATS.has(doc.format_version) && !process.env.EFFECTIVE_ML_ANY_FORMAT) {
   die(TOOL, `rustdoc format_version ${doc.format_version} is not in the tested set ` +
     `{${[...SUPPORTED_FORMATS].join(",")}}; check the extraction, then add it to SUPPORTED_FORMATS`);
 }
-writeJson(args.out, extract(doc));
+writeJson(args.out, extract(doc, built.package));
 
 function build(crate, manifest) {
   const m = manifest ? ["--manifest-path", manifest] : [];
@@ -53,10 +54,11 @@ function build(crate, manifest) {
   }
   const out = join(meta.target_directory, "doc", `${lib.name.replace(/-/g, "_")}.json`);
   if (!existsSync(out)) die(TOOL, `rustdoc JSON not found at ${out}`);
-  return out;
+  return { path: out, package: pkg.name };
 }
 
-function extract(doc) {
+/** `pkg` is the cargo package name (`norma-py` when the lib is `_norma`); the rustdoc crate name stays `crate`. */
+function extract(doc, pkg) {
   const { index, paths } = doc;
   const local = (id) => index[id] && index[id].crate_id === 0;
   const fullPath = (id) => (paths[id]?.path ?? [index[id]?.name ?? `#${id}`]).join("::");
@@ -101,9 +103,11 @@ function extract(doc) {
     if (kind === "function" && paths[id]) fns.push(fn(id)); // free function (methods come from impls)
     if (!["struct", "enum", "type_alias"].includes(kind)) continue;
 
+    const attrs = (it.attrs ?? []).map(attrSource);
     const t = {
       id, name: it.name, path: fullPath(id), kind: kind === "type_alias" ? "alias" : kind, vis: renderVis(it.visibility, modOf(id)),
-      at: where(it), attrs: (it.attrs ?? []).map(String), doc: (it.docs ?? "").split("\n")[0],
+      at: where(it), attrs, nonExhaustive: attrs.some((a) => attrName(a) === "non_exhaustive"),
+      mustUse: attrs.some((a) => attrName(a) === "must_use"), doc: (it.docs ?? "").split("\n")[0],
       invariants: invariantLines(it.docs), laws: lawLines(it.docs),
       fields: [], variants: [], derives: [], impls: [], ctors: [], methods: [],
     };
@@ -124,7 +128,7 @@ function extract(doc) {
       if (!imp || imp.is_synthetic || imp.blanket_impl) continue;
       if (imp.trait) {
         const name = imp.trait.path.split("::").pop();
-        const derived = (index[iid].attrs ?? []).some((a) => String(a).includes("automatically_derived"));
+        const derived = (index[iid].attrs ?? []).map(attrSource).some((a) => attrName(a) === "automatically_derived");
         if (name === "StructuralPartialEq") continue;
         if (!MEANINGFUL.has(name) && !local(imp.trait.id)) continue;
         (derived ? t.derives : t.impls).push(name);
@@ -156,5 +160,6 @@ function extract(doc) {
   }
   for (const f of uniqueFns) for (const p of f.params) for (const r of p.refs) if (byId.has(r)) edges.push({ from: f.path, to: r, via: "param", label: p.name });
 
-  return { crate: doc.index[doc.root]?.name, format_version: doc.format_version, types, fns: uniqueFns, edges };
+  const crate = doc.index[doc.root]?.name;
+  return { crate, package: pkg ?? crate, format_version: doc.format_version, types, fns: uniqueFns, edges };
 }
