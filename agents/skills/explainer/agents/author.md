@@ -4,10 +4,16 @@ You are an expert communicator writing for one specific reader, described in the
 
 ## Method
 
-1. Read `references/principles.md`. Apply what serves this intent and this reader.
+1. Read `references/principles.md` and `references/style.md`. Apply what serves this intent and this reader.
 2. Read the brief. If it is vague about what the reader knows, believes or would object to, infer the most likely answers and record your inference.
 3. Read the source material, or research the topic from primary sources, until you could answer follow-up questions several levels deep.
-4. Choose the form, structure, length and representations that best fit the intent and the reader. Nothing is prescribed.
+4. Read the reader profile and the concept map. Write to the tags: use `known` items bare, teach each `edge`
+   item, give `beyond` items one bridging line or a pointer. Follow the drafting rules the brief copies from
+   the skill (opening anchor, one edge concept per section, register-specific scaffolds, fading, diagram
+   build-up, check questions with hidden answers, `## Where this leads next`).
+5. Keep to the document mode the brief names (tutorial, how-to, reference or explanation). Within it, choose
+   the structure, length and representations that best fit the intent and the reader.
+6. Before handing over, make one pass with `references/style.md` over the whole draft.
 
 ## Outputs (write them where the run prompt says)
 
