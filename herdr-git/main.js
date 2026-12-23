@@ -16,6 +16,7 @@ import { norm, repoName, samePath, dragPath } from "./paths.js";
 import { ICON, roles, ago, plural } from "./ui.js";
 import { sidebar } from "./sidebar.js";
 import { action, overview, openWorktree } from "./overview.js";
+import { blockSize, canRetry, RETRY, stillAsked } from "./block.js";
 import { moveReview, newReview, operationLabel } from "./worktrees.js";
 import { createNav } from "./nav.js";
 
@@ -77,9 +78,10 @@ export default class Git extends View {
     /** The sidebar body is open; remembered per copy. */
     this.open = false;
     try { this.open = localStorage.getItem("open") === "1"; } catch { /* storage unavailable */ }
-    // The block used to grow with layout.resize, and Herdr saved that size.
-    // It now shares the sidebar by weight: clear any saved px.
-    if (inSidebar() && props()?.block) run("layout.resize", { id: props().block, weight: 1 });
+    /** The first layout has reported a size; until then `size` is a guess. */
+    this.measured = false;
+    /** The block size last asked for. */
+    this.asked = "";
     /** @type {"status" | "all" | null} */
     this.pending = null;
     /** The window's page: every worktree, or one in full. Decided on the first load. @type {"overview" | "detail"} */
@@ -301,6 +303,16 @@ export default class Git extends View {
     this.open = !this.open;
     try { localStorage.setItem("open", this.open ? "1" : "0"); } catch { /* storage unavailable */ }
     cx.notify();
+  }
+
+  /** Sizes the sidebar block to what it draws, and only when that changed. */
+  fit() {
+    const id = props()?.block;
+    if (!id || !this.measured || checking()) return;
+    const size = blockSize({ open: this.open, width: this.size.width, loaded: this.loaded, error: this.error });
+    if (!size || JSON.stringify(size) === this.asked) return;
+    this.asked = JSON.stringify(size);
+    run("layout.resize", { id, ...size });
   }
 
   /** The commit details panel's height. */
@@ -902,7 +914,7 @@ export default class Git extends View {
     const root = v_flex().id("git").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
       .when(!inSidebar(), (e) => e.on_mouse_down("back", (_e, cx) => this.step("back", cx)).on_mouse_down("forward", (_e, cx) => this.step("forward", cx)))
-      .on_size_change((size, cx) => { const zoom = Number(settings().zoom) || 1; this.size = { width: size.width / zoom, height: size.height / zoom }; cx.notify(); })
+      .on_size_change((size, cx) => { const zoom = Number(settings().zoom) || 1; this.size = { width: size.width / zoom, height: size.height / zoom }; this.measured = true; this.asked = stillAsked(this.asked, this.size.height); cx.notify(); })
       .on_key_down((e, cx) => {
         const k = e.key;
         if (this.page?.kind === "overview") {
@@ -930,13 +942,13 @@ export default class Git extends View {
         else return;
         cx.stop_propagation();
       });
-    if (this.error && this.error !== "Not a git repository" && this.error !== "No folder") {
-      root.child(div().id("git-retry").h(28).px(12).flex_none().text_color(t.error).cursor_pointer()
+    if (canRetry(this.error)) {
+      root.child(div().id("git-retry").h(RETRY).px(12).flex_none().text_color(t.error).cursor_pointer()
         .tooltip(this.error).on_click((_e, cx) => this.refresh(cx))
         .child(h_flex().gap(6).items_center().child("Retry").child(div().min_w(0).truncate()
           .child((this.page ? "Stale · " : "") + this.error))));
     }
-    if (inSidebar()) return root.bg(t.chrome).child(sidebar(this, t));
+    if (inSidebar()) { this.fit(); return root.bg(t.chrome).child(sidebar(this, t)); }
     if (this.page?.kind === "overview") return root.child(overview(this, t));
     if (!this.page) {
       return root.child(this.header(t)).child(div().flex_1().relative().child(

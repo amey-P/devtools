@@ -5,6 +5,7 @@ import { run } from "herdr";
 import { ICON, ago, plural } from "./ui.js";
 import { repoName, samePath } from "./paths.js";
 import { action, agentsFor, agentRow } from "./overview.js";
+import { RAIL, STRIP } from "./block.js";
 import { checkoutLabel, operationLabel, railMark, totals } from "./worktrees.js";
 
 /** @import { Theme, RecentCommit } from "./types" */
@@ -31,7 +32,7 @@ function summary(g, t) {
 /** @param {Git} g @param {Theme} t @param {ReturnType<typeof summary>} info @param {boolean} toggle */
 function strip(g, t, info, toggle) {
   const { branch, state, line, color } = info;
-  const box = v_flex().h(56).flex_none().justify_center().gap(2).relative().px(10)
+  const box = v_flex().h(STRIP).flex_none().justify_center().gap(2).relative().px(10)
     .child(div().absolute().left(0).top(8).bottom(8).w(2).bg(color))
     .child(h_flex().items_center().gap(6)
       .child(div().flex_1().min_w(0).truncate().text_ellipsis_middle().font_medium().child(branch))
@@ -40,7 +41,7 @@ function strip(g, t, info, toggle) {
     .when(Boolean(line), e => e.child(div().truncate().text_size(12).text_color(t.muted).child(line)));
   if (!toggle) return box;
   return action("git-strip", [branch, state, line].join(" "), t, cx => g.toggleOpen(cx))
-    .h(56).flex_none().child(box.flex_1().min_w(0));
+    .h(STRIP).flex_none().child(box.flex_1().min_w(0));
 }
 
 /** @param {Git} g @param {Theme} t */
@@ -126,7 +127,7 @@ function body(g, t) {
 /** @param {Git} g @param {Theme} t */
 export function sidebar(g, t) {
   const info = summary(g, t);
-  if (g.size.width < 160) return rail(g, t, info);
+  if (g.size.width < RAIL) return rail(g, t, info);
   return v_flex().size_full().min_h(0).child(strip(g, t, info, true))
     .when(g.open && g.loaded, e => e.child(body(g, t)));
 }
