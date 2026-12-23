@@ -70,6 +70,8 @@ export function slots(v, key, items, heightOf, draw) {
   return place(rows, moves).map(({ bead, height, full, arriving }) => {
     const inner = v_flex().id(`in-${key}-${bead.id}`).w_full().h(full).flex_none().child(draw(bead));
     if (arriving) inner.on_size_change((_size, cx) => { if (moves.delete(bead.id)) cx.notify(); });
-    return v_flex().id(`slot-${key}-${bead.id}`).w_full().h(height).flex_none().overflow_hidden().transition("height", SLOT).child(inner);
+    // Its full height is part of the id: a card that wraps anew after a resize is
+    // a new slot at once, not a move to animate.
+    return v_flex().id(`slot-${key}-${bead.id}-${full}`).w_full().h(height).flex_none().overflow_hidden().transition("height", SLOT).child(inner);
   });
 }

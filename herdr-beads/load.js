@@ -130,10 +130,9 @@ export async function where(exec, bd, cwd) {
 /** @param {Exec} exec @param {string} bd @param {string} cwd @param {Where} at where() of `cwd`
  * @param {() => number} [now] @returns {Promise<Snapshot>} */
 export async function loadSnapshot(exec, bd, cwd, at, now = Date.now) {
-  const [list, ready] = await Promise.all([
-    read(exec, bd, ["list", "--all", "--brief", "--limit", "0"], cwd),
-    read(exec, bd, ["ready", "--brief", "--limit", "0"], cwd),
-  ]);
+  // One after the other: bd locks its database, so two at once wait on each other and take longer.
+  const list = await read(exec, bd, ["list", "--all", "--brief", "--limit", "0"], cwd);
+  const ready = await read(exec, bd, ["ready", "--brief", "--limit", "0"], cwd);
   return { where: at, beads: parseList(list), ready: parseReady(ready), at: now() };
 }
 

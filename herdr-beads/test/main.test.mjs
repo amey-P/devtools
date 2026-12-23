@@ -135,3 +135,14 @@ test("the sidebar scans no worktrees, and resizes its block only when the need c
   await ui.draw(); await ui.draw();
   assert.deepEqual(ui.ran, [["layout.resize", { id: "board", weight: 1 }], ["layout.resize", { id: "board", px: 28 }]]);
 });
+
+test("the board opens with what the sidebar last read, and reads again behind it", async () => {
+  const io = bd({ "/repo": { beads, ready } });
+  const side = await mount({ props: { sidebar: true, block: "board" }, exec: io.exec });
+  await side.draw();
+  const reads = io.count("ready");
+  const ui = await mount({ exec: io.exec, fresh: false });
+  assert.equal(ui.view.model.counts.total, 4);
+  await ui.draw();
+  assert.equal(io.count("ready"), reads + 1);
+});

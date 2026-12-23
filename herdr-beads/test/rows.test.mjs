@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildModel, view } from "../model.js";
-import { cardMeta, epicChips, hereLine, repoLine, sizes, step } from "../rows.js";
+import { branchName, cardMeta, epicChips, hereLine, repoLine, sizes, step } from "../rows.js";
 import { waitText } from "../words.js";
 
 const NOW = Date.now() / 1000;
@@ -89,4 +89,10 @@ test("trouble names the worktree with its operation, conflicts and blocked agent
   assert.equal(line.trouble.length, 1);
   assert.deepEqual([line.trouble[0].branch, line.trouble[0].op, line.trouble[0].conflicts, line.trouble[0].blocked.status], ["fix", "Rebasing", 1, "blocked"]);
   assert.equal(repoLine(rows, new Map()).label, "");
+});
+
+test("a worktree in a rebase goes by its branch, not by the commit it stands on", () => {
+  const row = /** @type {any} */ ({ path: "/w", branch: null, head: "abcdef1234", op: { op: "rebase", branch: "fix/rows" } });
+  assert.equal(branchName(row), "fix/rows");
+  assert.equal(branchName({ ...row, op: null }), "@ abcdef1");
 });

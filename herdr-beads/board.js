@@ -82,7 +82,7 @@ function stacked(v, size, t) {
     y += g.tall;
     return mark;
   });
-  const list = v_flex().id("stack").relative().flex_1().min_h(0).overflow_y_scroll().track_scroll(v.scroll.stack).children(marks);
+  const list = v_flex().id("stack").absolute().inset_0().overflow_y_scroll().track_scroll(v.scroll.stack).children(marks);
   let index = marks.length;
   for (const g of groups) {
     list.child(heading(v, g.name, t)).children(g.rows).child(div().h(GROUP_GAP).flex_none());
@@ -96,7 +96,7 @@ function stacked(v, size, t) {
       .tooltip(NAME[name]).hover((s) => s.bg(t.hover))
       .child(glyph(name, t, 14, !n)).child(mono(n, name === "blocked" && n ? t.blocked : t.foreground));
   }));
-  return v_flex().flex_none().w(size.list + PAD).min_h(0).child(tabs).child(v_flex().w(size.list).flex_1().min_h(0).child(list));
+  return v_flex().flex_none().w(size.list + PAD).min_h(0).child(tabs).child(v_flex().relative().w(size.list).flex_1().min_h(0).child(list));
 }
 
 /** A state instead of the columns. @param {Theme} t @param {string} title @param {string} [body] @param {Element} [button] */
@@ -170,7 +170,7 @@ function footer(v, t) {
 }
 
 /** @param {Theme} t */
-const keysHelp = (t) => div().absolute().right(8).bottom(32).child(menuBox("keys-menu", 340, t).children(KEYS.map(([key, what]) =>
+const keysHelp = (t) => div().absolute().right(8).bottom(32).child(menuBox("keys-menu", 380, t).children(KEYS.map(([key, what]) =>
   h_flex().h(24).flex_none().px(7).gap(10).items_center().child(mono(key, t.dim).w(108)).child(txt(what, t.foreground)))));
 
 /** @param {Beads} v @param {Context} cx @param {Theme} t @returns {Element} */

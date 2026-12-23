@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { sideLayout } from "../sizes.js";
 import { bd, flatten, mount, row, texts } from "./host.mjs";
 
+const { takePlace } = await import("../open.js");
+
 const lists = (run, ready, blocked) => ({ run: { length: run }, ready: { length: ready }, blocked: { length: blocked }, closed: { length: 0 } });
 const now = { height: 900, folded: false, stale: false };
 
@@ -32,19 +34,20 @@ test("the section lists each group, and a row opens its bead on the board", asyn
   for (const s of ["1/4", "Title of demo-1", "for 12m", "Title of demo-2", "Waits on 1, in progress"]) assert.ok(said.includes(s), s + " in " + said);
   assert.ok(!said.includes("Title of demo-4"));
   ui.get("side-ready-demo-2").handlers.on_click({}, ui.cx);
-  assert.deepEqual(ui.overlays.at(-1).props, { sel: "demo-2" });
-  assert.equal(ui.overlays.at(-1).key, "beads");
-  assert.equal(ui.get("fold-body").fields.h, 46);
+  assert.deepEqual(ui.ran.at(-1), ["mod.open", { name: "beads" }]);
+  assert.deepEqual(takePlace("o1"), { sel: "demo-2" });
+  assert.equal(ui.get("fold-first").fields.h, 46);
   ui.get("fold").handlers.on_click({}, ui.cx);
   await ui.draw();
-  assert.equal(ui.get("fold-body").fields.h, 0);
+  assert.equal(ui.get("fold-first").fields.h, 0);
 });
 
 test("short form links to the columns", async () => {
   const ui = await sidebar({ beads, ready }, { width: 248, height: 150 });
   assert.ok(!ui.texts().includes("Title of demo-2"));
   ui.get("link-blocked").handlers.on_click({}, ui.cx);
-  assert.deepEqual(ui.overlays.at(-1).props, { column: "blocked" });
+  assert.deepEqual(takePlace("o1"), { column: "blocked" });
+  assert.equal(takePlace("o1"), null);
 });
 
 test("rail cells count, mark a P0, and list their beads on hover", async () => {

@@ -82,8 +82,8 @@ export function epicChips(epics, active, most) {
   return { shown, hidden: epics.length - shown.length };
 }
 
-/** @param {WorktreeSummary} w */
-export const branchName = (w) => w.branch ?? (w.head ? "@ " + w.head.slice(0, 7) : base(w.path));
+/** A rebase detaches HEAD, so its branch comes from the operation. @param {WorktreeSummary} w */
+export const branchName = (w) => w.branch ?? w.op?.branch ?? (w.head ? "@ " + w.head.slice(0, 7) : base(w.path));
 
 /** @param {PaneInfo} a */
 export const agentName = (a) => a.program?.name ?? a.app ?? "agent";

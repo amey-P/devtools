@@ -123,7 +123,9 @@ function section(v, t) {
     .child(txt(NAME.blocked, n ? t.blocked : t.muted).font_medium()).child(mono(n, t.dim)).child(div().flex_1());
   const label = (v.folded ? "Show" : "Hide") + " blocked beads";
   const heading = n ? press(top, "fold", label, (cx) => v.fold(cx)).tooltip(label).hover((s) => s.bg(t.hover)).child(icon(v.folded ? "chev" : "down", t.dim, 12)) : top;
-  const body = v_flex().id("fold-body").flex_none().h(blocked).when(tight, (e) => e.overflow_y_scroll()).when(!tight, (e) => e.overflow_hidden())
+  // A height that changes right after the first draw keeps its old value, so the
+  // guessed first layout and the measured one are two elements.
+  const body = v_flex().id(v.measured ? "fold-body" : "fold-first").flex_none().h(blocked).when(tight, (e) => e.overflow_y_scroll()).when(!tight, (e) => e.overflow_hidden())
     .transition("height", FOLD).children(rows(v, "blocked", t));
   const last = v_flex().flex_none().when(tight, (e) => e.border_t(1).border_color(t.border)).when(!tight, (e) => e.pb(END)).child(heading).child(body)
     .when(!n && !v.folded && !tight, (e) => e.child(h_flex().h(EMPTY).flex_none().px(10).child(txt(NOTHING.blocked, t.dim))));

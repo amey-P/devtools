@@ -44,6 +44,7 @@ import { buildModel, view as filtered } from "./model.js";
 import { createLane } from "./lane.js";
 import { folders, locate, message, worktreeRows } from "./place.js";
 import { settleSelection, spotOf } from "./select.js";
+import { takePlace } from "./open.js";
 import { board, boardKey } from "./board.js";
 import { stillAsked } from "./sizes.js";
 import { sidebar } from "./sidebar.js";
@@ -60,6 +61,14 @@ const BEADS_POLL = 30000, GIT_POLL = 10000, DEBOUNCE = 300, BD_TIMEOUT = 20000;
 /** Closed beads listed at first, and how many each step adds. */
 export const CLOSED = { first: 4, step: 30 };
 const REMEMBER = 8;
+// Herdr runs this module once for all its copies, so these are shared: the board
+// opens with what the sidebar last read, and reads again behind it.
+/** What each folder last showed. @type {Map<string, { place: Place, state: BeadsState }>} */
+const seen = new Map();
+/** The bd to run, by machine. @type {Map<string | null, string>} */
+const bds = new Map();
+/** For tests. */
+export const forget = () => { seen.clear(); bds.clear(); };
 
 /** This copy is the sidebar section. @returns {boolean} */
 export const inSidebar = () => Boolean(props()?.sidebar);
@@ -68,6 +77,8 @@ export default class Beads extends View {
   /** @param {Props | undefined} _props @param {AsyncContext} cx */
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    /** The first layout has reported a size; until then `size` is a guess. */
+    this.measured = false;
     this.size = inSidebar() ? { width: 248, height: 320 } : { width: 1400, height: 900 };
     /** @type {Record<Column | "stack" | "detail", ScrollHandle>} */
     this.scroll = { run: ScrollHandle.new(), ready: ScrollHandle.new(), blocked: ScrollHandle.new(), closed: ScrollHandle.new(),
@@ -82,12 +93,7 @@ export default class Beads extends View {
     try { this.folded = localStorage.getItem("folded") === "1"; } catch { /* storage unavailable */ }
 
     /** Bead, column or epic to open at, once there are beads. @type {{ sel?: string, column?: Column, epic?: string } | null} */
-    this.asked = props() ?? null;
-    /** What each folder last showed, so going back to a space doesn't start from nothing.
-     * @type {Map<string, { place: Place, state: BeadsState }>} */
-    this.seen = new Map();
-    /** The bd to run, by machine. @type {Map<string | null, string>} */
-    this.bds = new Map();
+    this.asked = inSidebar() || checking() ? null : { ...takePlace(props()?.overlay ?? null), ...props() };
     this.generation = 0;
     this.watchGen = 0;
     this.pending = false;
@@ -190,8 +196,8 @@ export default class Beads extends View {
     if (this.filter.query) cx.spawn(async () => this.search.set_value(""));
     this.reset();
     this.git.on = on;
-    const seen = this.seen.get(context);
-    if (seen) this.settled(seen.place, seen.state, cx);
+    const last = seen.get(context);
+    if (last) this.settled(last.place, last.state, cx);
     this.beadsLane.ask(cx);
   }
 
@@ -231,8 +237,8 @@ export default class Beads extends View {
     cx.notify();
     try {
       const run = this.runner(on);
-      const bd = this.bds.get(on) ?? await findBd(run, { home: on ? undefined : home(), cwd: candidates[0] });
-      if (bd) this.bds.set(on, bd);
+      const bd = bds.get(on) ?? await findBd(run, { home: on ? undefined : home(), cwd: candidates[0] });
+      if (bd) bds.set(on, bd);
       if (!current()) return;
       let place = this.place;
       // Looked up again after a failure, and while there is nothing: `bd init` may have run.
@@ -256,7 +262,7 @@ export default class Beads extends View {
       }
     } catch (e) {
       // It may have moved since it was found.
-      this.bds.delete(on);
+      bds.delete(on);
       if (current()) this.failed(this.place, "failed", message(e), cx);
     } finally {
       cx.notify();
@@ -297,9 +303,9 @@ export default class Beads extends View {
       if (this.sel) this.detailLane.ask(cx);
     }
     if (this.place && state.kind !== "loading") {
-      this.seen.delete(this.context);
-      this.seen.set(this.context, { place: this.place, state });
-      if (this.seen.size > REMEMBER) this.seen.delete(this.seen.keys().next().value);
+      seen.delete(this.context);
+      seen.set(this.context, { place: this.place, state });
+      if (seen.size > REMEMBER) seen.delete(seen.keys().next().value);
     }
     this.fit();
     cx.notify();
@@ -341,7 +347,7 @@ export default class Beads extends View {
   async readDetail(cx) {
     const { sel, model, place } = this, bead = sel && model?.byId.get(sel);
     if (inSidebar() || !bead || !place?.where) return;
-    const key = sel + " " + bead.updated, { on } = this.at, bd = this.bds.get(on), now = this.guard();
+    const key = sel + " " + bead.updated, { on } = this.at, bd = bds.get(on), now = this.guard();
     if (key === this.detailKey || !bd) return;
     const current = () => now() && this.sel === sel;
     try {
@@ -497,6 +503,7 @@ export default class Beads extends View {
       .on_size_change((size, cx) => {
         const zoom = Number(settings().zoom) || 1;
         this.size = { width: size.width / zoom, height: size.height / zoom };
+        this.measured = true;
         this.asksize = stillAsked(this.asksize, this.size.height);
         this.fit();
         cx.notify();

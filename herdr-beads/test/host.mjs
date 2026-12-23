@@ -50,7 +50,7 @@ const hooks = module.registerHooks({
     return next(id, context);
   },
 });
-export const { default: Beads } = await import("../main.js");
+export const { default: Beads, forget } = await import("../main.js");
 await import("../list.js");
 hooks.deregister();
 
@@ -60,7 +60,9 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
  * A mounted view. `exec(argv, options)` answers every program.
  * @param {{ props?: any, exec: (argv: string[], options: any) => any, folder?: string }} setup
  */
-export async function mount({ props = {}, exec, folder = "/repo" }) {
+export async function mount({ props = {}, exec, folder = "/repo", fresh = true }) {
+  // Copies share what was last read, as in Herdr; a test starts without it.
+  if (fresh) forget();
   const timers = [], watches = [], ran = [], overlays = [];
   const m = { folder, focus: true, timers, watches, ran, overlays, view: null, root: null };
   const cx = {
