@@ -110,7 +110,7 @@ export function buildModel(snap) {
     waiting(id) {
       const b = all.get(id);
       if (!b || isParent(id) || place(b) !== "blocked") return null;
-      const blockers = openBlockers(b).flatMap((o) => all.get(o) ?? []);
+      const blockers = openBlockers(b).map((o) => all.get(o)).filter(Boolean);
       if (blockers.length) return { kind: "beads", blockers };
       const parent = b.parent ? all.get(b.parent) : undefined;
       if (b.status === "open" && parent && heldAbove(b, null)) return { kind: "parent", parent };
