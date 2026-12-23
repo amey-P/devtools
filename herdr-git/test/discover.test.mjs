@@ -84,6 +84,19 @@ test("parsers", () => {
   assert.equal(b.subject, "subj");
 });
 
+test("classifyChange: bd's Dolt storage is ignored, tracked .beads files are not", () => {
+  const repo = { kind: "main", root: "/r", gitDir: "/r/.git", commonDir: "/r/.git", superproject: null, linked: false };
+  for (const path of [
+    "/r/.beads/embeddeddolt", "/r/.beads/embeddeddolt/demo/.dolt/noms/journal.idx",
+    "/r/.beads/dolt/demo/.dolt/noms/manifest", "/r/.beads/proxieddb/x", "/r/sub/.beads/embeddeddolt/x",
+  ]) assert.equal(classifyChange(path, repo), "ignore", path);
+  for (const path of ["/r/.beads/metadata.json", "/r/.beads/config.yaml", "/r/.beads/issues.jsonl", "/r/.beads/dolt-notes.md", "/r/dolt/a"])
+    assert.equal(classifyChange(path, repo), "status", path);
+  // A repo that itself lives inside such a folder still sees its own files.
+  const nested = { ...repo, root: "/o/.beads/dolt/r", gitDir: "/o/.beads/dolt/r/.git", commonDir: "/o/.beads/dolt/r/.git" };
+  assert.equal(classifyChange("/o/.beads/dolt/r/a.js", nested), "status");
+});
+
 test("classifyChange", () => {
   const repo = { kind: "linked", root: "/w", gitDir: "/r/.git/worktrees/w", commonDir: "/r/.git", superproject: null, linked: true };
   assert.equal(classifyChange("/w/src/a.js", repo), "status");

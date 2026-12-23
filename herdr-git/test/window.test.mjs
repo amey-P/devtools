@@ -110,6 +110,7 @@ async function mount(folder, sidebar = false, override = () => null, extra = {})
     async focus(id) { get(id).fields.track_focus.focus(); await draw(); },
     async key(key) { root.handlers.on_key_down({ key }, cx); await draw(); },
     async click(id) { get(id).handlers.on_click({}, cx); await draw(); },
+    async step(dir) { view.step(dir, cx); await draw(); },
     async resize(width) { root.handlers.on_size_change({ width, height: 720 }, cx); await draw(); },
   };
 }
@@ -331,6 +332,17 @@ test("a folder lands on its worktree at the commit asked for, and Back goes to t
       assert.ok(text(ui).includes(subject), "a refresh keeps it");
       await ui.key("escape");
       assert.ok(!ui.nodes().some(n => n?.fields?.id === "git-detail"));
+    });
+    await t.test(name + ": Back and Forward bring it back", async () => {
+      const ui = await open(hash);
+      await ui.click("git-back");
+      assert.ok(ui.get("ov-list"));
+      await ui.step("back");
+      assert.ok(text(ui).includes(subject));
+      assert.ok(text(ui).includes("Outside the loaded history"));
+      await ui.step("forward");
+      await ui.step("back");
+      assert.ok(text(ui).includes(subject), "and again");
     });
   }
 

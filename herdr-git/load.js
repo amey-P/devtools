@@ -430,6 +430,9 @@ export function classifyChange(path, repo) {
   if (repo.root && p === norm(repo.root)) return "refs";
   // A work tree's own .git dir (when gitDir is elsewhere this is a pointer file, rarely touched).
   if (/\/\.git(\/|$)/.test(p)) return base(p) === "index" ? "refs" : "ignore";
+  // bd's Dolt storage: even a bd read rewrites it and git ignores it. Tracked .beads files still count.
+  const inTree = repo.root && p.startsWith(norm(repo.root) + "/") ? p.slice(norm(repo.root).length) : "";
+  if (/\/\.beads\/(embeddeddolt|dolt|proxieddb)(\/|$)/.test(inTree)) return "ignore";
   return "status";
 }
 

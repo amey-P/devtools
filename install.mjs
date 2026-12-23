@@ -184,7 +184,7 @@ function mirror(src, dst, patterns) {
 /** @typedef {{ name: string, src: string, exclude?: string[] }} ModSpec */
 /** @typedef {{ src: string, dst: string, label: string }} FileSpec */
 /** @typedef {{ key: string, cmd: object, replace?: object }} Binding */
-/** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string }} Target */
+/** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string, needsMod?: { mod: string, target: string } }} Target */
 
 /** @type {Record<"git" | "beads" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
 const SPEC = {
@@ -205,6 +205,7 @@ const SPEC = {
       { src: "herdr-minimal/layouts/minimal.json", dst: "layouts/minimal.json", label: "layouts/minimal.json" },
       { src: "herdr-minimal/layouts/minimal.svg", dst: "layouts/minimal.svg", label: "layouts/minimal.svg" },
     ],
+    needsMod: { mod: "beads", target: "beads" }, // a block of the layout, installed by its own target
   },
   sidebar: { mods: [{ name: "space-tree", src: "herdr-sidebar/space-tree", exclude: ["geo", "test"] }] }, // geo/: generated icons
   usage: {
@@ -277,6 +278,14 @@ function ensureBinding(b) {
 
 // ---------------------------------------------------------------- commands
 
+/**
+ * What to say when a target's layout shows a mod that isn't installed, else null.
+ * @param {string} t @param {Target} spec
+ */
+const absentMod = (t, spec) => spec.needsMod && !existsSync(join(HOME, "mods", spec.needsMod.mod))
+  ? `  the ${t} layout needs mods/${spec.needsMod.mod}, which isn't installed: node install.mjs install ${spec.needsMod.target}`
+  : null;
+
 /** @param {string} t */
 function installTarget(t) {
   if (t === "links") { installLinks(say, warn); return; }
@@ -287,6 +296,8 @@ function installTarget(t) {
   for (const m of spec.mods) syncMod(m);
   for (const f of spec.files ?? []) syncFile(f);
   for (const b of spec.bindings ?? []) ensureBinding(b);
+  const absent = absentMod(t, spec);
+  if (absent) warn(absent);
 }
 
 /**
@@ -323,6 +334,8 @@ function statusTarget(t) {
     try { state = keys(["state", b.key, JSON.stringify(b.cmd)], KEYS); } catch { state = "unreadable"; }
     ok = show(`keys.json ${b.key}`, state) && ok;
   }
+  const absent = absentMod(t, spec);
+  if (absent) { warn(absent); ok = false; }
   return ok;
 }
 

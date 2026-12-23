@@ -52,7 +52,7 @@ function location(target = null) {
 /** This copy is the sidebar section. @returns {boolean} */
 const inSidebar = () => Boolean(props()?.sidebar);
 
-/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, mode: Mode | "auto", choice: string | null, review: import("./worktrees.js").Review }} NavEntry */
+/** @typedef {{ view: "overview" | "detail", target: { path: string, on: string | null } | null, sel: string | null, mode: Mode | "auto", choice: string | null, review: import("./worktrees.js").Review, outside: Commit | null }} NavEntry */
 
 export default class Git extends View {
   /**
@@ -96,6 +96,8 @@ export default class Git extends View {
     this.quiet = 0;
     /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
     this.pendingSel = undefined;
+    /** The restored selection's commit, when it was outside the loaded history. @type {Commit | null} */
+    this.pendingOutside = null;
     /** A commit asked for by `props().commit`, until a load has found it. @type {string | null} */
     this.wanted = null;
     const p = props() ?? {};
@@ -138,7 +140,8 @@ export default class Git extends View {
   }
 
   /** The page as a history entry. @returns {NavEntry} */
-  entry() { return { view: this.view, target: this.target, sel: this.sel, mode: this.mode, choice: this.choice, review: { ...this.review } }; }
+  entry() { return { view: this.view, target: this.target, sel: this.sel, mode: this.mode, choice: this.choice, review: { ...this.review },
+    outside: this.sel && this.outside?.hash === this.sel ? this.outside : null }; }
   /** Records the current page in the history (a user-driven change; not while restoring). */
   mark() { if (this.nav && !this.quiet) this.nav.push(this.entry()); }
 
@@ -164,6 +167,7 @@ export default class Git extends View {
     this.expectedRange = null; this.rangeChanged = false;
     this.sel = null; this.detail = null;
     this.pendingSel = view === "overview" ? undefined : sel;
+    this.pendingOutside = e.outside;
     this.handle.focus();
     this.refresh(cx);
     cx.notify();
@@ -174,6 +178,9 @@ export default class Git extends View {
     const s = this.pendingSel;
     if (s === undefined) return;
     this.pendingSel = undefined;
+    const kept = this.pendingOutside;
+    this.pendingOutside = null;
+    if (s && kept?.hash === s && !this.commitAt(s)) this.outside = kept;
     this.quiet++;
     try {
       if (s && this.commitAt(s)) this.select(s, cx, { toggle: false, reveal: true });
