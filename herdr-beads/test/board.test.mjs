@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bd, flatten, mount, row } from "./host.mjs";
 
 // Already loaded by host.mjs, which stands in for Herdr while it is.
-const { boardKey } = await import("../board.js");
+const { boardKey } = await import("../keys.js");
 
 const beads = [
   row("demo-a", { status: "in_progress" }),
@@ -69,7 +69,7 @@ test("keys move, jump, copy and back out", async () => {
   assert.equal(v.sel, "demo-c", "a menu owns the keys");
   await m.press("escape");
   assert.equal(v.menu, null);
-  assert.equal(await m.press("c"), false, "claim is not a key yet");
+  assert.equal(await m.press("c"), false, "only a ready bead can be claimed");
 });
 
 test("no board key acts while searching, and Escape hands the keys back", async () => {
@@ -97,10 +97,4 @@ test("a closed panel gives the keys back", async () => {
   v.panel = false;
   await m.press("l");
   assert.equal(v.sel, "demo-b");
-});
-
-test("nothing drawn is a control that writes", async () => {
-  const m = await open();
-  const ids = flatten(m.root).map((n) => n?.fields?.id).filter((id) => typeof id === "string");
-  assert.deepEqual(ids.filter((id) => /claim|close-bead|reopen|pri-|paste/.test(id)), []);
 });

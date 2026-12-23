@@ -34,10 +34,10 @@ const STUB = `
   export const HoverCard = control, Popup = { new: (id, trigger) => el(id).child(trigger) }, Input = control, TextView = { markdown: el };
   export const Scrollbar = { vertical: el };
   export const ScrollHandle = { new: () => ({ scroll_to_item(i) { this.revealed = i; } }) };
-  export const InputState = { new: () => ({ text: "", on() {}, focus() {}, blur() {}, value() { return this.text; }, set_value(v) { this.text = v; } }) };
+  export const InputState = { new: () => ({ text: "", on(name, fn) { this["on_" + name] = fn; }, focus() {}, blur() {}, value() { return this.text; }, set_value(v) { this.text = v; } }) };
   const call = (name) => (...a) => globalThis.beadsHost[name](...a);
   export const props = call("props"), run = call("run"), exec = call("exec"), readTextFile = call("readTextFile"),
-    watchFolder = call("watchFolder"), panes = call("panes"), spaces = call("spaces"), focused = call("focused"),
+    watchFolder = call("watchFolder"), panes = call("panes"), terminals = call("terminals"), spaces = call("spaces"), focused = call("focused"),
     openOverlay = call("openOverlay"), closeOverlay = call("closeOverlay"), home = () => "/home/me",
     nextCommand = () => new Promise(() => {}), checking = () => false, theme = () => ({}), settings = () => ({ zoom: 1 }),
     window = () => ({ visible: true });
@@ -64,10 +64,11 @@ export async function mount({ props = {}, exec, folder = "/repo", fresh = true }
   // Copies share what was last read, as in Herdr; a test starts without it.
   if (fresh) forget();
   const timers = [], watches = [], ran = [], overlays = [];
-  const m = { folder, focus: true, timers, watches, ran, overlays, view: null, root: null };
+  const m = { folder, focus: true, timers, watches, ran, overlays, view: null, root: null, clipboard: "", closed: [], keyboard: null, panes: null };
   const cx = {
     focus_handle: () => ({ focus() { this.active = true; }, is_focused() { return !!this.active; } }),
-    notify() {}, stop_propagation() {},
+    notify() {}, stop_propagation() {}, sleep: (ms) => new Promise((fn) => { timers.push({ ms, fn }); }),
+    write_to_clipboard(s) { m.clipboard = s; }, read_from_clipboard: () => m.clipboard,
     timer: { every: (ms, fn) => timers.push({ ms, fn, every: true }), after: (ms, fn) => timers.push({ ms, fn }) },
     spawn: (fn) => { fn(cx); },
   };
@@ -82,11 +83,12 @@ export async function mount({ props = {}, exec, folder = "/repo", fresh = true }
       watches.push({ dir, fire: done });
       return Object.assign(w, { cancel: () => done([]) });
     },
-    panes: () => [{ pane: "p1", tab: "t1", terminal: "t1", cwd: m.folder, program: null, status: null }],
+    terminals: () => [],
+    panes: () => m.panes ?? [{ pane: "p1", tab: "t1", terminal: "t1", cwd: m.folder, program: null, status: null }],
     spaces: () => [{ id: "s1", active: true, folder: m.folder, machine: null, tabs: [{ id: "t1" }] }],
-    focused: () => ({ tab: "t1", pane: m.focus ? "p1" : null, cwd: m.focus ? m.folder : null }),
+    focused: () => m.keyboard ?? ({ tab: "t1", pane: m.focus ? "p1" : null, cwd: m.focus ? m.folder : null }),
     openOverlay: (spec) => { overlays.push(spec); return "o1"; },
-    closeOverlay() {},
+    closeOverlay: (id) => { m.closed.push(id); },
   });
   const view = m.view = new Beads();
   view.init(props, cx);

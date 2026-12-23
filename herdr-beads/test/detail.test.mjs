@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { element, flatten, texts } from "./host.mjs";
 import { buildModel } from "../model.js";
 
+// No terminal had the focus.
+Object.assign(globalThis.beadsHost, { panes: () => [], terminals: () => [] });
 // Loaded already, by way of main.js and the board, against host.mjs's stand-in for Herdr.
 const { detail, detailKey, linkRows, noImages, relations, stateLine } = await import("../detail.js");
 
@@ -43,7 +45,8 @@ test("pictures in Markdown become links, code stays", () => {
 /** A view with just what the panel reads. */
 function view(more = {}) {
   const opened = [], scrolled = [];
-  return { model: graph(), sel: "demo-a", detail: null, detailError: null, links: new Map(), linksKey: "", focus: "detail",
+  const m = more.model ?? graph();
+  return { model: m, state: { kind: "ready", snap: m.snap }, git: { on: null, repo: null, here: null, rows: [] }, terminal: null, closing: null, trouble: null, sel: "demo-a", detail: null, detailError: null, links: new Map(), linksKey: "", focus: "detail",
     panel: true, scroll: { detail: { scroll_to_item: (i) => scrolled.push(i) } }, open: (id) => opened.push(id), opened, scrolled, ...more };
 }
 const cx = { notify() {}, stop_propagation() {} };
@@ -83,4 +86,14 @@ test("a closed bead shows why, and no dependents", () => {
   const m = model([bead("demo-z", { status: "closed", closed: 2000, closeReason: "Shipped" })]);
   const seen = texts(detail(view({ model: m, sel: "demo-z" }), cx, {}, 440));
   assert.ok(seen.includes("Shipped") && !seen.includes("Dependents") && !seen.includes("Waits on"));
+});
+
+test("a commit row opens the git window at that commit", () => {
+  const seen = [];
+  globalThis.beadsHost.openOverlay = (spec) => { seen.push(spec); };
+  const hash = "a".repeat(40);
+  const drawn = detail(view({ links: new Map([["demo-a", [{ hash, at: 1, subject: "demo-a: x" }]]]), git: { on: "box", repo: { root: "/r" }, here: null, rows: [] } }), cx, {}, 440);
+  flatten(drawn).find((n) => n?.fields?.id === "commit-" + hash).handlers.on_click({}, cx);
+  assert.equal(seen[0].mod, "git");
+  assert.deepEqual(seen[0].props, { folder: "/r", on: "box", commit: hash });
 });

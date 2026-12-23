@@ -2,9 +2,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popup, Input } from "gpui-base";
 import { closeOverlay, props, run } from "herdr";
+import { askCloseEpic, locked } from "./actions.js";
 import { openGit } from "./open.js";
 import { agentName, epicChips, hereLine, repoLine, PAD } from "./rows.js";
-import { age, cut, fill, icon, mono, press, txt } from "./ui.js";
+import { age, button, cut, fill, icon, mono, press, swallow, txt } from "./ui.js";
 
 /** @import { Theme } from "./git/types" */
 /** @import { Epic, Progress } from "./types" */
@@ -38,7 +39,7 @@ const link = (id, label, color, tip, t, act) =>
 export const menuBox = (id, width, t) =>
   v_flex().id(id).w(width).max_h(420).p(5).rounded(6).bg(t.surface).text_color(t.foreground).border_1().border_color(t.border).shadow_lg()
     .overflow_y_scroll()
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_down("left", swallow)
     .on_click((_e, cx) => cx.stop_propagation());
 
 /** @param {Beads} v @param {string} name */
@@ -121,7 +122,14 @@ export function filterRow(v, narrow, t) {
   const line = h_flex().flex_none().h(40).px(PAD).gap(6).items_center()
     .child(chip(null, "All work", model.counts));
   const { shown, hidden } = epicChips(model.epics, filter.epic, narrow ? 2 : 5);
-  for (const e of shown) line.child(chip(e.bead.id, e.bead.title, e.progress));
+  const no = locked(v);
+  for (const e of shown) {
+    line.child(chip(e.bead.id, e.bead.title, e.progress));
+    if (e.finished) {
+      line.child(button("close-epic-" + e.bead.id, "Close epic…", t, (cx) => askCloseEpic(v, e.bead.id, cx),
+        { off: Boolean(no), tip: no ?? "All its beads are closed. Close it with a reason.", height: 24 }));
+    }
+  }
   if (hidden) line.child(epicsMenu(v, hidden, narrow, t));
 
   const ready = press(h_flex().flex_none().h(28).px(10).items_center().rounded(5).border_1().border_color(t.border), "ready-only", "Ready only",
@@ -131,7 +139,7 @@ export function filterRow(v, narrow, t) {
     .child(txt("Ready only", t.foreground));
   const search = h_flex().id("search").flex_none().w(narrow ? 170 : 240).h(28).px(8).gap(6).items_center().rounded(5)
     .border_1().border_color(v.typing ? t.accent : t.border)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_down("left", swallow)
     .child(icon("find", t.dim))
     .child(Input.new(v.search).flex_1().min_w(0).h(26).text_size(13).text_color(t.foreground))
     .child(mono("/", t.dim));

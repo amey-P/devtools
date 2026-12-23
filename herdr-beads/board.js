@@ -2,16 +2,17 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { card, slotHeight } from "./card.js";
-import { detail, detailKey } from "./detail.js";
-import { closeBoard, filterRow, gitRows, menuBox } from "./header.js";
+import { writing } from "./actions.js";
+import { detail } from "./detail.js";
+import { filterRow, gitRows, menuBox } from "./header.js";
+import { hints, KEYS, pending } from "./keys.js";
 import { slots } from "./list.js";
 import { CLOSED } from "./main.js";
 import { COLUMNS } from "./model.js";
-import { NARROW, PAD, sizes, step } from "./rows.js";
-import { spotOf } from "./select.js";
-import { age, fill, glyph, icon, mono, NAME, press, txt } from "./ui.js";
+import { NARROW, PAD, sizes } from "./rows.js";
+import { age, button, clicks, cut, fill, glyph, icon, mono, NAME, press, txt } from "./ui.js";
 
-/** @import { Context, Element, KeyEvent } from "gpui-kit" */
+/** @import { Context, Element } from "gpui-kit" */
 /** @import { Theme } from "./git/types" */
 /** @import { Column, View } from "./types" */
 /** @typedef {import("./main.js").default} Beads */
@@ -21,9 +22,6 @@ const NOTHING = { run: "No bead is claimed", ready: "Nothing is ready", blocked:
 const HEAD = 36, NOTE = 26, MORE = 34, GROUP_GAP = 10;
 /** The header, footer and count buttons around the stacked list. */
 const AROUND = 168;
-
-/** The bead a `y` copied, per view: the footer says so until the selection moves. @type {WeakMap<Beads, string>} */
-const copied = new WeakMap();
 
 /** @param {Beads} v @param {Column} column */
 const listed = (v, column) => (column === "closed" ? v.view.columns.closed.slice(0, v.limit) : v.view.columns[column]);
@@ -107,11 +105,6 @@ function notice(t, title, body, button) {
   return box;
 }
 
-/** @param {string} id @param {string} label @param {Theme} t @param {(cx: Context) => void} act */
-const button = (id, label, t, act) =>
-  press(h_flex().flex_none().h(28).px(10).items_center().rounded(5).border_1().border_color(t.border), id, label, act)
-    .hover((s) => s.bg(t.hover)).child(txt(label, t.foreground));
-
 /** @param {Beads} v @param {Theme} t */
 function empty(v, t) {
   const s = v.state;
@@ -129,7 +122,7 @@ function main(v, cx, t) {
   if (v.view.filtered && !v.view.counts.total) {
     return { filters: true, body: notice(t, "No matches", "", button("clear", "Clear filters", t, (cx) => v.setFilter({ epic: null, readyOnly: false, query: "" }, cx))) };
   }
-  const panel = v.panel && Boolean(v.sel);
+  const panel = v.panel && Boolean(v.shown);
   const size = sizes(v.size.width, v.view, panel);
   if (size.stack) box.child(stacked(v, size, t));
   else box.child(columns(v, size, t)).child(div().w(PAD).flex_none());
@@ -137,33 +130,24 @@ function main(v, cx, t) {
   return { body: box, filters: true };
 }
 
-/** The detail panel has the keys only while it is drawn: its close button leaves `focus` behind. @param {Beads} v */
-const inDetail = (v) => v.focus === "detail" && v.panel && Boolean(v.sel);
-
-/** Only keys that do something now. @param {Beads} v */
-function hints(v) {
-  if (v.typing) return "Enter keep · Esc back to the board";
-  if (v.menu) return "Esc close";
-  if (!v.sel) return "r refresh · ? keys";
-  if (inDetail(v)) return "j k links · Tab columns · Esc back · ? keys";
-  return "1–4 columns · Tab detail · y copy · ? keys";
-}
-
-const KEYS = [
-  ["h j k l, arrows", "Move"], ["1 2 3 4", "In progress, Ready, Blocked, Closed"], ["/", "Search"], ["Tab", "Detail, and back"],
-  ["Enter", "Open the detail"], ["y", "Copy the ID"], ["r", "Read again"], ["?", "These keys"], ["Esc", "Back or close"],
-];
-
 /** @param {Beads} v @param {Theme} t */
 function footer(v, t) {
   const line = h_flex().flex_none().h(28).pl(PAD).pr(8).gap(7).items_center().border_t(1).border_color(t.border);
-  const s = v.state;
+  const s = v.state, asks = pending(v), busy = writing(), said = v.result;
+  // A stale board writes nothing, but the last write may be what found it stale.
+  if (asks) line.child(txt(`Priority of ${v.model.short(asks)}: press 0 to 4, or Esc`, t.foreground));
+  else if (busy) line.child(txt(`Writing ${v.model?.short(busy.id) ?? busy.id}…`, t.foreground));
+  else if (said) {
+    const text = cut(said.text, said.bad ? t.error : t.foreground).tooltip(said.text), { id } = said;
+    if (!said.bad) line.child(icon("done", t.added));
+    if (id && v.model?.byId.has(id) && id !== v.shown && !v.model.isParent(id)) line.child(press(text, "result", "Show this bead", (cx) => v.open(id, cx)));
+    else line.child(text.id("result"));
+  }
   if (s.kind === "stale") {
     line.child(icon("bang", t.error)).child(fill(`Stale · ${age(s.snap.at / 1000)} ago · ${s.error}`, t.error).id("stale").tooltip(s.error))
       .child(press(h_flex().flex_none().h(22).px(8).items_center().rounded(4).border_1().border_color(t.border), "retry", "Retry", (cx) => v.refresh(cx))
         .hover((h) => h.bg(t.hover)).child(txt("Retry", t.foreground, 12)));
   } else {
-    if (v.sel && copied.get(v) === v.sel) line.child(icon("done", t.added)).child(txt("Copied " + v.sel, t.foreground));
     line.child(div().flex_1());
   }
   return line.child(txt(hints(v), t.dim));
@@ -171,80 +155,20 @@ function footer(v, t) {
 
 /** @param {Theme} t */
 const keysHelp = (t) => div().absolute().right(8).bottom(32).child(menuBox("keys-menu", 380, t).children(KEYS.map(([key, what]) =>
-  h_flex().h(24).flex_none().px(7).gap(10).items_center().child(mono(key, t.dim).w(108)).child(txt(what, t.foreground)))));
+  h_flex().h(24).flex_none().px(7).gap(10).items_center().child(mono(key, t.dim).w(112)).child(txt(what, t.foreground)))));
 
 /** @param {Beads} v @param {Context} cx @param {Theme} t @returns {Element} */
 export function board(v, cx, t) {
+  // First: nothing may be drawn about a `p` that no longer waits.
+  pending(v);
   const narrow = v.size.width < NARROW;
   const { body, filters } = main(v, cx, t);
   const box = v_flex().id("board").relative().size_full().min_h(0)
+    .on_mouse_down("left", (_e, cx) => { clicks.n++; if (v.prefix) cx.notify(); })
     .on_click((_e, cx) => { if (v.menu) { v.menu = null; cx.notify(); } })
     .children(gitRows(v, narrow, t));
   if (filters) box.child(filterRow(v, narrow, t));
   box.child(body).child(footer(v, t));
   if (v.menu === "keys") box.child(keysHelp(t));
   return box;
-}
-
-/** @type {Record<string, "left" | "right" | "up" | "down">} */
-const WAYS = { h: "left", left: "left", j: "down", down: "down", k: "up", up: "up", l: "right", right: "right" };
-
-/** @param {Beads} v @param {Context} cx */
-function leaveSearch(v, cx) {
-  v.search.blur();
-  v.typing = false;
-  v.handle.focus();
-  cx.notify();
-}
-
-/** What Escape undoes, innermost first; with nothing left it closes the board. @param {Beads} v @param {Context} cx */
-function back(v, cx) {
-  const { epic, readyOnly, query } = v.filter;
-  if (v.menu) v.menu = null;
-  else if (inDetail(v)) v.focus = "list";
-  else if (epic || readyOnly || query) v.setFilter({ epic: null, readyOnly: false, query: "" }, cx);
-  else closeBoard();
-}
-
-/** The key's action, or null when the board has none for it. @param {Beads} v @param {KeyEvent} e @param {Context} cx @returns {(() => void) | null} */
-function action(v, e, cx) {
-  const key = e.key, typed = e.key_char ?? key;
-  if (typed === "?" || (key === "/" && e.modifiers?.shift)) return () => { v.menu = v.menu === "keys" ? null : "keys"; };
-  if (key === "escape") return () => back(v, cx);
-  // A menu has the keyboard: nothing behind it may move.
-  if (v.menu) return null;
-  if (inDetail(v)) return key === "tab" ? () => { v.focus = "list"; } : null;
-  if (key === "r") return () => v.refresh(cx);
-  if (!v.view) return null;
-  if (key === "/") return () => { v.search.focus(); v.typing = true; };
-  const way = WAYS[key];
-  if (way) {
-    return () => {
-      const id = step(v.view, v.sel, way, v.size.width < NARROW);
-      if (id) v.select(id, cx, { reveal: true });
-    };
-  }
-  const column = COLUMNS[Number(key) - 1];
-  if (column) return () => v.jump(column, cx);
-  if (!v.sel || !spotOf(v.view, v.sel)) return null;
-  if (key === "tab" || key === "enter") return () => { v.panel = true; v.focus = "detail"; };
-  if (key === "y") return () => { cx.write_to_clipboard(v.sel); copied.set(v, v.sel); };
-  return null;
-}
-
-/** The board's keys. Main calls it for every key pressed while the window has the focus.
- * @param {Beads} v @param {KeyEvent} e @param {Context} cx */
-export function boardKey(v, e, cx) {
-  const m = e.modifiers;
-  if (m?.control || m?.alt || m?.platform) return;
-  if (v.typing) {
-    if (e.key === "escape" || e.key === "enter") { cx.stop_propagation(); leaveSearch(v, cx); }
-    return;
-  }
-  if (inDetail(v) && !v.menu && detailKey(v, e, cx)) { cx.stop_propagation(); return; }
-  const act = action(v, e, cx);
-  if (!act) return;
-  cx.stop_propagation();
-  act();
-  cx.notify();
 }

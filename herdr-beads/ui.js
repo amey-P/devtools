@@ -25,14 +25,34 @@ export const fill = (s, color, size) => cut(s, color, size).flex_1();
 /** IDs, counts and ages. @param {string | number} s @param {Color} color */
 export const mono = (s, color) => txt(s, color, 12).font_family("Geist Mono");
 
+/** Counts presses anywhere in this mod: a waiting `p` is cancelled by any of them. */
+export const clicks = { n: 0 };
+/** Stops a press from dragging the window. @param {unknown} _e @param {Context} cx */
+export const swallow = (_e, cx) => { clicks.n++; cx.stop_propagation(); };
+
 /**
  * Makes an element a button. The press is stopped, or it would drag the window.
  * @param {Element} el @param {string} id @param {string} label @param {(cx: Context) => void} act
  */
 export function press(el, id, label, act) {
   return el.id(id).role("button").accessibility_label(label).cursor_pointer()
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); act(cx); cx.notify(); });
+    .on_mouse_down("left", swallow)
+    .on_click((_e, cx) => { clicks.n++; cx.stop_propagation(); act(cx); cx.notify(); });
+}
+
+/**
+ * A 28px button with a label. `main` is the one filled with the accent; `off` leaves it drawn and dead.
+ * @param {string} id @param {string} label @param {Theme} t @param {(cx: Context) => void} act
+ * @param {{ icon?: string, main?: boolean, off?: boolean, tip?: string, height?: number }} [o]
+ */
+export function button(id, label, t, act, { icon: name, main = false, off = false, tip, height = 28 } = {}) {
+  const color = main ? t.background : t.foreground;
+  const el = h_flex().flex_none().max_w_full().h(height).px(10).gap(6).items_center().rounded(5).border_1().border_color(main ? t.accent : t.border)
+    .when(main, (e) => e.bg(t.accent)).when(!!name, (e) => e.child(icon(/** @type {string} */ (name), color)))
+    .child(cut(label, color).when(main, (e) => e.font_medium()));
+  if (off) el.id(id).role("button").accessibility_label(label).opacity(0.5).on_mouse_down("left", swallow);
+  else press(el, id, label, act).when(!main, (e) => e.hover((s) => s.bg(t.hover)));
+  return tip ? el.tooltip(tip) : el;
 }
 
 const GLYPH = { run: ["run", "foreground"], ready: ["ready", "dim"], blocked: ["blk", "blocked"], closed: ["done", "lane"] };

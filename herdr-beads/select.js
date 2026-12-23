@@ -4,6 +4,10 @@ import { COLUMNS } from "./model.js";
 /** @import { Column, View } from "./types" */
 /** @typedef {{ column: Column, index: number }} Spot */
 
+/** The bead that detail shows and the keys act on: a parent put there, else the selected one.
+ * @param {{ parent?: string | null, sel: string | null }} v */
+export const shownOf = (v) => v.parent ?? v.sel;
+
 /** Where a bead is drawn. @param {View | null} view @param {string | null} id @returns {Spot | null} */
 export function spotOf(view, id) {
   if (!view || !id) return null;

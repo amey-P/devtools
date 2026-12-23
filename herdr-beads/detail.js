@@ -1,9 +1,13 @@
 // The board's detail panel: what the selected bead waits on, frees and says.
-// Read-only; the only thing it writes is the ID, to the clipboard.
+// Its controls are in edit.js.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { plural } from "./git/ui.js";
-import { age, cut, fill, glyph, icon, mono, press, pri, txt } from "./ui.js";
+import { writing } from "./actions.js";
+import { editing } from "./edit.js";
+import { openGit } from "./open.js";
+import { shownOf } from "./select.js";
+import { age, button, cut, fill, glyph, icon, mono, press, txt } from "./ui.js";
 
 /** @import { Color, Context, Element, KeyEvent } from "gpui-kit" */
 /** @import { Theme } from "./git/types" */
@@ -81,9 +85,11 @@ export function linkRows(r) {
 export function stateLine(model, bead) {
   // A parent has no column of its own.
   const column = model.columnOf(bead.id) ?? (bead.status === "closed" ? "closed" : bead.status === "in_progress" ? "run" : "ready");
-  const text = column === "run" ? "In progress" + (bead.started ? ` for ${age(bead.started)}` : "")
+  let text = column === "run" ? "In progress" + (bead.started ? ` for ${age(bead.started)}` : "")
     : column === "closed" ? "Closed" + (bead.closed ? ` ${past(bead.closed)}` : "")
     : column === "ready" ? "Ready" : bead.status === "deferred" ? "Deferred" : "Blocked";
+  const below = model.epics.find((e) => e.bead.id === bead.id)?.progress;
+  if (below) text = `${bead.status === "closed" ? "Closed" : "Open"}, ${below.closed} of ${below.total} beads closed`;
   const facts = [bead.type && bead.type[0].toUpperCase() + bead.type.slice(1), `created ${past(bead.created)}`,
     bead.comments && plural(bead.comments, "comment")].filter(Boolean).join(" · ");
   return { column, text, facts };
@@ -105,10 +111,10 @@ const memory = new WeakMap();
 /** @param {Beads} v */
 function remembered(v) {
   let m = memory.get(v);
-  if (!m || m.sel !== v.sel) {
+  if (!m || m.sel !== shownOf(v)) {
     // A new bead starts at its top.
     if (m) v.scroll.detail.scroll_to_item(0);
-    memory.set(v, m = { sel: v.sel, key: null, copied: false });
+    memory.set(v, m = { sel: shownOf(v), key: null, copied: false });
   }
   return m;
 }
@@ -177,8 +183,10 @@ function body(v, bead, r, at, t) {
   if (commits.length || v.linksKey) {
     out.push(heading("Commits", commits.length || null, t));
     for (const c of commits.slice(0, COMMITS)) {
-      out.push(h_flex().id("commit-" + c.hash).flex_none().h(28).w_full().px(8).gap(8).items_center()
-        .tooltip(`${c.hash.slice(0, 7)}\n${c.subject}`)
+      const row = h_flex().flex_none().h(28).w_full().px(8).gap(8).items_center().rounded(4), root = v.git.here?.path ?? v.git.repo?.root;
+      if (root) press(row, "commit-" + c.hash, `Open ${c.hash.slice(0, 7)} in Git`, () => openGit(root, v.git.on, c.hash)).hover((s) => s.bg(t.hover));
+      else row.id("commit-" + c.hash);
+      out.push(row.tooltip(`${c.hash.slice(0, 7)}\n${c.subject}`)
         .child(mono(c.hash.slice(0, 7), t.muted)).child(fill(c.subject, t.foreground)).child(mono(age(c.at), t.dim)));
     }
     if (commits.length > COMMITS) out.push(note(`${commits.length - COMMITS} more`, t));
@@ -213,39 +221,38 @@ function body(v, bead, r, at, t) {
   return { rows: out, index };
 }
 
-/** @param {string} id @param {string} label @param {Theme} t @param {(cx: Context) => void} act @param {string} [name] an icon */
-function button(id, label, t, act, name) {
-  const el = h_flex().flex_none().h(28).px(10).gap(6).items_center().rounded(5).border_1().border_color(t.border)
-    .when(!!name, (e) => e.child(icon(/** @type {string} */ (name), t.foreground))).child(txt(label, t.foreground));
-  return press(el, id, label, act).hover((s) => s.bg(t.hover));
-}
-
 /** @param {Beads} v @param {Context} _cx @param {Theme} t @param {number} width @returns {Element} */
 export function detail(v, _cx, t, width) {
   const panel = v_flex().id("detail").w(width).h_full().flex_none().min_h(0).border_l(1).border_color(t.border);
-  const bead = v.sel ? v.model?.byId.get(v.sel) : undefined;
+  const bead = v.model?.byId.get(shownOf(v) ?? "");
   if (!v.model || !bead) return panel;
   const m = remembered(v), r = relations(v.model, bead), line = stateLine(v.model, bead);
   const links = linkRows(r);
   const at = v.focus === "detail" ? (links.find((l) => l.key === m.key) ?? links[0])?.key ?? null : null;
 
   const close = press(h_flex().size(24).flex_none().items_center().justify_center().rounded(4), "detail-close", "Close detail",
-    () => { v.panel = false; v.focus = "list"; }).tooltip("Close detail").hover((s) => s.bg(t.hover)).child(icon("x", t.dim));
+    (cx) => v.hidePanel(cx)).tooltip("Close detail").hover((s) => s.bg(t.hover)).child(icon("x", t.dim));
   const copy = button("detail-copy", m.copied ? "Copied" : "Copy ID", t, (cx) => {
     cx.write_to_clipboard(bead.id);
     m.copied = true;
     cx.timer.after(1500, (cx) => { m.copied = false; cx.notify(); });
-  }, "copy");
+  }, { icon: "copy", tip: "y" });
+  const blockers = () => {
+    v.leaveReason();
+    v.focus = "detail";
+    m.key = links.find((l) => /^(parent|wait):/.test(l.key))?.key ?? null;
+    v.scroll.detail.scroll_to_item(0);
+  };
 
   return panel
-    .child(h_flex().flex_none().h(36).pl(14).pr(6).gap(4).items_center().child(fill(bead.id, t.dim, 12).font_family("Geist Mono")).child(close))
+    .child(h_flex().flex_none().h(36).pl(14).pr(6).gap(4).items_center().child(fill(bead.id, t.dim, 12).font_family("Geist Mono"))
+      .when(writing()?.id === bead.id, (e) => e.child(txt("Writing…", t.foreground).pr(6))).child(close))
     .child(v_flex().flex_none().px(14).pb(12).gap(9).border_b(1).border_color(t.border)
       .child(wrapped(bead.title, t.foreground, 15).font_semibold().max_h(80).overflow_hidden())
       .child(h_flex().gap(7).items_center().child(glyph(line.column, t))
-        .child(txt(line.text, line.column === "blocked" ? t.blocked : t.foreground).font_medium()))
-      .child(h_flex().gap(7).items_center()
-        .child(pri(bead, t)).child(cut(line.facts, t.dim)))
-      .child(h_flex().child(copy)))
+        .child(txt(line.text, line.column === "blocked" ? t.blocked : t.foreground).font_medium())
+        .child(fill(line.facts, t.dim)))
+      .children(editing(v, bead, copy, blockers, t)))
     .child(v_flex().id("detail-body").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(v.scroll.detail).px(7).pb(20)
       .children(body(v, bead, r, at, t).rows));
 }
@@ -255,7 +262,7 @@ export function detail(v, _cx, t, width) {
 export function detailKey(v, e, cx) {
   const step = e.key === "j" || e.key === "down" ? 1 : e.key === "k" || e.key === "up" ? -1 : 0;
   if ((!step && e.key !== "enter") || e.keystroke !== e.key) return false;
-  const bead = v.sel ? v.model?.byId.get(v.sel) : undefined;
+  const bead = v.model?.byId.get(shownOf(v) ?? "");
   if (!v.model || !bead) return true;
   const m = remembered(v), r = relations(v.model, bead), links = linkRows(r);
   if (!links.length) return true;

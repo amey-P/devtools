@@ -1,9 +1,9 @@
-// Beads: the focused repo's beads (`bd`), read-only. With `props().sidebar` it is
+// Beads: the focused repo's beads (`bd`). With `props().sidebar` it is
 // a section of the sidebar; opened with mod.open or open.js it is the board window.
 // It follows the focused terminal's folder, or `props().folder` when given.
 //
-// This file holds the state and does the reading. The views (sidebar.js,
-// board.js, detail.js) are functions that get the instance as `v`.
+// This file holds the state and does the reading; actions.js does the writing.
+// The views (sidebar.js, board.js, detail.js) are functions that get the instance as `v`.
 //
 // Read these fields. Those marked * a view may also set, followed by cx.notify().
 //   state      BeadsState. `snap` is there when kind is "ready" or "stale".
@@ -11,11 +11,18 @@
 //   view       View: model through `filter`, null without a model.
 //   filter     Filter. Change it with setFilter().
 //   sel        Selected bead's ID or null. Always listed in `view`. Change it with select() or open().
+//   parent     A parent shown in detail in place of `sel`, or null: parents have no card. Set by showParent().
+//   shown      `parent` or `sel`: the bead that detail shows and that keys and controls act on.
 //   spot       { column, index } of `sel` in `view`, or null.
 //   reveal     * True after a move from the keyboard or a link: scroll `sel` into view, then set it to false.
 //   panel      * The detail panel is open.
 //   focus      * "list" or "detail": which half the keys move in.
 //   typing     The search field has the keyboard, so no board key acts.
+//   reasoning  The close reason field has the keyboard.
+//   closing    The bead whose reason field is open, or null. See askClose().
+//   prefix     * A `p` waiting for its digit, bound to its bead, or null. Read it with pending() in keys.js.
+//   result     { text, bad, id } the footer's last message, or null. Set by say().
+//   trouble    * What bd refused or left unanswered, for the bead it names, or null.
 //   menu       * The open menu's name, or null.
 //   limit      * How many closed beads are listed. Grows by itself to include `sel`.
 //   detail     BeadDetail of `sel`, or null while it loads or when it failed.
@@ -30,22 +37,25 @@
 //   handle, search, scroll   Focus handle, search InputState, one ScrollHandle per column and "stack", "detail".
 import { View, div } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
-import { checking, spaces, panes, focused, props, run, exec, home, readTextFile, watchFolder, theme, settings,
+import { checking, spaces, panes, focused, props, run, exec, home, readTextFile, theme, settings,
   nextCommand, window as hostWindow } from "herdr";
 import { createGate } from "./git/visible.js";
 import { READ } from "./git/load.js";
-import { norm, repoName, samePath, within } from "./git/paths.js";
-import { scan, settle as settleScan } from "./git/scan.js";
+import { repoName, samePath, within } from "./git/paths.js";
 import { roles } from "./git/ui.js";
 import { agentsByWorktree } from "./git/worktrees.js";
-import { loadCommitLinks, refsKey } from "./commits.js";
-import { findBd, loadDetail, loadSnapshot, settle } from "./load.js";
+import { readDetail, readGit, readLinks } from "./facts.js";
+import { findBd, loadSnapshot, settle } from "./load.js";
 import { buildModel, view as filtered } from "./model.js";
-import { createLane } from "./lane.js";
-import { folders, locate, message, worktreeRows } from "./place.js";
-import { settleSelection, spotOf } from "./select.js";
+import { forgetWrites, keepDraft, letGo } from "./actions.js";
+import { createLane, createTurns } from "./lane.js";
+import { terminalInUse } from "./paste.js";
+import { folders, locate, message } from "./place.js";
+import { settleSelection, shownOf, spotOf } from "./select.js";
 import { takePlace } from "./open.js";
-import { board, boardKey } from "./board.js";
+import { board } from "./board.js";
+import { boardKey } from "./keys.js";
+import { unwatch, watch } from "./watch.js";
 import { stillAsked } from "./sizes.js";
 import { sidebar } from "./sidebar.js";
 
@@ -57,7 +67,7 @@ import { sidebar } from "./sidebar.js";
 /** @import { Folders, Place } from "./place.js" */
 /** @typedef {{ repo: Repo | null, name: string, on: string | null, rows: WorktreeSummary[], here: WorktreeSummary | null, agents: Map<string, PaneInfo[]>, error: string | null }} GitFacts */
 
-const BEADS_POLL = 30000, GIT_POLL = 10000, DEBOUNCE = 300, BD_TIMEOUT = 20000;
+const BEADS_POLL = 30000, GIT_POLL = 10000, BD_TIMEOUT = 20000;
 /** Closed beads listed at first, and how many each step adds. */
 export const CLOSED = { first: 4, step: 30 };
 const REMEMBER = 8;
@@ -67,8 +77,11 @@ const REMEMBER = 8;
 const seen = new Map();
 /** The bd to run, by machine. @type {Map<string | null, string>} */
 const bds = new Map();
+/** A read is two commands. */
+const newTurns = () => createTurns(2 * BD_TIMEOUT + 5000);
+let turns = newTurns();
 /** For tests. */
-export const forget = () => { seen.clear(); bds.clear(); };
+export const forget = () => { seen.clear(); bds.clear(); turns = newTurns(); forgetWrites(); };
 
 /** This copy is the sidebar section. @returns {boolean} */
 export const inSidebar = () => Boolean(props()?.sidebar);
@@ -88,6 +101,14 @@ export default class Beads extends View {
     this.search.on("change", (_e, cx) => this.setFilter({ query: this.search.value() }, cx));
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    this.reasoning = false;
+    this.reason = InputState.new({ placeholder: "What was done" });
+    this.reason.on("change", (_e, cx) => { keepDraft(this, this.reason.value()); cx.notify(); });
+    this.reason.on("focus", (_e, cx) => { this.reasoning = true; cx.notify(); });
+    this.reason.on("blur", (_e, cx) => { this.reasoning = false; cx.notify(); });
+    /** Where a paste goes. @type {string | null} */
+    this.terminal = inSidebar() || checking() ? null : terminalInUse();
+    this.pasting = false;
     /** Blocked is folded in the sidebar; remembered per copy. */
     this.folded = false;
     try { this.folded = localStorage.getItem("folded") === "1"; } catch { /* storage unavailable */ }
@@ -112,9 +133,9 @@ export default class Beads extends View {
     this.reset();
 
     this.beadsLane = createLane((cx) => this.readBeads(cx));
-    this.gitLane = createLane((cx) => this.readGit(cx));
-    this.linksLane = createLane((cx) => this.readLinks(cx));
-    this.detailLane = createLane((cx) => this.readDetail(cx));
+    this.gitLane = createLane((cx) => readGit(this, cx));
+    this.linksLane = createLane((cx) => readLinks(this, cx));
+    this.detailLane = createLane((cx) => readDetail(this, cx));
     if (checking()) return;
     if (!inSidebar()) this.handle.focus();
     this.moved(cx);
@@ -133,6 +154,12 @@ export default class Beads extends View {
     });
   }
 
+  /** This copy goes away, and its tasks with it. */
+  close() {
+    turns.leave(this);
+    letGo(this);
+  }
+
   /** Forgets everything about the folder shown. */
   reset() {
     /** @type {Place | null} */
@@ -147,6 +174,16 @@ export default class Beads extends View {
     this.filter = { epic: null, readyOnly: false, query: "" };
     /** @type {string | null} */
     this.sel = null;
+    /** @type {string | null} */
+    this.parent = null;
+    /** @type {string | null} */
+    this.closing = null;
+    /** @type {{ id: string, at: string, filter: Filter } | null} */
+    this.prefix = null;
+    /** @type {{ text: string, bad: boolean, id: string | null } | null} */
+    this.result = null;
+    /** @type {import("./actions.js").Trouble | null} */
+    this.trouble = null;
     /** @type {import("./select.js").Spot | null} */
     this.spot = null;
     this.reveal = false;
@@ -174,10 +211,11 @@ export default class Beads extends View {
     this.cards = new Map();
     /** What list.js last drew, by list. @type {Map<string, import("./list.js").Drawn>} */
     this.lists = new Map();
-    this.unwatch();
+    unwatch(this);
   }
 
   get reading() { return this.beadsLane.busy; }
+  get shown() { return shownOf(this); }
 
   // ── Where to look ─────────────────────────────────────────────────────
 
@@ -194,6 +232,7 @@ export default class Beads extends View {
     if (root && candidates[0] && (samePath(candidates[0], root) || within(candidates[0], root))) { this.refresh(cx); return; }
     // Not now: this may be called from render.
     if (this.filter.query) cx.spawn(async () => this.search.set_value(""));
+    if (this.reasoning) { this.reasoning = false; cx.spawn(async () => this.reason.blur()); }
     this.reset();
     this.git.on = on;
     const last = seen.get(context);
@@ -214,9 +253,25 @@ export default class Beads extends View {
     return () => this.generation === generation;
   }
 
+  /** The bd found on a machine. @param {string | null} on */
+  bdOn(on) { return bds.get(on); }
+
   /** @param {string | null} on @returns {Exec} */
   runner(on) {
     return ([cmd, ...args], cwd) => exec(cmd, args, { cwd, on, timeout: BD_TIMEOUT });
+  }
+
+  /** The same, each command waiting for its turn at the database. @param {string | null} on @param {AsyncContext} cx @returns {Exec} */
+  turned(on, cx) {
+    const run = this.runner(on);
+    return (argv, cwd) => turns.take(on, this, cx, () => run(argv, cwd));
+  }
+
+  /** Runs `work` with the database to itself, for a write. `bd` and `cwd` are of the folder shown when the turn came.
+   * @template T @param {AsyncContext} cx @param {(exec: Exec, bd: string | undefined, cwd: string | undefined) => Promise<T>} work */
+  bdTurn(cx, work) {
+    const { on } = this.at;
+    return turns.take(on, this, cx, () => work(this.runner(on), bds.get(on), this.place?.cwd));
   }
 
   /** Git for the repo shown, on its machine. */
@@ -236,7 +291,7 @@ export default class Beads extends View {
     const current = this.guard(), { candidates, on } = this.at;
     cx.notify();
     try {
-      const run = this.runner(on);
+      const run = this.turned(on, cx);
       const bd = bds.get(on) ?? await findBd(run, { home: on ? undefined : home(), cwd: candidates[0] });
       if (bd) bds.set(on, bd);
       if (!current()) return;
@@ -257,7 +312,9 @@ export default class Beads extends View {
       else {
         // Shown first, so that git can start beside bd.
         if (this.place !== place) this.setPlace(place, cx);
-        const snap = await loadSnapshot(run, bd, place.cwd, place.where);
+        const { cwd, where } = place;
+        // Both commands in one turn: a write between them would give a list and a ready set that disagree.
+        const snap = await turns.take(on, this, cx, () => loadSnapshot(this.runner(on), bd, cwd, where));
         if (current()) this.settled(place, { kind: "ready", snap }, cx);
       }
     } catch (e) {
@@ -284,7 +341,7 @@ export default class Beads extends View {
       this.git = { ...this.git, repo, name: repoName(repo.commonDir), rows: [], here: null, error: null };
       this.gitLane.ask(cx);
     } else if (!this.git.repo) this.git.error = gitError;
-    this.watch(cx);
+    watch(this, cx);
   }
 
   /** Everything that follows from a new state. @param {Place | null} place @param {BeadsState} state @param {Context | AsyncContext} cx */
@@ -297,10 +354,10 @@ export default class Beads extends View {
       this.model = snap && buildModel(snap);
       this.cards.clear();
       if (this.filter.epic && !this.model?.isParent(this.filter.epic)) this.filter = { ...this.filter, epic: null };
-      this.relist();
+      this.relist(this.parent && this.model?.isParent(this.parent) ? this.parent : null);
       this.arrive(cx);
       this.linksLane.ask(cx);
-      if (this.sel) this.detailLane.ask(cx);
+      if (this.shown) this.detailLane.ask(cx);
     }
     if (this.place && state.kind !== "loading") {
       seen.delete(this.context);
@@ -308,59 +365,6 @@ export default class Beads extends View {
       if (seen.size > REMEMBER) seen.delete(seen.keys().next().value);
     }
     this.fit();
-    cx.notify();
-  }
-
-  /** @param {AsyncContext} cx */
-  async readGit(cx) {
-    // The sidebar shows no git facts, and a scan of every worktree isn't free.
-    if (inSidebar() || !this.git.repo) return;
-    const { repo } = this.git, now = this.guard(), current = () => now() && this.git.repo === repo;
-    const result = await scan(this.runners(), repo, { surface: "window", drill: false, mode: "current", choice: null });
-    if (!current()) return;
-    this.scanned = settleScan(this.scanned, result);
-    const rows = worktreeRows(this.scanned.kind === "failed" ? null : this.scanned.value);
-    this.git = { ...this.git, rows, here: rows.find((w) => samePath(w.path, repo.root)) ?? (rows.length === 1 ? rows[0] : null),
-      error: this.scanned.kind === "ok" ? null : this.scanned.error };
-    this.linksLane.ask(cx);
-    cx.notify();
-  }
-
-  /** Commits are read again only when a branch tip or a close reason changed. @param {AsyncContext} cx */
-  async readLinks(cx) {
-    const { model, git: { repo } } = this;
-    if (inSidebar() || !model || !repo) return;
-    const now = this.guard(), current = () => now() && this.git.repo === repo;
-    try {
-      const { git } = this.runners(), { beads, where } = model.snap;
-      const key = JSON.stringify([await refsKey(git), beads.map((b) => [b.id, b.closeReason])]);
-      if (!current() || key === this.linksKey) return;
-      const links = await loadCommitLinks(git, beads, where.prefix);
-      if (!current()) return;
-      this.links = links;
-      this.linksKey = key;
-      cx.notify();
-    } catch { /* keep the links there were; the next git read tries again */ }
-  }
-
-  /** @param {AsyncContext} cx */
-  async readDetail(cx) {
-    const { sel, model, place } = this, bead = sel && model?.byId.get(sel);
-    if (inSidebar() || !bead || !place?.where) return;
-    const key = sel + " " + bead.updated, { on } = this.at, bd = bds.get(on), now = this.guard();
-    if (key === this.detailKey || !bd) return;
-    const current = () => now() && this.sel === sel;
-    try {
-      const detail = await loadDetail(this.runner(on), bd, place.cwd, sel);
-      if (!current()) return;
-      this.detail = detail;
-      this.detailError = detail ? null : "bd no longer has " + sel;
-      this.detailKey = key;
-    } catch (e) {
-      if (!current()) return;
-      // What was read before stays on screen.
-      if (!this.detail) this.detailError = message(e);
-    }
     cx.notify();
   }
 
@@ -372,56 +376,27 @@ export default class Beads extends View {
     cx.notify();
   }
 
-  // ── Watching ──────────────────────────────────────────────────────────
-
-  unwatch() {
-    this.watchGen++;
-    this.watched = null;
-    this.watcher?.cancel();
-    this.watcher = null;
-  }
-
-  /** Watches `.beads` for bd's own mark of a write. Local only: remote ones poll. @param {Context | AsyncContext} cx */
-  watch(cx) {
-    const dir = this.place?.where?.path;
-    if (!dir || checking() || this.at.on || this.watched === dir) return;
-    this.unwatch();
-    this.watched = dir;
-    const gen = this.watchGen;
-    cx.spawn(async (/** @type {AsyncContext} */ cx) => {
-      try {
-        while (this.watchGen === gen) {
-          this.watcher = watchFolder(dir);
-          const changed = await this.watcher;
-          if (this.watchGen !== gen) return;
-          // Every read rewrites Dolt's own files: reacting to anything else, or to
-          // a batch that only says "something", would read forever.
-          if (changed.some((p) => norm(p).endsWith("/last-touched"))) this.schedule(cx);
-        }
-      } catch { /* the poll still covers it */ }
-    });
-  }
-
-  /** One read for a burst of writes. @param {AsyncContext} cx */
-  schedule(cx) {
-    if (this.pending) return;
-    this.pending = true;
-    cx.timer.after(DEBOUNCE, (cx) => { this.pending = false; this.beadsLane.ask(cx); });
-  }
-
   // ── Changing what is shown ────────────────────────────────────────────
 
-  /** Applies the filter and keeps the selection on a listed bead. */
-  relist() {
+  /** Applies the filter and keeps the selection on a listed bead. @param {string | null} [parent] shown in detail */
+  relist(parent = null) {
     this.view = this.model && filtered(this.model, this.filter);
     const sel = this.view && !inSidebar() ? settleSelection(this.view, this.sel, this.spot) : null;
-    this.setSel(sel);
+    this.setSel(sel, parent);
   }
 
-  /** @param {string | null} id */
-  setSel(id) {
-    if (id !== this.sel) { this.detail = null; this.detailError = null; this.detailKey = ""; }
+  /** @param {string | null} id @param {string | null} [parent] */
+  setSel(id, parent = null) {
+    const before = this.shown;
     this.sel = id;
+    this.parent = parent;
+    if (this.shown !== before) {
+      this.detail = null;
+      this.detailError = null;
+      this.detailKey = "";
+      this.result = null;
+      if (this.closing !== this.shown) this.endClose();
+    }
     this.spot = spotOf(this.view, id);
     if (this.spot?.column === "closed" && this.spot.index >= this.limit) {
       this.limit = Math.ceil((this.spot.index + 1) / CLOSED.step) * CLOSED.step;
@@ -458,6 +433,41 @@ export default class Beads extends View {
     }
     if (!parent) { this.panel = true; this.select(id, cx, { reveal: true }); }
     else { this.reveal = true; this.detailLane.ask(cx); cx.notify(); }
+  }
+
+  /** Shows a parent in detail, with its beads in the lists. @param {string} id @param {Context} cx */
+  showParent(id, cx) {
+    this.menu = null;
+    this.setFilter({ epic: id, readyOnly: false, query: "" }, cx);
+    this.setSel(this.sel, id);
+    this.panel = true;
+    this.detailLane.ask(cx);
+  }
+
+  /** Puts the panel away, and with it what only the panel shows. @param {Context} cx */
+  hidePanel(cx) {
+    this.panel = false;
+    this.focus = "list";
+    this.setSel(this.sel);
+    this.endClose();
+    this.detailLane.ask(cx);
+  }
+
+  /** The footer's message. @param {string} text @param {{ bad?: boolean, id?: string | null }} [about] */
+  say(text, { bad = false, id = null } = {}) { this.result = { text, bad, id }; }
+
+  /** Puts the reason field away. What was typed is kept in actions.js. */
+  endClose() {
+    this.closing = null;
+    this.leaveReason();
+  }
+
+  /** The keyboard goes from the reason field back to the board. */
+  leaveReason() {
+    if (!this.reasoning) return;
+    this.reasoning = false;
+    this.reason.blur();
+    this.handle.focus();
   }
 
   /** Selects the first bead of a column. @param {Column} column @param {Context | AsyncContext} cx */

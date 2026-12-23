@@ -31,7 +31,8 @@ export function takePlace(overlay) {
   return at;
 }
 
-/** The git window at a worktree, sized as its mod.json says. @param {string} folder @param {string | null} on */
-export function openGit(folder, on) {
-  openOverlay({ mod: "git", kind: "dialog", width: 780, height: 820, props: { folder, on } });
+/** The git window at a worktree, and at a commit when given, sized as its mod.json says.
+ * @param {string} folder @param {string | null} on @param {string} [commit] */
+export function openGit(folder, on, commit) {
+  openOverlay({ mod: "git", kind: "dialog", width: 780, height: 820, props: { folder, on, ...(commit ? { commit } : {}) } });
 }
