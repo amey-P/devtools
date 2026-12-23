@@ -111,10 +111,12 @@ test("2000 beads build quickly", () => {
     status: ["open", "open", "closed", "in_progress"][i % 4], priority: i % 5, created: i,
     parent: i % 10 ? "demo-n" + (i - (i % 10)) : null, waitsOn: i > 3 ? on("n" + (i - 3), "n" + (i >> 1)) : [],
   }));
-  model(beads);
-  const start = performance.now();
-  const m = model(beads);
-  const ms = performance.now() - start;
-  assert.equal(m.counts.total, 1800);
+  // The best of five: a busy machine can stall any single run.
+  let ms = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const start = performance.now();
+    assert.equal(model(beads).counts.total, 1800);
+    ms = Math.min(ms, performance.now() - start);
+  }
   assert.ok(ms < 100, `took ${ms} ms`);
 });

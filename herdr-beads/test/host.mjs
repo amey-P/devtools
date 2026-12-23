@@ -51,6 +51,7 @@ const hooks = module.registerHooks({
   },
 });
 export const { default: Beads } = await import("../main.js");
+await import("../list.js");
 hooks.deregister();
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));

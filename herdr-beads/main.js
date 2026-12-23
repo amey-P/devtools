@@ -45,6 +45,7 @@ import { createLane } from "./lane.js";
 import { folders, locate, message, worktreeRows } from "./place.js";
 import { settleSelection, spotOf } from "./select.js";
 import { board, boardKey } from "./board.js";
+import { stillAsked } from "./sizes.js";
 import { sidebar } from "./sidebar.js";
 
 /** @import { BeadDetail, BeadsState, Column, CommitLinks, Exec, Filter, Model, RunIn, View as Listed } from "./types" */
@@ -90,8 +91,8 @@ export default class Beads extends View {
     this.generation = 0;
     this.watchGen = 0;
     this.pending = false;
-    /** The size last asked for with layout.resize. @type {string | null} */
-    this.asksize = null;
+    /** The size last asked for with layout.resize. */
+    this.asksize = "";
     /** @type {string} */
     this.context = "";
     /** Where the last look was. @type {Folders | null} */
@@ -165,6 +166,8 @@ export default class Beads extends View {
     this.linksKey = "";
     /** @type {Map<string, any>} */
     this.cards = new Map();
+    /** What list.js last drew, by list. @type {Map<string, import("./list.js").Drawn>} */
+    this.lists = new Map();
     this.unwatch();
   }
 
@@ -494,6 +497,8 @@ export default class Beads extends View {
       .on_size_change((size, cx) => {
         const zoom = Number(settings().zoom) || 1;
         this.size = { width: size.width / zoom, height: size.height / zoom };
+        this.asksize = stillAsked(this.asksize, this.size.height);
+        this.fit();
         cx.notify();
       });
     if (side) return root.child(sidebar(this, cx, t));
