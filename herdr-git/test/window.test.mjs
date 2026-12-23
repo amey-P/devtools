@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import module from "node:module";
 import { execFile, execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const fx = process.env.HERDR_GIT_SCAN_FIXTURES;
 const skip = !fx ? "set HERDR_GIT_SCAN_FIXTURES" : !module.registerHooks && "requires Node module hooks";
@@ -30,7 +33,8 @@ function flatten(root) {
   return [root, ...((root?.kids ?? []).flatMap(flatten))];
 }
 
-async function mount(folder, sidebar = false, override = () => null) {
+// `folder` is the focused terminal's; `extra` are the props the window is opened with.
+async function mount(folder, sidebar = false, override = () => null, extra = {}) {
   const tasks = [], calls = [], commands = [];
   const cx = {
     focus_handle: () => ({ focus() { this.active = true; }, is_focused() { return !!this.active; } }), notify() {}, stop_propagation() {},
@@ -46,7 +50,7 @@ async function mount(folder, sidebar = false, override = () => null) {
   const subscribe = () => { subscribing = true; return new Promise(() => {}); };
   const handle = { new: () => ({ scroll_to_item(i) { this.revealed = i; } }) };
   const host = {
-    element, handle, subscribe, props: () => ({ folder, sidebar }),
+    element, handle, subscribe, props: () => ({ sidebar, ...extra }), focused: () => ({ tab: "t", cwd: folder }),
     run: (...args) => commands.push(args),
     exec(cmd, args, { cwd }) {
       calls.push(args);
@@ -74,7 +78,7 @@ async function mount(folder, sidebar = false, override = () => null) {
     export const props = () => globalThis.gitTestHost.props(), run = (...a) => globalThis.gitTestHost.run(...a),
       exec = (...a) => globalThis.gitTestHost.exec(...a), readTextFile = (...a) => globalThis.gitTestHost.readTextFile(...a),
       nextCommand = () => globalThis.gitTestHost.subscribe(), watchFolder = nextCommand,
-      spaces = () => [], panes = () => [], focused = () => null, checking = () => false,
+      spaces = () => [], panes = () => [], focused = () => globalThis.gitTestHost.focused(), checking = () => false,
       theme = () => ({}), settings = theme, window = theme;
   `;
   const hooks = module.registerHooks({
@@ -252,4 +256,93 @@ test("only nonzero upstream divergence opens remote history, and only on demand"
   await detail.click("repo-details");
   for (const line of ["Tag v1.2", "stash@{0} · WIP notes", "Upstream origin/task · 1 behind"])
     assert.ok(detail.nodes().includes(line));
+});
+
+/** main (with a second worktree), a side branch, 405 commits on a `long` branch off the root, and an unreferenced commit. */
+function history() {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "git-window-")));
+  const repo = join(top, "repo");
+  const env = { ...process.env, GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "A",
+    GIT_COMMITTER_EMAIL: "a@example.com", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "-q", "-b", "main", repo], { env });
+  let time = 1_700_000_000;
+  const commit = (subject) => {
+    env.GIT_COMMITTER_DATE = env.GIT_AUTHOR_DATE = `${time++} +0000`;
+    git("commit", "-q", "--allow-empty", "-m", subject);
+    return git("rev-parse", "HEAD");
+  };
+  const root = commit("root commit");
+  git("checkout", "-q", "-b", "long");
+  const buried = commit("buried commit");
+  for (let i = 0; i < 405; i++) commit("filler " + i);
+  git("checkout", "-q", "-b", "side", root);
+  const side = commit("side commit");
+  git("checkout", "-q", "--detach", root);
+  const orphan = commit("orphan commit");
+  git("checkout", "-q", "main");
+  const tip = commit("main commit");
+  mkdirSync(join(repo, "sub"));
+  git("worktree", "add", "-q", join(top, "other"), "-b", "other");
+  return { top, repo, root, buried, side, orphan, tip };
+}
+
+test("a folder lands on its worktree at the commit asked for, and Back goes to the overview", { skip: !module.registerHooks }, async (t) => {
+  const h = history();
+  t.after(() => rmSync(h.top, { recursive: true, force: true }));
+  const text = (ui) => ui.nodes().filter(n => typeof n === "string");
+  const open = (commit) => mount(h.top, false, () => null, { folder: h.repo, commit });
+  const selected = (ui) => ui.nodes().find(n => n?.fields?.id?.startsWith("c-") && n.fields.border_1)?.fields.id;
+
+  await t.test("folder alone, from a subfolder", async () => {
+    const ui = await mount(h.top, false, () => null, { folder: join(h.repo, "sub") });
+    assert.ok(ui.get("c-" + h.tip));
+    assert.ok(!ui.nodes().some(n => n?.fields?.id === "ov-list" || n?.fields?.id === "git-detail"));
+    await ui.click("git-back");
+    assert.ok(ui.get("ov-list"));
+  });
+
+  await t.test("a short id in the shown history", async () => {
+    const ui = await open(h.root.slice(0, 7).toUpperCase());
+    assert.equal(selected(ui), "c-" + h.root);
+    assert.ok(ui.get("git-detail"));
+    assert.ok(!text(ui).includes("Outside the loaded history"));
+    assert.ok(!ui.calls.some(c => c.includes("--all")), "no need to widen the history");
+    await ui.key("escape");
+    await ui.key("escape");
+    assert.ok(ui.get("ov-list"));
+  });
+
+  await t.test("on another branch: all branches", async () => {
+    const ui = await open(h.side);
+    assert.equal(selected(ui), "c-" + h.side);
+    assert.ok(ui.get("git-detail"));
+    assert.ok(!text(ui).includes("Outside the loaded history"));
+  });
+
+  for (const [name, hash, subject] of [["older than the loaded history", h.buried, "buried commit"], ["on no branch", h.orphan, "orphan commit"]]) {
+    await t.test(name + ": details alone", async () => {
+      const ui = await open(hash);
+      assert.ok(ui.get("git-detail"));
+      assert.ok(text(ui).includes(subject));
+      assert.ok(text(ui).includes("Outside the loaded history"));
+      assert.ok(ui.get("c-" + h.tip), "the history stays on the current branch");
+      await ui.key("r");
+      assert.ok(text(ui).includes(subject), "a refresh keeps it");
+      await ui.key("escape");
+      assert.ok(!ui.nodes().some(n => n?.fields?.id === "git-detail"));
+    });
+  }
+
+  await t.test("unknown and malformed ids are said, not guessed", async () => {
+    const unknown = await open("0123456789ab");
+    assert.ok(text(unknown).includes("Git doesn't know commit 0123456789ab"));
+    assert.ok(unknown.get("c-" + h.tip));
+    for (const bad of ["main", h.tip.slice(0, 6), "--all", h.tip + "0"]) {
+      const ui = await open(bad);
+      assert.ok(text(ui).includes("Not a commit id: " + bad.slice(0, 40)), bad);
+      assert.ok(!ui.calls.some(c => c.includes("--verify") && c.at(-1).startsWith(bad)), bad);
+      assert.ok(!ui.nodes().some(n => n?.fields?.id === "git-detail"));
+    }
+  });
 });

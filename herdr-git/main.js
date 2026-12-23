@@ -1,7 +1,8 @@
 // Git: the repo's commit graph, working-tree status, branches and worktrees, read-only.
 // With `props().sidebar` it is a section of the sidebar (sidebar.js); opened with mod.open it is a window.
 // It follows the focused terminal's folder (falling back to the space's), or
-// `props().folder` when given. Works in ordinary checkouts, linked worktrees,
+// `props().folder` when given: the window then opens that worktree in full, at `props().commit`
+// if there is one. Works in ordinary checkouts, linked worktrees,
 // submodules and bare repos, locally or on a space's machine.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
@@ -9,7 +10,7 @@ import { checking, spaces, panes, focused, props, run, exec, readTextFile, watch
 import { createGate } from "./visible.js";
 import { layout, rowPaths, ROW, MID } from "./graph.js";
 import { discoverFirst } from "./discover.js";
-import { READ, LIMIT, parseNumstat, output, baseLabel, changeTotals, loadStatus, classifyChange } from "./load.js";
+import { READ, LIMIT, parseLog, parseNumstat, output, baseLabel, changeTotals, loadStatus, classifyChange } from "./load.js";
 import { createPreviews, previewKey } from "./previews.js";
 import { scan, settle } from "./scan.js";
 import { norm, repoName, samePath, dragPath } from "./paths.js";
@@ -95,6 +96,13 @@ export default class Git extends View {
     this.quiet = 0;
     /** A restored selection waiting for its commits: undefined = none, null = nothing selected. @type {string | null | undefined} */
     this.pendingSel = undefined;
+    /** A commit asked for by `props().commit`, until a load has found it. @type {string | null} */
+    this.wanted = null;
+    const p = props() ?? {};
+    if (p.folder && !inSidebar()) {
+      this.target = { path: p.folder, on: p.on ?? null };
+      if (p.commit) this.wanted = String(p.commit);
+    }
     this.previews = createPreviews();
     /** @type {Range | null} */
     this.expectedRange = null;
@@ -150,6 +158,7 @@ export default class Git extends View {
       view = "overview"; target = null; sel = null;
     }
     this.review = { ...e.review };
+    this.wanted = null;
     this.view = view; this.target = target;
     this.mode = e.mode; this.choice = e.choice;
     this.expectedRange = null; this.rangeChanged = false;
@@ -167,9 +176,50 @@ export default class Git extends View {
     this.pendingSel = undefined;
     this.quiet++;
     try {
-      if (s && this.commits.some((c) => c.hash === s)) this.select(s, cx, { toggle: false, reveal: true });
+      if (s && this.commitAt(s)) this.select(s, cx, { toggle: false, reveal: true });
       else { this.sel = null; this.detail = null; }
     } finally { this.quiet--; }
+  }
+
+  /** A loaded commit, or the one shown from outside them. @param {string} hash @returns {Commit | null | undefined} */
+  commitAt(hash) {
+    return this.commits.find((c) => c.hash === hash) ?? (this.outside?.hash === hash ? this.outside : null);
+  }
+
+  /**
+   * Selects the commit the window was opened at: in the shown history, else in all
+   * branches, else by itself. Says so when git doesn't know it.
+   * @param {(args: string[]) => Promise<ExecResult>} git
+   * @param {() => boolean} current
+   * @param {Context} cx
+   */
+  async locate(git, current, cx) {
+    const asked = this.wanted;
+    const stale = () => !current() || this.wanted !== asked;
+    /** @param {string} note */
+    const give = (note) => { this.wanted = null; this.note = note; };
+    if (!/^[0-9a-f]{7,40}$/i.test(asked)) return give("Not a commit id: " + asked.slice(0, 40));
+    const id = asked.toLowerCase();
+    const found = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", id + "^{commit}"]);
+    if (stale()) return;
+    const oid = found.stdout.trim();
+    // A branch named like a hash resolves to its tip, which is not the commit asked for.
+    if (found.code !== 0 || !oid.startsWith(id)) return give("Git doesn't know commit " + asked);
+    if (!this.commitAt(oid)) {
+      if (this.historyMode !== "all") {
+        const all = output(await git(["rev-list", "--all", "--topo-order", "-n", String(LIMIT), "--"]), "History");
+        if (stale()) return;
+        if (all.split("\n").includes(oid)) { this.mode = "all"; this.again = "all"; return; }
+      }
+      const log = await git(["log", "-1", "--format=%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s", oid, "--"]);
+      if (stale()) return;
+      const [commit] = parseLog(output(log, "Commit"), Object.keys(this.refs.remotes), this.status?.oid ?? null);
+      // No graph row: only the details panel draws it.
+      this.outside = { ...commit, row: /** @type {Commit["row"]} */ ({ merge: commit.parents.length > 1 }) };
+    }
+    this.quiet++;
+    try { this.select(oid, cx, { toggle: false, reveal: true }); } finally { this.quiet--; }
+    this.nav?.replace(this.entry());
   }
 
   /** Where to look for the repo now. */
@@ -183,6 +233,7 @@ export default class Git extends View {
   setMode(mode, cx) {
     if (this.view !== "detail" || inSidebar()) return;
     this.pendingSel = this.sel;
+    this.wanted = null;
     this.rangeChanged = false;
     this.mode = mode;
     this.mark();
@@ -202,8 +253,7 @@ export default class Git extends View {
   /** There is more than one checkout to choose from. */
   hasOverview() {
     if (inSidebar()) return false;
-    if (this.target) return true;
-    if (!this.repo || !this.refs) return false;
+    if (!this.repo || !this.refs) return Boolean(this.target);
     return this.repo.kind === "bare" || this.refs.worktrees.filter((w) => !w.bare).length > 1;
   }
 
@@ -225,6 +275,7 @@ export default class Git extends View {
     this.mode = preview ? "ahead" : "auto";
     this.expectedRange = preview?.range ?? null;
     this.sel = null; this.detail = null; this.pendingSel = preview?.hash;
+    this.wanted = null;
     this.mark();
     this.handle.focus();
     this.refresh(cx);
@@ -241,6 +292,7 @@ export default class Git extends View {
     this.expectedRange = null; this.rangeChanged = false;
     this.target = null; this.mode = "auto"; this.sel = null; this.detail = null;
     this.view = "overview"; this.pendingSel = undefined;
+    this.wanted = null;
     if (was) this.review.selected = was.path;
     this.mark();
     this.refresh(cx);
@@ -332,6 +384,9 @@ export default class Git extends View {
     this.remoteOpen = false;
     this.repoOpen = false;
     this.sel = null; this.detail = null;
+    /** @type {Commit | null} */
+    this.outside = null;
+    this.note = "";
     /** @type {string[]} */
     this.watched = this.watched ?? [];
     this.unwatch();
@@ -513,9 +568,15 @@ export default class Git extends View {
           this.graph = layout(commits);
           this.lane = this.graph.cols <= 8 ? 14 : this.graph.cols <= 16 ? 12 : 10;
           commits.forEach((c, i) => { c.row = this.graph.rows[i]; });
-          if (this.sel && !commits.some(c => c.hash === this.sel)) { this.sel = null; this.detail = null; }
+          if (this.sel && !this.commitAt(this.sel)) { this.sel = null; this.detail = null; }
           this.applyPending(cx);
           if (this.sel && this.nav && this.nav.current().sel !== this.sel) this.nav.replace(this.entry());
+          if (this.wanted) await this.locate(this.runners(repo, on).git, current, cx);
+          // The folder asked for may be below the worktree's root, which history compares against.
+          if (this.target && repo.root && current() && !samePath(this.target.path, repo.root)) {
+            this.target.path = repo.root;
+            this.context = this.key();
+          }
         }
       } catch (e) {
         if (current()) this.result = settle(this.result, { kind: "failed", error: String(e.message ?? e) });
@@ -533,11 +594,12 @@ export default class Git extends View {
    * @param {{ toggle?: boolean, reveal?: boolean }} [opts]
    */
   select(hash, cx, { toggle = true, reveal = false } = {}) {
+    this.wanted = null; this.note = "";
     if (toggle && this.sel === hash) { this.sel = null; this.detail = null; this.mark(); cx.notify(); return; }
     this.sel = hash;
     this.mark();
     if (reveal) { const i = this.commits.findIndex((c) => c.hash === hash); if (i >= 0) this.scroll.scroll_to_item(i); }
-    const commit = this.commits.find((c) => c.hash === hash);
+    const commit = this.commitAt(hash);
     if (!commit || commit.wip) { this.detail = commit ? { hash, wip: true } : null; cx.notify(); return; }
     this.detail = { hash, loading: true };
     const { git } = this.runners(this.repo, this.on);
@@ -805,7 +867,7 @@ export default class Git extends View {
   details(t) {
     const d = this.detail;
     if (!d) return null;
-    const commit = this.commits.find((c) => c.hash === d.hash);
+    const commit = this.commitAt(d.hash);
     if (!commit) return null;
     const mono = settings().font_family ?? "JetBrains Mono";
     const box = v_flex().h(this.detailsHeight()).flex_none().border_t(1).border_color(t.border).bg(t.surface);
@@ -830,6 +892,8 @@ export default class Git extends View {
         .child(div().font_family(mono).text_size(12).text_color(t.muted).child(commit.hash.slice(0, 10)))
         .child(div().text_size(12).font_medium().truncate().child(commit.author))
         .child(div().text_size(12).text_color(t.dim).truncate().child(d.date ?? ""))))
+      .when(!this.commits.some((c) => c.hash === d.hash), e => e.child(div().flex_none().px(16).pt(8).text_size(12)
+        .text_color(t.blocked).child("Outside the loaded history")))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("git-detail").absolute().inset_0().overflow_y_scroll().px(16).py(10).gap(8)
           .child(div().text_size(14).font_semibold().child(subject))
@@ -957,6 +1021,7 @@ export default class Git extends View {
     }
     // A bare repo has no tree of its own: its checkouts are the overview.
     if (this.rangeChanged) root.child(div().px(12).text_color(t.blocked).child("Comparison changed. Showing current history."));
+    if (this.note) root.child(div().px(12).truncate().text_color(t.blocked).child(this.note));
     const banner = this.opBanner(t), card = this.statusCard(t), details = this.details(t);
     return root.child(this.header(t)).when(Boolean(banner), (e) => e.child(banner)).when(Boolean(card), (e) => e.child(card))
       .child(this.history(t)).when(Boolean(details), (e) => e.child(details));
