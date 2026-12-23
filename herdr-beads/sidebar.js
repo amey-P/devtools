@@ -45,7 +45,7 @@ function row(v, bead, group, t, where, ids) {
   const { model } = v, waits = group === "blocked" ? waitText(model, bead) : "", id = model.short(bead.id);
   const tip = [`${bead.id} · ${NAME[group]} · P${bead.priority}`, bead.title, waits].filter(Boolean).join("\n");
   /** @param {Element} el */
-  const hit = (el) => press(el, `${where}-${bead.id}`, bead.title, () => openBoard({ sel: bead.id })).tooltip(tip).hover((s) => s.bg(t.hover));
+  const hit = (el) => press(el, `${where}-${bead.id}`, bead.title, () => openBoard(v, { sel: bead.id })).tooltip(tip).hover((s) => s.bg(t.hover));
   if (group === "ready") {
     return hit(h_flex().h(ROW.ready).flex_none().px(10).gap(8).items_center())
       .child(mono(id, t.dim).w(ids)).child(fill(bead.title, t.foreground, 14)).child(pri(bead, t));
@@ -64,7 +64,7 @@ function rows(v, group, t) {
   const all = v.view.columns[group], shown = all.slice(0, MOST), ids = idWidth(v, shown);
   const out = slots(v, group, shown, () => ROW[group], (b) => row(v, b, group, t, "side-" + group, ids));
   if (all.length > MOST) {
-    out.push(press(h_flex().h(LINE).flex_none().px(10).items_center(), "more-" + group, `Show ${NAME[group]} on the board`, () => openBoard({ column: group }))
+    out.push(press(h_flex().h(LINE).flex_none().px(10).items_center(), "more-" + group, `Show ${NAME[group]} on the board`, () => openBoard(v, { column: group }))
       .hover((s) => s.bg(t.hover)).child(txt(`${all.length - MOST} more on the board`, t.dim)));
   }
   return out;
@@ -79,6 +79,8 @@ function without(v, t) {
   const { state } = v;
   if (state.kind === "no-repo" || state.kind === "no-beads") return line(t, "No beads here", t.dim);
   if (state.kind === "ready") return line(t, "No beads yet", t.dim);
+  const stale = staleText(v);
+  if (stale) return line(t, stale, t.error, retry(v, t, "retry")).id("side-stale").tooltip(errorText(v));
   if (state.kind !== "error") return line(t, "Reading beads…", t.dim);
   if (state.why === "no-bd") return line(t, "bd not found", t.error, retry(v, t, "retry"));
   return v_flex().h(84).flex_none().pt(6).pl(10).pr(4).overflow_hidden().border_t(1).border_color(t.border)
@@ -90,7 +92,7 @@ function without(v, t) {
 /** @param {Beads} v @param {Theme} t @param {ReturnType<typeof sideLayout>["form"]} form @returns {Element[]} */
 function header(v, t, form) {
   const { counts, columns } = v.view, stale = staleText(v);
-  const open = press(h_flex().size(24).flex_none().items_center().justify_center().rounded(4), "side-open", "Open the board", () => openBoard())
+  const open = press(h_flex().size(24).flex_none().items_center().justify_center().rounded(4), "side-open", "Open the board", () => openBoard(v))
     .tooltip("Open the board").hover((s) => s.bg(t.hover)).child(icon("open", t.dim));
   /** @param {Element} e */
   const old = (e) => e.child(cut(stale, t.error, 12).id("side-stale").tooltip(errorText(v))).child(retry(v, t, "retry"));
@@ -111,7 +113,7 @@ function section(v, t) {
   const tight = form === "tight", n = columns.blocked.length;
   const box = v_flex().size_full().min_h(0).overflow_hidden().border_t(1).border_color(t.border).children(header(v, t, form));
   if (form === "short") {
-    return box.children(GROUPS.map((k) => press(h_flex().h(LINE).flex_none().px(10).gap(7).items_center(), "link-" + k, `Show ${NAME[k]} on the board`, () => openBoard({ column: k }))
+    return box.children(GROUPS.map((k) => press(h_flex().h(LINE).flex_none().px(10).gap(7).items_center(), "link-" + k, `Show ${NAME[k]} on the board`, () => openBoard(v, { column: k }))
       .hover((s) => s.bg(t.hover)).child(glyph(k, t, 14, !columns[k].length))
       .child(fill(NAME[k], k === "blocked" && columns[k].length ? t.blocked : t.foreground))
       .child(mono(columns[k].length, columns[k].length ? t.foreground : t.lane)).child(icon("chev", t.dim, 12))));
@@ -160,7 +162,7 @@ function rail(v, t) {
   return box.child(div().h(4).flex_none()).children(GROUPS.map((k) => {
     const list = v.view.columns[k], n = list.length, urgent = list.some((b) => b.priority === 0);
     const cell = press(v_flex().w(40).h(urgent ? 64 : 48).flex_none().items_center().justify_center().gap(3).rounded(6), "rail-" + k,
-      [`${NAME[k]} ${n}`, urgent && "has a P0", stale].filter(Boolean).join(", "), () => openBoard({ column: k }))
+      [`${NAME[k]} ${n}`, urgent && "has a P0", stale].filter(Boolean).join(", "), () => openBoard(v, { column: k }))
       .hover((s) => s.bg(t.hover)).child(glyph(k, t, 18, !n)).child(mono(n, !n ? t.lane : k === "blocked" ? t.blocked : t.foreground))
       .when(urgent, (e) => e.child(mono("P0", t.error).font_medium()));
     return HoverCard.new("rail-card-" + k).anchor("left_center").open_delay(250).close_delay(120).trigger(cell).content(hoverCard(v, k, t));

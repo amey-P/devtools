@@ -35,7 +35,7 @@ test("the section lists each group, and a row opens its bead on the board", asyn
   assert.ok(!said.includes("Title of demo-4"));
   ui.get("side-ready-demo-2").handlers.on_click({}, ui.cx);
   assert.deepEqual(ui.ran.at(-1), ["mod.open", { name: "beads" }]);
-  assert.deepEqual(takePlace("o1"), { sel: "demo-2" });
+  assert.deepEqual(takePlace("o1"), { sel: "demo-2", db: '[null,"/repo/.beads"]', pinned: null });
   assert.equal(ui.get("fold-first").fields.h, 46);
   ui.get("fold").handlers.on_click({}, ui.cx);
   await ui.draw();
@@ -46,7 +46,7 @@ test("short form links to the columns", async () => {
   const ui = await sidebar({ beads, ready }, { width: 248, height: 150 });
   assert.ok(!ui.texts().includes("Title of demo-2"));
   ui.get("link-blocked").handlers.on_click({}, ui.cx);
-  assert.deepEqual(takePlace("o1"), { column: "blocked" });
+  assert.deepEqual(takePlace("o1"), { column: "blocked", db: '[null,"/repo/.beads"]', pinned: null });
   assert.equal(takePlace("o1"), null);
 });
 

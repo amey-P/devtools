@@ -25,7 +25,7 @@ test("reads once, then again after last-touched, never for Dolt's own files", as
   ui.fire(300);
   await ui.draw();
   assert.equal(io.count("ready"), 2);
-  assert.equal(io.count("where"), 1);
+  assert.equal(io.count("where"), 2, "the folder may lead to another database by now");
 });
 
 test("asks during a read become one more read, never two at once", async () => {
@@ -34,12 +34,12 @@ test("asks during a read become one more read, never two at once", async () => {
   const ui = await mount({ exec: async (argv, o) => {
     if (argv[1] !== "ready") return io.exec(argv, o);
     most = Math.max(most, ++running);
+    if (!io.count("ready")) for (let i = 0; i < 5; i++) ui.view.refresh(ui.cx);
     await new Promise((r) => setImmediate(r));
     running--;
     return io.exec(argv, o);
   } });
-  for (let i = 0; i < 5; i++) ui.view.refresh(ui.cx);
-  await ui.draw();
+  await ui.draw(); await ui.draw();
   assert.equal(most, 1);
   assert.equal(io.count("ready"), 2);
 });

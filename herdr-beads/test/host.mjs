@@ -1,6 +1,7 @@
 // Runs the real view against a stand-in for Herdr: elements are recorded, not
 // laid out, and exec, watches and timers are driven by the test.
 import module from "node:module";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 /** What the recorded views may call. Set by mount(). */
 const host = (globalThis.beadsHost ??= {});
@@ -34,13 +35,13 @@ const STUB = `
   export const HoverCard = control, Popup = { new: (id, trigger) => el(id).child(trigger) }, Input = control, TextView = { markdown: el };
   export const Scrollbar = { vertical: el };
   export const ScrollHandle = { new: () => ({ scroll_to_item(i) { this.revealed = i; } }) };
-  export const InputState = { new: () => ({ text: "", on(name, fn) { this["on_" + name] = fn; }, focus() {}, blur() {}, value() { return this.text; }, set_value(v) { this.text = v; } }) };
+  export const InputState = { new: () => h.input() };
   const call = (name) => (...a) => globalThis.beadsHost[name](...a);
   export const props = call("props"), run = call("run"), exec = call("exec"), readTextFile = call("readTextFile"),
     watchFolder = call("watchFolder"), panes = call("panes"), terminals = call("terminals"), spaces = call("spaces"), focused = call("focused"),
     openOverlay = call("openOverlay"), closeOverlay = call("closeOverlay"), home = () => "/home/me",
     nextCommand = () => new Promise(() => {}), checking = () => false, theme = () => ({}), settings = () => ({ zoom: 1 }),
-    window = () => ({ visible: true });
+    window = call("window"), layoutOptions = call("layoutOptions"), notify = call("notify");
 `;
 host.element = element;
 
@@ -56,53 +57,89 @@ hooks.deregister();
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+/** The copy whose code is running, kept across awaits. */
+const running = new AsyncLocalStorage();
+/** @type {any} */
+let latest = null;
+const me = () => running.getStore() ?? latest;
+const pend = () => new Promise(() => {});
+/** What Herdr does to the tasks of a closed copy: nothing they wait for ever comes. */
+const kept = (m, promise) => promise.then((v) => (m.gone ? pend() : v), (e) => (m.gone ? pend() : Promise.reject(e)));
+
+/** A text field. As in Herdr, focus, blur and a set text fire their events, a moment later. */
+host.input = () => {
+  const m = me(), on = {};
+  const fire = (name) => queueMicrotask(() => { if (!m.gone) m.in(() => on[name]?.({}, m.cx)); });
+  return {
+    text: "", on(name, fn) { on[name] = fn; }, value() { return this.text; },
+    set_value(v) { if (v !== this.text) { this.text = v; fire("change"); } },
+    focus() { m.keys(this); }, blur() { if (m.owner === this) m.keys(null); },
+    got() { fire("focus"); }, lost() { fire("blur"); },
+    /** What a person types. */
+    type(v) { this.text = v; m.in(() => on.change?.({}, m.cx)); },
+  };
+};
+Object.assign(host, {
+  props: () => me().props,
+  run: (...a) => { me().ran.push(a); },
+  exec(cmd, args, options) {
+    const m = me();
+    if (m.gone) m.late.push([cmd, ...args]);
+    return kept(m, (async () => m.exec([cmd, ...args], options))());
+  },
+  readTextFile: async () => null,
+  watchFolder(dir) {
+    let done;
+    const w = new Promise((resolve) => { done = resolve; });
+    me().watches.push({ dir, fire: done });
+    return Object.assign(w, { cancel: () => done([]) });
+  },
+  terminals: () => [],
+  panes: () => me().panes ?? [{ pane: "p1", tab: "t1", terminal: me().address, cwd: me().folder, program: null, status: null, focused: true }],
+  spaces: () => me().spaces ?? [{ id: "s1", active: true, folder: me().folder, machine: me().machine, tabs: [{ id: "t1" }] }],
+  /** `keyboard` may be a function, for one that depends on what has the keyboard now. */
+  focused: () => (typeof me().keyboard === "function" ? me().keyboard(me()) : me().keyboard) ?? (me().focus ? { tab: "t1", pane: "p1", terminal: me().address, cwd: me().folder } : { tab: "t1", pane: null, terminal: null, cwd: null }),
+  window: () => ({ visible: me().visible }),
+  layoutOptions: () => me().options,
+  notify: (n) => { me().notes.push(n); return "n1"; },
+  openOverlay: (spec) => { me().overlays.push(spec); return "o1"; },
+  closeOverlay: (id) => { me().closed.push(id); },
+});
+
 /**
- * A mounted view. `exec(argv, options)` answers every program.
- * @param {{ props?: any, exec: (argv: string[], options: any) => any, folder?: string }} setup
+ * A mounted view. `exec(argv, options)` answers every program. Several can be
+ * mounted at once; each keeps its own props, terminal and window.
+ * @param {{ props?: any, exec: (argv: string[], options: any) => any, folder?: string, fresh?: boolean, machine?: string | null, more?: any }} setup
  */
-export async function mount({ props = {}, exec, folder = "/repo", fresh = true }) {
+export async function mount({ props = {}, exec, folder = "/repo", fresh = true, machine = null, more = {} }) {
   // Copies share what was last read, as in Herdr; a test starts without it.
   if (fresh) forget();
-  const timers = [], watches = [], ran = [], overlays = [];
-  const m = { folder, focus: true, timers, watches, ran, overlays, view: null, root: null, clipboard: "", closed: [], keyboard: null, panes: null };
-  const cx = {
-    focus_handle: () => ({ focus() { this.active = true; }, is_focused() { return !!this.active; } }),
-    notify() {}, stop_propagation() {}, sleep: (ms) => new Promise((fn) => { timers.push({ ms, fn }); }),
+  const m = latest = { props, exec, folder, machine, address: (machine ? machine + "/" : "") + "t1", focus: true, visible: true, options: {}, spaces: null, panes: null, keyboard: null,
+    timers: [], watches: [], ran: [], overlays: [], notes: [], closed: [], /** Commands started after the copy closed. */ late: [],
+    gone: false, clipboard: "", view: null, root: null, /** The field or handle with the keyboard. */ owner: null, ...more };
+  m.in = (fn) => running.run(m, fn);
+  m.keys = (to) => { if (m.owner === to) return; const before = m.owner; m.owner = to; before?.lost?.(); to?.got?.(); };
+  const cx = m.cx = {
+    focus_handle: () => { const handle = { focus() { m.keys(handle); }, is_focused: () => m.owner === handle }; return (m.handle = handle); },
+    notify() {}, stop_propagation() {}, sleep: (ms) => kept(m, new Promise((fn) => { m.timers.push({ ms, fn }); })),
     write_to_clipboard(s) { m.clipboard = s; }, read_from_clipboard: () => m.clipboard,
-    timer: { every: (ms, fn) => timers.push({ ms, fn, every: true }), after: (ms, fn) => timers.push({ ms, fn }) },
-    spawn: (fn) => { fn(cx); },
+    timer: { every: (ms, fn) => m.timers.push({ ms, fn, every: true }), after: (ms, fn) => m.timers.push({ ms, fn }) },
+    spawn: (fn) => { m.in(() => { fn(cx); }); },
   };
-  Object.assign(host, {
-    props: () => props,
-    run: (...a) => { ran.push(a); },
-    exec: async (cmd, args, options) => exec([cmd, ...args], options),
-    readTextFile: async () => null,
-    watchFolder(dir) {
-      let done;
-      const w = new Promise((resolve) => { done = resolve; });
-      watches.push({ dir, fire: done });
-      return Object.assign(w, { cancel: () => done([]) });
-    },
-    terminals: () => [],
-    panes: () => m.panes ?? [{ pane: "p1", tab: "t1", terminal: "t1", cwd: m.folder, program: null, status: null }],
-    spaces: () => [{ id: "s1", active: true, folder: m.folder, machine: null, tabs: [{ id: "t1" }] }],
-    focused: () => m.keyboard ?? ({ tab: "t1", pane: m.focus ? "p1" : null, cwd: m.focus ? m.folder : null }),
-    openOverlay: (spec) => { overlays.push(spec); return "o1"; },
-    closeOverlay: (id) => { m.closed.push(id); },
-  });
-  const view = m.view = new Beads();
-  view.init(props, cx);
+  const view = m.view = m.in(() => new Beads());
+  m.in(() => view.init(props, cx));
   return Object.assign(m, {
-    cx,
     /** Lets every pending read finish, then draws. */
     async draw() {
       for (let i = 0; i < 40; i++) await tick();
-      return (m.root = view.render(cx));
+      return m.gone ? m.root : (m.root = m.in(() => view.render(cx)));
     },
     /** Runs the timers with this delay. @param {number} ms */
     fire(ms) {
-      for (const t of [...timers]) if (t.ms === ms) { if (!t.every) timers.splice(timers.indexOf(t), 1); t.fn(cx); }
+      for (const t of [...m.timers]) if (t.ms === ms) { if (!t.every) m.timers.splice(m.timers.indexOf(t), 1); m.in(() => t.fn(cx)); }
     },
+    /** The copy goes, as when its window closes. */
+    close() { m.in(() => view.close()); m.gone = true; },
     /** @param {string} id */
     get: (id) => flatten(m.root).find((n) => n?.fields?.id === id),
     texts: () => texts(m.root),

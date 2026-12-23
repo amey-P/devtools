@@ -2,7 +2,7 @@
 import { h_flex, v_flex, Input } from "gpui-base";
 import { div } from "gpui-kit";
 import { plural } from "./git/ui.js";
-import { askClose, cancelClose, claim, confirmClose, draftOf, locked, reopen, write, writing } from "./actions.js";
+import { askClose, cancelClose, confirmClose, locked, write, writing } from "./actions.js";
 import { pasteBead, pasteTarget } from "./paste.js";
 import { button, press, swallow, txt, cut, waitText } from "./ui.js";
 
@@ -21,10 +21,11 @@ function priorities(v, bead, t) {
   for (const p of [0, 1, 2, 3, 4]) {
     const on = bead.priority === p;
     const label = txt("P" + p, on ? (p ? t.foreground : t.error) : t.dim, 12).font_family("Geist Mono");
+    const id = `pri-${p}-${bead.id}`;
     const cell = h_flex().w(32).h(26).flex_none().items_center().justify_center().rounded(4).when(on, (e) => e.bg(t.selected)).child(label);
-    if (off) row.child(cell.id("pri-" + p).when(!on, (e) => e.opacity(0.5)).tooltip(no ?? "Closed").on_mouse_down("left", swallow));
-    else if (on) row.child(cell.id("pri-" + p).on_mouse_down("left", swallow));
-    else row.child(press(cell, "pri-" + p, `Set priority P${p}`, (cx) => write(v, cx, "priority", bead.id, p)).tooltip(`Set priority P${p}  (p ${p})`).hover((s) => s.bg(t.hover)));
+    if (off) row.child(cell.id(id).when(!on, (e) => e.opacity(0.5)).tooltip(no ?? "Closed").on_mouse_down("left", swallow));
+    else if (on) row.child(cell.id(id).on_mouse_down("left", swallow));
+    else row.child(press(cell, id, `Set priority P${p}`, (cx) => write(v, cx, "priority", bead.id, p)).tooltip(`Set priority P${p}  (p ${p})`).hover((s) => s.bg(t.hover)));
   }
   return h_flex().child(row);
 }
@@ -32,25 +33,30 @@ function priorities(v, bead, t) {
 /** @param {Beads} v @param {Bead} bead @param {Element} copy @param {Theme} t */
 function actions(v, bead, copy, t) {
   const no = locked(v), off = Boolean(no), parent = v.model.isParent(bead.id), column = v.model.columnOf(bead.id);
-  const row = h_flex().flex_none().gap(6).flex_wrap().items_center();
+  const { id } = bead, row = h_flex().flex_none().gap(6).flex_wrap().items_center();
   if (v.closing === bead.id) {
-    const blank = !draftOf(v, bead.id).trim(), busy = Boolean(writing());
-    return row.child(button("close-confirm", busy ? "Writing…" : "Confirm close", t, (cx) => confirmClose(v, cx),
+    const blank = !v.reason.value().trim(), busy = Boolean(writing());
+    return row.child(button("close-confirm-" + id, busy ? "Writing…" : "Confirm close", t, (cx) => confirmClose(v, cx),
       { main: true, off: off || blank, tip: no ?? (blank ? "Write a reason first" : "Enter") }))
-      .child(button("close-cancel", "Cancel", t, (cx) => cancelClose(v, cx), { off: busy, tip: "Esc" }));
+      .child(button("close-cancel-" + id, "Cancel", t, (cx) => cancelClose(v, cx), { off: busy, tip: "Esc" }));
   }
-  if (bead.status === "closed") row.child(button("reopen", "Reopen", t, (cx) => reopen(v, cx), { main: true, off, tip: no ?? "Reopen" }));
+  if (bead.status === "closed") row.child(button("reopen-" + id, "Reopen", t, (cx) => write(v, cx, "reopen", id), { main: true, off, tip: no ?? "Reopen" }));
   else {
-    if (column === "ready") row.child(button("claim", "Claim", t, (cx) => claim(v, cx), { main: true, off, tip: no ?? "c" }));
-    row.child(button("close-bead", parent ? "Close epic…" : "Close…", t, (cx) => askClose(v, cx), { main: parent || column === "run", off, tip: no ?? "x" }));
+    if (column === "ready") row.child(button("claim-" + id, "Claim", t, (cx) => write(v, cx, "claim", id), { main: true, off, tip: no ?? "c" }));
+    row.child(button("close-bead-" + id, parent ? "Close epic…" : "Close…", t, (cx) => askClose(v, id, cx), { main: parent || column === "run", off, tip: no ?? "x" }));
   }
   const to = pasteTarget(v);
   if (to) {
-    row.child(button("paste", "Paste into " + to.name, t, (cx) => pasteBead(v, cx), { icon: "prompt",
+    row.child(button("paste-" + id, "Paste into " + to.name, t, (cx) => pasteBead(v, id, cx), { icon: "prompt",
       tip: `${to.title ? `To: ${to.title}\n` : ""}Pastes the ID and title, without Enter.\nReplaces the clipboard.  (i)` }));
   }
   return row.child(copy);
 }
+
+/** @param {Beads} v @param {Theme} t */
+const field = (v, t) => h_flex().id("reason").h(28).w_full().flex_none().px(8).items_center().rounded(5).border_1().border_color(v.reasoning ? t.accent : t.border)
+  .on_mouse_down("left", swallow)
+  .child(Input.new(v.reason).flex_1().min_w(0).h(26).text_size(13).text_color(t.foreground));
 
 /** Always mounted, so that its height has something to move from. @param {Beads} v @param {Bead} bead @param {Theme} t */
 function reason(v, bead, t) {
@@ -58,12 +64,13 @@ function reason(v, bead, t) {
   if (!on) return box;
   const open = v.model.children(bead.id).filter((b) => b.status !== "closed").length, wait = v.model.waiting(bead.id)?.kind === "beads" ? waitText(v.model, bead) : "";
   const hint = wait ? wait + ". bd will refuse." : open ? `${plural(open, "bead")} in it still open. bd will refuse.` : "The reason is kept with the bead";
-  return box.child(v_flex().w_full().h(REASON).flex_none().pt(8).gap(4)
-    .child(h_flex().id("reason").h(28).w_full().flex_none().px(8).items_center().rounded(5).border_1().border_color(v.reasoning ? t.accent : t.border)
-      .on_mouse_down("left", swallow)
-      .child(Input.new(v.reason).flex_1().min_w(0).h(26).text_size(13).text_color(t.foreground)))
-    .child(cut(hint, wait || open ? t.blocked : t.dim, 12)));
+  return box.child(v_flex().w_full().h(REASON).flex_none().pt(8).gap(4).child(field(v, t)).child(cut(hint, wait || open ? t.blocked : t.dim, 12)));
 }
+
+/** The field of a bead that bd lost while the reason was typed. It keeps the keyboard until Esc. @param {Beads} v @param {string} id @param {Theme} t */
+export const lostField = (v, id, t) => v_flex().flex_none().p(14).gap(9)
+  .child(txt(`${id} is no longer in bd`, t.error).font_medium()).child(field(v, t))
+  .child(h_flex().child(button("close-cancel-" + id, "Cancel", t, (cx) => cancelClose(v, cx), { tip: "Esc" })));
 
 /** @param {Beads} v @param {Bead} bead @param {(cx: Context) => void} blockers @param {Theme} t */
 function trouble(v, bead, blockers, t) {

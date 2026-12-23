@@ -4,7 +4,8 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { plural } from "./git/ui.js";
 import { writing } from "./actions.js";
-import { editing } from "./edit.js";
+import { LOG_LIMIT } from "./commits.js";
+import { editing, lostField } from "./edit.js";
 import { openGit } from "./open.js";
 import { shownOf } from "./select.js";
 import { age, button, cut, fill, glyph, icon, mono, press, txt } from "./ui.js";
@@ -190,7 +191,7 @@ function body(v, bead, r, at, t) {
         .child(mono(c.hash.slice(0, 7), t.muted)).child(fill(c.subject, t.foreground)).child(mono(age(c.at), t.dim)));
     }
     if (commits.length > COMMITS) out.push(note(`${commits.length - COMMITS} more`, t));
-    if (!commits.length) out.push(note("No commit names this bead", t));
+    if (!commits.length) out.push(note(`None of the last ${LOG_LIMIT} on local branches names it`, t));
   }
 
   if (r.epic) {
@@ -203,6 +204,11 @@ function body(v, bead, r, at, t) {
       .child(mono(`${progress.closed}/${progress.total}`, t.dim)));
   }
 
+  if (v.detailError) {
+    out.push(heading(v.detail ? "Text below may be old: it could not be read again" : "Description not read", null, t),
+      div().flex_none().px(7).child(wrapped(v.detailError, t.error, 13)),
+      h_flex().flex_none().px(7).pt(6).child(button("detail-retry", "Retry", t, (cx) => v.retryDetail(cx))));
+  }
   if (v.detail) {
     for (const [field, title] of /** @type {const} */ ([["description", "Description"], ["design", "Design"],
       ["acceptance", "Acceptance"], ["notes", "Notes"]])) {
@@ -213,10 +219,7 @@ function body(v, bead, r, at, t) {
           // open_url takes http and https only, and throws for the rest.
           .on_link_click((url, cx) => { try { cx.open_url(url); } catch { /* not a web link */ } })));
     }
-  } else if (v.detailError) {
-    out.push(heading("Description not read", null, t), div().flex_none().px(7).child(wrapped(v.detailError, t.error, 13)),
-      h_flex().flex_none().px(7).pt(6).child(button("detail-retry", "Retry", t, (cx) => v.retryDetail(cx))));
-  } else out.push(h_flex().flex_none().pt(12).px(7).child(txt("Reading…", t.dim)));
+  } else if (!v.detailError) out.push(h_flex().flex_none().pt(12).px(7).child(txt("Reading…", t.dim)));
 
   return { rows: out, index };
 }
@@ -225,7 +228,8 @@ function body(v, bead, r, at, t) {
 export function detail(v, _cx, t, width) {
   const panel = v_flex().id("detail").w(width).h_full().flex_none().min_h(0).border_l(1).border_color(t.border);
   const bead = v.model?.byId.get(shownOf(v) ?? "");
-  if (!v.model || !bead) return panel;
+  if (!v.model) return panel;
+  if (!bead) return v.closing ? panel.child(lostField(v, v.closing, t)) : panel;
   const m = remembered(v), r = relations(v.model, bead), line = stateLine(v.model, bead);
   const links = linkRows(r);
   const at = v.focus === "detail" ? (links.find((l) => l.key === m.key) ?? links[0])?.key ?? null : null;

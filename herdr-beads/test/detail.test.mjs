@@ -71,7 +71,7 @@ test("loading, failed and read states; commits only once git was read", () => {
 
   const retried = [];
   drawn = detail(view({ detailError: "database is locked", retryDetail: () => retried.push(1), linksKey: "k" }), cx, {}, 440);
-  assert.ok(texts(drawn).includes("database is locked") && texts(drawn).includes("No commit names this bead"));
+  assert.ok(texts(drawn).includes("database is locked") && texts(drawn).includes("None of the last 1000 on local branches names it"));
   flatten(drawn).find((n) => n?.fields?.id === "detail-retry").handlers.on_click(null, cx);
   assert.equal(retried.length, 1);
 

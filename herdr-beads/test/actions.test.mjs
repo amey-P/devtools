@@ -5,95 +5,32 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { flatten, mount, row } from "./host.mjs";
+import { fake, no, ok, open, start } from "./fake.mjs";
 
 const { boardKey } = await import("../keys.js");
-const { argvOf, draftOf, send, unfit, writing } = await import("../actions.js");
+const { draftOf, writing } = await import("../actions.js");
+const { argvOf, send, unfit } = await import("../rules.js");
 
-const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
-const no = (stderr) => ({ code: 1, stdout: "", stderr });
-
-const start = () => [
-  row("demo-a", { status: "in_progress" }),
-  row("demo-b", { priority: 1 }),
-  row("demo-c", { dependencies: [{ type: "blocks", depends_on_id: "demo-a" }] }),
-  row("demo-d"),
-  row("demo-e", { issue_type: "epic", title: "Finished epic" }),
-  row("demo-e.1", { status: "closed", parent: "demo-e", closed_at: "2026-01-03T00:00:00Z" }),
-];
-
-/** A made-up bd that keeps beads, one folder each, and fails the test when two commands overlap. */
-function fake(folders = { "/repo": start() }) {
-  const io = { folders, writes: [], running: 0, overlap: false, /** Answers the next write instead. */ answer: null, /** Runs before a write. */ hold: null, readFails: false };
-  io.exec = async (argv, { cwd }) => {
-    if (argv[0] === "git") return no("fatal: not a git repository");
-    if (++io.running > 1) io.overlap = true;
-    try {
-      await new Promise((r) => setImmediate(r));
-      return await io.bd(argv, folders[cwd], cwd);
-    } finally { io.running--; }
-  };
-  io.bd = async (argv, beads, cwd) => {
-    const [, verb, id] = argv;
-    if (verb === "--version") return ok("bd 1.3.4");
-    if (verb === "where") return ok({ path: cwd + "/.beads", prefix: "demo" });
-    if (verb === "list" || verb === "ready") {
-      if (io.readFails) return no("Error: database is locked");
-      if (verb === "list") return ok(argv.includes("--id") ? beads.filter((b) => b.id === argv[argv.indexOf("--id") + 1]) : beads);
-      const shut = new Set(beads.filter((b) => b.status === "closed").map((b) => b.id));
-      return ok(beads.filter((b) => b.status === "open" && (b.dependencies ?? []).every((d) => shut.has(d.depends_on_id))).map((b) => ({ id: b.id })));
-    }
-    io.writes.push(argv);
-    if (io.hold) await io.hold;
-    if (io.answer) return io.answer();
-    const bead = beads.find((b) => b.id === id);
-    if (verb === "close") Object.assign(bead, { status: "closed", close_reason: argv[3].slice(9) });
-    else if (verb === "reopen") Object.assign(bead, { status: "open" });
-    else if (argv.includes("--claim")) bead.status = "in_progress";
-    else bead.priority = Number(argv.at(-1));
-    return ok("");
-  };
-  return io;
-}
-
-async function open(io = fake(), { sel = "demo-a", folder = "/repo" } = {}) {
-  const m = await mount({ exec: io.exec, folder, props: { sel, overlay: "o1" } });
-  await m.draw();
-  m.view.size = { width: 1400, height: 900 };
-  await m.draw();
-  /** Presses a key and draws nothing more than the board would at once. */
-  m.key = (key, more = {}) => boardKey(m.view, { key, keystroke: key, key_char: key.length === 1 ? key : undefined, modifiers: {}, ...more }, m.cx);
-  m.press = async (...keys) => { for (const k of keys) { m.key(k); await m.draw(); } };
-  /** A click as Herdr delivers it: the press, then the click. */
-  m.click = async (id) => {
-    const el = m.get(id);
-    assert.ok(el, "no " + id);
-    el.handlers.on_mouse_down?.({}, m.cx);
-    el.handlers.on_click?.({}, m.cx);
-    await m.draw();
-  };
-  m.type = async (text) => { m.view.reason.text = text; m.view.reason.on_change({}, m.cx); await m.draw(); };
-  m.has = (text) => m.texts().includes(text);
-  m.off = (id) => !m.get(id).handlers.on_click;
-  return m;
-}
 const status = (m, id) => m.view.model.byId.get(id).status;
 
 test("what makes no sense is refused before bd", async () => {
   const { view: { model } } = await open();
-  assert.equal(unfit(model, "claim", "demo-b"), null);
-  assert.match(unfit(model, "claim", "demo-c"), /not ready/);
-  assert.match(unfit(model, "claim", "demo-e"), /not ready/, "a parent is no work item");
-  assert.match(unfit(model, "claim", "demo-zz"), /not among/);
-  assert.match(unfit(model, "close", "demo-a", " \n"), /reason/);
-  assert.match(unfit(model, "close", "demo-e.1", "x"), /is closed/);
-  assert.match(unfit(model, "reopen", "demo-a"), /not closed/);
-  assert.equal(unfit(model, "reopen", "demo-e.1"), null);
-  for (const p of [-1, 5, 1.5, "1"]) assert.ok(unfit(model, "priority", "demo-a", p));
-  assert.match(unfit(model, "priority", "demo-a", 2), /already P2/);
+  const why = (verb, id, value) => unfit(model.byId.get(id), model.columnOf(id) === "ready", { verb, id, name: id, value });
+  assert.equal(why("claim", "demo-b"), null);
+  assert.match(why("claim", "demo-a"), /already in progress/);
+  assert.match(why("claim", "demo-c"), /not ready/);
+  assert.match(why("claim", "demo-e"), /not ready/, "a parent is no work item");
+  assert.match(why("claim", "demo-zz"), /no longer in bd/);
+  assert.match(why("close", "demo-a", " \n"), /reason/);
+  assert.match(why("close", "demo-e.1", "x"), /is closed/);
+  assert.match(why("reopen", "demo-a"), /not closed/);
+  assert.equal(why("reopen", "demo-e.1"), null);
+  for (const p of [-1, 5, 1.5, "1"]) assert.ok(why("priority", "demo-a", p));
+  assert.match(why("priority", "demo-a", 2), /already P2/);
 });
 
 test("argv never has --force, and a run that ends without an answer is unknown", async () => {
-  const all = [["claim"], ["priority", 3], ["close", "--force"], ["reopen"]].map(([verb, value]) => argvOf("bd", verb, "demo-a", value));
+  const all = [["claim"], ["priority", 3], ["close", "--force"], ["reopen"]].map(([verb, value]) => argvOf("bd", { verb, id: "demo-a", value }));
   assert.deepEqual(all, [["bd", "update", "demo-a", "--claim"], ["bd", "update", "demo-a", "--priority", "3"],
     ["bd", "close", "demo-a", "--reason=--force"], ["bd", "reopen", "demo-a"]]);
   const kind = async (exec) => (await send(exec, [], "/")).kind;
@@ -121,7 +58,7 @@ test("claim: nothing moves before bd confirms and the beads are read again", asy
   assert.equal(status(m, "demo-b"), "in_progress");
   assert.equal(m.view.spot.column, "run");
   assert.ok(m.has("Claimed b"));
-  assert.equal(writing(), null);
+  assert.ok(!writing());
   assert.equal(io.overlap, false);
 });
 
@@ -221,7 +158,7 @@ test("no answer is unknown: read again, never sent again", async () => {
   assert.ok(m.has("No answer from bd about a · it now reads in progress, P2"), m.view.result?.text);
   assert.equal(draftOf(m.view, "demo-a"), "why");
   // This time bd did it before the answer was lost.
-  io.answer = () => { io.folders["/repo"][0].status = "closed"; throw new Error("timed out"); };
+  io.answer = () => { Object.assign(io.folders["/repo"][0], { status: "closed", close_reason: "why" }); throw new Error("timed out"); };
   await m.press("enter"); await m.draw();
   assert.equal(io.writes.length, 2);
   assert.ok(m.has("No answer from bd about a · it now reads closed, P2"), m.view.result?.text);
@@ -249,7 +186,7 @@ test("nothing is written when the folder or the bead changed while it waited", a
   m.folder = "/other";
   await m.draw(); await m.draw();
   assert.equal(io.writes.length, 0);
-  assert.equal(writing(), null);
+  assert.ok(!writing());
   const gone = await open(io, { sel: "demo-b" });
   io.folders["/repo"].splice(1, 1);
   gone.view.refresh(gone.cx);
@@ -258,19 +195,33 @@ test("nothing is written when the folder or the bead changed while it waited", a
   assert.equal(io.writes.length, 0);
 });
 
-test("the lock covers all copies, and a copy that closes lets go", async () => {
+test("the lock covers all copies, and outlives a copy that closes until its command ends", async (t) => {
   const io = fake(), a = await open(io, { sel: "demo-b" });
-  io.hold = new Promise(() => {});
+  let release;
+  io.hold = new Promise((r) => { release = r; });
   await a.press("c");
   const b = await mount({ exec: io.exec, props: { sel: "demo-d" }, fresh: false });
+  const key = () => b.in(() => boardKey(b.view, { key: "c", keystroke: "c", modifiers: {} }, b.cx));
   await b.draw();
-  boardKey(b.view, { key: "c", keystroke: "c", modifiers: {} }, b.cx);
-  await b.draw();
+  key(); await b.draw();
+  a.close();
+  assert.ok(writing(), "the command is still out");
+  key(); b.view.refresh(b.cx); await b.draw();
   assert.equal(io.writes.length, 1);
-  a.view.close();
-  assert.equal(writing(), null);
+  assert.equal(io.overlap, false);
+  release();
+  // A closed copy hears of nothing any more, so it is the command's time limit that frees both.
   await b.draw();
-  assert.equal(b.view.state.kind, "ready");
+  const { now } = Date;
+  t.after(() => { Date.now = now; });
+  Date.now = () => now() + 26000;
+  for (const { ms, every } of [...b.timers]) if (!every) b.fire(ms);
+  await b.draw(); await b.draw();
+  assert.ok(!writing());
+  key(); await b.draw(); await b.draw();
+  assert.equal(io.writes.length, 2, "both locks are free again");
+  assert.equal(io.overlap, false);
+  assert.equal(a.late.length, 0);
 });
 
 test("a finished epic closes through the same field, shown in detail", async () => {
@@ -372,7 +323,13 @@ test("keys with a modifier are not the board's", async () => {
   assert.equal(io.writes.length, 0);
 });
 
-const installed = (() => { try { execFileSync("bd", ["--version"]); return true; } catch { return false; } })();
+const installed = (() => { const env = { ...process.env };
+  delete env.BEADS_DIR;
+  delete env.BEADS_DB;
+  // bd looks for a database even for its version: not in the repo the tests run from.
+  const cwd = mkdtempSync(join(tmpdir(), "beads-probe-"));
+  try { execFileSync("bd", ["--version"], { cwd, env }); return true; } catch { return false; } finally { rmSync(cwd, { recursive: true, force: true }); }
+})();
 
 test("the whole board against a real throwaway repo", { skip: !installed && "bd not installed", timeout: 120000 }, async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "beads-write-")));
@@ -381,7 +338,7 @@ test("the whole board against a real throwaway repo", { skip: !installed && "bd 
   delete env.BEADS_DIR;
   delete env.BEADS_DB;
   const exec = ([cmd, ...args], { cwd }) => {
-    assert.ok(cwd === dir, "never outside the throwaway repo");
+    assert.ok(cwd === dir || (cwd === "/" && args.join() === "--version"), "never outside the throwaway repo");
     return new Promise((resolve, reject) => execFile(cmd, args, { cwd, env }, (e, stdout, stderr) =>
       e && typeof e.code !== "number" ? reject(e) : resolve({ code: e ? e.code : 0, stdout, stderr })));
   };
@@ -393,7 +350,7 @@ test("the whole board against a real throwaway repo", { skip: !installed && "bd 
 
   const m = await open({ exec }, { folder: dir, sel: first });
   const until = async (what, done) => {
-    for (const end = Date.now() + 30000; !done();) { assert.ok(Date.now() < end, what + ": " + JSON.stringify([m.view.state.kind, m.view.result, m.view.trouble])); await new Promise((r) => setTimeout(r, 20)); }
+    for (const end = Date.now() + 30000; !done();) { assert.ok(Date.now() < end, what + ": " + JSON.stringify([m.view.state.kind, m.view.state.error, m.view.result, m.view.trouble])); assert.notEqual(m.view.state.kind, "error", m.view.state.error); await new Promise((r) => setTimeout(r, 20)); }
     await m.draw();
   };
   const settled = (what) => until(what, () => !writing() && m.view.result);

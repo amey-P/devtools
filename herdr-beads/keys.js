@@ -1,6 +1,6 @@
 // The board's keys, and the footer words about them. No key acts on the board
 // while a menu or a text field has the keyboard.
-import { askClose, cancelClose, claim, confirmClose, locked, write, writing } from "./actions.js";
+import { askClose, cancelClose, confirmClose, introduced, locked, write, writing } from "./actions.js";
 import { detailKey } from "./detail.js";
 import { closeBoard } from "./header.js";
 import { COLUMNS } from "./model.js";
@@ -46,6 +46,7 @@ export function pending(v) {
 
 /** @param {Beads} v @param {string} id */
 function askPriority(v, id) {
+  if (introduced(v)) return;
   const no = locked(v);
   if (no) v.say(no, { bad: true });
   else if (v.model.byId.get(id)?.status !== "closed") {
@@ -75,17 +76,17 @@ function back(v, cx) {
   else if (v.panel && v.trouble && v.trouble.id === v.shown) { v.trouble = null; v.result = null; }
   else if (inDetail(v)) v.focus = "list";
   else if (epic || readyOnly || query) v.setFilter({ epic: null, readyOnly: false, query: "" }, cx);
-  else closeBoard();
+  else closeBoard(v);
 }
 
 /** The keys that act on the bead shown, from the lists and from the detail. @param {Beads} v @param {string} key @param {Context} cx @returns {(() => void) | null} */
 function edit(v, key, cx) {
   const id = v.shown;
   if (!id || !v.model?.byId.has(id)) return null;
-  if (key === "c" && v.model.columnOf(id) === "ready") return () => claim(v, cx);
-  if (key === "x") return () => askClose(v, cx);
+  if (key === "c" && v.model.columnOf(id) === "ready") return () => write(v, cx, "claim", id);
+  if (key === "x") return () => askClose(v, id, cx);
   if (key === "p") return () => askPriority(v, id);
-  if (key === "i") return () => pasteBead(v, cx);
+  if (key === "i") return () => pasteBead(v, id, cx);
   if (key === "y") return () => { cx.write_to_clipboard(id); v.say("Copied " + id, { id }); };
   return null;
 }
@@ -116,17 +117,23 @@ function action(v, e, cx) {
   const column = COLUMNS[Number(key) - 1];
   if (column) return () => v.jump(column, cx);
   if (!v.sel || !spotOf(v.view, v.sel)) return null;
-  if (key === "tab" || key === "enter") return () => { v.panel = true; v.focus = "detail"; };
+  if (key === "tab" || key === "enter") return () => { v.showPanel(cx); v.focus = "detail"; };
   return null;
 }
 
 /** Main calls it for every key pressed while the window has the focus.
  * @param {Beads} v @param {KeyEvent} e @param {Context} cx */
 export function boardKey(v, e, cx) {
+  const field = v.typing || v.reasoning;
+  // A held key repeats: moving may, a change must not, and it does not cancel a `p` either.
+  if (e.is_held && !(field ? e.key !== "enter" && e.key !== "escape" : WAYS[e.key])) {
+    if (!e.modifiers?.control && !e.modifiers?.alt && !e.modifiers?.platform) cx.stop_propagation();
+    return;
+  }
   const m = e.modifiers, waiting = pending(v);
   if (v.prefix) { v.prefix = null; cx.notify(); }
   if (m?.control || m?.alt || m?.platform) return;
-  if (v.typing || v.reasoning) {
+  if (field) {
     if (e.key !== "escape" && e.key !== "enter") return;
     cx.stop_propagation();
     if (v.typing) leaveSearch(v, cx);

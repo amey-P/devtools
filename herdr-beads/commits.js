@@ -35,17 +35,12 @@ export function parseCommits(text) {
  * `demo-3ol.3`, `demo-3ola` or `xdemo-3ol`.
  * @param {string} text
  * @param {ReadonlySet<string>} ids
- * @param {string} prefix without the dash
  * @returns {string[]}
  */
-export function findIds(text, ids, prefix) {
-  const literal = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const token = new RegExp(`(?<![\\w-])${literal}-[A-Za-z0-9]+(?:\\.[A-Za-z0-9]+)*`, "g");
+export function findIds(text, ids) {
   const found = new Set();
-  for (const m of text.matchAll(token)) {
-    // Checked after the match: a lookahead would backtrack to a shorter ID.
-    if (!/[\w-]/.test(text.charAt(m.index + m[0].length)) && ids.has(m[0])) found.add(m[0]);
-  }
+  // An ID may hold dashes and underscores. A dot can also end a sentence.
+  for (const m of text.matchAll(/(?<![\w-])[A-Za-z0-9][\w-]*(?:\.[\w-]+)*/g)) if (ids.has(m[0])) found.add(m[0]);
   return [...found];
 }
 
@@ -73,10 +68,9 @@ async function lookUp(git, hashes) {
  * branches), plus commits named by hash in its close reason.
  * @param {RunIn} git
  * @param {readonly Bead[]} beads
- * @param {string} prefix
  * @returns {Promise<CommitLinks>}
  */
-export async function loadCommitLinks(git, beads, prefix) {
+export async function loadCommitLinks(git, beads) {
   const ids = new Set(beads.map((b) => b.id));
   const named = beads.map((b) => ({ id: b.id, hashes: findHashes(b.closeReason ?? "") })).filter((b) => b.hashes.length);
   const [log, confirmed] = await Promise.all([
@@ -92,21 +86,11 @@ export async function loadCommitLinks(git, beads, prefix) {
     if (!of) links.set(id, of = new Map());
     of.set(hash, { hash, at, subject });
   };
-  for (const c of parseCommits(log)) for (const id of findIds(c.subject + "\n" + c.body, ids, prefix)) add(id, c);
+  for (const c of parseCommits(log)) for (const id of findIds(c.subject + "\n" + c.body, ids)) add(id, c);
   // The prefix test drops a hex word that git read as a branch or tag name.
   for (const b of named) for (const word of b.hashes) {
     const commit = confirmed.find((c) => c.hash.startsWith(word));
     if (commit) add(b.id, commit);
   }
   return new Map([...links].map(([id, of]) => [id, [...of.values()].sort((a, b) => b.at - a.at)]));
-}
-
-/**
- * Changes when a local branch moves, appears or goes, so links are reloaded
- * only then. Close reasons are not part of it: reload when the beads change too.
- * @param {RunIn} git
- * @returns {Promise<string>}
- */
-export async function refsKey(git) {
-  return output(await git(["for-each-ref", "refs/heads", "--format=%(objectname) %(refname)"]));
 }

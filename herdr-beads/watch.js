@@ -18,7 +18,7 @@ export function unwatch(v) {
 /** Watches `.beads` for bd's own mark of a write. Local only: remote ones poll. @param {Beads} v @param {Context | AsyncContext} cx */
 export function watch(v, cx) {
   const dir = v.place?.where?.path;
-  if (!dir || checking() || v.at.on || v.watched === dir) return;
+  if (!dir || checking() || v.place.on || v.watched === dir) return;
   unwatch(v);
   v.watched = dir;
   const gen = v.watchGen;
@@ -38,7 +38,9 @@ export function watch(v, cx) {
 
 /** One read for a burst of writes. @param {Beads} v @param {AsyncContext} cx */
 function schedule(v, cx) {
+  // On return one read covers all of them.
+  if (v.away()) { v.missed = true; return; }
   if (v.pending) return;
   v.pending = true;
-  cx.timer.after(DEBOUNCE, (cx) => { v.pending = false; v.beadsLane.ask(cx); });
+  cx.timer.after(DEBOUNCE, (cx) => { v.pending = false; v.reread(cx); });
 }

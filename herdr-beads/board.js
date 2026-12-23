@@ -117,12 +117,12 @@ function empty(v, t) {
 /** @param {Beads} v @param {Context} cx @param {Theme} t */
 function main(v, cx, t) {
   if (!v.model || !v.view) return { body: empty(v, t), filters: false };
-  if (!v.model.snap.beads.length) return { body: notice(t, "No beads yet"), filters: false };
+  if (!v.model.snap.beads.length && !v.closing) return { body: notice(t, "No beads yet"), filters: false };
   const box = h_flex().flex_1().min_h(0).items_stretch().pl(PAD).pt(4);
-  if (v.view.filtered && !v.view.counts.total) {
+  const panel = v.panel && Boolean(v.shown), none = v.view.filtered && !v.view.counts.total;
+  if (none && !panel) {
     return { filters: true, body: notice(t, "No matches", "", button("clear", "Clear filters", t, (cx) => v.setFilter({ epic: null, readyOnly: false, query: "" }, cx))) };
   }
-  const panel = v.panel && Boolean(v.shown);
   const size = sizes(v.size.width, v.view, panel);
   if (size.stack) box.child(stacked(v, size, t));
   else box.child(columns(v, size, t)).child(div().w(PAD).flex_none());
@@ -136,7 +136,10 @@ function footer(v, t) {
   const s = v.state, asks = pending(v), busy = writing(), said = v.result;
   // A stale board writes nothing, but the last write may be what found it stale.
   if (asks) line.child(txt(`Priority of ${v.model.short(asks)}: press 0 to 4, or Esc`, t.foreground));
-  else if (busy) line.child(txt(`Writing ${v.model?.short(busy.id) ?? busy.id}…`, t.foreground));
+  else if (busy) {
+    line.child(txt(`Writing ${v.model?.short(busy.id) ?? busy.id}…${v.leaving ? " The board closes after it." : ""}`, t.foreground));
+    if (said) line.child(cut(said.text, said.bad ? t.error : t.foreground).id("result").tooltip(said.text));
+  }
   else if (said) {
     const text = cut(said.text, said.bad ? t.error : t.foreground).tooltip(said.text), { id } = said;
     if (!said.bad) line.child(icon("done", t.added));

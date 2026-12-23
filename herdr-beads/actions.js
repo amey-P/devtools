@@ -1,200 +1,190 @@
-// Everything the board changes in bd: claim, priority, close, reopen. No herdr
-// imports. The view brings the reading and the exec; the rules are here.
+// What the board's controls and keys change in bd: claim, priority, close,
+// reopen. No herdr imports; the rules and the sending are in rules.js.
 //
-// One write at a time, over all copies of the mod. Nothing on screen moves until
-// bd confirmed and the beads were read again. No answer is never tried again,
-// since bd may have done it.
-import { claimArgv, closeArgv, priorityArgv, refusal, reopenArgv } from "./load.js";
-import { NAME } from "./words.js";
+// One write at a time, over all copies of the mod, for the bead, database and
+// machine that were on screen at the press. Nothing on screen moves until bd
+// confirmed and the beads were read again. No answer is never tried again, since
+// bd may have done it.
+import { carryOut, holds, readOnly, stands, told, unfit } from "./rules.js";
 
 /** @import { AsyncContext, Context } from "gpui-kit" */
-/** @import { Bead, BeadsState, Exec, Model } from "./types" */
+/** @import { Exec, Model } from "./types" */
+/** @import { Order, Verb } from "./rules.js" */
 /** @typedef {import("./main.js").default} Beads */
-/** @typedef {"claim" | "priority" | "close" | "reopen"} Verb */
 /** What bd said, beside the bead. `kind` picks the button that leads on.
  * @typedef {{ id: string, kind: "blocked" | "children" | "other", head: string, text: string }} Trouble */
-/** @typedef {{ kind: "done" } | { kind: "refused", text: string } | { kind: "unknown", text: string } | { kind: "unsent", text: string }} Outcome */
-
-// ── Rules ─────────────────────────────────────────────────────────────────
-
-/** Why nothing may be written now, whatever the bead; null when it may. @param {BeadsState} state */
-export function readOnly(state) {
-  if (state.kind === "ready") return null;
-  return state.kind === "stale" ? "Read-only: these beads are stale. Retry first." : "The beads are not read yet";
-}
-
-/**
- * Why this write makes no sense for the bead as last read, or null.
- * @param {Model | null} model @param {Verb} verb @param {string} id @param {any} [value] the priority or the reason
- */
-export function unfit(model, verb, id, value) {
-  const bead = model?.byId.get(id);
-  if (!model || !bead) return `${id} is not among the beads read last`;
-  const name = model.short(id), closed = bead.status === "closed";
-  if (verb === "reopen") return closed ? null : `${name} is not closed`;
-  if (closed) return `${name} is closed`;
-  if (verb === "claim") return model.columnOf(id) === "ready" ? null : `${name} is not ready to claim`;
-  if (verb === "priority") {
-    if (!Number.isInteger(value) || value < 0 || value > 4) return "Priority must be 0 to 4";
-    return bead.priority === value ? `${name} is already P${value}` : null;
-  }
-  return String(value ?? "").trim() ? null : "Write a reason first";
-}
-
-/** @param {string} bd @param {Verb} verb @param {string} id @param {any} value */
-export function argvOf(bd, verb, id, value) {
-  if (verb === "claim") return claimArgv(bd, id);
-  if (verb === "priority") return priorityArgv(bd, id, value);
-  return verb === "close" ? closeArgv(bd, id, value) : reopenArgv(bd, id);
-}
-
-/** Runs one write, once. @param {Exec} exec @param {string[]} argv @param {string} cwd @returns {Promise<Outcome>} */
-export async function send(exec, argv, cwd) {
-  try {
-    const result = await exec(argv, cwd);
-    if (result.code === 0) return { kind: "done" };
-    // Ended by a signal: it said nothing about what it had done by then.
-    if (!(result.code > 0 && result.code < 128)) return { kind: "unknown", text: `bd was stopped (exit ${result.code})` };
-    return { kind: "refused", text: refusal(result) };
-  } catch (e) {
-    return { kind: "unknown", text: String(/** @type {any} */ (e)?.message ?? e) };
-  }
-}
-
-/** The bead is as the write wanted it. @param {Verb} verb @param {Bead | undefined} bead @param {any} value */
-export function holds(verb, bead, value) {
-  if (!bead) return false;
-  if (verb === "priority") return bead.priority === value;
-  return verb === "claim" ? bead.status === "in_progress" : (bead.status === "closed") === (verb === "close");
-}
-
-/**
- * What a confirmed write did, from the beads before and after it.
- * @param {Verb} verb @param {string} id @param {any} value @param {Model} before @param {Model} after
- */
-export function told(verb, id, value, before, after) {
-  const name = before.short(id);
-  if (verb === "claim") return "Claimed " + name;
-  if (verb === "reopen") return "Reopened " + name;
-  if (verb === "priority") return `${name} is now P${value}`;
-  const free = before.unblocks(id).filter((b) => after.columnOf(b.id) === "ready").map((b) => before.short(b.id));
-  const some = free.slice(0, 3).join(", ") + (free.length > 3 ? ` +${free.length - 3}` : "");
-  return `Closed ${name}` + (some ? ` · ${some} ready` : "");
-}
-
-/** @param {Model} model @param {string} id */
-const stands = (model, id) => {
-  const bead = model.byId.get(id), column = model.columnOf(id);
-  return !bead ? "gone" : (column ? NAME[column].toLowerCase() : bead.status === "closed" ? "closed" : "open") + ", P" + bead.priority;
-};
+/** `flying`: the command is out and has not ended, `until` when it must have. @typedef {{ id: string, verb: Verb, owner: object, sent: boolean, flying: boolean, until: number }} Request */
 
 // ── Shared by all copies ──────────────────────────────────────────────────
 
-/** Longer than any write with the read after it: a lock whose owner is gone must not stay. */
-const LOCK_LIMIT = 120000;
-/** @type {{ id: string, owner: object, at: number } | null} */
+/** Longer than exec lets a command run. */
+const COMMAND = 25000;
+/** @type {Request | null} */
 let lock = null;
+/** The lock's owner closed while its command was out. */
+let orphan = false;
 /** The write that is going on, from any copy, or null. */
-export const writing = () => (lock && Date.now() - lock.at < LOCK_LIMIT ? lock : null);
+export function writing() {
+  if (lock && orphan && (!lock.flying || Date.now() > lock.until)) lock = null;
+  return lock;
+}
 
-/** Close reasons not sent yet, by machine, database and bead: they outlive a refusal and the board. @type {Map<string, string>} */
+/**
+ * A closed copy's tasks are cancelled, so it lets go here. A command that is out
+ * keeps the lock until it ends. @param {object} owner @returns {Request | null} the write it leaves unconfirmed
+ */
+export function letGo(owner) {
+  const mine = lock?.owner === owner ? lock : null;
+  if (mine?.flying) orphan = true;
+  else if (mine) lock = null;
+  return mine;
+}
+
+/** Close reasons not sent yet, by database and bead: they outlive a refusal and the board. @type {Map<string, string>} */
 const drafts = new Map();
-/** @param {Beads} v @param {string} id */
-const draftKey = (v, id) => JSON.stringify([v.at?.on ?? null, v.place?.where?.path, id]);
+/** @param {string | null} db @param {string} id */
+const draftKey = (db, id) => JSON.stringify([db, id]);
 /** @param {Beads} v @param {string | null} id */
-export const draftOf = (v, id) => (id && drafts.get(draftKey(v, id))) || "";
+export const draftOf = (v, id) => (id && drafts.get(draftKey(v.db, id))) || "";
 /** Keeps what is typed for the bead being closed. @param {Beads} v @param {string} text */
 export function keepDraft(v, text) {
   if (!v.closing) return;
-  if (text) drafts.set(draftKey(v, v.closing), text); else drafts.delete(draftKey(v, v.closing));
+  if (text) drafts.set(draftKey(v.db, v.closing), text); else drafts.delete(draftKey(v.db, v.closing));
 }
-
-/** A closed copy's tasks are cancelled, so it lets go here. @param {object} owner */
-export function letGo(owner) { if (lock?.owner === owner) lock = null; }
 /** For tests. */
-export function forgetWrites() { lock = null; drafts.clear(); }
+export function forgetWrites() { lock = null; orphan = false; drafts.clear(); }
 
 // ── The runner ────────────────────────────────────────────────────────────
 
+/** Why the beads shown can't be written, or null. @param {Beads} v */
+function closedTo(v) {
+  if (v.place && !v.place.sure) return "Read-only: it is not known which machine this folder is on";
+  return readOnly(v.state) ?? (v.settledGen === v.generation ? null : "Read-only until these beads are read again");
+}
 /** Why the write controls are off, or null. @param {Beads} v */
-export const locked = (v) => (writing() ? "bd is still writing" : readOnly(v.state));
+export const locked = (v) => (writing() ? "bd is still writing" : closedTo(v));
+
+/**
+ * After a read put another bead under the keys, the first key or click only says
+ * which one it is. @param {Beads} v @returns {boolean} it was used up
+ */
+export function introduced(v) {
+  const id = v.jumped;
+  v.jumped = null;
+  if (!id || id !== v.shown) return false;
+  v.say(`${v.model.short(id)} is the selected bead now: ${v.model.byId.get(id)?.title ?? ""}`, { id });
+  return true;
+}
 
 /**
  * @param {Beads} v @param {Context | AsyncContext} cx
- * @param {Verb} verb @param {string} id @param {any} [value] the priority or the reason
+ * @param {Verb} verb @param {string} id the bead the control was drawn for @param {any} [value] the priority or the reason
  */
 export function write(v, cx, verb, id, value) {
-  const no = locked(v) ?? unfit(v.model, verb, id, value);
-  if (no) { v.say(no, { bad: true }); cx.notify(); return; }
-  const mine = lock = { id, owner: v, at: Date.now() };
-  const sameFolder = v.guard(), before = /** @type {Model} */ (v.model), name = before.short(id);
-  const draft = draftKey(v, id);
+  cx.notify();
+  if (id === v.shown && introduced(v)) return;
+  const { model, place } = v, name = model?.short(id) ?? id, bead = model?.byId.get(id);
+  const no = locked(v) ?? (id === v.shown ? null : `${name} is not the bead shown any more`)
+    ?? unfit(bead, model?.columnOf(id) === "ready", { verb, id, name, value });
+  if (no || !model || !place?.where) { v.say(no ?? "The beads are not read yet", { bad: true }); return; }
+  /** @type {Order} */
+  const order = { verb, id, name, value, path: place.where.path, cwd: place.cwd };
+  const { db } = v, { on } = place, sameFolder = v.guard();
+  /** @type {Request} */
+  const mine = lock = { id, verb, owner: v, sent: false, flying: false, until: 0 };
+  orphan = false;
   v.trouble = null;
   v.result = null;
-  cx.notify();
   cx.spawn(async (/** @type {AsyncContext} */ cx) => {
-    try {
-      const outcome = await v.bdTurn(cx, async (exec, bd, cwd) => {
-        // It waited for its turn: what was true at the press may not be any more.
-        v.moved(cx);
-        const late = !sameFolder() ? "The folder changed, so nothing was written" : readOnly(v.state) ?? unfit(v.model, verb, id, value);
-        return late || !bd || !cwd ? /** @type {Outcome} */ ({ kind: "unsent", text: late ?? "bd not found" }) : send(exec, argvOf(bd, verb, id, value), cwd);
-      });
-      if (outcome.kind === "unsent") { v.say(outcome.text, { bad: true }); return; }
-      if (outcome.kind === "done" && verb === "close") drafts.delete(draft);
-      const head = outcome.kind === "refused" ? `bd refused to ${verb === "priority" ? "change" : verb} ${name}` : `No answer from bd about ${name}`;
-      if (outcome.kind !== "done" && sameFolder()) {
-        const { text } = outcome;
-        v.trouble = { id, head, text, kind: outcome.kind === "unknown" ? "other" : /blocked by/.test(text) ? "blocked" : /open child/.test(text) ? "children" : "other" };
-        v.say(head, { bad: true, id });
-        cx.notify();
-      }
-      if (sameFolder()) await v.beadsLane.ask(cx);
-      if (!sameFolder()) {
-        // Another repo is on screen: the full ID says which bead this is about.
-        v.say(outcome.kind === "done" ? `${id}: ${verb} done` : `${head} (${id})`, { bad: outcome.kind !== "done" });
-        return;
-      }
-      const after = v.state.kind === "ready" ? v.model : null, reached = holds(verb, after?.byId.get(id), value);
-      if (outcome.kind === "done") {
-        if (v.closing === id) v.endClose();
-        v.say(after ? told(verb, id, value, before, after) : `bd did it, but reading ${name} again failed`, { bad: !after, id });
-        if (v.shown === id && !v.parent) v.reveal = true;
-      } else if (outcome.kind === "unknown" && after) {
-        if (reached) {
-          v.trouble = null;
-          if (verb === "close") { drafts.delete(draft); if (v.closing === id) v.endClose(); }
-        }
-        v.say(`${head} · it now reads ${stands(after, id)}`, { bad: true, id });
-      } else v.say(head, { bad: true, id });
-    } finally {
+    let done = false;
+    try { done = await finish(v, cx, order, model, db, () => run(v, cx, order, on, mine, sameFolder)); }
+    finally {
       if (lock === mine) lock = null;
+      const leave = v.leaving;
+      v.leaving = null;
+      // A refusal has to be seen, so the board then stays.
+      if (leave && done) leave();
       cx.notify();
     }
   });
 }
 
-// ── What the controls and keys do ─────────────────────────────────────────
+/** Waits for bd, looks again and sends. @param {Beads} v @param {AsyncContext} cx @param {Order} order @param {string | null} on @param {Request} mine @param {() => boolean} sameFolder */
+function run(v, cx, order, on, mine, sameFolder) {
+  return v.inTurn(on, cx, (exec, bd) => {
+    /** @type {Exec} */
+    const out = (argv, cwd) => {
+      mine.sent = mine.flying = true;
+      mine.until = Date.now() + COMMAND;
+      const result = exec(argv, cwd, true), landed = () => { mine.flying = false; };
+      result.then(landed, landed);
+      return result;
+    };
+    return carryOut(exec, out, bd ?? "bd", order, () => {
+      v.moved(cx);
+      if (lock !== mine) return "The write was given up";
+      return bd ? sameFolder() ? closedTo(v) : "The folder changed" : "bd not found";
+    });
+  });
+}
 
-/** @param {Beads} v @param {Context} cx */
-export function claim(v, cx) { if (v.shown) write(v, cx, "claim", v.shown); }
-/** @param {Beads} v @param {Context} cx */
-export function reopen(v, cx) { if (v.shown) write(v, cx, "reopen", v.shown); }
-
-/** Opens the reason field for the bead shown. @param {Beads} v @param {Context} cx */
-export function askClose(v, cx) {
-  const id = v.shown, no = locked(v);
-  if (!id || v.model?.byId.get(id)?.status === "closed") return;
-  if (no) v.say(no, { bad: true });
-  else {
-    v.panel = true;
-    v.focus = "list";
-    v.closing = id;
-    v.reason.set_value(draftOf(v, id));
-    v.reason.focus();
-    v.reasoning = true;
+/**
+ * Reads the beads again and says what became of the write.
+ * @param {Beads} v @param {AsyncContext} cx @param {Order} order @param {Model} before @param {string | null} db
+ * @param {() => ReturnType<typeof carryOut>} go @returns {Promise<boolean>} the bead is as the write wanted it
+ */
+async function finish(v, cx, order, before, db, go) {
+  const { verb, id, name, value } = order, outcome = await go();
+  const head = outcome.kind === "refused" ? `bd refused to ${verb === "priority" ? "change" : verb} ${name}` : `No answer from bd about ${name}`;
+  if (outcome.kind === "unsent") v.say(outcome.text, { bad: true });
+  else if (outcome.kind !== "done" && v.db === db) {
+    const { kind, text } = outcome;
+    v.trouble = { id, head, text, kind: kind === "unknown" ? "other" : /blocked by/.test(text) ? "blocked" : /open child/.test(text) ? "children" : "other" };
+    v.say(head, { bad: true, id });
   }
   cx.notify();
+  await v.reread(cx);
+  if (outcome.kind === "unsent") { v.say(outcome.text, { bad: true }); return false; }
+  if (v.db !== db) {
+    // Other beads are on screen: the full ID says which bead this is about.
+    v.say(outcome.kind === "done" ? `${id}: bd accepted the ${verb}` : `${head} (${id})`, { bad: outcome.kind !== "done" });
+    return outcome.kind === "done";
+  }
+  const after = v.state.kind === "ready" ? v.model : null, bead = after?.byId.get(id), reached = holds(order, bead);
+  if (verb === "close") {
+    const key = draftKey(db, id);
+    // Typed further since, here or in another copy: that is a new draft.
+    if (reached && drafts.get(key) === value) drafts.delete(key);
+    else if (!reached && !drafts.has(key)) drafts.set(key, value);
+    if (bead?.status === "closed" && v.closing === id) { v.endClose(); v.settleSel(); }
+  }
+  if (outcome.kind === "refused") v.say(head, { bad: true, id });
+  else if (!after) v.say(outcome.kind === "done" ? `bd accepted it, but reading ${name} again failed` : head, { bad: true, id });
+  else if (outcome.kind === "done") {
+    v.say(reached ? told(order, before, after) : `bd accepted it, but ${name}: ${stands(order, after)}`, { bad: !reached, id });
+    if (v.shown === id && !v.parent) v.reveal = true;
+  } else {
+    if (reached) v.trouble = null;
+    v.say(`${head} · ${stands(order, after)}`, { bad: true, id });
+  }
+  return reached;
+}
+
+// ── What the controls and keys do ─────────────────────────────────────────
+
+/** Opens the reason field for a bead shown. @param {Beads} v @param {string} id @param {Context} cx */
+export function askClose(v, id, cx) {
+  cx.notify();
+  if (id !== v.shown || introduced(v)) return;
+  const no = locked(v);
+  if (v.model?.byId.get(id)?.status === "closed") return;
+  if (no) { v.say(no, { bad: true }); return; }
+  v.showPanel(cx);
+  v.focus = "list";
+  v.closing = id;
+  v.reason.set_value(draftOf(v, id));
+  v.reason.focus();
+  v.reasoning = true;
 }
 
 /** An epic whose beads are all closed goes through the same field. @param {Beads} v @param {string} id @param {Context} cx */
@@ -202,19 +192,20 @@ export function askCloseEpic(v, id, cx) {
   const no = locked(v);
   if (no) { v.say(no, { bad: true }); cx.notify(); return; }
   v.showParent(id, cx);
-  askClose(v, cx);
+  askClose(v, id, cx);
 }
 
-/** @param {Beads} v @param {Context} cx */
+/** Sends the text this field shows, whatever another copy typed. @param {Beads} v @param {Context} cx */
 export function confirmClose(v, cx) {
-  // A bead that is no longer the one shown must not be closed by Enter.
-  if (v.closing && v.closing === v.shown && draftOf(v, v.closing).trim() && !writing()) write(v, cx, "close", v.closing, draftOf(v, v.closing));
+  const { closing } = v, text = v.reason.value();
+  if (closing && closing === v.shown && text.trim() && !writing()) write(v, cx, "close", closing, text);
 }
 
 /** Puts the field away; what was typed stays with the bead. @param {Beads} v @param {Context} cx */
 export function cancelClose(v, cx) {
   if (writing()) return;
   v.endClose();
+  v.settleSel();
   v.trouble = null;
   cx.notify();
 }

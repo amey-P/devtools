@@ -80,7 +80,8 @@ export function wrap2(title, width, size = CARD.size) {
  * @returns {CardLayout}
  */
 export function cardLayout(cache, bead, width) {
-  const key = width + " " + bead.id;
+  // The title too: a card on its way out is drawn with the one it had.
+  const key = JSON.stringify([width, bead.id, bead.title]);
   let card = cache.get(key);
   if (!card) {
     // Dragging the window's edge would otherwise keep every width it passed.

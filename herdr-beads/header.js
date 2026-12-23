@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popup, Input } from "gpui-base";
 import { closeOverlay, props, run } from "herdr";
-import { askCloseEpic, locked } from "./actions.js";
+import { askCloseEpic, locked, writing } from "./actions.js";
 import { openGit } from "./open.js";
 import { agentName, epicChips, hereLine, repoLine, PAD } from "./rows.js";
 import { age, button, cut, fill, icon, mono, press, swallow, txt } from "./ui.js";
@@ -14,16 +14,23 @@ import { age, button, cut, fill, icon, mono, press, swallow, txt } from "./ui.js
 
 const FILL = /** @type {const} */ ({ duration: 160, easing: "ease-out" });
 
-export function closeBoard() {
-  const id = props()?.overlay;
-  if (id) closeOverlay(id);
+/**
+ * Closes the board, after what `first` does. While its own write is going on it
+ * waits: the answer would be lost with it. A write that goes wrong keeps it open.
+ * @param {Beads} v @param {() => void} [first]
+ */
+export function closeBoard(v, first) {
+  const leave = () => {
+    first?.();
+    const id = props()?.overlay;
+    if (id) closeOverlay(id);
+  };
+  if (writing()?.owner === v) v.leaving = leave;
+  else leave();
 }
 
-/** The board covers the terminal, so it gets out of the way. @param {string} terminal */
-function focusTerminal(terminal) {
-  run("agent.focus", { terminal });
-  closeBoard();
-}
+/** The board covers the terminal, so it gets out of the way. @param {Beads} v @param {string} terminal */
+const focusTerminal = (v, terminal) => closeBoard(v, () => run("agent.focus", { terminal }));
 
 /** @param {string} id @param {string} name @param {string} tip @param {Theme} t @param {(cx: Context) => void} act */
 const iconButton = (id, name, tip, t, act) =>
@@ -64,7 +71,7 @@ export function gitRows(v, narrow, t) {
   first.child(rest);
   if (root) first.child(iconButton("git", "tree", "Open Git", t, open(root)));
   first.child(iconButton("refresh", "re", "Read again", t, (cx) => v.refresh(cx)))
-    .child(iconButton("close", "x", "Back to the terminal", t, closeBoard));
+    .child(iconButton("close", "x", "Back to the terminal", t, () => closeBoard(v)));
 
   const line = repoLine(git.rows, git.agents);
   if (!git.rows.length) return [first];
@@ -78,7 +85,7 @@ export function gitRows(v, narrow, t) {
     if (w.op) second.child(dot()).child(txt(w.op, t.muted));
     if (w.conflicts) second.child(dot()).child(txt(`${w.conflicts} conflict${w.conflicts === 1 ? "" : "s"}`, t.error));
     const agent = w.blocked;
-    if (agent) second.child(dot()).child(link("blocked-" + i, agentName(agent) + " blocked", t.blocked, "Focus this terminal", t, () => focusTerminal(agent.terminal)));
+    if (agent) second.child(dot()).child(link("blocked-" + i, agentName(agent) + " blocked", t.blocked, "Focus this terminal", t, () => focusTerminal(v, agent.terminal)));
   }
   if (line.trouble.length > most) second.child(txt(`+${line.trouble.length - most} more`, t.muted));
   second.child(div().flex_1().min_w(0));
@@ -97,7 +104,7 @@ function agentsMenu(v, line, t) {
   return popup.content(menuBox("agents-menu", 440, t).children(line.agents.map(({ agent, branch }) => {
     const color = agent.status === "blocked" ? t.blocked : t.dim;
     return press(h_flex().h(28).flex_none().px(7).gap(8).items_center().rounded(4), "agent-" + agent.terminal, "Focus " + agentName(agent),
-      () => { v.menu = null; focusTerminal(agent.terminal); })
+      () => { v.menu = null; focusTerminal(v, agent.terminal); })
       .hover((s) => s.bg(t.hover))
       .child(txt(agentName(agent), t.foreground)).child(fill(agent.title ?? "", t.muted))
       .child(cut(branch, t.dim, 12).max_w(150)).child(txt(agent.status ?? "", color, 12));

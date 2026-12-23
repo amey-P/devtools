@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { READ } from "../../herdr-git/load.js";
-import { loadCommitLinks, refsKey, findIds, findHashes, LOG_LIMIT } from "../commits.js";
+import { loadCommitLinks, findIds, findHashes, LOG_LIMIT } from "../commits.js";
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@example.com" };
@@ -35,12 +35,14 @@ const hashes = (links, id) => (links.get(id) ?? []).map((c) => c.hash);
 
 test("only whole IDs match", () => {
   const ids = new Set(["demo-3ol", "demo-3ol.3"]);
-  const found = (text) => findIds(text, ids, "demo");
+  const found = (text) => findIds(text, ids);
   for (const text of ["demo-3ol", "fixes demo-3ol.", "(demo-3ol)", "demo-3ol, then", "demo-3ol: x", "beads/demo-3ol"])
     assert.deepEqual(found(text), ["demo-3ol"], text);
   for (const text of ["demo-3ola", "xdemo-3ol", "x-demo-3ol", "demo-3ol-fix", "demo-3ol_2", "demo-3ol.4", "demo-3ol.3-fix"])
     assert.deepEqual(found(text), [], text);
   assert.deepEqual(found("demo-3ol.3."), ["demo-3ol.3"]);
+  const odd = new Set(["my_app-1", "a-b-c2", "other-9"]);
+  assert.deepEqual(findIds("my_app-1, a-b-c2 and other-9", odd), [...odd], "IDs need not share a prefix");
 });
 
 test("hash words are 7 to 40 hex digits standing alone", () => {
@@ -59,7 +61,7 @@ test("links come from subjects and bodies on every branch, newest first, once ea
   r.sh(["config", "log.showSignature", "true"]);
   r.sh(["checkout", "-q", "main"]);
 
-  const links = await loadCommitLinks(r.git, [bead("demo-3ol", `done in ${first.slice(0, 9)}`), bead("demo-b2"), bead("demo-none")], "demo");
+  const links = await loadCommitLinks(r.git, [bead("demo-3ol", `done in ${first.slice(0, 9)}`), bead("demo-b2"), bead("demo-none")]);
   assert.deepEqual(hashes(links, "demo-3ol"), [side, second, first]);
   assert.deepEqual(hashes(links, "demo-b2"), [second]);
   assert.equal(links.has("demo-none"), false);
@@ -79,7 +81,7 @@ test("close reasons link confirmed commits, past the log limit and off the branc
   r.sh(["branch", "cafe123", "main"]);
 
   const reason = `${old.slice(0, 7)} ${loose} ${old} deadbee ${blob.slice(0, 10)} ${tree.slice(0, 10)} cafe123`;
-  const links = await loadCommitLinks(r.git, [bead("demo-a", reason), bead("demo-b", "deadbee only")], "demo");
+  const links = await loadCommitLinks(r.git, [bead("demo-a", reason), bead("demo-b", "deadbee only")]);
   assert.deepEqual(hashes(links, "demo-a"), [loose, old]);
   assert.equal(links.has("demo-b"), false);
   assert.equal(r.calls.length, 2);
@@ -99,28 +101,13 @@ test("an ambiguous hash is skipped and the rest still link", async (t) => {
       for (const twin of [seen.get(key), body]) r.sh(["hash-object", "-t", "commit", "-w", "--stdin"], twin);
     } else seen.set(key, body);
   }
-  const links = await loadCommitLinks(r.git, [bead("demo-a", `${prefix} and ${good}`)], "demo");
+  const links = await loadCommitLinks(r.git, [bead("demo-a", `${prefix} and ${good}`)]);
   assert.deepEqual(hashes(links, "demo-a"), [good]);
 });
 
 test("an empty repo gives no links and a failing git rejects", async (t) => {
   const r = repo(t);
-  assert.equal((await loadCommitLinks(r.git, [bead("demo-a", "abcdef1")], "demo")).size, 0);
-  assert.equal(await refsKey(r.git), "");
+  assert.equal((await loadCommitLinks(r.git, [bead("demo-a", "abcdef1")])).size, 0);
   const broken = async () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository\n" });
-  await assert.rejects(loadCommitLinks(broken, [], "demo"), /Commit links: fatal: not a git repository/);
-  await assert.rejects(refsKey(broken), /not a git repository/);
-});
-
-test("refsKey changes with branch tips and nothing else", async (t) => {
-  const r = repo(t);
-  r.commit("one");
-  const key = await refsKey(r.git);
-  r.sh(["tag", "v1"]);
-  assert.equal(await refsKey(r.git), key);
-  r.sh(["branch", "side"]);
-  const two = await refsKey(r.git);
-  assert.notEqual(two, key);
-  r.commit("two");
-  assert.notEqual(await refsKey(r.git), two);
+  await assert.rejects(loadCommitLinks(broken, []), /Commit links: fatal: not a git repository/);
 });

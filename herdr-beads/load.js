@@ -132,14 +132,24 @@ export async function where(exec, bd, cwd) {
 export async function loadSnapshot(exec, bd, cwd, at, now = Date.now) {
   // One after the other: bd locks its database, so two at once wait on each other and take longer.
   const list = await read(exec, bd, ["list", "--all", "--brief", "--limit", "0"], cwd);
-  const ready = await read(exec, bd, ["ready", "--brief", "--limit", "0"], cwd);
-  return { where: at, beads: parseList(list), ready: parseReady(ready), at: now() };
+  const ready = await loadReady(exec, bd, cwd);
+  return { where: at, beads: parseList(list), ready, at: now() };
 }
 
 /** @param {Exec} exec @param {string} bd @param {string} cwd @param {string} id @returns {Promise<BeadDetail | null>} */
 export async function loadDetail(exec, bd, cwd, id) {
   return parseDetail(await read(exec, bd, ["list", "--all", "--id", checkId(id)], cwd));
 }
+
+/** One bead as bd has it now, or null. bd takes a part of an ID for the whole one when it writes, so only the very same ID counts.
+ * @param {Exec} exec @param {string} bd @param {string} cwd @param {string} id @returns {Promise<Bead | null>} */
+export async function loadBead(exec, bd, cwd, id) {
+  const found = parseList(await read(exec, bd, ["list", "--all", "--id", checkId(id)], cwd));
+  return found.length === 1 && found[0].id === id ? found[0] : null;
+}
+
+/** @param {Exec} exec @param {string} bd @param {string} cwd */
+export const loadReady = async (exec, bd, cwd) => parseReady(await read(exec, bd, ["ready", "--brief", "--limit", "0"], cwd));
 
 /** The next state. A failed read keeps the last good one, marked stale.
  * @param {BeadsState} previous @param {LoadResult} result @returns {BeadsState} */

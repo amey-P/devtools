@@ -26,12 +26,10 @@ const pane = (terminal, name, more = {}) => ({ pane: "p" + terminal, tab: "t1", 
 /** A board opened from terminal t1. The board then has the keyboard. */
 async function open(seen = [pane("t1", "Claude Code", { focused: true, title: "mine" }), pane("t2", "zsh")]) {
   const beads = [row("demo-1", { title: "Fix\nit" })];
-  const m = await mount({ exec: bd({ "/repo": { beads, ready: ["demo-1"] } }).exec, props: { overlay: "o1" }, });
-  m.panes = seen;
-  m.view.terminal = "t1";
-  m.keyboard = { tab: "t1", pane: null, terminal: null, shown: null, cwd: null };
+  const m = await mount({ exec: bd({ "/repo": { beads, ready: ["demo-1"] } }).exec, props: { overlay: "o1" }, more: { panes: seen } });
+    m.keyboard = { tab: "t1", pane: null, terminal: null, shown: null, cwd: null };
   await m.draw(); await m.draw();
-  m.press = async (key) => { boardKey(m.view, { key, keystroke: key, modifiers: {} }, m.cx); await m.draw(); };
+  m.press = async (key) => { m.in(() => boardKey(m.view, { key, keystroke: key, modifiers: {} }, m.cx)); await m.draw(); };
   /** Lets the waits of a paste pass. */
   m.wait = async (times) => { for (let i = 0; i < times; i++) { m.fire(30); await m.draw(); } };
   m.commands = () => m.ran.map(([name]) => name);
@@ -40,7 +38,7 @@ async function open(seen = [pane("t1", "Claude Code", { focused: true, title: "m
 
 test("focus first, paste once that terminal has the keyboard, close last, never Enter", async () => {
   const m = await open();
-  assert.match(m.get("paste").fields.tooltip, /Replaces the clipboard/);
+  assert.match(m.get("paste-demo-1").fields.tooltip, /Replaces the clipboard/);
   assert.ok(m.texts().includes("Paste into Claude Code"));
   await m.press("i");
   assert.deepEqual(m.ran, [["agent.focus", { terminal: "t1" }]]);
@@ -63,10 +61,20 @@ test("another terminal with the keyboard gets nothing", async () => {
   m.keyboard = { tab: "t1", pane: "pt2", terminal: "t2", shown: null, cwd: "/repo" };
   await m.press("i");
   await m.wait(40);
-  assert.deepEqual(m.commands(), ["agent.focus", "pane.focus"]);
-  assert.match(m.view.result.text, /not pasted/);
+  assert.deepEqual(m.commands(), ["agent.focus"]);
+  assert.match(m.view.result.text, /Not pasted: another terminal/);
   assert.deepEqual(m.closed, []);
   assert.equal(m.view.pasting, false);
+});
+
+test("a terminal that is in another folder by then gets nothing", async () => {
+  const m = await open();
+  await m.press("i");
+  m.keyboard = { tab: "t1", pane: "pt1", terminal: "t1", shown: null, cwd: "/elsewhere" };
+  await m.wait(1);
+  assert.deepEqual(m.commands(), ["agent.focus"]);
+  await m.draw();
+  assert.ok(m.texts().includes("Not pasted: the folder changed"), "said, whatever that folder has");
 });
 
 test("no paste without the clipboard, and none after it changed", async () => {
@@ -86,7 +94,7 @@ test("no paste without the clipboard, and none after it changed", async () => {
 
 test("a terminal that is gone has no button, and its key does nothing", async () => {
   const m = await open([pane("t2", "zsh")]);
-  assert.equal(m.get("paste"), undefined);
+  assert.equal(m.get("paste-demo-1"), undefined);
   await m.press("i");
-  assert.deepEqual([m.view.result.text, m.commands(), m.clipboard], ["The terminal is gone", [], ""]);
+  assert.deepEqual([m.view.result.text, m.commands(), m.clipboard], ["No terminal to paste into", [], ""]);
 });

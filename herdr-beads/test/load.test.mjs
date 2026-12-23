@@ -79,13 +79,18 @@ test("settle keeps the last good read", () => {
   assert.deepEqual(settle(good, { kind: "no-beads" }), { kind: "no-beads" });
 });
 
-const installed = (() => { try { execFileSync("bd", ["--version"]); return true; } catch { return false; } })();
+const env = { ...process.env, BD_ACTOR: "tester" };
+delete env.BEADS_DIR;
+delete env.BEADS_DB;
+// bd looks for a database even for its version: not in the repo the tests run from.
+const installed = (() => {
+  const cwd = mkdtempSync(join(tmpdir(), "beads-probe-"));
+  try { execFileSync("bd", ["--version"], { cwd, env }); return true; } catch { return false; } finally { rmSync(cwd, { recursive: true, force: true }); }
+})();
 
 test("against a real throwaway repo", { skip: !installed && "bd not installed" }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "beads-load-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { ...process.env, BD_ACTOR: "tester" };
-  delete env.BEADS_DIR;
   const exec = ([cmd, ...args], cwd) => new Promise((resolve, reject) => execFile(cmd, args, { cwd, env }, (e, stdout, stderr) =>
     e && typeof e.code !== "number" ? reject(e) : resolve({ code: e ? e.code : 0, stdout, stderr })));
   const run = async (...argv) => {
