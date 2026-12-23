@@ -5,6 +5,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 | Project | Installs | Into `$HERDR_APP_HOME` |
 |---|---|---|
 | `herdr-git/` | Git section in the minimal layout's sidebar, plus a full commit-graph window on ctrl-shift-g (see below) | `mods/git` |
+| `herdr-beads/` | Beads (`bd`) board for the focused repo, in a floating window on ctrl-shift-b | `mods/beads` |
 | `herdr-minimal/` | The minimal layout and the space-icons mod | `layouts/minimal.{json,svg}`, `mods/space-icons` |
 | `herdr-sidebar/` | Space-tree sidebar mod, used by the minimal layout | `mods/space-tree` |
 | `herdr-usage/` | Agent usage widget at the bottom of the minimal layout's sidebar, plus its settings page (ctrl-shift-u) (see below) | `mods/agent-usage`, `mods/usage-settings` |

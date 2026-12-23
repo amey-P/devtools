@@ -1,0 +1,22 @@
+{
+  "place": "none",
+  "focusable": true,
+  "title": "Beads",
+  "overlay": {
+    "kind": "window",
+    "width": 0.8,
+    "height": 0.8,
+    "key": "beads"
+  },
+  "palette": [
+    {
+      "title": "Beads: board",
+      "command": "mod.open",
+      "args": {
+        "name": "beads"
+      },
+      "group": "Beads",
+      "words": "bd issues tasks kanban ready blocked"
+    }
+  ]
+}

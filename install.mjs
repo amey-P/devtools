@@ -7,7 +7,7 @@
 //     status     what's installed, and whether it matches the repo
 //     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 //     uninstall  remove what this repo installed (layouts are left alone)
-//   targets: all (default) | git | minimal | sidebar | usage | fleet | peruse | plugins | links
+//   targets: all (default) | git | beads | minimal | sidebar | usage | fleet | peruse | plugins | links
 //   `all` is the Herdr mods and layouts only. plugins and links are opt-in and never part of it:
 //   plugins  coding-agent plugins from plugins/ (see scripts/plugins.mjs):
 //              install plugins <name> [claude|pi]   opt in (every agent on PATH, or one)
@@ -39,7 +39,7 @@ import { AGENTS, bumpPlugin, dependents, discover, installPlugins, statusPlugins
 
 const REPO = dirname(fileURLToPath(import.meta.url));
 const WIN = platform() === "win32";
-const TARGETS = ["git", "minimal", "sidebar", "usage", "fleet", "peruse"]; // what `all` means
+const TARGETS = ["git", "beads", "minimal", "sidebar", "usage", "fleet", "peruse"]; // what `all` means
 
 // ---------------------------------------------------------------- output
 
@@ -186,7 +186,7 @@ function mirror(src, dst, patterns) {
 /** @typedef {{ key: string, cmd: object, replace?: object }} Binding */
 /** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string }} Target */
 
-/** @type {Record<"git" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
+/** @type {Record<"git" | "beads" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
 const SPEC = {
   git: {
     mods: [{ name: "git", src: "herdr-git", exclude: ["sync.sh", "test"] }],
@@ -194,6 +194,10 @@ const SPEC = {
     // sidebar, and this key opens the full view (with the graph) as a window. Only the old pane binding is migrated.
     bindings: [{ key: "ctrl-shift-g", cmd: { command: "mod.open", args: { name: "git" } },
       replace: { command: "pane.split", args: { direction: "right", mod: "git" } } }],
+  },
+  beads: {
+    mods: [{ name: "beads", src: "herdr-beads", exclude: ["sync.sh", "test"] }],
+    bindings: [{ key: "ctrl-shift-b", cmd: { command: "mod.open", args: { name: "beads" } } }],
   },
   minimal: {
     mods: [{ name: "space-icons", src: "herdr-minimal/space-icons", exclude: ["geo", "test"] }], // geo/: generated icons
