@@ -67,7 +67,7 @@ test("nav: an equal push after back keeps the forward entries", async () => {
   assert.deepEqual(nav.forward(), a);
 });
 
-test("nav: equality compares view, target path and sel only", async () => {
+test("nav: equality ignores unrelated metadata", async () => {
   const nav = await createNav(overview);
   nav.push({ view: "worktree", target: { path: "/r/wt", name: "x", extra: 1 }, sel: "A", other: 1 });
   nav.push({ view: "worktree", target: { path: "/r/wt", name: "y", extra: 2 }, sel: "A", other: 2 });
@@ -127,4 +127,15 @@ test("nav: cap option is honoured", async () => {
   assert.equal(nav.back().sel, 2);
   assert.equal(nav.back().sel, 1);
   assert.equal(nav.back(), null);
+});
+
+test("Back restores the picked integration base, machine and traversal", async () => {
+  const start = { ...overview, choice: "plan/serve" };
+  const detail = { ...start, view: "detail", target: { path: "/r", on: "box" }, mode: "ahead" };
+  const nav = await createNav(start);
+  nav.push(detail);
+  nav.push({ ...detail, mode: "current" });
+  assert.equal(nav.back().mode, "ahead");
+  assert.equal(nav.back().choice, "plan/serve");
+  assert.equal(nav.forward().target.on, "box");
 });

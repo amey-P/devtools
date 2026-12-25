@@ -1,7 +1,7 @@
 // Which agents work in which worktree, and which worktree needs you first.
 // Pure (no herdr imports, callers pass panes() and spaces()) so it can be tested in Node.
+import { compact, plural } from "./ui.js";
 import { norm, samePath, within } from "./paths.js";
-import { dirtyCount } from "./load.js";
 
 /** @import { WorktreeSummary } from "./types" */
 /** @import { PaneInfo, SpaceInfo } from "herdr" */
@@ -34,56 +34,119 @@ export function agentsByWorktree(paths, panes, spaces, on) {
   return out;
 }
 
-/**
- * How much a worktree needs you, lower first: 0 conflicts or an operation in
- * progress, 1 an agent blocked, 2 an agent done, 3 uncommitted changes, 4 commits
- * the base lacks, 5 clean, 6 merged, missing or unreadable.
- * @param {WorktreeSummary} w
- * @param {{ status: string | null }[]} agents
- * @returns {number}
- */
-export function attention(w, agents) {
-  if (w.prunable || w.error) return 6;
-  if (w.op || (w.status?.conflicts.length ?? 0) > 0) return 0;
-  if (agents.some((a) => a.status === "blocked")) return 1;
-  if (agents.some((a) => a.status === "done")) return 2;
-  if (dirtyCount(w.status) > 0) return 3;
-  if (w.merged) return 6;
-  if ((w.base?.ahead ?? 0) > 0) return 4;
-  return 5;
+/** @param {import("./types").Status} status @param {boolean} [includeCount] */
+export function conflictSummary(status, includeCount = true) {
+  const files = status.conflicts;
+  if (!files.length) return "";
+  const paths = files.slice(0, 2).map(f => f.path).join(" · ");
+  return (includeCount ? plural(files.length, "conflict") + " · " : "") + paths + (files.length > 2 ? ` +${files.length - 2}` : "");
 }
 
-/**
- * The overview's order: the current checkout first, then by attention, then the latest commit.
- * @param {WorktreeSummary[]} list
- * @param {Map<string, { status: string | null }[]>} agents
- * @param {string | null} current
- * @returns {WorktreeSummary[]}
- */
-export function sortWorktrees(list, agents, current) {
-  const rank = new Map(list.map((w) => [w, attention(w, agents.get(w.path) ?? [])]));
-  return [...list].sort((a, b) =>
-    Number(samePath(b.path, current)) - Number(samePath(a.path, current))
-    || rank.get(a) - rank.get(b)
-    || (b.tip?.at ?? 0) - (a.tip?.at ?? 0));
+/** @param {import("./types").Operation} operation */
+export function operationLabel(operation) {
+  return { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect" }[operation.op] + " in progress";
+}
+
+/** @param {import("./types").Status | null} status @param {import("./types").Operation | null} operation */
+export function railMark(status, operation) {
+  if (status?.conflicts.length) return "!" + compact(status.conflicts.length);
+  if (operation) return operation.op[0].toUpperCase();
+  if (!status) return "?";
+  return status.changes.size ? compact(status.changes.size) : "✓";
+}
+
+/** @param {import("./types").Status} status */
+export function checkoutLabel(status) {
+  if (status.conflicts.length) return plural(status.conflicts.length, "conflict");
+  return status.changes.size ? status.changes.size + " changed" : "Clean";
+}
+
+/** @param {WorktreeSummary} w */
+export function stateLabel(w) {
+  if (w.status?.conflicts.length) return checkoutLabel(w.status);
+  if (w.op) return operationLabel(w.op);
+  if (w.error) return w.error;
+  return w.status ? checkoutLabel(w.status) : "Unknown";
+}
+
+const priority = { conflict: 0, operation: 1, blocked: 2, unknown: 3, dirty: 4, ahead: 5, clean: 6 };
+
+/** @param {WorktreeSummary} w @param {{ status: string | null }[]} agents @returns {keyof typeof priority} */
+export function attention(w, agents) {
+  if (w.status?.conflicts.length) return "conflict";
+  if (w.op) return "operation";
+  if (agents.some(a => a.status === "blocked")) return "blocked";
+  if (w.error || !w.status) return "unknown";
+  if (w.status.changes.size) return "dirty";
+  if (w.base?.ahead) return "ahead";
+  return "clean";
+}
+
+/** @param {WorktreeSummary[]} list @param {Map<string, { status: string | null }[]>} agents */
+export function sortWorktrees(list, agents) {
+  return list.map(w => ({ ...w, attention: attention(w, agents.get(w.path) ?? []) }))
+    .sort((a, b) => priority[a.attention] - priority[b.attention] ||
+      (b.tip?.at ?? 0) - (a.tip?.at ?? 0) || a.path.localeCompare(b.path));
 }
 
 /**
  * Totals for the overview header and the sidebar's summary row.
- * @param {{ path: string, dirty?: number | null, status?: import("./types").Status | null, op?: unknown, prunable: boolean }[]} list
+ * @param {{ path: string, dirty?: boolean | null, status?: import("./types").Status | null, op?: unknown, prunable: boolean }[]} list
  * @param {Map<string, { status: string | null }[]>} agents
  * @returns {{ count: number, dirty: number, conflicted: number, blocked: number, working: number }}
  */
 export function totals(list, agents) {
   let dirty = 0, conflicted = 0, blocked = 0, working = 0;
   for (const w of list) {
-    const n = w.status ? dirtyCount(w.status) : w.dirty ?? 0;
-    if (n > 0) dirty++;
-    if (w.op || (w.status?.conflicts.length ?? 0) > 0) conflicted++;
+    if (w.status ? w.status.changes.size > 0 : w.dirty) dirty++;
+    conflicted += w.status?.conflicts.length ?? 0;
     for (const a of agents.get(w.path) ?? []) {
       if (a.status === "blocked") blocked++;
       else if (a.status === "working") working++;
     }
   }
   return { count: list.length, dirty, conflicted, blocked, working };
+}
+
+/** @typedef {ReturnType<typeof sortWorktrees>[number]} DisplayRow */
+/** @typedef {{selected: string | null, expanded: string | null, preview: string | null, frozen: string[] | null, needsOnly: boolean, density: "auto" | "compact" | "relaxed"}} Review */
+/** @returns {Review} */
+export function newReview() {
+  return { selected: null, expanded: null, preview: null, frozen: null, needsOnly: false, density: "auto" };
+}
+
+/** @param {number} count @param {number} width @param {Review["density"]} [override] */
+export function density(count, width, override = "auto") {
+  if (width < 680) return "relaxed";
+  return override === "auto" ? (count >= 6 ? "compact" : "relaxed") : override;
+}
+
+/** Reconcile selection after filtering or removal. Keep the displayed sequence for input.
+ * @param {WorktreeSummary[]} list @param {Map<string, {status: string | null}[]>} agents
+ * @param {Review} review @param {DisplayRow[]} [previous] */
+export function reviewList(list, agents, review, previous = []) {
+  const all = sortWorktrees(list, agents);
+  if (review.frozen) {
+    const rank = new Map(review.frozen.map((p, i) => [p, i]));
+    all.sort((a, b) => (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity));
+    review.frozen = all.map(w => w.path);
+  }
+  const needs = all.filter(w => priority[w.attention] <= priority.unknown);
+  const rows = review.needsOnly ? needs : all;
+  if (!rows.some(w => w.path === review.selected)) {
+    const old = previous.findIndex(w => w.path === review.selected);
+    review.selected = rows[Math.max(0, Math.min(rows.length - 1, old))]?.path ?? null;
+  }
+  if (!rows.some(w => w.path === review.expanded)) review.expanded = null;
+  return { rows, needs: needs.length, total: totals(list, agents) };
+}
+
+/** @param {DisplayRow[]} rows @param {Review} review @param {number} delta */
+export function moveReview(rows, review, delta) {
+  if (!rows.length) return -1;
+  review.frozen ??= rows.map(w => w.path);
+  const index = rows.findIndex(w => w.path === review.selected);
+  const next = Math.max(0, Math.min(rows.length - 1, index + delta));
+  review.selected = rows[next].path;
+  return next;
 }

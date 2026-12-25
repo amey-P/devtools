@@ -21,10 +21,12 @@ export interface Status {
   /** null when detached. */
   branch: string | null;
   /** null before the first commit. */
-  oid: string | null;
+  oid: Oid | null;
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Unique Git paths. Group arrays below are projections of the same entries. */
+  changes: ReadonlyMap<string, readonly FileChange[]>;
   staged: FileChange[];
   modified: FileChange[];
   untracked: FileChange[];
@@ -42,7 +44,7 @@ export interface Ref {
   remote?: string;
   /** local / head refs: remotes whose branch of the same name points at the same commit. */
   synced?: string[];
-  /** A remote ref shown inside its local twin's pill instead. */
+  /** A remote ref shown inside its local twin's disclosure instead. */
   hidden?: boolean;
 }
 
@@ -68,6 +70,7 @@ export interface Detail {
   hash: string;
   wip?: boolean;
   loading?: boolean;
+  error?: string;
   message?: string;
   date?: string;
   committer?: string;
@@ -78,18 +81,16 @@ export interface Detail {
 
 // ---- graph.js ----------------------------------------------------------------------------------------------------
 
-/** A line segment through one half of a row, from lane `from` to lane `to`. color: a palette index. */
-export interface Segment { from: number; to: number; color: number; dash: boolean }
+/** A line segment through one half of a row, from lane `from` to lane `to`. */
+export interface Segment { from: number; to: number; trunk: boolean; dash: boolean }
 
-/** A row's stroke paths, grouped by color and dash (rowPaths()). color: a palette index. */
-export interface RowPath { color: number; path: import("gpui-kit").Path }
+/** A row's stroke paths, grouped by role and dash (rowPaths()). */
+export interface RowPath { trunk: boolean; path: import("gpui-kit").Path }
 
 /** One row of the laid-out graph. */
 export interface GraphRow {
   /** The commit's lane. */
   col: number;
-  /** The node's palette index. */
-  color: number;
   /** Segments in the top half (into the node or straight past). */
   top: Segment[];
   /** Segments in the bottom half (out to the parents or straight past). */
@@ -158,6 +159,7 @@ export interface Branch {
 
 /** One checkout from `git worktree list`. */
 export interface Worktree {
+  primary: boolean;
   path: string;
   head: string | null;
   branch: string | null;
@@ -165,8 +167,8 @@ export interface Worktree {
   detached: boolean;
   locked: boolean;
   prunable: boolean;
-  /** Changed tracked files, null when not read. */
-  dirty: number | null;
+  /** Presence only, including untracked paths. Null when not read. */
+  dirty: boolean | null;
 }
 
 /** One `git stash list` entry. */
@@ -204,8 +206,6 @@ export interface RecentCommit {
   /** Committer time, seconds. */
   at: number;
   subject: string;
-  /** Not on the upstream yet. */
-  unpushed: boolean;
 }
 
 /** loadInsight(): what the sidebar shows beyond the status. */
@@ -214,17 +214,16 @@ export interface Insight {
   recent: RecentCommit[];
   /** Upstream commits HEAD doesn't have, newest first. */
   incoming: RecentCommit[];
-  /** Commits per day for the last 14 days, oldest first (the last is today). */
-  activity: number[];
-  /** Commits reachable from HEAD. */
-  total: number;
-  /** HEAD against the base branch, null when there is none. */
-  base: BaseDelta | null;
 }
 
-/** A checkout against the base branch (loadBase()). */
+export type Oid = string & { readonly __oid: unique symbol };
+export type Base =
+  | { kind: "none"; reason: "missing" | "invalid" }
+  | { kind: "resolved"; ref: string; name: string; oid: Oid; source: "config" | "local" | "remote-fallback" | "picker" };
+export type Range = { base: Oid; head: Oid };
+export type Mode = "current" | "all" | "ahead";
 export interface BaseDelta {
-  /** The base branch, e.g. "origin/main". */
+  range: Range;
   ref: string;
   /** Commits on HEAD that the base doesn't have. */
   ahead: number;
@@ -232,21 +231,24 @@ export interface BaseDelta {
   behind: number;
 }
 
-/** One checkout as the worktree overview shows it (loadWorktreeSummary()). */
-export interface WorktreeSummary extends Worktree {
-  /** Its own git dir (…/.git/worktrees/<name>, or the shared one for the main checkout). */
-  gitDir: string | null;
-  status: Status | null;
-  /** Lines added and removed against HEAD, staged and not. */
-  add: number;
-  del: number;
-  base: BaseDelta | null;
-  /** On a branch with nothing the base lacks and a clean tree: done, safe to remove. */
-  merged: boolean;
-  /** No commits of its own yet (a branch just made for an agent), dirty or not. */
-  fresh: boolean;
-  tip: { subject: string; at: number } | null;
-  op: Operation | null;
-  /** Why it couldn't be read. */
-  error: string | null;
+export interface Runners {
+  git: RunIn;
+  gitAt: (path: string, args: string[]) => Promise<ExecResult>;
+  read: ReadFile;
 }
+
+export type WorktreeSummary = Worktree & (
+  | { kind: "unreadable" | "missing" | "unscanned"; error: string; status?: never; tip?: never; op?: never; base?: never }
+  | { kind: "read"; status: Status; tip: Tip | null; op: Operation | null; base: BaseDelta | null; error: string | null }
+);
+export interface Subject extends Tip { hash: Oid }
+export interface Tip { subject: string; at: number }
+export type ScanRequest = { surface: "sidebar" | "window"; drill: boolean; incoming?: boolean; mode: Mode | "auto"; choice: string | null };
+type Current = { status: Status | null; op: Operation | null; delta: BaseDelta | null };
+export type Page = { refs: RefsState; base: Base } & (
+  | { kind: "overview"; rows: WorktreeSummary[] }
+  | (Current & { kind: "sidebar"; insight: Insight | null })
+  | (Current & { kind: "detail"; mode: Mode; commits: Commit[] })
+);
+export type Read<T> = { kind: "ok"; value: T } | { kind: "failed"; error: string };
+export type Scan<T> = Read<T> | { kind: "stale"; value: T; error: string };

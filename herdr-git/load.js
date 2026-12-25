@@ -1,8 +1,8 @@
 // Reads repository state with git, no herdr imports: each loader gets a
 // `git(args)` already bound to the repo's folder and machine. Parsers are pure.
-import { norm, join, base, samePath, resolve } from "./paths.js";
+import { norm, join, base, samePath } from "./paths.js";
 
-/** @import { Repo, RunIn, ReadFile, Status, NumStat, Ref, Commit, Branch, Worktree, Stash, Operation, RefsState, RecentCommit, Insight, WorktreeSummary } from "./types" */
+/** @import { Repo, RunIn, ReadFile, Status, NumStat, Ref, Commit, Branch, Worktree, Stash, Operation, RefsState, RecentCommit, Insight, Base, BaseDelta, Oid, Range } from "./types" */
 
 // Reads write nothing under .git (no index refresh, lock or fsmonitor
 // cookie), so the folder watch never sees our own reads.
@@ -13,18 +13,40 @@ const US = "\x1f", RS = "\x1e";
 /** @param {string} text @returns {string[]} */
 const lines = (text) => text.split(/\r?\n/).filter(Boolean);
 
+/** @param {string} text @returns {Oid | null} */
+const fullOid = text => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text) ? /** @type {Oid} */ (text) : null;
+
 /** @param {string} text @returns {Status} */
 export function parseStatus(text) {
+  /** @type {Map<string, import("./types").FileChange[]>} */
+  const changes = new Map();
   /** @type {Status} */
-  const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [] };
+  const out = { changes, branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], modified: [], untracked: [], conflicts: [] };
+  /** @param {"staged"|"modified"|"untracked"|"conflicts"} group @param {string} path @param {string} code */
+  function record(group, path, code) {
+    if (!path || !code) throw new Error("Incomplete status record");
+    const file = { path, code };
+    const entries = changes.get(path) ?? [];
+    entries.push(file);
+    changes.set(path, entries);
+    out[group].push(file);
+  }
+  let sawHead = false, sawOid = false;
   const parts = text.split("\0");
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
     if (!line) continue;
     if (line.startsWith("# ")) {
       const [, k, ...v] = line.split(" ");
-      if (k === "branch.head") out.branch = v.join(" ") === "(detached)" ? null : v.join(" ");
-      else if (k === "branch.oid") out.oid = v[0] === "(initial)" ? null : v[0];
+      if (k === "branch.head") {
+        sawHead = Boolean(v[0]);
+        out.branch = v.join(" ") === "(detached)" ? null : v.join(" ");
+      } else if (k === "branch.oid") {
+        sawOid = true;
+        if (v[0] === "(initial)") continue;
+        out.oid = fullOid(v[0]);
+        if (!out.oid) throw new Error("Invalid HEAD");
+      }
       else if (k === "branch.upstream") out.upstream = v.join(" ");
       else if (k === "branch.ab") { out.ahead = Math.abs(+v[0]); out.behind = Math.abs(+v[1]); }
       continue;
@@ -33,22 +55,24 @@ export function parseStatus(text) {
     if (f[0] === "1" || f[0] === "2") {
       const xy = f[1], path = f.slice(f[0] === "1" ? 8 : 9).join(" ");
       if (f[0] === "2") i++; // the original path follows as its own entry
-      if (xy[0] !== ".") out.staged.push({ path, code: xy[0] });
-      if (xy[1] !== ".") out.modified.push({ path, code: xy[1] });
-    } else if (f[0] === "u") out.conflicts.push({ path: f.slice(10).join(" "), code: "U" });
-    else if (f[0] === "?") out.untracked.push({ path: line.slice(2), code: "?" });
+      if (xy[0] !== ".") record("staged", path, xy[0]);
+      if (xy[1] !== ".") record("modified", path, xy[1]);
+    } else if (f[0] === "u") record("conflicts", f.slice(10).join(" "), "U");
+    else if (f[0] === "?") record("untracked", line.slice(2), "?");
+    else throw new Error("Unrecognized status record");
   }
+  if (!sawHead || !sawOid || (!out.branch && !out.oid)) throw new Error("Missing status header");
   return out;
 }
 
 /** @param {string} text @returns {Record<string, NumStat>} */
 export function parseNumstat(text) {
   /** @type {Record<string, NumStat>} */
-  const stats = {};
+  const stats = Object.create(null);
   for (const entry of text.split("\0")) {
     const [a, d, ...rest] = entry.split("\t");
     if (!rest.length) continue;
-    stats[rest.join("\t").replace(/^\r?\n/, "")] = { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" };
+    stats[rest.join("\t")] = { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" };
   }
   return stats;
 }
@@ -71,7 +95,7 @@ export function parseRefs(text, remotes) {
       else refs.push({ kind: "local", name: raw });
     }
   }
-  // A remote branch on the same commit as its local twin rides inside the local pill.
+  // A remote branch on the same commit as its local twin is listed with the local ref.
   for (const r of refs) if (r.kind === "remote") {
     const twin = refs.find((l) => (l.kind === "local" || l.kind === "head") && l.name === r.name);
     if (twin) { twin.synced = (twin.synced ?? []).concat(r.remote); r.hidden = true; }
@@ -90,14 +114,14 @@ export function parseTrack(text) {
   return { ahead: a ? +a[1] : 0, behind: b ? +b[1] : 0, gone: text.trim() === "gone" };
 }
 
-export const BRANCH_FORMAT = ["%(refname:short)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(committerdate:unix)",
+export const BRANCH_FORMAT = ["%(refname)", "%(upstream:short)", "%(upstream:track,nobracket)", "%(committerdate:unix)",
   "%(objectname:short)", "%(worktreepath)", "%(HEAD)", "%(contents:subject)"].join("%1f");
 
 /** @param {string} text @returns {Branch[]} */
 export function parseBranches(text) {
   return lines(text).map((l) => {
     const [name, upstream, track, at, oid, worktree, head, subject] = l.split(US);
-    return { name, upstream: upstream || null, ...parseTrack(track ?? ""), at: +at || 0, oid: oid ?? "",
+    return { name: name.replace(/^refs\/heads\//, ""), upstream: upstream || null, ...parseTrack(track ?? ""), at: +at || 0, oid: oid ?? "",
       worktree: worktree ? norm(worktree) : null, head: head === "*", subject: subject ?? "" };
   });
 }
@@ -112,9 +136,9 @@ export function parseWorktrees(text) {
     if (!field) { cur = null; continue; }
     const sp = field.indexOf(" ");
     const k = sp < 0 ? field : field.slice(0, sp), v = sp < 0 ? "" : field.slice(sp + 1);
-    if (k === "worktree") { cur = { path: norm(v), head: null, branch: null, bare: false, detached: false, locked: false, prunable: false, dirty: null }; out.push(cur); continue; }
+    if (k === "worktree") { cur = { primary: out.length === 0, path: norm(v), head: null, branch: null, bare: false, detached: false, locked: false, prunable: false, dirty: null }; out.push(cur); continue; }
     if (!cur) continue;
-    if (k === "HEAD") cur.head = v;
+    if (k === "HEAD") cur.head = /^0+$/.test(v) ? null : v;
     else if (k === "branch") cur.branch = v.replace(/^refs\/heads\//, "");
     else if (k === "bare") cur.bare = true;
     else if (k === "detached") cur.detached = true;
@@ -148,8 +172,8 @@ export function parseLog(text, /** @type {string[]} */ remotes, /** @type {strin
   });
 }
 
-/** @param {Status} s @returns {number} */
-export const dirtyCount = (s) => (s ? s.staged.length + s.modified.length + s.untracked.length + s.conflicts.length : 0);
+/** @param {"all"|"normal"} mode */
+export const statusArgs = (mode) => ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=" + mode, "--no-renames"];
 
 /**
  * Lines added and removed across staged, modified and conflicted files (untracked have no counts).
@@ -173,26 +197,16 @@ export function changeTotals(s) {
 export async function loadStatus(repo, git) {
   if (!repo.root) return null;
   const [st, staged, unstaged] = await Promise.all([
-    git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames"]),
+    git(statusArgs("all")),
     git(["diff", "--cached", "--numstat", "-z", "--no-renames"]),
     git(["diff", "--numstat", "-z", "--no-renames"]),
   ]);
   if (st.code !== 0) throw new Error(st.stderr.trim() || "git status failed");
   const status = parseStatus(st.stdout);
-  const sStats = parseNumstat(staged.stdout), uStats = parseNumstat(unstaged.stdout);
+  const sStats = parseNumstat(output(staged, "Staged stats")), uStats = parseNumstat(output(unstaged, "Working stats"));
   for (const f of status.staged) Object.assign(f, sStats[f.path] ?? {});
   for (const f of [...status.modified, ...status.conflicts]) Object.assign(f, uStats[f.path] ?? {});
   return status;
-}
-
-/**
- * Where HEAD points, for repos without a status (bare).
- * @param {RunIn} git
- * @returns {Promise<{ branch: string | null, oid: string | null }>}
- */
-export async function loadHead(git) {
-  const [b, o] = await Promise.all([git(["symbolic-ref", "--quiet", "--short", "HEAD"]), git(["rev-parse", "--verify", "--quiet", "HEAD"])]);
-  return { branch: b.code === 0 ? b.stdout.trim() || null : null, oid: o.code === 0 ? o.stdout.trim() || null : null };
 }
 
 /**
@@ -202,50 +216,30 @@ export async function loadHead(git) {
  */
 export function parseTip(text) {
   const [subject, at] = text.trim().split("\x1f");
-  return subject ? { subject: subject.trim(), at: Number(at) || 0 } : null;
+  return at ? { subject: subject.trim() || "(no subject)", at: Number(at) } : null;
 }
 
-/**
- * The commit HEAD points at, for the sidebar strip (which never loads the log).
- * @param {RunIn} git
- * @returns {Promise<{ subject: string, at: number } | null>}
- */
-export async function loadTip(git) {
-  const r = await git(["log", "-1", "--format=%s%x1f%ct", "HEAD"]);
-  return r.code === 0 ? parseTip(r.stdout) : null;
+/** @param {import("./types").ExecResult} result @param {string} action */
+export function output(result, action) {
+  if (result.code !== 0) throw new Error(action + ": " + (result.stderr.trim() || "read failed"));
+  return result.stdout;
 }
 
-/**
- * Branches, worktrees, stashes, remotes and the latest tag.
- * @param {Repo} repo
- * @param {RunIn} git
- * @param {(path: string, args: string[]) => ReturnType<RunIn>} gitAt runs git in another folder on the same machine
- * @returns {Promise<RefsState>}
- */
-export async function loadRefs(repo, git, gitAt) {
-  const [br, wt, st, rm, tag] = await Promise.all([
+/** @param {Repo} repo @param {RunIn} git @param {Worktree[]} worktrees @param {boolean} detail @returns {Promise<RefsState>} */
+export async function loadRefs(repo, git, worktrees, detail) {
+  const [br, st, rm, tag] = await Promise.all([
     git(["for-each-ref", "refs/heads", `--format=${BRANCH_FORMAT}`]),
-    git(["worktree", "list", "--porcelain", "-z"]),
     git(["stash", "list", "--format=%gd%x1f%s%x1f%ct"]),
-    git(["remote", "-v"]),
-    git(["describe", "--tags", "--long"]),
+    detail ? git(["remote", "-v"]) : null,
+    detail ? git(["describe", "--tags", "--long"]) : null,
   ]);
-  const described = tag.code === 0 ? parseDescribe(tag.stdout) : null;
-  const branches = br.code === 0 ? parseBranches(br.stdout) : [];
-  // A bare repo's own entry is "checked out" nowhere: drop worktreepath that is the repo itself.
+  const described = tag?.code === 0 ? parseDescribe(tag.stdout) : null;
+  const branches = parseBranches(output(br, "Branches"));
   for (const b of branches) if (b.worktree && samePath(b.worktree, repo.commonDir)) b.worktree = null;
-  const worktrees = wt.code === 0 ? parseWorktrees(wt.stdout) : [];
-  // Dirty counts for the other checkouts (a few at a time).
-  await pool(worktrees.filter((w) => !w.bare && !w.prunable && !samePath(w.path, repo.root)).slice(0, MAX_WORKTREES), async (w) => {
-    try {
-      const r = await gitAt(w.path, ["status", "--porcelain", "-z", "--untracked-files=no"]);
-      if (r.code === 0) w.dirty = r.stdout.split("\0").filter(Boolean).length;
-    } catch { /* unreachable folder: leave unknown */ }
-  });
   return {
     branches, worktrees,
-    stashes: st.code === 0 ? parseStashes(st.stdout) : [],
-    remotes: rm.code === 0 ? parseRemotes(rm.stdout) : {},
+    stashes: parseStashes(output(st, "Stashes")),
+    remotes: rm ? parseRemotes(output(rm, "Remotes")) : {},
     tag: described?.tag ?? null,
     tagSince: described?.since ?? 0,
   };
@@ -269,32 +263,53 @@ export async function pool(items, fn, limit = PARALLEL) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-/**
- * The branch worktrees are compared with: `git config herdr.base`, else the
- * remote's default branch, else main, master or trunk. Null when none resolves.
- * @param {RunIn} git
- * @returns {Promise<string | null>}
- */
-export async function loadBase(git) {
-  /** @param {string[]} args */
-  const out = (args) => git(args).then((r) => (r.code === 0 ? r.stdout.trim() : ""), () => "");
-  const set = await out(["config", "--get", "herdr.base"]);
-  if (set) return set;
-  const remote = await out(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-  if (remote) return remote;
-  for (const name of ["main", "master", "trunk"]) if (await out(["rev-parse", "--verify", "--quiet", `refs/heads/${name}`])) return name;
-  return null;
+/** Resolve once per request. The picker stores a local name, never a revision expression.
+ * @param {RunIn} git @param {Branch[]} branches @param {string | null} choice @returns {Promise<Base>} */
+export async function resolveBase(git, branches, choice) {
+  const locals = new Set(branches.map(b => b.name));
+  /** @param {string} ref @param {"config"|"local"|"remote-fallback"|"picker"} source @returns {Promise<Base>} */
+  async function verify(ref, source) {
+    const result = await git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
+    const oid = result.code === 0 ? fullOid(result.stdout.trim()) : null;
+    if (!oid) return { kind: "none", reason: "invalid" };
+    return { kind: "resolved", ref, name: ref.replace(/^refs\/(heads|remotes)\//, ""), source, oid };
+  }
+  if (choice) return locals.has(choice) ? verify("refs/heads/" + choice, "picker") : { kind: "none", reason: "invalid" };
+  const config = await git(["config", "--get", "herdr.base"]);
+  if (config.code === 0) {
+    const value = config.stdout.trim();
+    if (!value) return { kind: "none", reason: "invalid" };
+    if (locals.has(value)) return verify("refs/heads/" + value, "config");
+    return verify(value.startsWith("refs/") ? value : "refs/remotes/" + value, "config");
+  }
+  if (config.code !== 1) output(config, "Base configuration");
+  const remote = await git(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+  const target = remote.code === 0 ? remote.stdout.trim() : "";
+  const counterpart = target.replace(/^refs\/remotes\/origin\//, "");
+  const local = [counterpart, "main", "master", "trunk"].find(name => locals.has(name));
+  if (local) return verify("refs/heads/" + local, "local");
+  if (target) return verify(target, "remote-fallback");
+  return { kind: "none", reason: "missing" };
 }
 
-/**
- * A linked worktree's `.git` file ("gitdir: …") → its own git dir. Null when it isn't one.
- * @param {string | null} text
- * @param {string} wtPath the worktree, which a relative gitdir is resolved against
- * @returns {string | null}
- */
-export function parseGitFile(text, wtPath) {
-  const m = /^gitdir:\s*(.+?)\s*$/m.exec(text ?? "");
-  return m ? resolve(m[1], wtPath) : null;
+/** @param {RunIn} git @param {Base} base @param {Status | null} status @returns {Promise<BaseDelta | null>} */
+export async function compare(git, base, status) {
+  if (base.kind === "none" || !status?.oid) return null;
+  if (status.branch && base.ref === "refs/heads/" + status.branch) {
+    if (status.oid !== base.oid) throw new Error("Base moved during scan");
+    return null;
+  }
+  const range = { base: base.oid, head: status.oid };
+  const lr = await git(["rev-list", "--left-right", "--count", `${range.base}...${range.head}`]);
+  const counts = parseLeftRight(output(lr, "Comparison"));
+  if (!counts) throw new Error("Invalid comparison");
+  return { ref: base.name, range, ...counts };
+}
+
+/** @param {Base} base */
+export function baseLabel(base) {
+  if (base?.kind !== "resolved") return "Choose base";
+  return "Base " + base.name + (base.source === "remote-fallback" ? " (remote)" : "");
 }
 
 /**
@@ -305,77 +320,6 @@ export function parseGitFile(text, wtPath) {
 export function parseLeftRight(text) {
   const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(text);
   return m ? { behind: +m[1], ahead: +m[2] } : null;
-}
-
-/**
- * The branch is the base branch (or the local twin of a remote one).
- * @param {string | null} branch
- * @param {string | null} baseRef
- * @returns {boolean}
- */
-export const isBaseBranch = (branch, baseRef) => Boolean(branch && baseRef && (baseRef === branch || baseRef.endsWith(`/${branch}`)));
-
-/**
- * Everything the overview shows about one checkout. Every read falls back to empty.
- * @param {Worktree} w
- * @param {Repo} repo
- * @param {string | null} baseRef
- * @param {(path: string, args: string[]) => ReturnType<RunIn>} gitAt
- * @param {ReadFile} read
- * @returns {Promise<WorktreeSummary>}
- */
-export async function loadWorktreeSummary(w, repo, baseRef, gitAt, read) {
-  /** @type {WorktreeSummary} */
-  const out = { ...w, gitDir: null, status: null, add: 0, del: 0, base: null, merged: false, fresh: false, tip: null, op: null, error: null };
-  if (w.bare || w.prunable) return out;
-  /** @param {string[]} args */
-  const run = (args) => gitAt(w.path, args).catch(/** @returns {import("./types").ExecResult} */ (e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
-  const gitFile = await Promise.resolve(read(join(w.path, ".git"))).catch(/** @returns {null} */ () => null);
-  // A main checkout's .git is a folder (reading it fails): its git dir is the shared one.
-  out.gitDir = parseGitFile(gitFile, w.path) ?? repo.commonDir;
-  const [st, num, lr, tip, op] = await Promise.all([
-    run(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--no-renames"]),
-    run(["diff", "--numstat", "-z", "--no-renames", "HEAD"]),
-    baseRef ? run(["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]) : Promise.resolve(null),
-    run(["log", "-1", "--format=%s%x1f%ct", "HEAD"]),
-    loadOperation({ ...repo, gitDir: out.gitDir }, read).catch(/** @returns {null} */ () => null),
-  ]);
-  if (st.code === 0) {
-    out.status = parseStatus(st.stdout);
-    const stats = parseNumstat(num.code === 0 ? num.stdout : "");
-    for (const s of Object.values(stats)) { out.add += s.add; out.del += s.del; }
-  } else out.error = st.stderr.trim() || "git status failed";
-  const counts = lr && lr.code === 0 ? parseLeftRight(lr.stdout) : null;
-  if (baseRef && counts) out.base = { ref: baseRef, ...counts };
-  out.tip = tip.code === 0 ? parseTip(tip.stdout) : null;
-  out.op = op;
-  out.merged = Boolean(out.base && !isBaseBranch(w.branch, baseRef) && out.base.ahead === 0 && out.status && dirtyCount(out.status) === 0);
-  // Nothing the base lacks also describes a branch nobody has committed to yet
-  // (an agent's new worktree). Its reflog has only the "branch: Created from" line.
-  if (out.merged) {
-    const log = await run(["reflog", "show", "-n", "2", "--format=%gs", `refs/heads/${w.branch}`]);
-    if (log.code === 0 && log.stdout.split("\n").filter(Boolean).length < 2) { out.merged = false; out.fresh = true; }
-  } else if (w.branch && out.base && !isBaseBranch(w.branch, baseRef) && out.base.ahead === 0) out.fresh = true;
-  return out;
-}
-
-/**
- * Every checkout of the repo, summarised a few at a time.
- * @param {Repo} repo
- * @param {string | null} baseRef
- * @param {RunIn} git
- * @param {(path: string, args: string[]) => ReturnType<RunIn>} gitAt
- * @param {ReadFile} read
- * @returns {Promise<WorktreeSummary[]>}
- */
-export async function loadOverview(repo, baseRef, git, gitAt, read) {
-  const wt = await git(["worktree", "list", "--porcelain", "-z"]);
-  if (wt.code !== 0) return [];
-  const list = parseWorktrees(wt.stdout).filter((w) => !w.bare).slice(0, MAX_WORKTREES);
-  /** @type {WorktreeSummary[]} */
-  const out = new Array(list.length);
-  await pool(list.map((w, i) => ({ w, i })), async ({ w, i }) => { out[i] = await loadWorktreeSummary(w, repo, baseRef, gitAt, read); });
-  return out;
 }
 
 /**
@@ -394,55 +338,27 @@ const RECENT_FORMAT = ["%h", "%an", "%ae", "%ct", "%s"].join("%x1f");
 export function parseRecent(text) {
   return lines(text).map((l) => {
     const [hash, author, email, at, subject] = l.split(US);
-    return { hash, author: author ?? "", email: email ?? "", at: +at || 0, subject: subject ?? "", unpushed: false };
+    return { hash, author: author ?? "", email: email ?? "", at: +at || 0, subject: subject ?? "" };
   }).filter((c) => c.hash);
 }
 
 /**
- * Commits per local calendar day for the last `days` days, oldest first (the last is today).
- * @param {number[]} times seconds since the epoch
- * @param {number} nowSec
- * @param {number} [days]
- * @returns {number[]}
- */
-export function bucketDays(times, nowSec, days = 14) {
-  const out = new Array(days).fill(0);
-  const today = new Date(nowSec * 1000); today.setHours(0, 0, 0, 0);
-  const start = today.getTime() / 1000;
-  for (const t of times) {
-    const back = t >= start ? 0 : Math.ceil((start - t) / 86400);
-    if (back < days) out[days - 1 - back]++;
-  }
-  return out;
-}
-
-/**
- * What the sidebar shows beyond the status: recent and incoming commits, the
- * last two weeks' activity and the commit count. Every read falls back to empty.
+ * Recent commits and optional incoming history for the sidebar.
  * @param {RunIn} git
  * @param {Status | null} status
- * @param {string | null} [baseRef] the branch to count ahead/behind against
+ * @param {boolean} [showIncoming]
  * @returns {Promise<Insight>}
  */
-export async function loadInsight(git, status, baseRef = null) {
+export async function loadInsight(git, status, showIncoming = false) {
   /** @param {string[]} args */
-  const out = (args) => git(args).then((r) => (r.code === 0 ? r.stdout : ""), () => "");
-  const [recent, incoming, times, total, lr] = await Promise.all([
-    out(["log", "-n", "6", `--format=${RECENT_FORMAT}`, "HEAD"]),
-    status?.behind ? out(["log", "-n", "4", `--format=${RECENT_FORMAT}`, "HEAD..@{u}"]) : Promise.resolve(""),
-    out(["log", "--since=14.days.ago", "--format=%ct", "HEAD"]),
-    out(["rev-list", "--count", "HEAD"]),
-    baseRef ? out(["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]) : Promise.resolve(""),
+  const out = (args) => git(args).then(r => output(r, "Recent history"));
+  const [recent, incoming] = await Promise.all([
+    out(["log", "-n", "6", `--format=${RECENT_FORMAT}`, status?.oid ?? "HEAD", "--"]),
+    showIncoming && status?.behind ? out(["log", "-n", "4", `--format=${RECENT_FORMAT}`, "HEAD..@{u}"]) : Promise.resolve(""),
   ]);
-  const counts = parseLeftRight(lr);
-  const rec = parseRecent(recent);
-  rec.forEach((c, i) => { c.unpushed = Boolean(status?.upstream) && i < (status?.ahead ?? 0); });
   return {
-    recent: rec,
+    recent: parseRecent(recent),
     incoming: parseRecent(incoming),
-    activity: bucketDays(lines(times).map(Number).filter(Boolean), Date.now() / 1000),
-    total: Number(total.trim()) || 0,
-    base: baseRef && counts ? { ref: baseRef, ...counts } : null,
   };
 }
 
@@ -454,7 +370,7 @@ export async function loadInsight(git, status, baseRef = null) {
  */
 export async function loadOperation(repo, read) {
   /** @type {(name: string) => Promise<string | null>} */
-  const at = (name) => Promise.resolve(read(join(repo.gitDir, name))).catch(/** @returns {null} */ () => null);
+  const at = (name) => read(join(repo.gitDir, name));
   const [rmHead, rmNum, rmEnd, rmOnto, raNext, raLast, raHead, merge, pick, revert, bisect] = await Promise.all([
     at("rebase-merge/head-name"), at("rebase-merge/msgnum"), at("rebase-merge/end"), at("rebase-merge/onto"),
     at("rebase-apply/next"), at("rebase-apply/last"), at("rebase-apply/head-name"),
@@ -475,22 +391,21 @@ export async function loadOperation(repo, read) {
 
 /**
  * The commit list for the graph, newest first, with a pseudo-commit for uncommitted changes.
- * @param {Repo} repo
  * @param {RunIn} git
- * @param {{ all: boolean, oid: string | null, dirty: number, remotes: string[], since?: string | null }} opts
- *   since: show only commits HEAD has that this ref doesn't (wins over `all`)
+ * @param {{oid: Oid | null, dirty: number, remotes: string[]} & ({mode:"all"|"current"}|{mode:"ahead",range:Range})} opts
  * @returns {Promise<Commit[]>}
  */
-export async function loadLog(repo, git, { all, oid, dirty, remotes, since = null }) {
+export async function loadLog(git, opts) {
+  const { mode, oid, remotes, dirty } = opts;
   /** @type {Commit[]} */
   let commits = [];
-  const wide = !since && (all || repo.kind === "bare");
-  if (oid || wide) {
-    const log = await git(["log", since ? `${since}..HEAD` : wide ? "--all" : "HEAD", "--topo-order", "-n", String(LIMIT),
-      `--format=${RS}%H${US}%P${US}%an${US}%ae${US}%at${US}%D${US}%s`]);
-    if (log.code === 0) commits = parseLog(log.stdout, remotes, oid);
+  const rev = mode === "ahead" ? `${opts.range.base}..${opts.range.head}` : mode === "all" ? "--all" : oid;
+  if (rev) {
+    const log = await git(["log", rev, "--topo-order", "-n", String(LIMIT),
+      `--format=${RS}%H${US}%P${US}%an${US}%ae${US}%at${US}%D${US}%s`, "--"]);
+    commits = parseLog(output(log, "History"), remotes, oid);
   }
-  if (dirty && oid && repo.root) commits.unshift({ hash: "wip", wip: true, parents: [oid], refs: [], subject: "Uncommitted changes", author: "", email: "", at: 0 });
+  if (dirty && oid) commits.unshift({ hash: "wip", wip: true, parents: [oid], refs: [], subject: "Uncommitted changes", author: "", email: "", at: 0 });
   return commits;
 }
 
@@ -516,4 +431,18 @@ export function classifyChange(path, repo) {
   // A work tree's own .git dir (when gitDir is elsewhere this is a pointer file, rarely touched).
   if (/\/\.git(\/|$)/.test(p)) return base(p) === "index" ? "refs" : "ignore";
   return "status";
+}
+
+/** @param {RunIn} git @param {Range} range @returns {Promise<import("./types").Subject[]>} */
+export async function loadSubjects(git, range) {
+  const result = await git(["log", "--topo-order", "-n", "3", "--format=%H%x1f%ct%x1f%s",
+    `${range.base}..${range.head}`, "--"]);
+  const subjects = lines(output(result, "Ahead commits")).map(line => {
+    const [raw, time, ...text] = line.split(US);
+    const hash = fullOid(raw);
+    if (!hash || !/^\d+$/.test(time)) throw new Error("Invalid commit preview");
+    return { hash, at: Number(time), subject: text.join(US) || "(no subject)" };
+  });
+  if (!subjects.length) throw new Error("Range changed. Refresh the worktrees.");
+  return subjects;
 }
