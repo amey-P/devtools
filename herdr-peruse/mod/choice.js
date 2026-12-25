@@ -19,7 +19,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, icon, kbd, stopPress, pressable, roles, TYPE, RADIUS, FILL, QUICK } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
@@ -400,9 +400,10 @@ export class ChoiceForm {
   mark(multi, on, t) {
     const r = roles(t);
     const c = r.ok;
+    const m = motionNow();
     const box = div().w(16).h(16).flex_none().border_1().border_color(on ? c : r.lineStrong).flex().items_center().justify_center();
     // The inner mark grows in (width and height ease), so a pick lands with a little give.
-    const inner = (/** @type {number} */ n) => div().w(on ? n : 0).h(on ? n : 0).transition("width", QUICK).transition("height", QUICK);
+    const inner = (/** @type {number} */ n) => m.to(m.to(div().w(on ? n : 0).h(on ? n : 0), "width", QUICK), "height", QUICK);
     return multi
       ? box.rounded(4).when(on, (el) => el.bg(c).text_color(r.onPrimary)).child(inner(11).overflow_hidden().flex().items_center().justify_center().child(icon("check", 11)))
       : box.rounded_full().child(inner(8).rounded_full().bg(c));

@@ -4,9 +4,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, run, openOverlay, theme, window, appHome, readTextFile } from "herdr";
+import { spaces, run, openOverlay, theme, window, appHome, readTextFile, layoutOptions } from "herdr";
 import { iconFor } from "./glyphs.js";
 import { GeoCache } from "./geocache.js";
+import { motion } from "./motion.js";
 
 /** @import { Theme } from "./types" */
 /** @import { SpaceInfo } from "herdr" */
@@ -77,7 +78,7 @@ export default class SpaceIcons extends View {
           .child(path ? svg(path).size(17) : div().size(17))
           .when(loud, (el) => el.child(
             div().absolute().top(-3).right(-3).size(9).rounded(5).border_2().border_color(t.chrome).bg(t[s.status] ?? t.unknown)
-              .when(s.status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1200 }))))
+              .when(s.status === "working", (d) => motion(layoutOptions()).pulse(d, { from: 0.35, to: 1, period: 1200 }))))
           .when(Boolean(s.machine), (el) => el.child(
             h_flex().absolute().bottom(-3).right(-3).size(13).rounded(4).bg(t.chrome).justify_center().items_center().text_color(t.muted)
               .child(svg("mods/workspace-chrome/server.svg").size(9)))),

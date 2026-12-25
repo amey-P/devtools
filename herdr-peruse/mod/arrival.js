@@ -73,20 +73,6 @@ export const STALE_MS = 1500;
  *  @param {{ closed: boolean, age: number, closing: boolean }} n `age`: ms since its last beat */
 export const isLive = ({ closed, age, closing }) => !closed && !closing && age < STALE_MS;
 
-/** The retraction under way. Each has its own token, so the timer of one that was cancelled closes nothing. */
-export class Retraction {
-  constructor() {
-    /** @type {object | null} */
-    this.token = null;
-  }
-  get active() { return this.token !== null; }
-  /** @returns {object} */
-  start() { return (this.token = {}); }
-  cancel() { this.token = null; }
-  /** @param {object} token */
-  current(token) { return this.token === token; }
-}
-
 /** Display names by agent app (same as ui.js AGENT_NAMES; duplicated here because arrival.js has no imports).
  *  @type {Record<string, string | undefined>} */
 const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };

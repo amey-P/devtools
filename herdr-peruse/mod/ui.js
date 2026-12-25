@@ -1,14 +1,16 @@
 // Shared by the review (main.js) and the inbox (inbox.js): theme helpers, small widgets, config, spool reads.
 /** @import { Theme, ReviewConfig, ReviewRequest, ReviewRecord, ReviewState } from "./types"
- *  @import { Color, Element, Path, Context, MouseButtonEvent } from "gpui-kit" */
+ *  @import { Motion } from "./motion.js"
+ *  @import { AsyncContext, Color, Element, Path, Context, MouseButtonEvent } from "gpui-kit" */
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
-import { appHome, openOverlay, agents, panes, spaces, focused, run } from "herdr";
+import { appHome, layoutOptions, openOverlay, agents, panes, spaces, focused, run } from "herdr";
 import * as core from "./config-core.js";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
 export { roles, TYPE, RADIUS, FILL, FILL_HOVER, kindColor } from "./tokens.js";
 import { safe } from "./links.js";
+import { ENTER, EXIT, Presence, follow, motion, QUICK, SOFT, SPRING, SPRING_SNAPPY } from "./motion.js";
 export { safe };
 export const ICONS = "mods/peruse/icons";
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
@@ -60,7 +62,9 @@ export const readConfigFile = async () => (await readJson(configPath())) ?? {};
  *  @returns {Promise<ReviewConfig>} */
 export async function readConfig() {
   const [d, raw] = await Promise.all([configDefaults(), readConfigFile()]);
-  return /** @type {ReviewConfig} */ (core.merge(d, raw));
+  const cfg = /** @type {ReviewConfig} */ (core.merge(d, raw));
+  reduced = cfg.ui?.motion === "reduced";
+  return cfg;
 }
 /** Saves settings `cfg` (keeping only what differs from the defaults, and keys this version doesn't know).
  *  @param {ReviewConfig} cfg */
@@ -105,109 +109,71 @@ export const icon = (name, size = 14) => svg(`${ICONS}/${name}.svg`).size(size).
 // Opacity rides an eased transition; position/size ride a critically damped native spring (no overshoot): surfaces
 // glide in and stop. Exits are shorter and ease-in: they get out of the way. What happens many times a minute (the
 // block toolbar, the note editor, new notes) uses INSTANT: opacity only, under 100 ms.
-/** @type {import("./types").Motion} */
-export const SOFT = { duration: 220, easing: "ease-out" };
-/** @type {import("./types").Motion} */
-export const QUICK = { duration: 140, easing: "ease-out" };
-/** @type {import("./types").Motion} */
-export const ENTER = { duration: 260, easing: "ease-out" };
-/** @type {import("./types").Motion} */
-export const EXIT = { duration: 120, easing: "ease-in" };
-/** Frequent actions: barely there. @type {import("./types").Motion} */
-export const INSTANT = { duration: 90, easing: "ease-out" };
-/** @type {import("gpui-shell").SpringPolicy} */
-export const SPRING = { response: 300, damping: 1 };
-/** @type {import("gpui-shell").SpringPolicy} */
-export const SPRING_SNAPPY = { response: 220, damping: 1 };
-
-// The arrival notch (pill.js). The shape springs open with a slight overshoot and closes without one; list rows
-// come in one after another (six rows finish within 250 ms).
-/** @type {import("gpui-shell").SpringPolicy} */
-export const NOTCH_OPEN = { response: 380, damping: 0.78 };
-/** @type {import("gpui-shell").SpringPolicy} */
-export const NOTCH_CLOSE = { response: 280, damping: 1 };
-/** @type {import("./types").Motion} */
-export const ROW_IN = { duration: 100, easing: "ease-out" };
-export const STAGGER = 30;
+export { SOFT, QUICK, ENTER, EXIT, INSTANT, SPRING, SPRING_SNAPPY } from "./motion.js";
+/** Peruse's own `ui.motion`, as last read (readConfig). */
+let reduced = false;
+/** How things move now: the layout's switch, or Peruse's own setting. Ask while rendering, so a change redraws.
+ *  @returns {Motion} */
+export const motionNow = () => motion(reduced ? { reduce_motion: true } : layoutOptions());
+/** A floating window drops in on a spring, and lifts away fast as it closes. `el` is relative.
+ *  @type {<E extends Element>(el: E, shown: boolean, leaving: boolean) => E} */
+export const floatIn = (el, shown, leaving) => {
+  const m = motionNow();
+  return m.to(m.to(el.opacity(shown ? 1 : 0).top(m.shift(leaving ? -6 : shown ? 0 : 12)),
+    "opacity", leaving ? EXIT : ENTER), "top", leaving ? SPRING_SNAPPY : SPRING);
+};
 /** How long the notch takes to retract before its window can go. */
 export const NOTCH_GONE = 320;
 /** The notch's grain (one 256px square tile). */
 export const NOISE = "mods/peruse/noise.png";
 
+/** A view's entrances: which keys have been drawn, and when they come in (motion.js Presence, on the real clock). */
 export class Appear {
   /** `cx`: any context of the view that draws the elements (init's, or a handler's): its tasks redraw that view.
-   *  @param {Context} cx */
-  constructor(cx) {
-    this.on = new Set();      // keys drawn shown
-    this.pending = new Set(); // keys drawn hidden once, shown next frame
-    /** @type {Map<string, object>} */
-    this.timed = new Map();   // stage(): keys waiting on their own one-shot timer (value: that timer's token)
+   *  `changed`: told which keys moved on, just before the redraw.
+   *  @param {Context} cx @param {(keys: string[], cx: AsyncContext) => void} [changed] */
+  constructor(cx, changed) {
+    /** @type {Presence<any>} */
+    this.on = new Presence();
+    /** @type {AsyncContext | null} */
     this.acx = null;
-    cx.spawn(async (acx) => { this.acx = acx; });
+    /** Call after changing `on`: redraws when something in it is due. */
+    this.arm = () => {};
+    cx.spawn(async (acx) => { this.acx = acx; this.arm = follow(this.on, acx, changed); this.arm(); });
   }
-  /** False the first time `key` is asked about (draw it hidden), true from the next frame on.
-   *  @param {string} key @returns {boolean} */
-  is(key) {
-    if (this.on.has(key)) return true;
-    if (!this.acx) { this.on.add(key); return true; } // no clock yet: just show it
-    if (!this.pending.size) {
-      try {
-        this.acx.timer.after(16, (cx) => {
-          for (const k of this.pending) this.on.add(k);
-          this.pending.clear();
-          cx.notify();
-        });
-      } catch { this.on.add(key); return true; }
-    }
-    this.pending.add(key);
-    return false;
-  }
-  /** Like `is`, but true only `ms` after `key` was first asked about (one timer, no polling): a later step of an
-   *  entrance, e.g. the pill's dot that stops pulsing.
-   *  @param {string} key @param {number} ms @returns {boolean} */
-  stage(key, ms) {
-    if (this.on.has(key)) return true;
-    if (!this.acx) { this.on.add(key); return true; }
-    if (!this.timed.has(key)) {
-      const token = {};
-      this.timed.set(key, token);
-      try {
-        this.acx.timer.after(ms, (cx) => {
-          if (this.timed.get(key) !== token) return; // forgotten (or re-armed) meanwhile
-          this.timed.delete(key);
-          this.on.add(key);
-          cx.notify();
-        });
-      } catch { this.timed.delete(key); this.on.add(key); return true; }
-    }
-    return false;
+  /** False the first time `key` is asked about (draw it hidden), true from the next frame on, or from `after` ms on:
+   *  a later step of an entrance, e.g. the notch's dot that stops pulsing.
+   *  @param {string} key @param {number} [after] @returns {boolean} */
+  is(key, after) {
+    if (!this.acx && !this.on.phase(key)) this.on.mark(key); // no clock yet: just show it
+    const phase = this.on.see(key, Date.now(), after);
+    this.arm();
+    return phase === "shown";
   }
   /** Already shown, no entrance (e.g. notes restored from a draft).
    *  @param {string} key */
-  mark(key) { this.on.add(key); }
+  mark(key) { this.on.mark(key); }
   /** Gone: the next time it's drawn it comes in again.
    *  @param {string} key */
-  forget(key) {
-    this.on.delete(key); this.pending.delete(key); this.timed.delete(key);
-  }
+  forget(key) { this.on.forget(key); }
 }
 
 /** @typedef {{ spring?: import("gpui-shell").SpringPolicy, delay?: number }} FadeOpts */
 /** Fades `el` in and lifts it `dy` px into place once `shown` (dy 0: opacity only). `opts.spring`: the lift springs
  *  (critically damped: it settles, no overshoot) instead of easing; `opts.delay`: ms before it starts. */
-/** @type {<E extends import("gpui-kit").Element>(el: E, shown: boolean, dy?: number, policy?: import("./types").Motion, opts?: FadeOpts) => E} */
+/** @type {<E extends import("gpui-kit").Element>(el: E, shown: boolean, dy?: number, policy?: import("gpui-shell").TransitionPolicy, opts?: FadeOpts) => E} */
 export const fadeIn = (el, shown, dy = 6, policy = SOFT, opts = {}) => {
-  const p = opts.delay ? { ...policy, delay: opts.delay } : policy;
-  const e = el.relative().top(shown ? 0 : dy).opacity(shown ? 1 : 0).transition("opacity", p);
-  return opts.spring ? e.spring("top", opts.spring) : e.transition("top", p);
+  const m = motionNow();
+  return m.to(m.to(el.relative().top(shown ? 0 : m.shift(dy)).opacity(shown ? 1 : 0), "opacity", policy, opts.delay),
+    "top", opts.spring ?? policy, opts.delay);
 };
 
 // A status dot; `pulse` breathes a halo around it (native loop, no timer). Arrivals only: a review on screen is static.
 /** @param {Color} color @param {boolean} [pulse] @param {number} [size] @returns {Element} */
 export function dot(color, pulse = false, size = 8) {
   return div().relative().flex_none().w(size).h(size)
-    .when(pulse, (el) => el.child(div().absolute().top(-3).left(-3).w(size + 6).h(size + 6).rounded_full()
-      .bg(tint(color, "55")).loop("opacity", { from: 0.15, to: 0.9, period: 1800 })))
+    .when(pulse, (el) => el.child(motionNow().pulse(div().absolute().top(-3).left(-3).w(size + 6).h(size + 6).rounded_full()
+      .bg(tint(color, "55")), { from: 0.15, to: 0.9, period: 1800 })))
     .child(div().absolute().top(0).left(0).w(size).h(size).rounded_full().bg(color));
 }
 
@@ -242,7 +208,7 @@ export function btn(id, t, { label, ic, variant = "ghost", color, kbd: k, disabl
   else if (variant === "tinted") el = el.bg(tint(c, FILL));
   else el = el.when(active, (e) => e.bg(r.sunken));
   // Enabling / disabling eases rather than snaps.
-  return el.opacity(disabled ? 0.4 : 1).transition("opacity", QUICK)
+  return motionNow().to(el.opacity(disabled ? 0.4 : 1), "opacity", QUICK)
     .when(!disabled, (e) => pressable(e.cursor_pointer()
       .hover((s) => (variant === "solid" ? s.opacity(0.9) : variant === "tinted" ? s.bg(tint(c, FILL_HOVER)) : s.bg(r.sunken).text_color(r.ink)))
       .on_click((_e, cx) => onClick(cx))))
@@ -265,7 +231,7 @@ export function chevron(id, t, { variant = "tinted", color, disabled = false, op
   let el = h_flex().id(id).h(28).w(24).ml(1).flex_none().items_center().justify_center().rounded_r(RADIUS.control).text_size(9).text_color(fg);
   if (variant === "solid") el = el.bg(c);
   else if (variant === "tinted") el = el.bg(tint(c, open ? FILL_HOVER : FILL));
-  return el.opacity(disabled ? 0.4 : 1).transition("opacity", QUICK)
+  return motionNow().to(el.opacity(disabled ? 0.4 : 1), "opacity", QUICK)
     .when(!disabled, (e) => pressable(e.cursor_pointer()
       .hover((s) => (variant === "solid" ? s.opacity(0.9) : variant === "tinted" ? s.bg(tint(c, FILL_HOVER)) : s.bg(r.sunken)))))
     .when(!!tooltip, (e) => e.tooltip(tooltip))
@@ -288,7 +254,7 @@ export function segmented(id, t, items, value, onPick, o = {}) {
   const thumb = div().absolute().top(pad).bottom(pad).rounded(RADIUS.control - 1).bg(r.surface).shadow_sm()
     .border_1().border_color(r.line);
   const placed = inner
-    ? thumb.left(pad + (inner / n) * at).w(inner / n).transition("left", QUICK)
+    ? motionNow().to(thumb.left(pad + (inner / n) * at).w(inner / n), "left", QUICK)
     : thumb.left(/** @type {`${number}%`} */ (`${(100 / n) * at}%`)).w(/** @type {`${number}%`} */ (`${100 / n}%`));
   return h_flex().id(id).relative().when(!!o.width, (el) => el.w(/** @type {number} */ (o.width))).h(30).p(pad).rounded(RADIUS.control + 2)
     .bg(r.sunken).child(placed)
@@ -314,7 +280,7 @@ export function choiceChip(t, id, label, on, o = {}) {
   const open = o.open ?? true;
   let el = h_flex().id(id).h(30).px(10).items_center().rounded(RADIUS.control).border_1()
     .border_color(on ? tint(r.ok, "66") : r.line).bg(on ? tint(r.ok, FILL) : r.surface).text_size(sz(TYPE.sm))
-    .child(div().flex_none().overflow_hidden().w(on ? 18 : 0).transition("width", QUICK).text_color(r.ok).child(icon("check", 12)))
+    .child(motionNow().to(div().flex_none().overflow_hidden().w(on ? 18 : 0), "width", QUICK).text_color(r.ok).child(icon("check", 12)))
     .child(div().font_medium().text_color(on ? r.ink : r.ink2).child(label))
     .when(!!o.kbd, (e) => e.child(div().ml(8).child(kbd(/** @type {string} */ (o.kbd), r.ink3))));
   if (o.tooltip) el = el.tooltip(o.tooltip);

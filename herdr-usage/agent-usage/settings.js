@@ -5,9 +5,10 @@
 // file (config.updateConfig), so a hide toggled in the card meanwhile survives. The widget watches the file.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { theme, appHome, readTextFile, writeTextFile, notify, closeOverlay, watchFolder, run, exec, shared } from "herdr";
+import { theme, appHome, readTextFile, writeTextFile, notify, closeOverlay, watchFolder, run, exec, shared, layoutOptions } from "herdr";
 import * as fs from "fs/promises";
 import * as cfg from "./config.js";
+import { motion } from "./motion.js";
 
 /** @import {ScanSettings, Service, ServiceSettings, Theme, UsageConfig} from "./types" */
 
@@ -307,7 +308,7 @@ export class Settings {
         this.setValue(path, !value);
         cx.notify();
       })
-      .child(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2).transition("left", SOFT).w(14).h(14).rounded_full()
+      .child(motion(layoutOptions()).to(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2), "left", SOFT).w(14).h(14).rounded_full()
         .bg(on ? t.background : t.muted));
   }
 

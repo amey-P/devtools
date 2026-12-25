@@ -24,6 +24,7 @@ import {
 } from "herdr";
 import { createGate } from "./visible.js";
 import { usageShown } from "./show.js";
+import { motion } from "./motion.js";
 import { Settings } from "./settings.js";
 import * as cfg from "./config.js";
 
@@ -406,8 +407,8 @@ export default class AgentUsage extends View {
    */
   statusDot(status, t, size = 6) {
     return div().flex_none().size(size).rounded(Math.ceil(size / 2)).bg(t[status] ?? t.unknown)
-      .when(status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))
-      .when(status === "blocked", (d) => d.loop("opacity", { from: 0.3, to: 1, period: 700 }));
+      .when(status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
+      .when(status === "blocked", (d) => this.m.pulse(d, { from: 0.3, to: 1, period: 700 }));
   }
 
   /** One live agent: a dot that opens its terminal, tinted per state.
@@ -419,7 +420,7 @@ export default class AgentUsage extends View {
     return div().id(`ad-${a.address}`).flex_none().size(7).rounded(4).cursor_pointer()
       .when(a.status === "idle", (d) => d.border_1().border_color(t.idle))
       .when(a.status !== "idle", (d) => d.bg(t[a.status] ?? t.unknown))
-      .when(a.status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))
+      .when(a.status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
       .tooltip(`${a.space_name} · ${a.tab_name || `tab ${a.tab_index}`} · ${a.status}`)
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); run("agent.focus", { terminal: a.address }); });
@@ -434,9 +435,9 @@ export default class AgentUsage extends View {
     const mark = (x, i) => div().id(`${id}-tick-${i}`).absolute().top(-1).h(h + 2).w(2).rounded(1)
       .left(`${Math.max(0, Math.min(98, x))}%`).bg(alpha(t.foreground, 0.45));
     return div().id(id).relative().flex_1().min_w(0).h(h).rounded(h).bg(alpha(t.foreground, 0.08))
-      .child(div().id(`${id}-fill`).absolute().left(0).top(0).h(h).rounded(h).bg(color)
-        .w(`${p}%`).transition("width", GLIDE)
-        .when(p >= 90, (d) => d.loop("opacity", { from: 0.55, to: 1, period: 1600 })))
+      .child(this.m.to(div().id(`${id}-fill`).absolute().left(0).top(0).h(h).rounded(h).bg(color)
+        .w(`${p}%`), "width", GLIDE)
+        .when(p >= 90, (d) => this.m.pulse(d, { from: 0.55, to: 1, period: 1600 })))
       .when(ticks[0] != null, (el) => el.child(mark(ticks[0], 0)))
       .when(ticks[1] != null, (el) => el.child(mark(ticks[1], 1)));
   }
@@ -610,7 +611,7 @@ export default class AgentUsage extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.openSettings(); })
           .child(div().text_size(13).child("⚙")))
         .child(div().id(`${idPrefix}-refresh`).px(4).rounded(4).cursor_pointer()
-          .when(this.busy, (d) => d.loop("opacity", { from: 0.3, to: 1, period: 800 }))
+          .when(this.busy, (d) => this.m.pulse(d, { from: 0.3, to: 1, period: 800 }))
           .hover((s) => s.text_color(t.foreground).bg(t.hover))
           .tooltip("Refresh now")
           .on_mouse_down("left", stop)
@@ -661,9 +662,8 @@ export default class AgentUsage extends View {
         : [h_flex().h(ROW).px(12).text_size(11.5).text_color(t.dim)
           .child(this.error ?? this.cfgError ?? (this.data ? "No agent usage yet" : "Reading usage…"))]);
 
-    const inline = div().id("inline").flex_none().overflow_hidden()
-      .h(open ? this.detailH : 0).opacity(open ? 1 : 0)
-      .transition("height", EXPAND).transition("opacity", EXPAND)
+    const inline = this.m.to(this.m.to(div().id("inline").flex_none().overflow_hidden()
+      .h(open ? this.detailH : 0).opacity(open ? 1 : 0), "height", EXPAND), "opacity", EXPAND)
       .child(v_flex().id("inline-body").flex_none().max_h(440).overflow_y_scrollbar().px(12).pb(8)
         .on_size_change((size, cx) => {
           // Sizes are reported zoomed; .h() and layout.resize take zoom-1 px.
@@ -697,8 +697,8 @@ export default class AgentUsage extends View {
           .on_mouse_down("left", stop)
           .child(svg(r.icon).size(15))
           .when(pct != null, (el) => el.child(div().absolute().left(0).bottom(0).w_full().h(3).bg(alpha(t.foreground, 0.08))
-            .child(div().id(`tile-fill-${r.key}`).h(3).w(`${Math.max(0, Math.min(100, pct))}%`).bg(level(pct, t))
-              .transition("width", GLIDE))))
+            .child(this.m.to(div().id(`tile-fill-${r.key}`).h(3).w(`${Math.max(0, Math.min(100, pct))}%`).bg(level(pct, t)),
+              "width", GLIDE))))
           .when(badge, (el) => el.child(div().absolute().top(2).right(2).p(1).rounded(4).bg(t.chrome)
             .child(this.statusDot(r.status, t, 5))));
         return HoverCard.new(`rail-card-${r.key}`).anchor("left_center").open_delay(250).close_delay(200)
@@ -714,6 +714,7 @@ export default class AgentUsage extends View {
   render() {
     if (this.settings) return this.settings.render();
     if (!usageShown(layoutOptions())) return div().size_full();
+    this.m = motion(layoutOptions());
     const t = theme();
     const list = this.rows();
     return v_flex()

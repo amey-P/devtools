@@ -4,6 +4,8 @@
 /** @import { Question } from "./types"
  *  @import { ChoiceDraft } from "./choice.js" */
 
+import { GUARD_MS } from "./motion.js";
+
 export const HOLD_MS = 3000;
 
 /** @param {unknown} v @param {number} max */
@@ -164,7 +166,7 @@ export const canQuick = (req, draft) => isQuick(req) && !draftBlocksQuick(draft)
 
 /** How long after a question (or the card) comes on show that picks, Back and Send are ignored: the second click of a
  *  double-click lands where the next question has just appeared, and nobody has read it yet. */
-export const GUARD_MS = 350;
+export { GUARD_MS };
 
 /** The card for one review: the answer so far, the hold before it goes, and the keyboard's cursor. Only the pick that
  *  fills the last open question, or send() by the person, starts a hold: a resumed, fully picked draft waits, and so

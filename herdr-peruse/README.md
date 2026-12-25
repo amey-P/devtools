@@ -66,8 +66,8 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   elsewhere meanwhile, the notch says so: the first answer wins. **Open full view** (or right-clicking the row) gives
   you everything the card leaves out: your own answer, notes, Explain first. A review with any of those typed in
   already opens there.
-- **Motion** (`ui.motion`, Settings → Appearance): `full` springs, staggers the rows and pulses the dot; `reduced`
-  makes every change instant or a very short fade.
+- **Motion** (`ui.motion`, Settings → Appearance), for the notch and every Peruse window: `full` springs, staggers the
+  rows and pulses the dot; `reduced` makes every change instant or a very short fade.
 - **Open at once** (`open`): open immediately and take the keyboard per `window.focus`: a floating window over the
   current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
@@ -324,7 +324,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 | Tab | What it sets |
 |---|---|
 | **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (open here and pill elsewhere, always a pill, open at once, wait in the inbox) |
-| **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time, motion (the arrival notch) |
+| **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time, motion |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from

@@ -55,8 +55,8 @@ import { toMarkdown, ordered, fileGroups, fileLabel } from "./feedback.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import {
   AGENT_NAMES, base, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, dot, kindIcon, btn,
-  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, chevron, SOFT, QUICK,
-  ENTER, EXIT, SPRING, SPRING_SNAPPY, INSTANT, pressable, segmented, choiceChip, roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER,
+  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, floatIn, motionNow, chevron, SOFT, QUICK,
+  EXIT, SPRING_SNAPPY, INSTANT, pressable, segmented, choiceChip, roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER,
 } from "./ui.js";
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { Inbox } from "./inbox.js";
@@ -305,7 +305,7 @@ export default class Review extends View {
       if (!acx) throw 0;
       this.leaving = true;
       acx.notify();
-      acx.timer.after(EXIT.duration + 20, () => closeOverlay(this.overlay));
+      acx.timer.after(motionNow().wait(EXIT.duration + 20), () => closeOverlay(this.overlay));
     } catch { closeOverlay(this.overlay); }
   }
 
@@ -1096,9 +1096,7 @@ export default class Review extends View {
     const root = withFont(v_flex(), this.cfg).id("review").relative().track_focus(this.h).size_full().bg(t.canvas).text_color(t.foreground)
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 1) { this.width = size.width; cx.notify(); } })
       .on_key_down((e, cx) => this.onKey(e, cx))
-      // Fades in when it arrived on its own, and out as a floating window closes.
-      .opacity(shown ? 1 : 0).transition("opacity", this.leaving ? EXIT : ENTER)
-      .when(enters, (el) => el.top(this.leaving ? -6 : shown ? 0 : 12).spring("top", this.leaving ? SPRING_SNAPPY : SPRING))
+      .when(enters, (el) => floatIn(el, shown, this.leaving))
       // Clicks that land outside text and the editor give the keyboard back to the review.
       .on_mouse_down("left", () => this.h.focus());
     // The frame (header, ✕) draws straight away; only the body waits for load().
@@ -1113,7 +1111,7 @@ export default class Review extends View {
       .child(fadeIn(div().flex_1().min_h(0), this.appear.is("settings"), 6, SOFT, { spring: SPRING_SNAPPY }).child(this.settings.render(t)));
     // The sidebar stays drawn and slides: its width eases between 0 and its own.
     const sw = this.cfg?.ui?.sidebarWidth ?? 320;
-    const drawer = div().id("pr-side-drawer").flex_none().h_full().overflow_hidden().w(side ? sw : 0).transition("width", SOFT)
+    const drawer = motionNow().to(div().id("pr-side-drawer").flex_none().h_full().overflow_hidden().w(side ? sw : 0), "width", SOFT)
       .child(this.renderSide(t));
     return root
       .child(this.renderHeader(t))
@@ -1373,14 +1371,14 @@ export default class Review extends View {
         .child(h_flex().gap(6).items_center().text_size(this.sz(TYPE.xs)).font_medium().text_color(r.ink2)
           .child(kindIcon("globe", g, 12)).child(this.kind === "plan" ? "On the whole plan" : "On the whole document"))
         .children(general.map((a) => this.renderNote(a, t))))))
-      .when(!!this.choice, (el) => el.child(div().w_full().opacity(open ? 1 : 0.6).transition("opacity", SOFT)
+      .when(!!this.choice, (el) => el.child(motionNow().to(div().w_full().opacity(open ? 1 : 0.6), "opacity", SOFT)
         .when(this.choice?.qs.length === 0, (e) => e.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).child("No questions to answer.")))
         .child(this.choice ? this.choice.render(t, { open, sz: this.sz, narrow }) : div())))
       .when(!this.choice && !this.blocks.length, (el) => el.child(div().py(30).text_center().text_size(this.sz(TYPE.md)).text_color(r.ink3).whitespace_normal()
         .child(this.error ?? (this.kind === "reply" ? `No reply from ${this.agentName} yet. It appears here after its next turn.` : "Nothing to review."))));
     // The page is the canvas itself: no card, no ribbon. Dims (gently) once the review is decided.
-    const rowList = [head, ...(this.choice ? [] : this.blocks.map((b, i) => this.column(div()).text_size(readSize)
-      .opacity(open ? 1 : 0.6).transition("opacity", SOFT).child(this.renderBlock(b, i, t))))];
+    const rowList = [head, ...(this.choice ? [] : this.blocks.map((b, i) => motionNow().to(this.column(div()).text_size(readSize)
+      .opacity(open ? 1 : 0.6), "opacity", SOFT).child(this.renderBlock(b, i, t))))];
     const rows = docRows(this.editing, this.choice ? 0 : this.blocks.length);
     if (rows.editor !== null) rowList.splice(rows.editor, 0, this.renderEditorRow(t, readSize));
     this.flushDocTarget(rows);
@@ -1491,8 +1489,8 @@ export default class Review extends View {
         .on_click((_e, cx) => this.startEdit(i, k, cx)))
         .child(icon(KINDS[k].icon, 13));
     };
-    const toolbar = h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
-      .opacity(tbShown ? 1 : 0).transition("opacity", INSTANT)
+    const toolbar = motionNow().to(h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
+      .opacity(tbShown ? 1 : 0), "opacity", INSTANT)
       .bg(r.popover).border_1().border_color(r.line).shadow_sm()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(tool("comment")).child(tool("delete")).child(tool("replace"));
@@ -1515,7 +1513,7 @@ export default class Review extends View {
     const gutter = h_flex().w(32).flex_none().self_stretch().gap(5).justify_end().pr(6).py(heading ? 8 : 5)
       .child(div().text_size(this.sz(TYPE.xs)).font_medium().text_color(railColor ?? r.ink3).opacity(notes.length ? 1 : 0)
         .child(notes.length > 1 ? String(notes.length) : ""))
-      .child(div().w(2).h_full().rounded(1).bg(railColor ?? r.line).opacity(railColor ? 1 : 0).transition("opacity", INSTANT));
+      .child(motionNow().to(div().w(2).h_full().rounded(1).bg(railColor ?? r.line).opacity(railColor ? 1 : 0), "opacity", INSTANT));
 
     const replacement = rep && rep.text.trim() && div().ml(10).mt(4).px(10).py(4).rounded(RADIUS.control)
       .bg(tint(r.replace, FILL)).border_l_2().border_color(r.replace)

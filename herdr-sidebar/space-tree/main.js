@@ -7,13 +7,15 @@
 // live in hover cards. Same clicks and menus as the tree.
 // Motion is native only: expand/collapse, the sliding active bar, springy
 // tile/bar growth on the rail, and pulses on working (slow) / blocked (fast).
+// Reduced motion (motion.js) jumps instead, with a brief fade, and nothing pulses.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
-import { spaces, agents, panes, run, openOverlay, theme, window, appHome, readTextFile, setAgentOrder } from "herdr";
+import { spaces, agents, panes, run, openOverlay, theme, window, appHome, readTextFile, setAgentOrder, layoutOptions } from "herdr";
 import { iconFor, alpha } from "./glyphs.js";
 import { GeoCache } from "./geocache.js";
 import { ageLabel, tabWait } from "./age.js";
+import { motion } from "./motion.js";
 
 /** @import { Theme, Overrides } from "./types" */
 /** @import { SpaceInfo, TabInfo, AgentInfo, PaneInfo, Status } from "herdr" */
@@ -108,7 +110,7 @@ export default class SpaceTree extends View {
       .cursor_pointer()
       .when(idle, (d) => d.border_1().border_color(color))
       .when(!idle, (d) => d.bg(color))
-      .when(a.status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))
+      .when(a.status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
       .tooltip(`${a.program?.name ?? a.app ?? "agent"} · ${a.status}${age ? ` · ${age}` : ""}${a.title ? ` · ${a.title}` : ""}`)
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); run("agent.focus", { terminal: a.address }); });
@@ -118,8 +120,8 @@ export default class SpaceTree extends View {
   /** @param {Status} status @param {Theme} t @param {number} [size] @returns {import("gpui-kit").Element} */
   statusDot(status, t, size = 7) {
     return div().flex_none().size(size).rounded(Math.ceil(size / 2)).bg(t[status] ?? t.unknown)
-      .when(status === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))
-      .when(status === "blocked", (d) => d.loop("opacity", { from: 0.3, to: 1, period: 700 }));
+      .when(status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
+      .when(status === "blocked", (d) => this.m.pulse(d, { from: 0.3, to: 1, period: 700 }));
   }
 
   /** @param {import("gpui-kit").Element} el @param {SpaceInfo} s @returns {import("gpui-kit").Element} */
@@ -159,6 +161,9 @@ export default class SpaceTree extends View {
       .child(svg(`mods/workspace-chrome/${expanded ? "chevron-down" : "chevron-right"}.svg`).size(size));
   }
 
+  /** Eases a list's height and opacity. @param {import("gpui-kit").Element} el @returns {import("gpui-kit").Element} */
+  fold(el) { return this.m.to(this.m.to(el, "height", EXPAND), "opacity", EXPAND); }
+
   // A space's tabs: folds open/closed, with the active tab's bar sliding between rows.
   /** @param {SpaceInfo} s @param {Theme} t @param {number} rowH @param {number} barLeft @param {import("gpui-kit").Element[]} rows @returns {import("gpui-kit").Element} */
   tabsBody(s, t, rowH, barLeft, rows) {
@@ -166,18 +171,17 @@ export default class SpaceTree extends View {
     const height = expanded ? rows.length * rowH + 4 : 0;
     const activeIdx = Math.max(0, s.tabs.findIndex((c) => c.active));
     const inset = Math.round(rowH * 0.2);
-    return v_flex()
+    const body = v_flex()
       .id(`tabs-${s.id}`)
       .relative()
       .flex_none()
       .overflow_hidden()
       .h(height)
-      .opacity(expanded ? 1 : 0)
-      .transition("height", EXPAND)
-      .transition("opacity", EXPAND)
+      .opacity(expanded ? 1 : 0);
+    return this.fold(body)
       .pt(2)
-      .child(div().id(`bar-${s.id}`).absolute().left(barLeft).w(2).h(rowH - 2 * inset).rounded(1)
-        .top(2 + activeIdx * rowH + inset).transition("top", SLIDE)
+      .child(this.m.to(div().id(`bar-${s.id}`).absolute().left(barLeft).w(2).h(rowH - 2 * inset).rounded(1)
+        .top(2 + activeIdx * rowH + inset), "top", SLIDE)
         .bg(s.active ? t.accent : t.border))
       .children(rows);
   }
@@ -328,18 +332,18 @@ export default class SpaceTree extends View {
   // row and accent bar spring between them.
   /** @param {SpaceInfo} s @param {Theme} t @param {Map<string, AgentInfo[]>} byTab @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
   rail(s, t, byTab, allPanes) {
+    const { m } = this;
     const on = s.active;
     const ic = iconFor(s.name, this.overrides);
     const rowH = on ? TILE + 8 : RAIL_ROW;
     const box = on ? TILE : GLYPH_BOX;
     const badge = !on && Boolean(s.status) && s.status !== "idle";
 
-    const tile = this.spaceMouse(h_flex()
+    const tile = this.spaceMouse(m.to(m.to(h_flex()
       .id(`rail-tile-${s.id}`)
       .relative()
       .flex_none()
-      .w(box).h(box)
-      .spring("width", SPRING).spring("height", SPRING)
+      .w(box).h(box), "width", SPRING), "height", SPRING)
       .rounded(on ? 10 : 6)
       .justify_center().items_center()
       .cursor_pointer()
@@ -350,18 +354,17 @@ export default class SpaceTree extends View {
       .when(badge, (el) => el.child(div().absolute().top(-1).right(-2).p(1).rounded(4).bg(t.chrome)
         .child(this.statusDot(s.status, t, 5))));
 
-    const header = h_flex().id(`rail-${s.id}`).relative().w_full().flex_none()
-      .h(rowH).spring("height", SPRING)
+    const bar = div().id(`rail-bar-${s.id}`).absolute().left(0).w(2).rounded(1).bg(t.accent)
+      .h(on ? TILE - 8 : 0).top(on ? 8 : rowH / 2).opacity(on ? 1 : 0);
+    const header = m.to(h_flex().id(`rail-${s.id}`).relative().w_full().flex_none().h(rowH), "height", SPRING)
       .justify_center().items_center()
-      .child(div().id(`rail-bar-${s.id}`).absolute().left(0).w(2).rounded(1).bg(t.accent)
-        .h(on ? TILE - 8 : 0).top(on ? 8 : rowH / 2).opacity(on ? 1 : 0)
-        .spring("height", SPRING).spring("top", SPRING).transition("opacity", EXPAND))
+      .child(m.to(m.to(m.to(bar, "height", SPRING), "top", SPRING), "opacity", EXPAND))
       .child(HoverCard.new(`rail-card-${s.id}`).anchor("left_center").open_delay(250).close_delay(200)
         .trigger(tile)
         .content(this.spaceCard(s, t, byTab, allPanes)));
 
     const n = s.tabs.length;
-    const stars = v_flex()
+    const stars = this.fold(v_flex()
       .id(`stars-${s.id}`)
       .flex_none()
       .overflow_hidden()
@@ -369,15 +372,14 @@ export default class SpaceTree extends View {
       .gap(PILL_GAP)
       .pt(2)
       .h(on && n ? n * (PILL + PILL_GAP) + 4 : 0)
-      .opacity(on ? 1 : 0)
-      .transition("height", EXPAND)
-      .transition("opacity", EXPAND)
+      .opacity(on ? 1 : 0))
       .children(s.tabs.map((c) => this.tabCluster(s, c, byTab.get(c.id) ?? [], t, allPanes)));
 
     return v_flex().flex_none().child(header).child(stars);
   }
 
   render() {
+    this.m = motion(layoutOptions());
     const t = theme();
     const w = window();
     const lights = w?.platform === "macos" && !w?.fullscreen;

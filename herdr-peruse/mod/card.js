@@ -2,13 +2,15 @@
 // one-line states after the last pick (held with Undo, sent, gone). Views only: pill.js owns the state (quick.js
 // AnswerCard) and the actions.
 /** @import { Context, Element } from "gpui-kit"
- *  @import { AnswerCard } from "./quick.js" */
+ *  @import { AnswerCard } from "./quick.js"
+ *  @import { Motion } from "./motion.js" */
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { HOLD_MS, FATES } from "./quick.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 import { NOTCH_INK } from "./tokens.js";
-import { icon, stopPress, pressable, clip, INSTANT, ROW_IN, TYPE } from "./ui.js";
+import { icon, stopPress, pressable, clip, TYPE } from "./ui.js";
+import { ROW_IN } from "./motion.js";
 import { NOTCH } from "./arrival.js";
 
 /** A control in the notch: at least 28px tall, never drags the window. The later clicks of a double-click do nothing,
@@ -62,14 +64,13 @@ function option(o, i, card, act) {
 
 /** The question on show, its options and the card's buttons, laid out at the open width. `shown`: this question has
  *  come in (false for its first frame).
- *  @param {AnswerCard} card @param {CardActions} act @param {{ shown: boolean, reduced: boolean }} o
+ *  @param {AnswerCard} card @param {CardActions} act @param {{ shown: boolean, m: Motion }} o
  *  @returns {Element} */
-export function cardContent(card, act, { shown, reduced }) {
+export function cardContent(card, act, { shown, m }) {
   const q = card.question;
   const failed = card.hold.state === "failed";
-  let question = v_flex().relative().w_full().gap(8).left(shown || reduced ? 0 : card.direction * 14)
-    .opacity(shown ? 1 : 0).transition("opacity", reduced ? INSTANT : ROW_IN);
-  if (!reduced) question = question.transition("left", ROW_IN);
+  const question = m.to(m.to(v_flex().relative().w_full().gap(8).left(shown ? 0 : m.shift(card.direction * 14))
+    .opacity(shown ? 1 : 0), "opacity", ROW_IN), "left", ROW_IN);
   return v_flex().w(NOTCH.openWidth).px(12).pt(2).pb(10).gap(8)
     .child(question
       .child(div().w_full().px(4).whitespace_normal().font_medium().text_size(TYPE.md).child(q.question))
@@ -110,12 +111,12 @@ export function holdHeader(who, sending, undo, close) {
 
 /** The line along the notch's bottom edge that fills over the hold, by a native transition (no timer redraws it).
  *  `filling`: false for its first frame. `until`: names the hold, so a new one starts from empty.
- *  @param {boolean} filling @param {number} until @returns {Element} */
-export function holdProgress(filling, until) {
+ *  @param {boolean} filling @param {number} until @param {Motion} m @returns {Element} */
+export function holdProgress(filling, until, m) {
   const track = NOTCH.width - 40;
   return div().absolute().left(20).bottom(2).w(track).h(2).rounded_full().bg(NOTCH_INK.well)
-    .child(div().id(`card-progress-${until}`).h(2).rounded_full().bg(NOTCH_INK.strong).w(filling ? track : 0)
-      .transition("width", { duration: HOLD_MS, easing: "linear" }));
+    .child(m.to(div().id(`card-progress-${until}`).h(2).rounded_full().bg(NOTCH_INK.strong).w(filling ? track : 0),
+      "width", { duration: HOLD_MS, easing: "linear" }));
 }
 
 /** The header saying how it ended, briefly. @param {string} fate a key of quick.js FATES */

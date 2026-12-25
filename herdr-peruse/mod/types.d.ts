@@ -27,7 +27,6 @@ export interface MarkdownOpts {
   labels?: { intro?: string | string[]; sections?: Partial<Record<"remove" | "change" | "on" | "decision" | "general" | "generalOnly", Text>> };
 }
 
-export type Motion = import("gpui-shell").TransitionPolicy;
 
 /** An annotation (see the top of feedback.js). */
 export interface Annotation {

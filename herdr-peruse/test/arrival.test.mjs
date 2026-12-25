@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACTIONS, ARRIVALS, NOTCH, TARGETS, arriveAction, cardMax, clickTarget, isLive, Retraction, STALE_MS, dueHere, notchLeft, notchSize, pillItems, pillLabel,
+  ACTIONS, ARRIVALS, NOTCH, TARGETS, arriveAction, cardMax, clickTarget, isLive, STALE_MS, dueHere, notchLeft, notchSize, pillItems, pillLabel,
 } from "../mod/arrival.js";
 
 test("each arrival setting picks its action", () => {
@@ -134,17 +134,4 @@ test("a notch counts as up only while it beats, is open and isn't retracting", (
   assert.equal(isLive({ ...up, age: STALE_MS }), false);
   assert.equal(isLive({ ...up, closed: true }), false);
   assert.equal(isLive({ ...up, closing: true }), false, "an arrival then opens a new one");
-});
-
-test("only the retraction under way may close the window", () => {
-  const r = new Retraction();
-  assert.equal(r.active, false);
-  const first = r.start();
-  assert.equal(r.current(first), true);
-  r.cancel();
-  assert.equal(r.current(first), false);
-  const second = r.start();
-  assert.equal(r.current(first), false, "the first timer can't cut the second short");
-  assert.equal(r.current(second), true);
-  assert.equal(r.active, true);
 });

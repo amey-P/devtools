@@ -14,7 +14,7 @@ import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, tint, plural, readJson, ago, readConfig, stopPress, icon, dot, btn,
   spool, isReviewId, readReview, openReviewPlaced, scaler, withFont,
-  Appear, SOFT, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS,
+  Appear, SOFT, EXIT, floatIn, motionNow, pressable, segmented, roles, TYPE, RADIUS,
 } from "./ui.js";
 import { SETTINGS_WINDOW } from "./settings.js";
 import { reviewGroupKey } from "./review-key.js";
@@ -99,7 +99,7 @@ export class Inbox {
       if (!acx) throw 0;
       this.leaving = true;
       acx.notify();
-      acx.timer.after(EXIT.duration + 20, () => closeOverlay(overlay));
+      acx.timer.after(motionNow().wait(EXIT.duration + 20), () => closeOverlay(overlay));
     } catch { closeOverlay(overlay); }
   }
 
@@ -207,11 +207,10 @@ export class Inbox {
     const root = withFont(v_flex(), this.cfg).id("inbox").relative().track_focus(this.h).size_full().bg(rl.paper).text_color(rl.ink)
       .on_key_down((e, cx) => this.onKey(e, cx))
       .on_mouse_down("left", () => this.h.focus())
-      // As its own floating window: drops in on a spring, lifts away fast as it closes.
+      // As its own floating window.
       .when(!!this.overlay, (el) => {
         const shown = !this.leaving && this.appear.is("root");
-        return el.opacity(shown ? 1 : 0).transition("opacity", this.leaving ? EXIT : ENTER)
-          .top(this.leaving ? -6 : shown ? 0 : 12).spring("top", this.leaving ? SPRING_SNAPPY : SPRING);
+        return floatIn(el, shown, this.leaving);
       });
     /** @param {string} label @param {number} n @returns {Element} */
     const section = (label, n) => h_flex().px(20).pt(16).pb(8).gap(6).items_center().text_size(TYPE.xs)
@@ -277,9 +276,9 @@ export class Inbox {
     const sub = (s) => div().flex_none().child(s);
     // Each row fades in once (opacity only: a list is scanned, not watched); resolved rows rest dimmer.
     const shown = this.appear.is(`row-${r.id}`);
-    return pressable(h_flex().id(`inbox-r-${r.id}`).mx(12).mb(6).pl(14).pr(8).py(10).gap(12).items_center().rounded(RADIUS.card)
+    return pressable(motionNow().to(h_flex().id(`inbox-r-${r.id}`).mx(12).mb(6).pl(14).pr(8).py(10).gap(12).items_center().rounded(RADIUS.card)
       .bg(sel ? rl.sunken : rl.surface).border_1().border_color(sel ? rl.lineStrong : rl.line).overflow_hidden()
-      .opacity(shown ? (r.needsYou ? 1 : 0.7) : 0).transition("opacity", SOFT)
+      .opacity(shown ? (r.needsYou ? 1 : 0.7) : 0), "opacity", SOFT)
       .cursor_pointer().hover((s) => s.border_color(rl.lineStrong))
       .on_click((_e, cx) => { this.sel = i; cx.spawn(async () => this.open(r)); cx.notify(); }))
       .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(c))

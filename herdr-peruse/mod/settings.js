@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, Scrollbar, ScrollHandle } from "gpui-base";
 import { theme, fonts, notify, closeOverlay } from "herdr";
 import * as core from "./config-core.js";
-import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, stopPress, scaler, withFont, Appear, fadeIn, SOFT, QUICK, ENTER, EXIT, SPRING, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS } from "./ui.js";
+import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, stopPress, scaler, withFont, Appear, fadeIn, floatIn, motionNow, SOFT, QUICK, EXIT, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS } from "./ui.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
  *  @import { Color, Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
@@ -178,7 +178,7 @@ export class Settings {
       if (!acx) throw 0;
       this.leaving = true;
       acx.notify();
-      acx.timer.after(EXIT.duration + 20, go);
+      acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
     } catch { go(); }
   }
 
@@ -237,11 +237,10 @@ export class Settings {
     const root = v_flex().id("settings").relative().track_focus(this.h).size_full().bg(t.canvas).text_color(t.foreground)
       .on_key_down((e, cx) => this.onKey(e, cx))
       .on_mouse_down("left", () => this.h.focus())
-      // As its own floating window: drops in on a spring, lifts away fast as it closes.
+      // As its own floating window.
       .when(!!this.overlay, (el) => {
         const shown = !this.leaving && this.appear.is("root");
-        return el.opacity(shown ? 1 : 0).transition("opacity", this.leaving ? EXIT : ENTER)
-          .top(this.leaving ? -6 : shown ? 0 : 12).spring("top", this.leaving ? SPRING_SNAPPY : SPRING);
+        return floatIn(el, shown, this.leaving);
       });
     if (!this.loaded) return root.items_center().justify_center().child(div().text_size(13).text_color(t.dim).child("Loading…"));
     const body = this.tab === "window" ? this.renderWindow(t) : this.tab === "ui" ? this.renderUi(t) : this.renderPrompts(t);
@@ -331,7 +330,7 @@ export class Settings {
     return div().id(`st-${path}`).relative().w(34).h(20).rounded_full().cursor_pointer().active((s) => s.opacity(0.85))
       .bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
       .on_click((_e, cx) => { this.setValue(path, !on); cx.notify(); })
-      .child(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2).spring("left", SPRING_SNAPPY).w(14).h(14).rounded_full().bg(on ? t.background : t.muted));
+      .child(motionNow().to(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2), "left", SPRING_SNAPPY).w(14).h(14).rounded_full().bg(on ? t.background : t.muted));
   }
 
   /** @param {Theme} t @param {string} path @param {string} unit @returns {Element} */
@@ -382,7 +381,7 @@ export class Settings {
       .child(this.row(t, "ui.sidebar", "Show the sidebar", "Until you toggle it with the sidebar button, which is remembered.",
         this.segmented(t, "ui.sidebar", SIDEBAR_LABELS)))
       .child(this.row(t, "ui.readingTime", "Reading time", "The “N min read” above the document.", this.toggle(t, "ui.readingTime")))
-      .child(this.row(t, "ui.motion", "Motion", "The arrival notch at the top of the window. Reduced: no springs, slides or pulse.",
+      .child(this.row(t, "ui.motion", "Motion", "Reduced: brief fades only, no springs, slides or pulse.",
         this.segmented(t, "ui.motion", MOTION_LABELS)));
   }
 
@@ -422,15 +421,15 @@ export class Settings {
     // A definite height with the scroll area pinned inside it (absolute, inset 0) and its own bar: a max-height
     // scroll area nested in the settings' scroll area never got a viewport of its own, so it didn't scroll.
     // Grows open from 0 the first frame.
-    const grown = this.appear.is("font-list");
+    const grown = this.appear.is("font-list"), m = motionNow();
     const height = grown ? Math.min(FONT_LIST_H, rows.length * FONT_ROW + 4) : 0;
     return v_flex().gap(6).w_full()
       .child(button)
       .child(v_flex().p(6).gap(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
         .child(h_flex().h(28).px(8).items_center().rounded(6).border_1().border_color(t.border).bg(t.background)
           .child(Input.new(this.fontQuery).flex_1().h_full().text_size(12.5)))
-        .child(div().id("st-font-frame").relative().w_full().overflow_hidden().h(height).opacity(grown ? 1 : 0)
-          .transition("height", SOFT).transition("opacity", QUICK)
+        .child(m.to(m.to(div().id("st-font-frame").relative().w_full().overflow_hidden().h(height).opacity(grown ? 1 : 0),
+          "height", SOFT), "opacity", QUICK)
           // The list takes the wheel: the settings page doesn't scroll along with it.
           .on_scroll_wheel((_e, cx) => cx.stop_propagation())
           .child(v_flex().id("st-font-list").absolute().inset_0().overflow_y_scroll().gap(1).pr(8).children(rows))
