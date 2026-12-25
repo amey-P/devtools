@@ -40,21 +40,34 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 
 - **When a review arrives → Open here, pill elsewhere** (`window.arrive auto`, the default): on the workspace you're
   on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
-  the agent and gives focus back to you. On another workspace only a small **pill** slides in at the top of the
+  the agent and gives focus back to you. On another workspace only a small **notch** drops from the top edge of the
   window; no space switch happens, and switching to that workspace later opens nothing.
-- **Show a pill** (`pill`): always wait on the pill. Its dot pulses three times, then holds still. With one review
+- **Show a pill** (`pill`): always wait on the notch. It is a near-black tab flush with the top edge, whatever your
+  theme; only its status dot takes the theme's accent, and it pulses three times, then holds still. With one review
   waiting, **click** it (or press **ctrl-shift-r**) to go to the review: its space, tab and terminal pane, and the
   review there (the floating window, or beside the agent for split/tab). **Right-click** it to open the review here
   instead: a gentle floating window over the workspace you are on (no keyboard steal), or a split beside the pane you
-  are in / a new tab in your space; it never switches space. ✕ on the pill sends it to the inbox. (ctrl-shift-r opens
+  are in / a new tab in your space; it never switches space. ✕ on the notch sends it to the inbox. (ctrl-shift-r opens
   the last agent reply when nothing is waiting.)
-- **Several waiting** collapse to one pill showing the newest plus `+N` (the collapsed count). Clicking the bar or
-  `+N` **unstacks them in place** into a vertical list, newest first, each row naming the agent, kind and
-  `space › tab`. Each row is clickable on its own: left goes to that review (origin), right opens it here. The list is
-  live: resolved or cancelled reviews disappear, it collapses itself when one review remains, and the pill closes
-  when none do. Collapse it again with the header toggle, **Esc** while the pill has focus, or by pressing outside
-  the list (`on_mouse_down_out`; focus loss also collapses when the platform reports it). `+N` no longer opens the
-  inbox; the inbox (ctrl-shift-i) remains the complete history and management view.
+- **Several waiting** show the newest plus `+N` (the collapsed count). Clicking the notch or `+N` **springs it open**
+  into a list, newest first, each row naming the agent, kind and `space › tab`. Each row is clickable on its own:
+  left goes to that review (origin), right opens it here. The list shows six rows and scrolls past that. It is live:
+  resolved or cancelled reviews fade out and the notch shrinks, it collapses itself when one review remains, and it
+  retracts into the edge when none do. Collapse it again with the header toggle, **Esc** while it has focus, or by
+  pressing outside it (focus loss also collapses when the platform reports it). The inbox (ctrl-shift-i) remains the
+  complete history and management view.
+- **Answer a small decision in place.** A choice with 1-3 single-pick questions, 2-4 short options each and no
+  previews opens as a card in the notch when you left-click its row (or the notch, when it is the only one). It never
+  opens by itself. Each pick moves to the next question; **Back** returns. A double-click or a held key answers only the question you could see. Once the notch has the keyboard: **1-4**
+  picks, **↑ ↓** and **Enter** pick, **Backspace** goes back, **Esc** closes the card (as does pressing outside).
+  Picks are kept as the review's draft. After the last pick the notch holds the answer for 3 seconds with **Undo**,
+  then sends it. A correction after Undo sends nothing until you press **Send**. ✕ on a card or during the hold moves only
+  that review to the inbox. Closing the notch first, ✕, or opening the review anywhere else sends nothing. If it was answered
+  elsewhere meanwhile, the notch says so: the first answer wins. **Open full view** (or right-clicking the row) gives
+  you everything the card leaves out: your own answer, notes, Explain first. A review with any of those typed in
+  already opens there.
+- **Motion** (`ui.motion`, Settings → Appearance): `full` springs, staggers the rows and pulses the dot; `reduced`
+  makes every change instant or a very short fade.
 - **Open at once** (`open`): open immediately and take the keyboard per `window.focus`: a floating window over the
   current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
@@ -311,7 +324,7 @@ updates every open review and the inbox straight away. To bind a key, add `mod.o
 | Tab | What it sets |
 |---|---|
 | **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (open here and pill elsewhere, always a pill, open at once, wait in the inbox) |
-| **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time |
+| **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time, motion (the arrival notch) |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from

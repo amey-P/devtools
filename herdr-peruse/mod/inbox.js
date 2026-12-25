@@ -9,7 +9,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, agents, exec, run, notify, watchFolder, openOverlay, closeOverlay, window } from "herdr";
+import { theme, agents, exec, run, notify, watchFolder, openOverlay, closeOverlay, window, writeTextFile } from "herdr";
 import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, tint, plural, readJson, ago, readConfig, stopPress, icon, dot, btn,
@@ -156,7 +156,11 @@ export class Inbox {
 
   /** @param {ReviewRecord} r @param {Context} cx */
   async dismiss(r, cx) {
-    await fs.writeFile(`${r.dir}/decision.json`, JSON.stringify({ decision: "dismissed", at: Date.now() })).catch(() => {});
+    // Create-only: if it was decided meanwhile, that stands and the reload shows it.
+    try { await writeTextFile(`${r.dir}/decision.json`, JSON.stringify({ decision: "dismissed", at: Date.now() }), null); }
+    catch (e) {
+      if (!(await fs.exists(`${r.dir}/decision.json`))) notify({ title: "Review inbox", body: `Could not dismiss: ${e?.message ?? e}`, level: "error" });
+    }
     await this.load();
     cx.notify();
   }

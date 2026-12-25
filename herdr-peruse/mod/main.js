@@ -47,7 +47,7 @@ import { v_flex, h_flex, TextView, TextareaState, Textarea, Popover, ScrollHandl
 import * as fs from "fs/promises";
 import {
   props, theme, settings, agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile,
-  run, openOverlay, closeOverlay, window,
+  run, openOverlay, closeOverlay, window, writeTextFile,
 } from "herdr";
 import { createGate } from "./visible.js";
 import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
@@ -61,9 +61,9 @@ import {
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
-import { Pill, newestOnPill, onPill, openDue } from "./pill.js";
+import { Pill, newestOnPill, notchLive, openDue, openNotch } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
-import { arriveAction, pillHeight, PILL_WIDTH } from "./arrival.js";
+import { arriveAction } from "./arrival.js";
 import { docRows } from "./rows.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
@@ -90,7 +90,6 @@ const KINDS = {
   choice: { icon: "check", label: "Decision", verb: "Decision" },
 };
 const WIDE = 940;
-const PILL = { width: PILL_WIDTH };
 
 export default class Review extends View {
   /** @param {import("gpui-shell").Props | undefined} _props @param {import("gpui-kit").AsyncContext} cx */
@@ -105,6 +104,14 @@ export default class Review extends View {
       this.winSize = null;
       this.sized = new Promise((resolve) => { this.onSized = resolve; });
       cx.spawn(async (cx) => this.runLauncher(p.overlay, cx));
+      return;
+    }
+    // A pill from before the notch, reloaded in place by the upgrade (only it was given a height): its window is
+    // fixed at 340x40, so close it and open a notch.
+    if (p.pill && typeof p.height === "number") {
+      this.launcher = true;
+      closeOverlay(p.overlay);
+      if (!notchLive()) openNotch(p.w);
       return;
     }
     // The arrival pill (pill.js): reviews that came in while the person was on another workspace.
@@ -264,22 +271,12 @@ export default class Review extends View {
     closeOverlay(self);
   }
 
-  /** Opens (or refreshes, in place) the arrival pill, centred at the top of the window. The expanded flag lives in
- *  the store ("pill-expanded") so a new arrival does not reset an unstacked list; the overlay's height comes from
- *  pillHeight for the waiting count, and props carry w/expanded/height so the pill can reopen at the same place.
+  /** Shows the arrival notch (pill.js). A live one is left alone: it watches the spool and refreshes itself.
  *  @param {import("gpui-kit").AsyncContext} cx */
   async openPill(cx) {
+    if (notchLive()) return;
     await Promise.race([this.sized, new Promise((r) => cx.timer.after(300, () => r()))]);
-    const w = this.winSize?.width ?? 1200;
-    const waiting = await onPill();
-    const wantExpanded = store.get("pill-expanded") === "1";
-    const expanded = wantExpanded && waiting.length > 1;
-    if (wantExpanded && !expanded) store.set("pill-expanded", "0");
-    const geom = pillHeight(waiting.length, expanded);
-    openOverlay({ kind: "window", frame: "none", mod: "peruse",
-      props: { pill: true, expanded, w, height: geom.height }, key: "peruse-pill",
-      at: { x: Math.max(8, Math.round((w - PILL.width) / 2)), y: 10 },
-      width: geom.width, height: geom.height });
+    openNotch(this.winSize?.width ?? 1200);
   }
 
   /** A review in a split or tab that the pill (or inbox) opened: run() couldn't say which pane it got, so record it
@@ -864,9 +861,12 @@ export default class Review extends View {
     if (!(await fs.exists(`${this.dir}`))) return;
     const d = { decision, at: Date.now(), ...extra };
     try {
-      await fs.writeFile(`${this.dir}/decision.json`, JSON.stringify(d));
+      // Create-only: the first writer wins (the notch, the inbox and the web page write this file too).
+      await writeTextFile(`${this.dir}/decision.json`, JSON.stringify(d), null);
     } catch (e) {
-      notify({ title: "Peruse", body: `Could not send: ${e?.message ?? e}`, level: "error" });
+      // Already decided: show that outcome instead.
+      if (await this.refreshStatus()) { cx.notify(); this.closeSoon(cx); }
+      else notify({ title: "Peruse", body: `Could not send: ${e?.message ?? e}`, level: "error" });
       return;
     }
     this.status = "sent";

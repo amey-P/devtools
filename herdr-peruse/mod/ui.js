@@ -46,7 +46,7 @@ export const ago = (ms) => {
 // Only if config.defaults.json can't be read: enough to open a window.
 /** @type {ReviewConfig} */
 const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "auto" },
-  ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true }, prompts: null };
+  ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true, motion: "full" }, prompts: null };
 // Read on every call, never cached: in the Herdr runtime a task spawned in a new window's init stalls forever if its
 // first await settles without a host call while another window closes in the same turn. A cached value made
 // `await readConfig()` exactly that.
@@ -113,14 +113,26 @@ export const QUICK = { duration: 140, easing: "ease-out" };
 export const ENTER = { duration: 260, easing: "ease-out" };
 /** @type {import("./types").Motion} */
 export const EXIT = { duration: 120, easing: "ease-in" };
-/** Arrivals (the pill): one short fade and slide. @type {import("./types").Motion} */
-export const CALM = { duration: 180, easing: "ease-out" };
 /** Frequent actions: barely there. @type {import("./types").Motion} */
 export const INSTANT = { duration: 90, easing: "ease-out" };
 /** @type {import("gpui-shell").SpringPolicy} */
 export const SPRING = { response: 300, damping: 1 };
 /** @type {import("gpui-shell").SpringPolicy} */
 export const SPRING_SNAPPY = { response: 220, damping: 1 };
+
+// The arrival notch (pill.js). The shape springs open with a slight overshoot and closes without one; list rows
+// come in one after another (six rows finish within 250 ms).
+/** @type {import("gpui-shell").SpringPolicy} */
+export const NOTCH_OPEN = { response: 380, damping: 0.78 };
+/** @type {import("gpui-shell").SpringPolicy} */
+export const NOTCH_CLOSE = { response: 280, damping: 1 };
+/** @type {import("./types").Motion} */
+export const ROW_IN = { duration: 100, easing: "ease-out" };
+export const STAGGER = 30;
+/** How long the notch takes to retract before its window can go. */
+export const NOTCH_GONE = 320;
+/** The notch's grain (one 256px square tile). */
+export const NOISE = "mods/peruse/noise.png";
 
 export class Appear {
   /** `cx`: any context of the view that draws the elements (init's, or a handler's): its tasks redraw that view.

@@ -3,8 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACTIONS, ARRIVALS, TARGETS, PILL_BOTTOM, PILL_CAP, PILL_HEADER, PILL_ROW, PILL_WIDTH,
-  arriveAction, clickTarget, dueHere, pillHeight, pillItems, pillLabel,
+  ACTIONS, ARRIVALS, NOTCH, TARGETS, arriveAction, cardMax, clickTarget, isLive, Retraction, STALE_MS, dueHere, notchLeft, notchSize, pillItems, pillLabel,
 } from "../mod/arrival.js";
 
 test("each arrival setting picks its action", () => {
@@ -97,23 +96,55 @@ test("pillLabel falls back to the parent app, then An agent, and omits a missing
   assert.equal(pillLabel(null), "An agent · Review");
 });
 
-test("pillHeight is 40 collapsed for any count and width is always 340", () => {
-  for (const n of [0, 1, 2, 5, 10]) {
-    assert.deepEqual(pillHeight(n, false), { width: 340, height: 40 });
-    assert.equal(pillHeight(n, false).width, PILL_WIDTH);
-  }
-  assert.equal(PILL_WIDTH, 340);
-  assert.equal(PILL_HEADER, 40);
+test("collapsed, the notch is the header alone for any count", () => {
+  for (const n of [0, 1, 2, 5, 10]) assert.deepEqual(notchSize(n, false), { width: 340, height: 36, body: 0 });
 });
 
-test("pillHeight expands to header + rows with a cap and scrolls beyond it", () => {
-  assert.deepEqual(pillHeight(0, true), { width: PILL_WIDTH, height: PILL_HEADER });
-  assert.deepEqual(pillHeight(1, true), { width: PILL_WIDTH, height: PILL_HEADER + PILL_ROW + PILL_BOTTOM });
-  assert.deepEqual(pillHeight(2, true), { width: PILL_WIDTH, height: PILL_HEADER + 2 * PILL_ROW + PILL_BOTTOM });
-  const capped = pillHeight(PILL_CAP, true).height;
-  assert.equal(capped, PILL_HEADER + PILL_CAP * PILL_ROW + PILL_BOTTOM);
-  assert.equal(pillHeight(PILL_CAP + 1, true).height, capped);
-  assert.equal(pillHeight(50, true).height, capped);
-  assert.ok(pillHeight(1, true).height > 40);
-  assert.ok(pillHeight(1, true).height < pillHeight(2, true).height);
+test("expanded, the notch is the header, one row each and the bottom padding, capped", () => {
+  assert.deepEqual(notchSize(0, true), { width: 340, height: 36, body: 0 });
+  assert.deepEqual(notchSize(1, true), { width: 400, height: 36 + 34 + 8, body: 34 });
+  assert.deepEqual(notchSize(3, true), { width: 400, height: 36 + 3 * 34 + 8, body: 3 * 34 });
+  const capped = { width: 400, height: 36 + 6 * 34 + 8, body: 6 * 34 };
+  for (const n of [6, 7, 8, 50]) assert.deepEqual(notchSize(n, true), capped);
+});
+
+test("a card takes the rows' place, at the open width", () => {
+  for (const expanded of [false, true]) {
+    assert.deepEqual(notchSize(4, expanded, 120), { width: 400, height: 156, body: 120 });
+  }
+  assert.deepEqual(notchSize(1, false, 0), { width: 400, height: 36, body: 0 });
+});
+
+test("the window holds the widest shape and its shoulders, centred and never off the left edge", () => {
+  assert.ok(NOTCH.window >= NOTCH.openWidth + 2 * NOTCH.shoulder);
+  assert.equal(notchLeft(2560), (2560 - NOTCH.window) / 2);
+  assert.equal(notchLeft(1001), Math.round((1001 - NOTCH.window) / 2));
+  assert.equal(notchLeft(300), 0);
+});
+
+test("a card is capped to the window, with room to stay usable in a tiny one", () => {
+  assert.equal(cardMax(1440), 1440 - NOTCH.header - 40);
+  assert.equal(cardMax(500.6), 500 - NOTCH.header - 40);
+  assert.equal(cardMax(100), 120);
+});
+
+test("a notch counts as up only while it beats, is open and isn't retracting", () => {
+  const up = { closed: false, age: 0, closing: false };
+  assert.equal(isLive(up), true);
+  assert.equal(isLive({ ...up, age: STALE_MS }), false);
+  assert.equal(isLive({ ...up, closed: true }), false);
+  assert.equal(isLive({ ...up, closing: true }), false, "an arrival then opens a new one");
+});
+
+test("only the retraction under way may close the window", () => {
+  const r = new Retraction();
+  assert.equal(r.active, false);
+  const first = r.start();
+  assert.equal(r.current(first), true);
+  r.cancel();
+  assert.equal(r.current(first), false);
+  const second = r.start();
+  assert.equal(r.current(first), false, "the first timer can't cut the second short");
+  assert.equal(r.current(second), true);
+  assert.equal(r.active, true);
 });

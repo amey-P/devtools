@@ -36,16 +36,56 @@ export function clickTarget(button) {
   return null;
 }
 
-/** The pill's width in px: the single source for the launcher (PILL.width) and pillHeight(). */
-export const PILL_WIDTH = 340;
-/** Collapsed pill height (the header bar). */
-export const PILL_HEADER = 40;
-/** Height of one unstacked row (row + gap). */
-export const PILL_ROW = 34;
-/** Most rows drawn before the expanded list scrolls. */
-export const PILL_CAP = 6;
-/** Bottom padding under the expanded rows. */
-export const PILL_BOTTOM = 8;
+/** The notch's geometry in px: the single source for the window and everything drawn in it (pill.js). `width` and
+ *  `header` are the collapsed shape, `openWidth` the expanded one; `shoulder` is the concave piece beside the top
+ *  edge; `window` is the overlay's fixed width: the widest shape, its two shoulders and 2px each side for the
+ *  expand spring's overshoot. */
+export const NOTCH = Object.freeze({
+  width: 340, openWidth: 400, header: 36, row: 34, cap: 6, bottom: 8, shoulder: 12, radius: 18, window: 428,
+});
+
+/** The notch's shape: `width` × `height`, and `body`, the height under the header that rows (or a card) fill.
+ *  Collapsed is the header alone. Expanded is one row per item, capped at NOTCH.cap (the rest scroll). `card`:
+ *  the height of a card that takes the rows' place (it includes its own bottom padding), else null.
+ *  @param {number} count @param {boolean} expanded @param {number | null} [card]
+ *  @returns {{ width: number, height: number, body: number }} */
+export function notchSize(count, expanded, card = null) {
+  if (card !== null) return { width: NOTCH.openWidth, height: NOTCH.header + card, body: card };
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  if (!expanded || n === 0) return { width: NOTCH.width, height: NOTCH.header, body: 0 };
+  const body = Math.min(n, NOTCH.cap) * NOTCH.row;
+  return { width: NOTCH.openWidth, height: NOTCH.header + body + NOTCH.bottom, body };
+}
+
+/** The tallest a card's body may be in a Herdr window `windowHeight` px tall; past it the card scrolls.
+ *  @param {number} windowHeight @returns {number} */
+export const cardMax = (windowHeight) => Math.max(120, Math.floor(windowHeight) - NOTCH.header - 40);
+
+/** The overlay's left edge that centres it in a Herdr window `windowWidth` px wide.
+ *  @param {number} windowWidth @returns {number} */
+export const notchLeft = (windowWidth) => Math.max(0, Math.round((windowWidth - NOTCH.window) / 2));
+
+/** A notch whose beat is this old has gone without saying. */
+export const STALE_MS = 1500;
+
+/** Whether the launcher can leave an arrival to the notch that is up. One that is retracting may close before it sees
+ *  the arrival, so it doesn't count: a new one is opened under the same key.
+ *  @param {{ closed: boolean, age: number, closing: boolean }} n `age`: ms since its last beat */
+export const isLive = ({ closed, age, closing }) => !closed && !closing && age < STALE_MS;
+
+/** The retraction under way. Each has its own token, so the timer of one that was cancelled closes nothing. */
+export class Retraction {
+  constructor() {
+    /** @type {object | null} */
+    this.token = null;
+  }
+  get active() { return this.token !== null; }
+  /** @returns {object} */
+  start() { return (this.token = {}); }
+  cancel() { this.token = null; }
+  /** @param {object} token */
+  current(token) { return this.token === token; }
+}
 
 /** Display names by agent app (same as ui.js AGENT_NAMES; duplicated here because arrival.js has no imports).
  *  @type {Record<string, string | undefined>} */
@@ -72,14 +112,4 @@ export function pillLabel(req) {
   const kind = KIND_NAMES[req?.kind] ?? "Review";
   const where = [parent?.space_name, parent?.tab_name].filter(Boolean).join(" › ");
   return where ? `${who} · ${kind} · ${where}` : `${who} · ${kind}`;
-}
-
-/** Geometry for the pill overlay: width is always PILL_WIDTH (340). Collapsed is 40 (the header bar); expanded is
- *  the header plus one row per item, capped at PILL_CAP rows (extra items scroll inside the list).
- *  @param {number} count @param {boolean} expanded
- *  @returns {{ width: number, height: number }} */
-export function pillHeight(count, expanded) {
-  const n = Math.max(0, Math.floor(Number(count) || 0));
-  if (!expanded || n === 0) return { width: PILL_WIDTH, height: PILL_HEADER };
-  return { width: PILL_WIDTH, height: PILL_HEADER + Math.min(n, PILL_CAP) * PILL_ROW + PILL_BOTTOM };
 }

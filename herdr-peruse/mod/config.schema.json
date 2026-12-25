@@ -118,6 +118,15 @@
           "type": "boolean",
           "description": "Show \"N min read\" above the document.",
           "default": true
+        },
+        "motion": {
+          "type": "string",
+          "enum": [
+            "full",
+            "reduced"
+          ],
+          "description": "How the arrival notch moves: full (springs, a staggered list, a pulsing dot) or reduced (changes are instant or a very short fade).",
+          "default": "full"
         }
       },
       "description": "How the review and the inbox look."

@@ -1,7 +1,7 @@
 // The design tokens every peruse surface draws with (the review, inbox, pill, settings, and, mirrored as CSS
 // variables, web/index.html). Monochrome plus semantic colour: greys for chrome and text; colour only where it
 // means something. Each semantic colour appears three ways only: a 2px rail, a ~10% tint fill, and an icon or
-// label tint. `primary` (the theme accent) is kept for the one primary action and the focus ring.
+// label tint. (The arrival notch is the exception: NOTCH_INK below.) `primary` (the theme accent) is kept for the one primary action and the focus ring.
 /** @import { Theme } from "./types"
  *  @import { Color } from "gpui-kit" */
 
@@ -29,6 +29,11 @@ export function roles(t) {
     working: t.working ?? t.accent,
   };
 }
+
+/** The arrival notch is near-black under every theme, like a screen's own notch, so it keeps its own greys. Only
+ *  the status dot takes the theme's accent. @type {Record<"fill" | "ink" | "ink2" | "ink3" | "chip" | "well" | "line" | "strong", Color>} */
+export const NOTCH_INK = { fill: "#0b0b0d", ink: "#f4f4f6", ink2: "#b4b6bd", ink3: "#83858e", chip: "#ffffff17",
+  well: "#ffffff0d", line: "#ffffff24", strong: "#ffffff6b" };
 
 /** Tint strengths, as hex alpha: a fill behind annotated text, a stronger hover fill, a rail at rest. */
 export const FILL = "1a";
