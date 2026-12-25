@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXIT, follow, GUARD_MS, INSTANT, motion, OPEN, Presence, SOFT } from "../motion.js";
+import { EXIT, follow, INSTANT, motion, OPEN, Presence, SOFT } from "../motion.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -78,7 +78,7 @@ test("something on its way out is not open, whoever draws it", () => {
 
 test("nothing is called back that was never sent out", () => {
   const p = new Presence();
-  p.enter("notch", 0);
+  p.enter("notch");
   assert.deepEqual([p.phase("notch"), p.see("notch", 100)], [null, "entering"]);
 });
 
@@ -86,24 +86,10 @@ test("called back, it is shown at once, and the old closing never lands", () => 
   const p = new Presence();
   p.mark("notch");
   p.leave("notch", 0, 320);
-  p.enter("notch", 100);
+  p.enter("notch");
   assert.deepEqual([p.phase("notch"), p.tick(320), p.live("notch")], ["shown", [], true]);
   p.leave("notch", 330, 320);
   assert.deepEqual([p.tick(649), p.tick(650)], [[], ["notch"]]);
-});
-
-test("takes: not just after it came, not while it leaves, not if it was never drawn", () => {
-  const p = new Presence();
-  assert.equal(p.takes("q", 1e9), false);
-  p.see("q", 1000);
-  p.tick(1016);
-  assert.deepEqual([p.takes("q", 1000 + GUARD_MS - 1), p.takes("q", 1000 + GUARD_MS), p.takes("q", 1001, 0)], [false, true, true]);
-  p.leave("q", 2000, 100);
-  assert.deepEqual([p.takes("q", 2001, 0), (p.tick(2100), p.takes("q", 9000, 0))], [false, false]);
-  p.enter("q", 9000);
-  assert.deepEqual([p.takes("q", 9001), p.takes("q", 9000 + GUARD_MS)], [false, true]);
-  p.mark("r");
-  assert.ok(p.takes("r", 0));
 });
 
 test("rows that go stay where they were until they are gone; one that returns is new", () => {
@@ -113,7 +99,6 @@ test("rows that go stay where they were until they are gone; one that returns is
   for (const k of "abc") p.mark(k);
   p.sync(rows("a", "c"), 10, 100);
   assert.deepEqual(p.items().map((i) => [i.key, i.value, i.index, i.leaving]), [["a", "A", 0, false], ["c", "C", 1, false], ["b", "B", 1, true]]);
-  assert.equal(p.takes("b", 11, 0), false);
   p.sync(rows("b", "a", "c"), 50, 100);
   assert.deepEqual(p.items().map((i) => i.key), ["b", "a", "c"]);
   assert.deepEqual([p.tick(110), p.see("b", 120)], [[], "entering"]);
@@ -139,10 +124,28 @@ test("follow: one timer for what is next, and a redraw only when something chang
   assert.equal(c.timers.length, 0);
   p.see("a", 0); arm(); p.see("b", 0); arm();
   assert.equal(c.timers.length, 1);
-  c.now = 15; c.timers[0].fire(); // early
-  assert.deepEqual([seen, c.redraws, c.timers.length], [[], 0, 2]);
-  c.now = 16; c.timers[1].fire(); c.timers[1].fire(); c.timers[0].fire(); // on time, twice, and the first again
-  assert.deepEqual([seen, c.redraws, c.timers.length], [["a", "b"], 1, 2]);
+  c.now = 16; c.timers[0].fire(); c.timers[0].fire(); // on time, and again
+  assert.deepEqual([seen, c.redraws, c.timers.length], [["a", "b"], 1, 1]);
+});
+
+test("follow: a clock set back while it waits holds nothing up", (t) => {
+  const c = clock(); t.after(c.restore);
+  const p = new Presence(), arm = follow(p, c.cx);
+  c.now = 9000;
+  p.see("a", c.now); arm();
+  c.now = 4016; c.timers[0].fire();
+  assert.deepEqual([p.phase("a"), c.redraws, c.timers.length], ["shown", 1, 1]);
+});
+
+test("follow: a timer that couldn't be set is set the next time", (t) => {
+  const c = clock(); t.after(c.restore);
+  const p = new Presence(), arm = follow(p, c.cx), after = c.cx.timer.after;
+  c.cx.timer.after = () => { throw new Error("no timer"); };
+  p.see("a", 0);
+  assert.throws(arm, /no timer/);
+  c.cx.timer.after = after;
+  arm();
+  assert.equal(c.timers.length, 1);
 });
 
 test("however late, early, often or out of order timers fire, the state is what the time says", (t) => {
@@ -156,7 +159,7 @@ test("however late, early, often or out of order timers fire, the state is what 
       const key = "abc"[random(3)], what = random(4);
       if (what === 0) { if (!truth.get(key)) truth.set(key, { open: true }); p.see(key, c.now); }
       if (what === 1) { truth.set(key, { open: false }); p.leave(key, c.now, EXIT.duration); }
-      if (what === 2) { const e = truth.get(key); if (e) truth.set(key, { open: true }); p.enter(key, c.now); }
+      if (what === 2) { const e = truth.get(key); if (e) truth.set(key, { open: true }); p.enter(key); }
       arm();
       if (what === 3 && c.timers.length) c.timers[random(c.timers.length)].fire();
       c.now += random(60);

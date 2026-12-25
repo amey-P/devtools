@@ -8,7 +8,7 @@ import { LOG_LIMIT } from "./commits.js";
 import { editing, lostField } from "./edit.js";
 import { openGit } from "./open.js";
 import { shownOf } from "./select.js";
-import { age, button, cut, fill, glyph, icon, mono, press, txt } from "./ui.js";
+import { age, button, cut, ease, fill, glyph, icon, mono, press, txt } from "./ui.js";
 
 /** @import { Color, Context, Element, KeyEvent } from "gpui-kit" */
 /** @import { Theme } from "./git/types" */
@@ -199,8 +199,8 @@ function body(v, bead, r, at, t) {
     out.push(heading("Epic", null, t), link(`epic:${epic.id}`, epic.id, `${epic.id}\n${epic.title}`)
       .child(fill(epic.title, t.foreground))
       .child(div().flex_none().w(36).h(3).rounded(2).bg(t.border).overflow_hidden()
-        .child(div().id("epic-fill-" + epic.id).h(3).bg(t.muted).w(Math.round(36 * progress.closed / Math.max(1, progress.total)))
-          .transition("width", SLOT_FILL)))
+        .child(ease(div().id("epic-fill-" + epic.id).h(3).bg(t.muted).w(Math.round(36 * progress.closed / Math.max(1, progress.total))),
+          "width", SLOT_FILL)))
       .child(mono(`${progress.closed}/${progress.total}`, t.dim)));
   }
 

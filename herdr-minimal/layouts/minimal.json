@@ -69,6 +69,12 @@
         "on": { "main": { "content": { "pane": { "radius": 10 } } } },
         "off": { "main": { "content": { "pane": { "radius": 0 } } } }
       }
+    },
+    "reduce_motion": {
+      "label": "Reduce motion",
+      "description": "Brief fades only: nothing springs, slides or pulses.",
+      "kind": "switch",
+      "default": false
     }
   },
   "children": [

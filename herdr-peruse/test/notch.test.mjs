@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { load } from "../../scripts/harness/host.mjs";
 import { CLOSE, EXIT, OPEN, ROW_IN, STAGGER } from "../../shared/motion.js";
-import { arrive, card, list, props, vanish } from "./notch.scenario.js";
+import { QUESTIONS, arrive, card, list, props, vanish } from "./notch.scenario.js";
 
 const MOD = process.env.HARNESS_MOD ?? fileURLToPath(new URL("../mod", import.meta.url));
 const NOTCH = "peruse-notch";
@@ -73,6 +73,38 @@ test("an answer sent after Undo gets its whole hold: the old countdown doesn't s
   assert.ok(n.copy.get("card-undo"), "it can still be taken back");
   await n.host.advance(200);
   assert.equal(n.decision("rv-ask").decision, "answer");
+});
+
+test("a clock set back or on during the hold changes nothing: sent once, when Undo's time is up", async (t) => {
+  for (const skew of [-200, -5000, -3_600_000, 3_600_000]) {
+    const n = await onCard(t);
+    await answerAll(n);
+    let writes = 0;
+    n.host.state.onFile = (call, path) => { if (call === "writeFile" && path.endsWith("decision.json")) writes++; };
+    await n.host.advance(1000);
+    n.host.state.skew = skew;
+    await n.host.advance(1900);
+    assert.equal(writes, 0, `${skew}: not yet`);
+    assert.ok(n.copy.get("card-undo"));
+    await n.host.advance(200);
+    assert.equal(n.decision("rv-ask")?.decision, "answer", `${skew}: sent`);
+    await n.host.advance(8000);
+    assert.equal(writes, 1);
+  }
+});
+
+test("a clock set back doesn't hold up the notch's coming or going", async (t) => {
+  const n = await notch(t, []);
+  assert.equal(n.host.copy, undefined);
+  arrive(n.host, "rv-1", 1);
+  const copy = await n.host.open(props, NOTCH);
+  n.host.state.skew = -60_000;
+  await n.host.advance(100);
+  assert.equal(copy.get("notch").styles.h[0], 36, "it is out");
+  await copy.click("pill-later");
+  n.host.state.skew = -120_000;
+  await n.host.advance(1000);
+  assert.ok(copy.gone, "it has gone");
 });
 
 test("a review that arrives while the notch closes still gets a notch", async (t) => {
@@ -204,11 +236,25 @@ test("a resized Herdr window gets its notch back in the middle, with no second e
   assert.deepEqual(n.host.moves.slice(before), []);
 });
 
-test("reduced motion: nothing springs, loops or slides, in any state", async (t) => {
-  for (const scenario of [list, card]) {
-    const host = await load(MOD, { name: "peruse", mounts: (spec) => spec.key === NOTCH });
+test("a half-answered card comes along when the Herdr window is resized", async (t) => {
+  const n = await onCard(t);
+  await n.copy.click("card-option-1");
+  await n.host.advance(500);
+  n.host.state.viewport = { width: 1000, height: 900 };
+  await n.host.advance(1000);
+  const { copy } = n.host;
+  assert.ok(n.copy.gone && copy !== n.copy);
+  assert.match(copy.text(), /2 of 2/);
+  await copy.click("card-option-0");
+  await n.host.advance(3500);
+  assert.deepEqual(Object.values(n.decision("rv-ask").answers), QUESTIONS.map((q, i) => q.options[1 - i].label));
+});
+
+test("reduced motion: nothing springs, loops or slides, in any state, by the switch or Peruse's old setting", async (t) => {
+  for (const [scenario, options, config] of [[list, { reduce_motion: true }, {}], [card, {}, { ui: { motion: "reduced" } }]]) {
+    const host = await load(MOD, { name: "peruse", options, mounts: (spec) => spec.key === NOTCH });
     t.after(() => host.close());
-    host.write("data/peruse/config.json", { ui: { motion: "reduced" } });
+    host.write("data/peruse/config.json", config);
     scenario.seed(host);
     await host.open(scenario.props, NOTCH);
     await host.play(scenario.steps, (step) => assert.deepEqual(host.moving().filter((m) => m.kind === "loop"), [], step));

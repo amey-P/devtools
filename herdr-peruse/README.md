@@ -66,8 +66,9 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   elsewhere meanwhile, the notch says so: the first answer wins. **Open full view** (or right-clicking the row) gives
   you everything the card leaves out: your own answer, notes, Explain first. A review with any of those typed in
   already opens there.
-- **Motion** (`ui.motion`, Settings → Appearance), for the notch and every Peruse window: `full` springs, staggers the
-  rows and pulses the dot; `reduced` makes every change instant or a very short fade.
+- **Motion**: shapes spring, rows come in one after another and the dot pulses. **Reduce motion** in Herdr's Settings › Look
+  (the minimal layout) leaves only very short fades, here and in every Peruse window. It replaces Peruse's own `ui.motion`
+  setting; an old `"motion": "reduced"` in `config.json` still counts until you delete that line.
 - **Open at once** (`open`): open immediately and take the keyboard per `window.focus`: a floating window over the
   current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).

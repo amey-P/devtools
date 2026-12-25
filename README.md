@@ -163,14 +163,16 @@ Claude cost is estimated at API list prices, shown with a `~`. pi reports its ow
 
 ### Minimal layout options
 
-Settings › Look lists four options for the minimal layout (stored in `settings.json` under `layouts.minimal`), each taking effect at once:
+Settings › Look lists six options for the minimal layout (stored in `settings.json` under `layouts.minimal`), each taking effect at once:
 
+- **Show beads** (`show_board`, default on): the sidebar's beads section.
 - **Show git** (`show_git`, default on): the sidebar's git section.
 - **Show usage** (`show_usage`, default on): the agent usage widget. While it is off the widget also stops scanning; switching it back on lets the next due check scan (within about 40 s).
 - **Fade unfocused panes** (`fade_unfocused`: off, subtle, strong; default off): dims panes that don't have focus.
 - **Rounded panes** (`rounded`, default on): rounded or square pane corners.
+- **Reduce motion** (`reduce_motion`, default off): only brief fades, nothing springs, slides or pulses, in the sidebar's spaces, icons, beads and usage and in every Peruse window. Fleet doesn't follow it yet. See [shared](shared/README.md).
 
-Because each switch always writes an explicit `hidden` value for its block, show/hide/toggle commands for the `git` and `usage` blocks are always rejected. Use these options instead.
+Because each switch always writes an explicit `hidden` value for its block, show/hide/toggle commands for the `board`, `git` and `usage` blocks are always rejected. Use these options instead.
 
 ## Develop
 

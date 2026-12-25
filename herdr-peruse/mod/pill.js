@@ -353,7 +353,7 @@ export class Pill {
     this.saveDraft();
     if (s.card.hold.state === "holding") {
       this.giveBack();
-      this.arm(s, cx, HOLD_MS);
+      this.arm(s, cx);
     }
     cx.notify();
   }
@@ -389,27 +389,24 @@ export class Pill {
     cx.notify();
   }
 
-  /** The one-shot timer of a hold.
-   *  @param {NonNullable<Pill["session"]>} s @param {Context} cx @param {number} ms */
-  arm(s, cx, ms) {
-    cx.timer.after(ms, (cx) => cx.spawn(async (cx) => this.fire(s, cx)));
+  /** The one-shot timer of the hold that has just begun. It is that hold's alone: once undone, it does nothing, and
+   *  an answer held again has its own.
+   *  @param {NonNullable<Pill["session"]>} s @param {Context} cx */
+  arm(s, cx) {
+    const hold = s.card.hold;
+    cx.timer.after(HOLD_MS, (cx) => cx.spawn(async (cx) => this.fire(s, hold, cx)));
   }
 
-  /** Sends the held answer, if it is still due and this notch is still the one up.
-   *  @param {NonNullable<Pill["session"]>} s @param {Context} cx */
-  async fire(s, cx) {
-    const current = () => live.notch === this && !live.closed && this.session === s && !s.note;
+  /** Sends the held answer, if it is still held and this notch is still the one up. The timer says that the time is
+   *  over, not the clock, which may have been set back meanwhile.
+   *  @param {NonNullable<Pill["session"]>} s @param {import("./quick.js").Hold} hold @param {Context} cx */
+  async fire(s, hold, cx) {
+    const current = () => live.notch === this && !live.closed && this.session === s && !s.note && s.card.hold === hold;
     if (!current()) return;
     await this.saving;
     await this.checkSession();
-    if (!current() || s.card.hold.state !== "holding") return;
-    const now = Date.now();
-    if (!s.card.hold.due(now)) {
-      // An early timer, or an older hold's (undone and picked again): the newer one has its own.
-      if (s.card.hold.until - now < 100) this.arm(s, cx, s.card.hold.until - now + 5);
-      return;
-    }
-    s.card.hold = s.card.hold.send(now);
+    if (!current()) return;
+    s.card.hold = hold.send(Math.max(Date.now(), hold.until));
     cx.notify();
     const outcome = await submit(s.r.dir, s.card.answer.result(), io);
     s.card.hold = s.card.hold.settle(outcome);
@@ -457,7 +454,7 @@ export class Pill {
   done(cx) {
     if (!this.loaded || this.session) return; // a card stays until it is over
     if (!this.items.length) this.retract(cx);
-    else this.appear.on.enter("notch", Date.now());
+    else this.appear.on.enter("notch");
   }
 
   /** The notch goes back up into the edge, then its window closes.

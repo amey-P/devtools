@@ -6,7 +6,7 @@ import { ago } from "./git/ui.js";
 import { slots } from "./list.js";
 import { openBoard } from "./open.js";
 import { EMPTY, END, GROUPS, HEAD, LINE, MOST, RAIL, ROW, sideLayout } from "./sizes.js";
-import { NAME, age, cut, fill, glyph, icon, mono, press, pri, txt, waitText } from "./ui.js";
+import { NAME, age, cut, ease, fill, glyph, icon, mono, press, pri, txt, waitText } from "./ui.js";
 
 /** @import { Context, Element } from "gpui-kit" */
 /** @import { Theme } from "./git/types" */
@@ -127,8 +127,8 @@ function section(v, t) {
   const heading = n ? press(top, "fold", label, (cx) => v.fold(cx)).tooltip(label).hover((s) => s.bg(t.hover)).child(icon(v.folded ? "chev" : "down", t.dim, 12)) : top;
   // A height that changes right after the first draw keeps its old value, so the
   // guessed first layout and the measured one are two elements.
-  const body = v_flex().id(v.measured ? "fold-body" : "fold-first").flex_none().h(blocked).when(tight, (e) => e.overflow_y_scroll()).when(!tight, (e) => e.overflow_hidden())
-    .transition("height", FOLD).children(rows(v, "blocked", t));
+  const body = ease(v_flex().id(v.measured ? "fold-body" : "fold-first").flex_none().h(blocked).when(tight, (e) => e.overflow_y_scroll()).when(!tight, (e) => e.overflow_hidden()),
+    "height", FOLD).children(rows(v, "blocked", t));
   const last = v_flex().flex_none().when(tight, (e) => e.border_t(1).border_color(t.border)).when(!tight, (e) => e.pb(END)).child(heading).child(body)
     .when(!n && !v.folded && !tight, (e) => e.child(h_flex().h(EMPTY).flex_none().px(10).child(txt(NOTHING.blocked, t.dim))));
   if (!tight) return box.child(group("run")).child(group("ready")).child(last);

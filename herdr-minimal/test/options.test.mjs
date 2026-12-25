@@ -13,9 +13,9 @@ function find(node, id) {
   return null;
 }
 
-test("declares exactly the five options, in order", () => {
+test("declares exactly the six options, in order", () => {
   assert.ok(options && typeof options === "object", "root has options");
-  assert.deepEqual(Object.keys(options), ["show_board", "show_git", "show_usage", "fade_unfocused", "rounded"]);
+  assert.deepEqual(Object.keys(options), ["show_board", "show_git", "show_usage", "fade_unfocused", "rounded", "reduce_motion"]);
 });
 
 test("option keys match the key pattern and have nonempty labels", () => {
@@ -67,11 +67,16 @@ test("rounded: switch, default true, main pane radius 10 / 0", () => {
   assert.deepEqual(o.set?.off, { main: { content: { pane: { radius: 0 } } } });
 });
 
+test("reduce_motion: switch, off by default, for the mods to read", () => {
+  const o = options?.reduce_motion;
+  assert.deepEqual([o?.kind, o?.default, o?.set], ["switch", false, undefined]);
+});
+
 test("no option patch sets size or limits (herdr-git layout.resize stays valid)", () => {
   assert.ok(options);
   const bad = (v) => v && typeof v === "object" &&
     Object.entries(v).some(([k, x]) => k === "size" || k === "min" || k === "max" || bad(x));
-  for (const o of Object.values(options)) assert.equal(bad(o.set), false);
+  for (const o of Object.values(options)) assert.ok(!bad(o.set));
 });
 
 test("every set patch targets an existing node id", () => {

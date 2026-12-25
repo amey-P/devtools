@@ -5,7 +5,7 @@ import { closeOverlay, props, run } from "herdr";
 import { askCloseEpic, locked, writing } from "./actions.js";
 import { openGit } from "./open.js";
 import { agentName, epicChips, hereLine, repoLine, PAD } from "./rows.js";
-import { age, button, cut, fill, icon, mono, press, swallow, txt } from "./ui.js";
+import { age, button, cut, ease, fill, icon, mono, press, swallow, txt } from "./ui.js";
 
 /** @import { Theme } from "./git/types" */
 /** @import { Epic, Progress } from "./types" */
@@ -113,7 +113,7 @@ function agentsMenu(v, line, t) {
 
 /** @param {string} id @param {Progress} p @param {Theme} t */
 const bar = (id, p, t) => div().flex_none().w(36).h(3).rounded(2).bg(t.border).overflow_hidden()
-  .child(div().id("fill-" + id).h(3).w(Math.round(36 * p.closed / Math.max(1, p.total))).bg(t.muted).transition("width", FILL));
+  .child(ease(div().id("fill-" + id).h(3).w(Math.round(36 * p.closed / Math.max(1, p.total))).bg(t.muted), "width", FILL));
 
 /** @param {Beads} v @param {boolean} narrow @param {Theme} t */
 export function filterRow(v, narrow, t) {

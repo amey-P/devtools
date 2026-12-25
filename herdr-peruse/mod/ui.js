@@ -48,7 +48,7 @@ export const ago = (ms) => {
 // Only if config.defaults.json can't be read: enough to open a window.
 /** @type {ReviewConfig} */
 const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "auto" },
-  ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true, motion: "full" }, prompts: null };
+  ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true }, prompts: null };
 // Read on every call, never cached: in the Herdr runtime a task spawned in a new window's init stalls forever if its
 // first await settles without a host call while another window closes in the same turn. A cached value made
 // `await readConfig()` exactly that.
@@ -63,7 +63,7 @@ export const readConfigFile = async () => (await readJson(configPath())) ?? {};
 export async function readConfig() {
   const [d, raw] = await Promise.all([configDefaults(), readConfigFile()]);
   const cfg = /** @type {ReviewConfig} */ (core.merge(d, raw));
-  reduced = cfg.ui?.motion === "reduced";
+  reduced = raw.ui?.motion === "reduced";
   return cfg;
 }
 /** Saves settings `cfg` (keeping only what differs from the defaults, and keys this version doesn't know).
@@ -110,9 +110,10 @@ export const icon = (name, size = 14) => svg(`${ICONS}/${name}.svg`).size(size).
 // glide in and stop. Exits are shorter and ease-in: they get out of the way. What happens many times a minute (the
 // block toolbar, the note editor, new notes) uses INSTANT: opacity only, under 100 ms.
 export { SOFT, QUICK, ENTER, EXIT, INSTANT, SPRING, SPRING_SNAPPY } from "./motion.js";
-/** Peruse's own `ui.motion`, as last read (readConfig). */
+/** An old config.json's `ui.motion: "reduced"`, as last read (readConfig). It was a setting before the layout had its
+ *  switch; a mod can't set that switch, so it is honoured until the person deletes the line. */
 let reduced = false;
-/** How things move now: the layout's switch, or Peruse's own setting. Ask while rendering, so a change redraws.
+/** How things move now: the layout's switch, or Peruse's old setting. Ask while rendering, so a change redraws.
  *  @returns {Motion} */
 export const motionNow = () => motion(reduced ? { reduce_motion: true } : layoutOptions());
 /** A floating window drops in on a spring, and lifts away fast as it closes. `el` is relative.

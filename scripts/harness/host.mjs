@@ -35,6 +35,8 @@ import { pathToFileURL } from "node:url";
 
 /** @type {WeakMap<object, Node>} */
 const nodes = new WeakMap();
+/** Elements that are a child already: Herdr takes each once. @type {WeakSet<object>} */
+const placed = new WeakSet();
 /** @type {Map<string, any>} */
 const hosts = new Map();
 /** @type {any} */ (globalThis).__herdrHosts = hosts;
@@ -69,6 +71,8 @@ const plain = (fn) => { try { const s = element("style"); fn(s); return nodes.ge
 function add(node, kid) {
   if (kid === null || kid === undefined) throw new TypeError(`${node.id ?? node.tag}: child(${kid})`); // Herdr refuses it too
   if (typeof kid === "function") kid = kid();
+  if (placed.has(kid)) throw new TypeError(`${node.id ?? node.tag}: child() of an element that is already a child`);
+  if (nodes.has(kid)) placed.add(kid);
   node.kids.push(nodes.get(kid) ?? String(kid));
 }
 
@@ -157,26 +161,35 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
   let timers = [];
   /** @type {{ dir: string, done: (paths: string[]) => void }[]} */
   let watches = [];
+  /** The windows that are up, by key. @type {Map<string, { id: string, at: any }>} */
+  const up = new Map();
+  /** @param {string} id */
+  const down = (id) => { for (const [k, w] of up) if (w.id === id) up.delete(k); };
   let busy = 0, seq = 0, overlays = 0;
   /** Where the person is. */
   const at = { space: "s1", tab: "t1", pane: "p1", terminal: "term1" };
   /** `keyboard`: the focus handle that has it (null: the person's pane). `deaf`: folder watchers haven't noticed yet.
+   *  `skew`: how far the computer's clock has been set off (timers don't care).
    *  `onFile`: runs just before each file call the mod makes, to get in first or, with a promise, to hold it up. */
-  const state = { onFile: /** @type {((call: string, path: string) => unknown) | null} */ (null), now, options, at, visible: true, deaf: false, keyboard: /** @type {any} */ (null), viewport: { width: 1400, height: 900 } };
+  const state = { onFile: /** @type {((call: string, path: string) => unknown) | null} */ (null), now, skew: 0, options, at, visible: true, deaf: false, keyboard: /** @type {any} */ (null), viewport: { width: 1400, height: 900 } };
 
   /** @param {string} path */
   const changed = (path) => { if (state.deaf) return; const hit = watches.filter((w) => path.startsWith(w.dir)); watches = watches.filter((w) => !hit.includes(w)); for (const w of hit) w.done([path]); };
   /** @template T @param {Promise<T>} p @returns {Promise<T>} */
   const track = (p) => { busy++; return p.finally(() => { busy--; }); };
+  /** Herdr cancels what a closed copy still waits for. @template T @param {Promise<T>} p @returns {Promise<T>} */
+  const kept = (p) => { const c = running.getStore(), never = new Promise(() => {}); return p.then((v) => (c?.gone ? never : v), (e) => { if (c?.gone) return never; throw e; }); };
   /** @type {Record<string, any>} */
-  const files = { exists: (/** @type {string} */ p) => track(nodeFs.access(p).then(() => true, () => false)) };
+  const raw = { exists: (/** @type {string} */ p) => track(nodeFs.access(p).then(() => true, () => false)) };
   for (const [k, fn] of Object.entries(nodeFs)) {
-    if (typeof fn === "function") files[k] = (/** @type {any[]} */ ...a) => {
+    if (typeof fn === "function") raw[k] = (/** @type {any[]} */ ...a) => {
       const go = () => track(/** @type {any} */ (fn)(...a)).then((v) => { if (/^(write|un|rm|re|mk)/.test(k) && !/^read/.test(k)) changed(String(a[0])); return v; });
       const held = state.onFile?.(k, String(a[0]));
       return held instanceof Promise ? held.then(go) : go(); // held up isn't busy: settle() goes on without it
     };
   }
+  /** @type {Record<string, any>} */
+  const files = Object.fromEntries(Object.entries(raw).map(([k, fn]) => [k, (/** @type {any[]} */ ...a) => kept(fn(...a))]));
   const none = () => /** @type {any[]} */ ([]);
   /** @type {Record<string, any>} */
   const api = {
@@ -189,19 +202,21 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
     notify: (/** @type {any} */ n) => { did.notes.push(n); return "n"; },
     exec: async (/** @type {any[]} */ ...a) => { did.exec.push(a); return { code: 0, stdout: "", stderr: "" }; },
     nextCommand: () => /** @type {Promise<string>} */ (new Promise(() => {})), shared() {}, setShared() {}, setAgentOrder() {},
-    readTextFile: (/** @type {string} */ p) => track(nodeFs.readFile(p, "utf8")).catch(() => /** @type {any} */ (null)),
-    async writeTextFile(/** @type {string} */ p, /** @type {string} */ text, /** @type {string | null} */ expected) {
-      if ((await api.readTextFile(p)) !== expected) throw new Error("stale snapshot");
-      await files.writeFile(p, text, expected === null ? { flag: "wx" } : undefined);
-    },
-    watchFolder: (/** @type {string} */ d) => { let done = (/** @type {string[]} */ _p) => {}; const w = new Promise((r) => { done = r; }); watches.push({ dir: d, done }); return Object.assign(w, { cancel() { done([]); } }); },
+    readTextFile: (/** @type {string} */ p) => kept(track(nodeFs.readFile(p, "utf8")).catch(() => /** @type {any} */ (null))),
+    writeTextFile: (/** @type {string} */ p, /** @type {string} */ text, /** @type {string | null} */ expected) => kept((async () => {
+      if ((await track(nodeFs.readFile(p, "utf8")).catch(() => /** @type {any} */ (null))) !== expected) throw new Error("stale snapshot");
+      await raw.writeFile(p, text, expected === null ? { flag: "wx" } : undefined);
+    })()),
+    watchFolder: (/** @type {string} */ d) => { let done = (/** @type {string[]} */ _p) => {}; const w = new Promise((r) => { done = r; }); watches.push({ dir: d, done }); return Object.assign(kept(w), { cancel() { done([]); } }); },
     openOverlay(/** @type {any} */ spec) {
       const id = `o${++overlays}`;
+      if (up.has(spec.key)) spec = { ...spec, at: up.get(spec.key).at }; // it opens where the one it replaces was
+      if (spec.key) up.set(spec.key, { id, at: spec.at });
       did.opened.push({ ...spec, id });
       if (mounts(spec)) { copies.find((c) => c.name && c.name === spec.key && !c.gone)?.close(); mount({ ...spec.props, overlay: id }, spec.key); }
       return id;
     },
-    closeOverlay: (/** @type {string} */ id) => { did.closed.push(id); copies.find((c) => c.props.overlay === id && !c.gone)?.close(); },
+    closeOverlay: (/** @type {string} */ id) => { did.closed.push(id); down(id); copies.find((c) => c.props.overlay === id && !c.gone)?.close(); },
     ...herdr,
   };
   /** What a name exported by one of Herdr's modules is. @param {string} module @param {string} n */
@@ -225,7 +240,7 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
   hosts.set(key, host);
 
   const real = { now: Date.now, window: Object.getOwnPropertyDescriptor(globalThis, "window"), storage: Object.getOwnPropertyDescriptor(globalThis, "localStorage") };
-  Date.now = () => state.now;
+  Date.now = () => state.now + state.skew;
   const stored = new Map();
   Object.defineProperty(globalThis, "window", { configurable: true, value: { viewport_size: () => state.viewport, paint_path: (/** @type {any[]} */ ...a) => element("path", a) } });
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (/** @type {string} */ k) => stored.get(k) ?? null, setItem: (/** @type {string} */ k, /** @type {string} */ v) => stored.set(k, v), removeItem: (/** @type {string} */ k) => stored.delete(k) } });
@@ -245,14 +260,22 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
   function mount(props, name) {
     /** @param {Function} fn @param {any[]} a */
     const within = (fn, ...a) => running.run(copy, () => fn(...a));
+    /** Calls `fn` with a context that is only good for the call, as a handler's is.
+     *  @param {Function} fn @param {any[]} a */
+    const brief = (fn, ...a) => {
+      let over = false;
+      const own = new Proxy(cx, { get: (t, k) => { if (over) throw new Error(`stale context: cx.${String(k)} after its call returned (cx.spawn's own lasts)`); return t[/** @type {keyof typeof cx} */ (k)]; } });
+      try { return within(fn, ...a, own); } finally { over = true; }
+    };
+    let drawing = false;
     const cx = {
-      notify() { copy.dirty = true; },
+      notify() { if (drawing) throw new Error("cx.notify() while rendering"); copy.dirty = true; },
       stop_propagation() { copy.stopped = true; },
       focus_handle() {
         const h = { focus() { state.keyboard = h; }, is_focused: () => state.keyboard === h, release: () => true };
         return h;
       },
-      spawn(/** @type {(cx: any) => any} */ fn) { Promise.resolve(within(fn, cx)).catch((e) => errors.push(e)); },
+      spawn(/** @type {(cx: any) => any} */ fn) { if (!copy.gone) Promise.resolve(within(fn, cx)).catch((e) => errors.push(e)); },
       timer: {
         after: (/** @type {number} */ ms, /** @type {Function} */ fn) => timer(ms, 0, fn),
         every: (/** @type {number} */ ms, /** @type {Function} */ fn) => timer(ms, ms, fn),
@@ -260,7 +283,7 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       write_to_clipboard() {},
     };
     /** @param {number} ms @param {number} every @param {Function} fn */
-    const timer = (ms, every, fn) => { const t = { due: state.now + ms, every, fn, copy, seq: ++seq }; timers.push(t); return { cancel() { timers = timers.filter((x) => x !== t); }, is_done: () => !timers.includes(t) }; };
+    const timer = (ms, every, fn) => { const t = { due: state.now + ms, every, fn, copy, seq: ++seq }; if (!copy.gone) timers.push(t); return { cancel() { timers = timers.filter((x) => x !== t); }, is_done: () => !timers.includes(t) }; };
     /** @type {ReturnType<typeof targets>} */
     let last = new Map();
     /** Sends an event to `path`, innermost first, until a handler stops it. @param {Node[]} path @param {string} event
@@ -269,13 +292,14 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       let heard = false;
       copy.stopped = false;
       for (const node of path) {
-        for (const h of node.handlers) if (h.event === event && (!button || h.button === null || h.button === button)) { heard ||= !stops(h.fn); within(h.fn, e, cx); }
+        for (const h of node.handlers) if (h.event === event && (!button || h.button === null || h.button === button)) { heard ||= !stops(h.fn); brief(h.fn, e); }
         if (copy.stopped) break;
       }
       return heard;
     };
     /** The element with this id and those around it, innermost first. @param {string} id */
     const at = (id) => {
+      if (copy.gone) throw new Error(`${id}: its window has closed`);
       const hit = walk(copy.tree).find((n) => n.node.id === id);
       if (!hit) throw new Error(`nothing drawn with id ${id}`);
       return [hit.node, ...[...hit.around].reverse()];
@@ -285,7 +309,9 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       props, name, cx, view: null, tree: null, dirty: true, gone: false, stopped: false, within,
       draw() {
         copy.dirty = false;
-        copy.tree = nodes.get(within(() => copy.view.render(cx))) ?? copy.tree;
+        drawing = true;
+        try { copy.tree = nodes.get(brief((/** @type {any} */ own) => copy.view.render(own))); } finally { drawing = false; }
+        if (!copy.tree) throw new TypeError("render() returned no element");
         const now = targets(copy.tree);
         for (const [place, move] of now) {
           const from = last.get(place)?.to;
@@ -314,17 +340,17 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       },
       /** A key, if the copy has the keyboard (false: it went to the person's pane). */
       async key(keystroke, { held = false } = {}) {
-        const owner = walk(copy.tree).find((n) => state.keyboard && n.node.styles.track_focus?.[0] === state.keyboard)?.node;
-        for (const h of owner?.handlers ?? []) if (h.event === "on_key_down") within(h.fn, { key: keystroke, keystroke, is_held: held }, cx);
+        const owner = !copy.gone && walk(copy.tree).find((n) => state.keyboard && n.node.styles.track_focus?.[0] === state.keyboard)?.node;
+        for (const h of owner ? owner.handlers : []) if (h.event === "on_key_down") brief(h.fn, { key: keystroke, keystroke, is_held: held });
         await settle();
         return !!owner;
       },
-      /** Its window goes: timers stop. */
-      close() { if (copy.gone) return; copy.gone = true; within(() => copy.view.close?.(cx)); timers = timers.filter((t) => t.copy !== copy); },
+      /** Its window goes, and with it its timers and all it waits for. */
+      close() { if (copy.gone) return; copy.gone = true; down(props.overlay); brief((/** @type {any} */ own) => copy.view.close?.(own)); timers = timers.filter((t) => t.copy !== copy); },
     };
     copies.push(copy);
     copy.view = within(() => new View());
-    within(() => copy.view.init(props, cx));
+    brief((/** @type {any} */ own) => copy.view.init(props, own));
     return copy;
   }
 
@@ -335,7 +361,7 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
     /** The newest copy still open. */
     get copy() { return copies.filter((c) => !c.gone).at(-1); },
     /** @param {Record<string, any>} [props] @param {string} [name] its window's key */
-    async open(props = {}, name) { const c = mount({ overlay: `o${++overlays}`, ...props }, name); await settle(); return c; },
+    async open(props = {}, name) { const c = mount({ overlay: `o${++overlays}`, ...props }, name); if (name) up.set(name, { id: c.props.overlay, at: undefined }); await settle(); return c; },
     /** Moves the clock, firing what falls due in order. @param {number} ms */
     async advance(ms) {
       const end = state.now + ms;

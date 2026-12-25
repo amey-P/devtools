@@ -100,7 +100,7 @@ Object.assign(host, {
   /** `keyboard` may be a function, for one that depends on what has the keyboard now. */
   focused: () => (typeof me().keyboard === "function" ? me().keyboard(me()) : me().keyboard) ?? (me().focus ? { tab: "t1", pane: "p1", terminal: me().address, cwd: me().folder } : { tab: "t1", pane: null, terminal: null, cwd: null }),
   window: () => ({ visible: me().visible }),
-  layoutOptions: () => me().options,
+  layoutOptions: () => me()?.options ?? {},
   notify: (n) => { me().notes.push(n); return "n1"; },
   openOverlay: (spec) => { me().overlays.push(spec); return "o1"; },
   closeOverlay: (id) => { me().closed.push(id); },

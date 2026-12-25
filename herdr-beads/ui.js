@@ -1,6 +1,8 @@
 // Drawing helpers shared by the board, the sidebar and the detail panel.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { layoutOptions } from "herdr";
+import { motion } from "./motion.js";
 
 export { NAME, age, waitText } from "./words.js";
 
@@ -24,6 +26,9 @@ export const cut = (s, color, size) => txt(s, color, size).flex_initial().min_w(
 export const fill = (s, color, size) => cut(s, color, size).flex_1();
 /** IDs, counts and ages. @param {string | number} s @param {Color} color */
 export const mono = (s, color) => txt(s, color, 12).font_family("Geist Mono");
+
+/** Eases later changes of `prop`; under reduced motion they jump. @type {<E extends Element>(el: E, prop: import("./motion.js").Prop, policy: import("./motion.js").Policy) => E} */
+export const ease = (el, prop, policy) => motion(layoutOptions()).to(el, prop, policy);
 
 /** Counts presses anywhere in this mod: a waiting `p` is cancelled by any of them. */
 export const clicks = { n: 0 };

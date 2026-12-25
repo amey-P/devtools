@@ -13,8 +13,7 @@
     "contentWidth": 720,
     "sidebarWidth": 320,
     "sidebar": "auto",
-    "readingTime": true,
-    "motion": "full"
+    "readingTime": true
   },
   "plan": {
     "claudeMode": "auto",

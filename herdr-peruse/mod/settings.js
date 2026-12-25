@@ -16,7 +16,6 @@ const TABS = [["window", "Window"], ["ui", "Appearance"], ["prompts", "Agent tex
 const PLACE_LABELS = { float: "Floating", right: "Split right", down: "Split down", tab: "Tab" };
 const ARRIVE_LABELS = { auto: "Open here, pill elsewhere", pill: "Show a pill", open: "Open at once", inbox: "Wait in the inbox" };
 const SIDEBAR_LABELS = { auto: "When wide", open: "Open", closed: "Closed" };
-const MOTION_LABELS = { full: "Full", reduced: "Reduced" };
 const CLAUDE_MODE_LABELS = { auto: "Auto", acceptEdits: "Accept edits", default: "Ask", bypassPermissions: "Bypass" };
 const PLAN_PROMPTING_LABELS = { minimal: "Minimal", full: "Full" };
 
@@ -380,9 +379,7 @@ export class Settings {
       .child(this.row(t, "ui.sidebarWidth", "Sidebar width", "The annotations sidebar.", this.number(t, "ui.sidebarWidth", "px")))
       .child(this.row(t, "ui.sidebar", "Show the sidebar", "Until you toggle it with the sidebar button, which is remembered.",
         this.segmented(t, "ui.sidebar", SIDEBAR_LABELS)))
-      .child(this.row(t, "ui.readingTime", "Reading time", "The “N min read” above the document.", this.toggle(t, "ui.readingTime")))
-      .child(this.row(t, "ui.motion", "Motion", "Reduced: brief fades only, no springs, slides or pulse.",
-        this.segmented(t, "ui.motion", MOTION_LABELS)));
+      .child(this.row(t, "ui.readingTime", "Reading time", "The “N min read” above the document.", this.toggle(t, "ui.readingTime")));
   }
 
   /** @param {Theme} t @returns {Element} */

@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { plural } from "./git/ui.js";
 import { askClose, cancelClose, confirmClose, locked, write, writing } from "./actions.js";
 import { pasteBead, pasteTarget } from "./paste.js";
-import { button, press, swallow, txt, cut, waitText } from "./ui.js";
+import { button, ease, press, swallow, txt, cut, waitText } from "./ui.js";
 
 /** @import { Context, Element } from "gpui-kit" */
 /** @import { Theme } from "./git/types" */
@@ -60,7 +60,7 @@ const field = (v, t) => h_flex().id("reason").h(28).w_full().flex_none().px(8).i
 
 /** Always mounted, so that its height has something to move from. @param {Beads} v @param {Bead} bead @param {Theme} t */
 function reason(v, bead, t) {
-  const on = v.closing === bead.id, box = v_flex().id("reason-box").w_full().h(on ? REASON : 0).flex_none().overflow_hidden().transition("height", FOLD);
+  const on = v.closing === bead.id, box = ease(v_flex().id("reason-box").w_full().h(on ? REASON : 0).flex_none().overflow_hidden(), "height", FOLD);
   if (!on) return box;
   const open = v.model.children(bead.id).filter((b) => b.status !== "closed").length, wait = v.model.waiting(bead.id)?.kind === "beads" ? waitText(v.model, bead) : "";
   const hint = wait ? wait + ". bd will refuse." : open ? `${plural(open, "bead")} in it still open. bd will refuse.` : "The reason is kept with the bead";

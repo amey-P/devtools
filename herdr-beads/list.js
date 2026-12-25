@@ -6,6 +6,7 @@
 // draw. An arriving slot is mounted at 0, since a first appearance has no
 // transition, and opens when its content reports its first layout.
 import { v_flex } from "gpui-base";
+import { ease } from "./ui.js";
 
 /** @import { Element } from "gpui-kit" */
 /** @import { Bead, Filter, Model } from "./types" */
@@ -72,6 +73,6 @@ export function slots(v, key, items, heightOf, draw) {
     if (arriving) inner.on_size_change((_size, cx) => { if (moves.delete(bead.id)) cx.notify(); });
     // Its full height is part of the id: a card that wraps anew after a resize is
     // a new slot at once, not a move to animate.
-    return v_flex().id(`slot-${key}-${bead.id}-${full}`).w_full().h(height).flex_none().overflow_hidden().transition("height", SLOT).child(inner);
+    return ease(v_flex().id(`slot-${key}-${bead.id}-${full}`).w_full().h(height).flex_none().overflow_hidden(), "height", SLOT).child(inner);
   });
 }

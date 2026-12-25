@@ -73,12 +73,12 @@ export function motion(options) {
 /** A frame: how long something new is drawn at its start. Herdr only animates a later change. */
 const FRAME = 16;
 
-/** Which things are on show, by key, and which are on their way in or out. Time is always passed in, and nothing
- *  depends on when a timer fires: it only asks tick() what is due by now, so a late, early or left-over one is harmless.
+/** Which things are on show, by key, and which are on their way in or out. Time is always passed in, and
+ *  timers carry no meaning: one only asks tick() what is due, so a late or left-over one is harmless.
  *  @template [T=unknown] */
 export class Presence {
   constructor() {
-    /** @type {Map<string, { phase: Phase, since: number, due: number }>} */
+    /** @type {Map<string, { phase: Phase, due: number }>} */
     this.known = new Map();
     /** @type {{ key: string, value: T }[]} */
     this.rows = [];
@@ -92,32 +92,28 @@ export class Presence {
   /** It is being drawn: new things enter, and are shown `after` ms from now. Call it while rendering.
    *  @param {string} key @param {number} now @param {number} [after] @returns {Phase} */
   see(key, now, after = FRAME) {
-    if (!this.known.has(key)) this.known.set(key, { phase: "entering", since: now, due: now + after });
+    if (!this.known.has(key)) this.known.set(key, { phase: "entering", due: now + after });
     return this.known.get(key).phase;
   }
 
   /** Already shown, with no entrance. @param {string} key */
-  mark(key) { this.known.set(key, { phase: "shown", since: -Infinity, due: Infinity }); }
+  mark(key) { this.known.set(key, { phase: "shown", due: Infinity }); }
 
   /** Next time it is drawn, it is new. @param {string} key */
   forget(key) { this.known.delete(key); }
 
   /** Sends it out; it is gone `ms` from now, unless enter() calls it back. @param {string} key @param {number} now @param {number} ms */
-  leave(key, now, ms) { if (!this.out(key)) this.known.set(key, { phase: "leaving", since: now, due: now + ms }); }
+  leave(key, now, ms) { if (!this.out(key)) this.known.set(key, { phase: "leaving", due: now + ms }); }
 
   /** Calls it back if it was sent out: it turns round from where it is. (Anything else enters when it is first drawn.)
-   *  @param {string} key @param {number} now */
-  enter(key, now) { if (this.out(key)) this.known.set(key, { phase: "shown", since: now, due: Infinity }); }
+   *  @param {string} key */
+  enter(key) { if (this.out(key)) this.mark(key); }
 
   /** Whether it was sent out: leaving or gone. @param {string} key */
   out(key) { const p = this.phase(key); return p === "leaving" || p === "gone"; }
 
   /** Whether it is open. Something on its way out is not. @param {string} key */
   live(key) { const p = this.phase(key); return p === "entering" || p === "shown"; }
-
-  /** Whether it acts on a press now: never on its way out, nor before anyone could have read it.
-   *  @param {string} key @param {number} now @param {number} [guard] ms */
-  takes(key, now, guard = GUARD_MS) { return this.live(key) && now - this.known.get(key).since >= guard; }
 
   /** The list as it is now. Rows that went keep their place while they leave, for `ms` (0: at once); one that comes
    *  back is new. @param {{ key: string, value: T }[]} rows @param {number} now @param {number} ms */
@@ -160,13 +156,13 @@ export function follow(presence, acx, changed = () => {}) {
   const arm = () => {
     const at = presence.next();
     if (at === null || at >= armed) return;
-    armed = at;
     acx.timer.after(Math.max(0, at - Date.now()), (cx) => {
       if (armed === at) armed = Infinity;
-      const keys = presence.tick(Date.now());
+      const keys = presence.tick(Math.max(at, Date.now())); // the time has passed, even if the clock was set back
       if (keys.length) { changed(keys, cx); cx.notify(); }
       arm();
     });
+    armed = at; // only now: had after() thrown, nothing would come
   };
   return arm;
 }
