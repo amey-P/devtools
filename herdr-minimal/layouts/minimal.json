@@ -19,6 +19,15 @@
     "color": "border"
   },
   "options": {
+    "show_board": {
+      "label": "Show beads",
+      "kind": "switch",
+      "default": true,
+      "set": {
+        "on": { "board": { "hidden": false } },
+        "off": { "board": { "hidden": true } }
+      }
+    },
     "show_git": {
       "label": "Show git",
       "kind": "switch",
@@ -81,6 +90,21 @@
           "window_drag": true,
           "content": {
             "mod": "space-tree"
+          }
+        },
+        {
+          "id": "board",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "window_drag": true,
+          "content": {
+            "mod": "beads",
+            "props": {
+              "sidebar": true,
+              "block": "board"
+            }
           }
         },
         {

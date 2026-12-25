@@ -7,7 +7,7 @@
 //     status     what's installed, and whether it matches the repo
 //     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 //     uninstall  remove what this repo installed (layouts are left alone)
-//   targets: all (default) | git | minimal | sidebar | usage | fleet | peruse | plugins | links
+//   targets: all (default) | git | beads | minimal | sidebar | usage | fleet | peruse | plugins | links
 //   `all` is the Herdr mods and layouts only. plugins and links are opt-in and never part of it:
 //   plugins  coding-agent plugins from plugins/ (see scripts/plugins.mjs):
 //              install plugins <name> [claude|pi]   opt in (every agent on PATH, or one)
@@ -39,7 +39,7 @@ import { AGENTS, bumpPlugin, dependents, discover, installPlugins, statusPlugins
 
 const REPO = dirname(fileURLToPath(import.meta.url));
 const WIN = platform() === "win32";
-const TARGETS = ["git", "minimal", "sidebar", "usage", "fleet", "peruse"]; // what `all` means
+const TARGETS = ["git", "beads", "minimal", "sidebar", "usage", "fleet", "peruse"]; // what `all` means
 
 // ---------------------------------------------------------------- output
 
@@ -184,9 +184,9 @@ function mirror(src, dst, patterns) {
 /** @typedef {{ name: string, src: string, exclude?: string[] }} ModSpec */
 /** @typedef {{ src: string, dst: string, label: string }} FileSpec */
 /** @typedef {{ key: string, cmd: object, replace?: object }} Binding */
-/** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string }} Target */
+/** @typedef {{ mods: ModSpec[], files?: FileSpec[], bindings?: Binding[], needsNode?: string, needsMod?: { mod: string, target: string } }} Target */
 
-/** @type {Record<"git" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
+/** @type {Record<"git" | "beads" | "minimal" | "sidebar" | "usage" | "fleet", Target>} */
 const SPEC = {
   git: {
     mods: [{ name: "git", src: "herdr-git", exclude: ["sync.sh", "test"] }],
@@ -195,12 +195,17 @@ const SPEC = {
     bindings: [{ key: "ctrl-shift-g", cmd: { command: "mod.open", args: { name: "git" } },
       replace: { command: "pane.split", args: { direction: "right", mod: "git" } } }],
   },
+  beads: {
+    mods: [{ name: "beads", src: "herdr-beads", exclude: ["sync.sh", "test"] }],
+    bindings: [{ key: "ctrl-shift-b", cmd: { command: "mod.open", args: { name: "beads" } } }],
+  },
   minimal: {
     mods: [{ name: "space-icons", src: "herdr-minimal/space-icons", exclude: ["geo", "test"] }], // geo/: generated icons
     files: [
       { src: "herdr-minimal/layouts/minimal.json", dst: "layouts/minimal.json", label: "layouts/minimal.json" },
       { src: "herdr-minimal/layouts/minimal.svg", dst: "layouts/minimal.svg", label: "layouts/minimal.svg" },
     ],
+    needsMod: { mod: "beads", target: "beads" }, // a block of the layout, installed by its own target
   },
   sidebar: { mods: [{ name: "space-tree", src: "herdr-sidebar/space-tree", exclude: ["geo", "test"] }] }, // geo/: generated icons
   usage: {
@@ -273,6 +278,14 @@ function ensureBinding(b) {
 
 // ---------------------------------------------------------------- commands
 
+/**
+ * What to say when a target's layout shows a mod that isn't installed, else null.
+ * @param {string} t @param {Target} spec
+ */
+const absentMod = (t, spec) => spec.needsMod && !existsSync(join(HOME, "mods", spec.needsMod.mod))
+  ? `  the ${t} layout needs mods/${spec.needsMod.mod}, which isn't installed: node install.mjs install ${spec.needsMod.target}`
+  : null;
+
 /** @param {string} t */
 function installTarget(t) {
   if (t === "links") { installLinks(say, warn); return; }
@@ -283,6 +296,8 @@ function installTarget(t) {
   for (const m of spec.mods) syncMod(m);
   for (const f of spec.files ?? []) syncFile(f);
   for (const b of spec.bindings ?? []) ensureBinding(b);
+  const absent = absentMod(t, spec);
+  if (absent) warn(absent);
 }
 
 /**
@@ -319,6 +334,8 @@ function statusTarget(t) {
     try { state = keys(["state", b.key, JSON.stringify(b.cmd)], KEYS); } catch { state = "unreadable"; }
     ok = show(`keys.json ${b.key}`, state) && ok;
   }
+  const absent = absentMod(t, spec);
+  if (absent) { warn(absent); ok = false; }
   return ok;
 }
 

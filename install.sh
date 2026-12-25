@@ -7,7 +7,7 @@
 #     status     what's installed, and whether it matches the repo
 #     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 #     uninstall  remove what this repo installed (layouts are left alone)
-#   targets: all (default) | git | minimal | sidebar | usage | peruse | plugins | links
+#   targets: all (default) | git | beads | minimal | sidebar | usage | peruse | plugins | links
 #   plugins and links are opt-in and never part of `all`: `install plugins <name> [claude|pi]`
 #   opts a coding-agent plugin in, `uninstall plugins [name] [claude|pi]` opts out.
 #

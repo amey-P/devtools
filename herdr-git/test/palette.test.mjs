@@ -12,7 +12,7 @@ const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 // Mods we ship that mod.open may target. Keep in step with install.mjs SPEC and
 // herdr-peruse/install.mjs MODS.
 const KNOWN_MODS = [
-  "git", "space-icons", "space-tree", "agent-usage", "usage-settings",
+  "git", "beads", "space-icons", "space-tree", "agent-usage", "usage-settings",
   "peruse", "peruse-inbox", "peruse-settings", "review", "fleet",
 ];
 

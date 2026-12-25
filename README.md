@@ -5,6 +5,7 @@ One repo for everything custom around my coding agents: mods, layouts and agent 
 | Project | Installs | Into `$HERDR_APP_HOME` |
 |---|---|---|
 | `herdr-git/` | Git section in the minimal layout's sidebar, plus a full commit-graph window on ctrl-shift-g (see below) | `mods/git` |
+| `herdr-beads/` | Beads (`bd`) board for the focused repo, in a floating window on ctrl-shift-b | `mods/beads` |
 | `herdr-minimal/` | The minimal layout and the space-icons mod | `layouts/minimal.{json,svg}`, `mods/space-icons` |
 | `herdr-sidebar/` | Space-tree sidebar mod, used by the minimal layout | `mods/space-tree` |
 | `herdr-usage/` | Agent usage widget at the bottom of the minimal layout's sidebar, plus its settings page (ctrl-shift-u) (see below) | `mods/agent-usage`, `mods/usage-settings` |
@@ -79,6 +80,29 @@ The bootstrap clones into `~/.local/share/herdr-devtools`, or pulls there if a c
 ## Waiting agents in the sidebar
 
 A tab row with a blocked or done agent ends with how long it has waited (`now`, `4m`, `2h`, `1d`), after its dots and any `+N`, tinted like that status's dot. With several waiting agents it shows the longest wait, blocked before done. The dot tooltip and the narrow rail's hover card carry the same age (`claude · done · 4m`). It re-renders every 30 s while an agent is blocked or done.
+
+## Beads in the sidebar
+
+`herdr-beads` is a section of the minimal layout's sidebar plus a board window. The sidebar shows `Beads 23/36` (closed/total) and an open button, then In progress, Ready and Blocked groups; In progress and Blocked rows show the title, then ID and time or what it waits on, Ready rows are shorter, the header and Blocked stay pinned while the middle scrolls, and Blocked folds. Under 220px of height it shows three group links only; without beads it is one line. On the narrow icon rail each group has an icon and count, a red `P0` under a group that has one, and `!` when stale; hover lists the group and a click opens the board there. Clicking a bead opens it on the board.
+
+ctrl-shift-b opens the board as a floating window (80% of the window). Two git rows sit above a filter row: the first shows repo, branch, changed files, ahead/behind base, latest subject and its age, with git window, refresh and close buttons; the second shows worktree totals and trouble named by worktree (operation, conflicts and blocked agent), with an Agents menu on the right. Clicking one of a bead's commits in its detail opens it in the git window. Below are four columns in order: In progress, Ready, Blocked and Closed; an epic with children is a filter with progress, never a card, and a childless epic is a card. Under 1200px the board shows four pinned count buttons above one grouped list, with detail beside it.
+
+| Keys | Action |
+|---|---|
+| `h j k l`, arrows | Move |
+| `1` `2` `3` `4` | In progress, Ready, Blocked, Closed |
+| `/`, `r`, `?`, `Esc` | Search; read again; these keys; back or close |
+| `Tab`, `Enter` | Detail and back; open the detail |
+| `c`, `x`, `p` then `0`–`4` | Claim a ready bead; close with a reason; set the priority |
+| `i`, `y` | Paste the ID and title into the terminal; copy the ID |
+
+Edits (claim, priority, close with a nonblank reason, reopen) all go through `bd`, one at a time. Before writing, it asks `bd` for the exact bead and database again; a bead moves only after `bd` confirms and the data is read again. It never passes `--force`, and `bd`'s refusal is shown as is. Reopen is a button in the detail, without a key.
+
+`i` pastes the bead's ID and title into the last focused terminal without Enter, and replaces the clipboard.
+
+The mod needs `bd` on the repo's machine; `bv` is not used.
+
+Install with `node install.mjs install beads git minimal`; the minimal layout option **Show beads** hides the sidebar section. `node --test herdr-beads/test/*.test.mjs` runs the tests.
 
 ## Git in the sidebar
 

@@ -13,9 +13,9 @@ function find(node, id) {
   return null;
 }
 
-test("declares exactly the four options, in order", () => {
+test("declares exactly the five options, in order", () => {
   assert.ok(options && typeof options === "object", "root has options");
-  assert.deepEqual(Object.keys(options), ["show_git", "show_usage", "fade_unfocused", "rounded"]);
+  assert.deepEqual(Object.keys(options), ["show_board", "show_git", "show_usage", "fade_unfocused", "rounded"]);
 });
 
 test("option keys match the key pattern and have nonempty labels", () => {
@@ -26,7 +26,7 @@ test("option keys match the key pattern and have nonempty labels", () => {
   }
 });
 
-for (const [key, id] of [["show_git", "git"], ["show_usage", "usage"]]) {
+for (const [key, id] of [["show_board", "board"], ["show_git", "git"], ["show_usage", "usage"]]) {
   test(`${key}: switch, default true, hides ${id} when off`, () => {
     const o = options?.[key];
     assert.ok(o, `${key} declared`);
@@ -37,6 +37,13 @@ for (const [key, id] of [["show_git", "git"], ["show_usage", "usage"]]) {
     assert.ok(find(layout, id), `node ${id} exists`);
   });
 }
+
+test("beads sits between spaces and git, and shares the room", () => {
+  const { children } = find(layout, "sidebar");
+  assert.deepEqual(children.map((c) => c.id), ["spaces-tree", "board", "git", "usage"]);
+  assert.deepEqual(children[1].size, { weight: 1 });
+  assert.deepEqual(children[1].content, { mod: "beads", props: { sidebar: true, block: "board" } });
+});
 
 test("fade_unfocused: choice off/subtle/strong, default off, sets main pane veil", () => {
   const o = options?.fade_unfocused;
