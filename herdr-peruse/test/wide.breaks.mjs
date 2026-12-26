@@ -5,6 +5,8 @@ export default [
   ["nothing eases", "width eases", ["reader-view.js", '"width", WIDEN)', '"width", { duration: 0, easing: "ease-out" })']],
   ["the place isn't held", "width eases", ["reader-view.js", "if (v.held) holdPlace(v, rowList);", ""]],
   ["only the block is kept, not how far into it", "width eases", ["reader-view.js", "Math.round(part * (v.heights[row] ?? 0))", "0"]],
+  ["the place slips in a code block", "middle of a code block", ["reader-view.js", "Math.round(part * (v.heights[row] ?? 0))", "0"]],
+  ["the place slips after code blocks", "text after one", ["reader-view.js", "if (v.held) holdPlace(v, rowList);", ""]],
   ["the hold goes past the end", "near the end", ["reader-view.js", "Math.min(v.viewHeight, below)", "v.viewHeight"]],
   ["scrolling is fought", "own scrolling", ["reader-view.js", ".on_scroll_wheel(() => { v.held = null; })", ".on_scroll_wheel(() => {})"]],
   ["reduced motion ignored", "reduced motion", ["reader.js", "const time = !m.reduced && ", "const time = "]],

@@ -90,6 +90,38 @@ review("in a pane the width eases, and the block at the top stays there", {}, as
   assert.deepEqual([copy.view.reader.wide, widthOf(copy), copy.view.reader.docScroll.y], [false, 720, 1050]);
 });
 
+const CODED = `# Code\n\n${["one", "two", "three"].map((n) => `Text ${n}.\n\n\`\`\`js\n${Array.from({ length: 40 }, (_, i) => `const ${n}${i} = ${i};`).join("\n")}\n\`\`\``).join("\n\n")}\n\nEnd.\n`;
+/** Row heights where text reflows (`text` px a row) and a code block is as tall as the mod draws it. */
+const codeRows = (/** @type {any} */ copy, /** @type {number} */ text) => (/** @type {string} */ id) => {
+  const box = copy.get(`b-0-${id.slice(4)}-text`);
+  return box ? 24 + box.styles.h[0] + 8 : text;
+};
+for (const [row, name] of /** @type {[number, string][]} */ ([[4, "in the middle of a code block"], [5, "on the text after one"]]))
+  review(`code blocks keep their height as the text reflows: the place holds ${name}`, { req: { content: CODED } }, async (r, copy, host) => {
+    const v = copy.view.reader, editors = () => walk(copy.tree).filter((n) => n.node.tag === "Editor.new").map((n) => n.node.styles.new[0]);
+    assert.deepEqual(v.blocks.map((b) => b.kind), ["heading", "para", "code", "para", "code", "para", "code", "para"]);
+    await layout(copy, codeRows(copy, 200));
+    const code = codeRows(copy, 200)("row-4"), was = editors();
+    assert.ok(was.length === 3 && code > 800);
+    // The head and the blocks above, then a quarter into the row.
+    v.docScroll.y = 0;
+    const start = (await layout(copy, codeRows(copy, 200)))[`row-${row}`], tall = codeRows(copy, 200)(`row-${row}`);
+    v.docScroll.y = start + tall / 4;
+    await copy.click("pr-wide");
+    await host.advance(17);
+    for (const text of [160, 120]) {
+      const tops = await layout(copy, codeRows(copy, text));
+      assert.ok(Math.abs(tops[`row-${row}`] + codeRows(copy, text)(`row-${row}`) / 4) <= 1, `${tops[`row-${row}`]} at ${text}px a text row`);
+      await host.advance(50);
+    }
+    assert.equal(codeRows(copy, 120)("row-4"), code);
+    const held = v.docScroll.y;
+    await host.advance(500);
+    await layout(copy, codeRows(copy, 120));
+    assert.deepEqual([v.docScroll.y, copy.get("pr-hold")], [held, undefined]);
+    assert.ok(editors().every((e, i) => e === was[i]), "the same editors, so nothing flashes");
+  });
+
 review("near the end it never scrolls further than the document goes", {}, async (r, copy, host) => {
   await layout(copy, NARROWER);
   const h = copy.view.reader.docScroll;
