@@ -7,6 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
 import { theme, fonts, home, notify, settings, closeOverlay } from "herdr";
+import { CodeBlocks, codeSize } from "./code.js";
 import * as core from "./config-core.js";
 import { TABS, FIELDS } from "./settings-spec.js";
 import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./config.js";
@@ -25,6 +26,11 @@ const NARROW = 560;
 /** A text area grows this far before it scrolls by itself: far enough that the longest prompt is read on the page. */
 const TEXT_ROWS = 1000;
 const SAVED_FOR = 2000;
+const MONO = /mono|code|consol|courier|menlo|monaco|hack|iosevka|inconsolata|terminal|pragmata/i;
+const SAMPLES = [
+  '```js\n// Each word has a kind of its own\nexport function total(items) {\n  return items.reduce((n, x) => n + x.price, 0);\n}\n```',
+  '```python\nclass Basket:\n    def add(self, name: str, price: float = 0.5) -> None:\n        self.items[name] = price  # one of each\n```',
+];
 
 /** @param {any} v @returns {any} */
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -71,7 +77,9 @@ export class Settings {
     this.confirming = false; // "Reset all" asked
     /** Opened agent texts. @type {Set<string>} */
     this.open = new Set();
-    this.fontOpen = false;
+    this.code = new CodeBlocks(cx, { refocus: () => this.h.focus() }); // the Code tab's preview
+    /** Whose font list is open. @type {string | null} */
+    this.fontOpen = null;
     /** @type {string[]} */
     this.allFonts = [];
     this.filling = false;   // set while fields are filled (their change events aren't edits)
@@ -241,7 +249,7 @@ export class Settings {
     this.h.focus(); // the field or search that had the keyboard is no longer drawn
     this.appear.forget(`tab-${id}`);
     this.tab = id;
-    this.fontOpen = false;
+    this.fontOpen = null;
     this.confirming = false;
     this.scroll.scroll_to_item(0);
   }
@@ -259,6 +267,7 @@ export class Settings {
     this.released = true;
     for (const s of new Set([...Object.values(this.inputs), ...Object.values(this.long)])) s.release?.();
     this.fontQuery.release?.();
+    this.code.release();
     return done;
   }
 
@@ -284,7 +293,7 @@ export class Settings {
   onKey(e, cx) {
     const k = e.keystroke.replace(/^ctrl-/, "cmd-");
     if (k === "escape") {
-      if (this.fontOpen) { this.fontOpen = false; this.h.focus(); }
+      if (this.fontOpen) { this.fontOpen = null; this.h.focus(); }
       else if (this.confirming) this.confirming = false;
       else this.close();
     } else if (k === "cmd-s") this.flush();
@@ -378,12 +387,13 @@ export class Settings {
     if (tab.id === "prompts" && !this.defaults?.prompts) {
       return [note("config.defaults.json is missing from the review mod; reinstall it (node install.mjs sync herdr).")];
     }
+    if (tab.id === "code") this.code.frame();
     return [
       ...(tab.note ? [note(tab.note)] : []),
       ...tab.sections.map((s) => v_flex().w_full()
         .child(section(`st-section-${s.id}`, t, { title: s.title, note: s.note }))
         .child(card(`st-card-${s.id}`, t, { rows: s.fields.map((f) => (tab.collapsed && typed(f) ? this.textRow(t, f) : this.row(t, f))) }))
-        .when(!!s.preview, (el) => el.child(this.preview(t)))),
+        .when(!!s.preview, (el) => el.child(s.preview === "code" ? this.codePreview(t) : this.preview(t)))),
     ];
   }
 
@@ -400,7 +410,7 @@ export class Settings {
     const control = this.control(t, f);
     // What takes the row's width, or would squeeze the words beside it, goes under them.
     const stacked = f.control === "options" || (f.control === "segmented" && (this.narrow || Math.max(this.natural(f), this.described(f)) > 260))
-      || (f.control === "font" && (this.fontOpen || this.narrow)) || ((f.control === "number" || f.control === "stepper") && this.narrow);
+      || (f.control === "font" && (this.fontOpen === f.path || this.narrow)) || ((f.control === "number" || f.control === "stepper") && this.narrow);
     return settingRow(`st-row-${f.path}`, t, {
       label: f.label, hint: f.hint, stacked,
       control: picked ? v_flex().gap(6).min_w(0).when(stacked, (el) => el.w_full()).child(control)
@@ -434,7 +444,8 @@ export class Settings {
     if (f.control === "options") return optionList(id, t, { items: items(), value, onPick: pick });
     if (f.control === "stepper") {
       const [min, max] = /** @type {[number, number]} */ (f.range);
-      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick });
+      // "+" from the default starts at the size in effect, which for code follows the text.
+      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : undefined });
     }
     if (f.control === "font") return this.fontPicker(t, path);
     return field(id, t, { state: this.inputs[path], width: 120, unit: f.unit, invalid: !!this.errors[path] });
@@ -442,16 +453,21 @@ export class Settings {
 
   /** @param {Theme} t @param {string} path @returns {Element} */
   fontPicker(t, path) {
+    const forCode = path === "ui.codeFont";
+    // Herdr can't say which fonts are monospace, so their names have to.
+    const names = forCode ? [...this.allFonts].sort((a, b) => Number(MONO.test(b)) - Number(MONO.test(a))) : this.allFonts;
     return select(`st-${path}`, t, {
-      items: [{ key: "", label: "Theme default" }, ...this.allFonts.map((name) => ({ key: name, label: name, font: name }))],
-      value: core.get(this.draft, path) || "", open: this.fontOpen, search: this.fontQuery, appear: this.appear,
+      items: [{ key: "", label: forCode ? "Herdr's code font" : "Theme default" }, ...names.map((name) => ({ key: name, label: name, font: name }))],
+      value: core.get(this.draft, path) || "", open: this.fontOpen === path, search: this.fontQuery, appear: this.appear,
       onToggle: (open, cx) => {
-        this.fontOpen = open;
+        // One search field serves both lists.
+        if (open && this.fontOpen !== path) this.fontQuery.set_value("");
+        this.fontOpen = open ? path : null;
         // A field can take the keyboard only once it has been drawn.
-        if (open) cx.timer.after(30, () => { if (this.fontOpen && !this.released) this.fontQuery.focus(); });
+        if (open) cx.timer.after(30, () => { if (this.fontOpen === path && !this.released) this.fontQuery.focus(); });
         cx.notify();
       },
-      onPick: (name, cx) => { this.fontOpen = false; this.change(path, name); cx.notify(); },
+      onPick: (name, cx) => { this.fontOpen = null; this.change(path, name); cx.notify(); },
     });
   }
 
@@ -478,6 +494,14 @@ export class Settings {
     return row.child(fadeIn(v_flex().id(`st-body-${path}`).w_full().min_w(0).gap(6).pb(4), this.appear.is(`text-${path}`), -4)
       .when(!!f.hint, (el) => el.child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(f.hint)))
       .child(field(`st-${path}`, t, { state, multiline: f.control === "text" || state === this.long[path], invalid: !!error })));
+  }
+
+  /** Code in two languages, drawn as a review draws it. @param {Theme} t @returns {Element} */
+  codePreview(t) {
+    const r = roles(t);
+    return v_flex().id("st-code-preview").mt(8).p(14).gap(8).rounded(RADIUS.card).bg(r.surface).border_1().border_color(r.line)
+      .child(div().text_size(TYPE.xs).font_medium().text_color(r.ink3).child("Preview"))
+      .children(SAMPLES.map((src, i) => this.code.draw(`st-code-${i}`, src, t, this.draft)));
   }
 
   /** @param {Theme} t @returns {Element} */

@@ -12,6 +12,7 @@
 export const PLACES = ["float", "right", "down", "tab"];
 export const ARRIVALS = ["auto", "pill", "open", "inbox"];
 export const SIDEBARS = ["auto", "open", "closed"];
+export const CODE_THEMES = ["herdr", "github", "one", "catppuccin", "grey"];
 export const PLAN_PROMPTINGS = ["minimal", "full"];
 /** The permission modes Claude Code can leave plan mode into once a plan is approved (setMode). */
 export const CLAUDE_MODES = ["auto", "acceptEdits", "default", "bypassPermissions"];
@@ -34,6 +35,8 @@ export const RULES = {
   "ui.textSize": [(n) => n === 0 || (n >= 9 && n <= 24), "0 (the theme's size) or between 9 and 24"],
   "ui.contentWidth": [between(400, 4000), "between 400 and 4000"],
   "ui.sidebarWidth": [between(200, 800), "between 200 and 800"],
+  "ui.codeSize": [(n) => n === 0 || (n >= 9 && n <= 24), "0 (follows the text size) or between 9 and 24"],
+  "ui.codeTheme": [oneOf(CODE_THEMES), `one of ${CODE_THEMES.join(", ")}`],
   "ui.sidebar": [oneOf(SIDEBARS), `one of ${SIDEBARS.join(", ")}`],
   "plan.claudeMode": [oneOf(CLAUDE_MODES), `one of ${CLAUDE_MODES.join(", ")}`],
   "plan.prompting": [oneOf(PLAN_PROMPTINGS), `one of ${PLAN_PROMPTINGS.join(", ")}`],

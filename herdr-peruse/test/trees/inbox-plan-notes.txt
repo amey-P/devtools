@@ -155,7 +155,8 @@ div#around
    div#dt-row-2-13 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(22) pb(6) w_full text_size(15)
      div on_mouse_down:left
-      TextView.markdown new("dt-2-2","## Steps") selectable(true)
+      div font_bold pt(6) text_size(20)
+       TextView.markdown new("dt-2-2","Steps") selectable(true)
    div#dt-row-2-14 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      div on_mouse_down:left
@@ -170,7 +171,7 @@ div#around
       TextView.markdown new("dt-2-5","2. Switch the readers") selectable(true)
    div#dt-row-2-17 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
-     div bg("#b226c6") p(10) rounded(6) on_mouse_down:left
+     div on_mouse_down:left
       TextView.markdown new("dt-2-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true)
    div#dt-row-2-18 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
@@ -179,7 +180,14 @@ div#around
    div#dt-row-2-19 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      div on_mouse_down:left
-      TextView.markdown new("dt-2-8","```js\nconst a = 1;\n```") selectable(true)
+      v_flex#dt-2-8-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover: on_mouse_up:left
+       h_flex flex_none gap(6) items_center px(10) h(24)
+        div text_color("#04b321") text_size(11)
+         "js"
+        h_flex#dt-2-8-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer hover({"bg":["#dfb595"],"text_color":["#894c8a"]}) items_center justify_center opacity(0) relative rounded(4) w(22) h(20) text_color("#04b321") tooltip("Copy the code") on_click:
+         svg flex_none new("mods/peruse/icons/copy.svg") size(12)
+       div#dt-2-8-text px(3) w_full h(21)
+        Editor.new new({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) size_full
    div#dt-row-2-20 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      v_flex gap(10) py(4) w_full

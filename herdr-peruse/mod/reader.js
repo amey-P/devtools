@@ -27,6 +27,7 @@ import {
 } from "herdr";
 import { splitBlocks } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
+import { CodeBlocks } from "./code.js";
 import { readConfig, scaler } from "./config.js";
 import { asMarkdown, fileText, requestText, toBlocks } from "./content.js";
 import { toMarkdown } from "./feedback.js";
@@ -60,6 +61,8 @@ export class Reader {
     // Arrived on its own (not opened by the person): fade in, and leave the keyboard where it is.
     this.gentle = !!p.gentle;
     this.appear = new Appear(cx); // entrances (kit.js)
+    this.code = new CodeBlocks(cx, { submit: (cx, shift) => (shift ? this.approveKey(cx) : this.submitKey(cx)),
+      refocus: () => { if (!this.editing) this.h.focus(); } });
     this.leaving = false;         // a floating window fading out before it closes
     this.h = cx.focus_handle();
     // Scroll positions held by the view, not the frame: an overflow_y_scrollbar() area without a handle
@@ -184,6 +187,7 @@ export class Reader {
     const settings = this.settings?.release();
     this.editing?.state.release();
     this.choice?.release();
+    this.code.release();
     // Closed without a decision: later. The agent keeps waiting and the review stays in the inbox
     // (Dismiss is the way to let the agent fall back to its own prompt).
     if (this.status === "open" && this.id) await this.markSeen({ deferred_at: Date.now() });

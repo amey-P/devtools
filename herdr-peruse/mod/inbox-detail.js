@@ -11,6 +11,7 @@
 // first, Done reading and Dismiss are its decision.json (quick.js writeDecision: the first writer wins); Discard deletes.
 // Each takes its review from the page it was drawn on, never from the selection, and writes for one review go one at a
 // time, in order (inLine). An item decided here stays decided here (`mine`), however late the list hears of it.
+import { CodeBlocks } from "./code.js";
 import { ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import { notify, readTextFile, watchFolder, writeTextFile } from "herdr";
@@ -159,6 +160,9 @@ export class Detail {
     /** @type {AsyncContext | null} */
     this.acx = null;
     cx.spawn(async (acx) => { this.acx = acx; });
+    const back = () => { if (!this.typing) this.opts.refocusList(); };
+    // An editor keeps the arrows and Enter, which step through the inbox: a plain click gives them back.
+    this.code = new CodeBlocks(cx, { refocus: back, clicked: back });
   }
 
   /** The settings changed. @param {{ sz: Scale, cfg: ReviewConfig | null }} o */
@@ -185,6 +189,7 @@ export class Detail {
     this.reads++;
     this.page?.form?.release();
     this.page = null;
+    this.code.release();
     this.scroll.release();
   }
 

@@ -51,7 +51,7 @@ for (const float of [true, false]) test(`${float ? "its own window" : "inside a 
     assert.equal(got.keyboard, null, `${path}: the keyboard moved`);
   }
   win.tab = "ui";
-  win.fontOpen = true;
+  win.fontOpen = "ui.font";
   copy.draw();
   assert.deepEqual(press(copy, "st-ui.font-search").reached, ["st-ui.font-search"]);
   copy.close();

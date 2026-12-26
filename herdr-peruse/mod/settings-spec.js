@@ -7,8 +7,8 @@
 /** @typedef {{ value: string, label: string, description: string }} Option */
 /** @typedef {{ path: string, label: string, control: Control, hint?: string, options?: Option[], unit?: string,
  *    range?: [number, number] }} Field */
-/** `preview`: the live text preview goes under this section.
- *  @typedef {{ id: string, title: string, note?: string, preview?: boolean, fields: Field[] }} Section */
+/** `preview`: which live preview goes under this section.
+ *  @typedef {{ id: string, title: string, note?: string, preview?: "text" | "code", fields: Field[] }} Section */
 /** `collapsed`: its text fields show their first line until opened. A tab with no sections isn't shown.
  *  @typedef {{ id: string, label: string, note?: string, collapsed?: boolean, sections: Section[] }} Tab */
 
@@ -46,8 +46,8 @@ export const TABS = [
       ] },
   ] },
   { id: "ui", label: "Reading", sections: [
-    { id: "text", title: "Text", preview: true, fields: [
-      { path: "ui.font", label: "Font", control: "font", hint: "For the document, notes and controls. Code blocks keep the theme's code font." },
+    { id: "text", title: "Text", preview: "text", fields: [
+      { path: "ui.font", label: "Font", control: "font", hint: "For the document, notes and controls. Code blocks have their own font, on the Code tab." },
       { path: "ui.textSize", label: "Text size", control: "stepper", unit: "px", range: [9, 24],
         hint: "The document text. Notes and the sidebar scale with it; “reset” goes back to the default (15px)." },
     ] },
@@ -60,9 +60,23 @@ export const TABS = [
         option("closed", "Closed", "Closed until you open it."),
       ] },
       { path: "ui.readingTime", label: "Reading time", control: "toggle", hint: "The “N min read” above the document." },
+      { path: "ui.wide", label: "Wide by default", control: "toggle", hint: "Reviews open in wide mode: the text fills the window." },
     ] },
   ] },
-  { id: "code", label: "Code", sections: [] },
+  { id: "code", label: "Code", sections: [
+    { id: "code", title: "Code blocks", preview: "code", fields: [
+      { path: "ui.codeFont", label: "Font", control: "font", hint: "Monospace fonts are listed first." },
+      { path: "ui.codeSize", label: "Text size", control: "stepper", unit: "px", range: [9, 24],
+        hint: "By default a little smaller than the document text, and it follows it." },
+      { path: "ui.codeTheme", label: "Colours", control: "segmented", options: [
+        option("herdr", "Herdr", "The colours of Herdr's own theme."),
+        option("github", "GitHub", "GitHub's, light or dark with Herdr."),
+        option("one", "One", "Atom's One, light or dark with Herdr."),
+        option("catppuccin", "Catppuccin", "Latte when Herdr is light, Mocha when it is dark."),
+        option("grey", "Grey", "Shades of the text colour only."),
+      ] },
+    ] },
+  ] },
   { id: "prompts", label: "Agent text", collapsed: true,
     note: "What the agent receives. Words in {braces} are filled in. Changes apply to the next review or decision; pi picks them up on its next turn.", sections: [
       { id: "plan", title: "Plan decisions", fields: [

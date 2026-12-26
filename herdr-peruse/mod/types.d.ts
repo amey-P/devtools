@@ -65,6 +65,7 @@ export type Rule = [test: (value: any) => boolean, says: string];
 export type Place = "float" | "right" | "down" | "tab";
 export type Arrival = "auto" | "pill" | "open" | "inbox";
 export type SidebarMode = "auto" | "open" | "closed";
+export type CodeTheme = "herdr" | "github" | "one" | "catppuccin" | "grey";
 export type Prompting = "minimal" | "full";
 
 /** A heading + subject pair (prompts.feedback.plan / reply / file). */
@@ -90,7 +91,7 @@ export interface Prompts {
 /** The settings in effect (config.js readConfig(): config-core merge() of the defaults and config.json). */
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
-  ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean };
+  ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean; wide?: boolean; codeFont: string; codeSize: number; codeTheme: CodeTheme };
   plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
   web?: { enabled: boolean; port: number };
