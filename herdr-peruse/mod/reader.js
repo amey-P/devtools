@@ -424,7 +424,8 @@ export class Reader {
       if (this.editing) this.saveEdit(cx);
       this.approveMenu = false;
       this.settings = new Settings(null, cx, { onClose: () => {
-        this.settings?.release(); this.settings = null; this.appear.forget("body"); this.h.focus(); cx.notify();
+        this.settings?.release(); this.settings = null; this.appear.forget("body"); this.h.focus();
+        this.appear.acx?.notify(); // the click that opened them is over, and its cx with it
       } });
     }
     cx.notify();

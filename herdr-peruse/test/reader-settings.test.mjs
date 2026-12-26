@@ -68,3 +68,12 @@ test("the settings window closed from outside waits for the write", async () => 
     await waits(host, copy);
   } finally { host.close(); }
 });
+
+for (const [name, leave] of /** @type {[string, (copy: any) => Promise<any>][]} */ ([["Back to review", (copy) => copy.click("st-back")], ["Esc", (copy) => copy.key("escape")]]))
+  review(`${name} leaves the settings for the document, and saves what was typed`, {}, async (host, copy) => {
+    await typed(host, copy, copy.view.reader.settings);
+    await leave(copy);
+    copy.draw();
+    assert.ok(!copy.view.reader.settings && copy.get("pr-doc"), "the document is back");
+    assert.equal(saved(host), 900);
+  });
