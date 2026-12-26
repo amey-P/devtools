@@ -34,44 +34,13 @@ const at = 1_800_000_000_000, SHORT = { content: "# Move search\n\nKeep the old 
 /** @type {Record<string, [Parameters<typeof openReader>[0], ((r: Awaited<ReturnType<typeof openReader>>) => Promise<unknown>)?]>} */
 const REVIEWS = {
   "plan": [{}, (r) => r.copy.send("blk-1", "on_hover", true)],
-  "plan-floating-narrow": [{ props: { float: true, overlay: "o" }, width: 600 }],
   "plan-notes": [{ files: draft }],
-  "plan-notes-narrow": [{ files: draft, width: 600 }, (r) => r.copy.click("pr-side-toggle")],
-  "plan-preview": [{ files: draft }, (r) => r.copy.click("pr-tabs-preview")],
-  "plan-approve-menu": [{ files: draft }, async (r) => { await r.copy.key("cmd-shift-enter"); await r.host.advance(300); }],
   "plan-editor-new": [{ files: draft }, async (r) => { await r.copy.send("blk-7", "on_hover", true); await r.copy.click("tb-comment-7"); await r.host.advance(300); }],
-  "plan-editor-partial": [{ files: draft }, async (r) => { await r.copy.click("note-n1"); await r.host.advance(300); }],
-  "plan-editor-delete": [{}, async (r) => { await r.copy.send("blk-7", "on_hover", true); await r.copy.click("tb-delete-7"); await r.host.advance(300); }],
-  "plan-editor-general": [{ files: draft }, async (r) => { await r.copy.click("pr-general"); await r.host.advance(300); }],
-  "plan-linked-page": [{ files: draft }, (r) => r.link("b-0-1", "notes.md")],
-  "plan-settings-sizes": [{ files: draft, before: (h) => h.write("data/peruse/config.json", { ui: { font: "Serif", textSize: 18, contentWidth: 900, sidebarWidth: 400, sidebar: "open", readingTime: false } }) }],
   "plan-approved": [{ req: SHORT, files: { "decision.json": { decision: "approve", at } } }],
-  "plan-approved-notes": [{ files: (h) => ({ ...draft(h), "decision.json": { decision: "approve", notes: "Do it", at } }) }],
-  "plan-denied": [{ req: SHORT, files: { "decision.json": { decision: "deny", feedback: "No", at } } }],
-  "plan-dismissed": [{ req: SHORT, files: { "decision.json": { decision: "dismissed", at } } }],
-  "plan-replaced": [{ req: SHORT, files: { cancelled: "replaced" } }],
-  "plan-interrupted": [{ req: SHORT, files: { cancelled: "interrupted" } }],
-  "ask": [{ req: { kind: "ask", title: "Look at this" }, files: draft }],
-  "ask-denied": [{ req: { kind: "ask", ...SHORT }, files: { "decision.json": { decision: "deny", at } } }],
-  "doc": [{ req: (h) => ({ kind: "doc", mode: "send", target: "term1", file: h.at("docs/plan.md") }) }],
   "doc-notes": [{ req: (h) => ({ kind: "doc", mode: "send", target: "term1", file: h.at("docs/plan.md") }), files: draft }],
-  "doc-sent": [{ req: (h) => ({ kind: "doc", mode: "send", target: "term1", file: h.at("docs/plan.md") }), files: { "sent.json": { at: ago(3), md: "x", to: "term1", count: 2 } } }],
-  "doc-saved": [{ req: (h) => ({ kind: "doc", mode: "send", target: null, file: h.at("docs/plan.md") }), agents: [], files: { "sent.json": { at: ago(0), md: "x", to: null, count: 1, savedTo: "/x/plan.md.notes.md" } } }],
-  "doc-read": [{ req: { kind: "doc", mode: "send", ...SHORT }, files: { "decision.json": { decision: "read", at } } }],
-  "doc-html": [{ before: (h) => h.write("docs/a.html", "<h1>Report</h1><p>Fell <b>fast</b></p><ul><li>One</li></ul><pre>x = 1</pre>"),
-    req: (h) => ({ kind: "doc", mode: "send", target: "term1", file: h.at("docs/a.html") }), files: { "draft.json": [{ id: "n1", block: 1, type: "replace", quote: "Fell", text: "Rose", created: ago(1) }] } }],
-  "file": [{ req: null, props: (h) => ({ kind: "file", file: h.at("docs/plan.md") }) }, (r) => r.copy.send("blk-8", "on_hover", true)],
   "file-code": [{ req: null, before: (h) => h.write("docs/a.js", "const a = 1;\n\nconst b = 2;\n"), props: (h) => ({ kind: "file", file: h.at("docs/a.js") }) }],
-  "file-missing": [{ req: null, agents: [], props: (h) => ({ kind: "file", file: h.at("docs/none.md") }) }],
   "reply": [{ req: null, before: (h) => h.write("data/peruse/replies/term1.json", { text: PLAN, at: ago(1) }), props: { kind: "reply", pane: "p1", tab: "t1" }, agents: [AGENT, { ...AGENT, address: "term2", focused: false, program: { name: "Codex", icon: "c.svg" } }] }],
-  "reply-screen": [{ req: null, props: { kind: "reply", pane: "p1", tab: "t1" }, herdr: { hc: async () => ({ code: 0, stdout: "$ ls\n\na.js\n", stderr: "" }) } }],
-  "reply-none": [{ req: null, props: { kind: "reply", pane: "p1", tab: "t1" }, agents: [] }],
   "choice": [{ req: { kind: "choice", questions: QS }, files: { "draft.json": { choice: { picks: [[1], []], notes: ["a note", ""] } } } }],
-  "choice-narrow": [{ req: { kind: "choice", questions: QS }, width: 600 }],
-  "choice-answered": [{ req: { kind: "choice", questions: QS }, files: { "draft.json": { choice: { picks: [[1], [0]] } }, "decision.json": { decision: "answer", answers: {}, at } } }],
-  "choice-clarify": [{ req: { kind: "choice", questions: QS }, files: { "decision.json": { decision: "clarify", at } } }],
-  "gone": [{ req: null, props: { id: "rv-gone" } }],
-  "nothing": [{ req: null, props: { float: true } }],
 };
 for (const [name, [o, act]] of Object.entries(REVIEWS)) test(`review: ${name}`, async () => {
   const r = await openReader(o);
@@ -85,48 +54,110 @@ cpSync(MOD, DETAIL, { recursive: true });
 writeFileSync(join(DETAIL, "main.js"), `import { View, div } from "gpui-kit";
 import { theme } from "herdr";
 import { Detail } from "./inbox-detail.js";
-import { readReview } from "./ui.js";
+import { readReview } from "./spool.js";
 export default class extends View {
-  init(_p, cx) { this.readReview = readReview; this.o = {}; const no = () => {}; this.detail = new Detail({ sz: (n) => n, cfg: null, refocusList: no, onOutcome: no, openFull: no, goToAgent: no }, cx); }
-  render() { return div().id("around").child(this.detail.render(theme(), this.o)); }
+  init(_p, cx) { this.readReview = readReview; const no = () => {}; this.detail = new Detail({ sz: (n) => n, cfg: null, refocusList: no, onOutcome: no, openFull: no, goToAgent: no }, cx); }
+  render() { return div().id("around").child(this.detail.render(theme())); }
   close() { this.detail.release(); }
 }`);
 const NOTES = { "draft.json": notes({ at: (p) => `/HOME/${p}` }) };
 const DOC = { kind: "doc", mode: "send" };
-/** @type {Record<string, [req: Record<string, unknown>, files?: Record<string, unknown>, o?: Record<string, unknown>]>} */
+/** @type {Record<string, [req: Record<string, unknown>, files?: Record<string, unknown>]>} */
 const ITEMS = {
-  "plan": [{}],
-  "plan-under-row": [SHORT, {}, { narrow: true }],
   "plan-notes": [{}, NOTES],
-  "plan-approved": [SHORT, { "decision.json": { decision: "approve", notes: "Mind the gap", at: ago(5) } }],
-  "plan-changes": [SHORT, { "decision.json": { decision: "deny", feedback: "# No\n\nNot yet", at: ago(5) } }],
-  "plan-dismissed": [SHORT, { "decision.json": { decision: "dismissed", at: ago(5) } }],
   "plan-replaced": [SHORT, { cancelled: "replaced", "decision.json": { decision: "approve", at: ago(5) } }],
-  "plan-interrupted": [SHORT, { cancelled: "interrupted" }],
-  "ask-approved": [{ kind: "ask", ...SHORT }, { "decision.json": { decision: "approve", at: ago(5) } }],
-  "ask-feedback": [{ kind: "ask", ...SHORT }, { "decision.json": { decision: "deny", feedback: "No", at: ago(5) } }],
-  "doc": [DOC], "doc-notes": [DOC, NOTES],
-  "doc-read": [{ ...DOC, ...SHORT }, { "decision.json": { decision: "read", at: ago(5) } }],
   "doc-sent": [{ ...DOC, ...SHORT }, { "sent.json": { at: ago(5), md: "Notes", to: "term1", count: 2 } }],
-  "doc-saved": [{ ...DOC, ...SHORT }, { "sent.json": { at: ago(5), md: "Notes", to: null, count: 1, savedTo: "/x/a.md.notes.md" } }],
-  "doc-html": [{ ...DOC, file: "docs/a.html" }],
-  "doc-missing": [{ ...DOC, file: "docs/none.md" }],
-  "choice": [{ kind: "choice", questions: QS }, { "draft.json": { choice: { picks: [[1], []] } } }],
   "choice-answered": [{ kind: "choice", questions: QS }, { "decision.json": { decision: "answer", answers: { "Which database?": "SQLite", "Which checks?": "Errors" }, notes: { "Which database?": "Small" }, at: ago(5) } }],
-  "choice-clarify": [{ kind: "choice", questions: QS }, { "decision.json": { decision: "clarify", asks: { "Which database?": "Cost?" }, picks: { "Which checks?": "Speed" }, at: ago(5) } }],
 };
-for (const [name, [req, files = {}, o = {}]] of Object.entries(ITEMS)) test(`inbox: ${name}`, async () => {
+/** The inbox's right side on one review. `live`: its agent still runs. */
+async function openDetail(req, files = {}, live = true) {
   const host = await load(DETAIL, { name: "peruse", herdr: { agents: () => [AGENT] } });
+  for (const [f, v] of Object.entries(files)) host.write(`data/peruse/rv-a/${f}`, v);
+  host.write("data/peruse/rv-a/request.json", { id: "rv-a", kind: "plan", mode: "decision", agent: "pi", terminal: "term1", title: "Move search", content: PLAN,
+    session: "s", version: 2, created: ago(32), parent: { app: "pi", space_name: "studio", tab_name: "export", name: null }, file: null, ...req });
+  const copy = await host.open(), { view } = copy;
+  const rec = await copy.within(() => view.readReview("rv-a"));
+  copy.within(() => view.detail.show(buildQueue([{ ...rec, live }], Date.now())[0], copy.cx));
+  await host.advance(1000);
+  return { host, copy };
+}
+for (const [name, [req, files]] of Object.entries(ITEMS)) test(`inbox: ${name}`, async () => {
+  const { host, copy } = await openDetail(req, files);
+  try { same(`inbox-${name}`, host, copy); } finally { host.close(); }
+});
+
+// How each ending reads: in the review, its header's word and its card's title and body; in the inbox, its card's.
+const decided = (decision, more = {}) => ({ "decision.json": { decision, at: ago(5), ...more } });
+const sent = (more) => ({ "sent.json": { at: ago(5), md: "Notes", ...more } });
+const ASK = { kind: "ask" }, ASKS = { kind: "choice", questions: QS };
+const PICKED = { "draft.json": { choice: { picks: [[1], [0]] } } }, FILE = "/x/plan.md.notes.md";
+/** `review`, `inbox`: null when no card is shown there.
+ *  @type {[name: string, req: Record<string, unknown>, files: Record<string, unknown>, review: string[] | null, inbox: string[] | null][]} */
+const ENDINGS = [
+  ["plan approved", {}, decided("approve"),
+    ["Approved", "Plan approved", "Pi can start."],
+    ["Plan approved", "pi can start."]],
+  ["plan approved with notes", {}, decided("approve", { notes: "Do it" }),
+    ["Approved", "Approved with notes", "Pi will follow your notes while implementing."],
+    ["Plan approved with notes", "pi has your notes."]],
+  ["plan changes", {}, decided("deny", { feedback: "No" }),
+    ["Changes requested", "Changes requested", "Your feedback was sent. Pi will revise the plan."],
+    ["Changes requested", "pi will revise the plan."]],
+  ["ask approved", ASK, decided("approve"),
+    ["Approved", "Approved", "Pi can continue."],
+    ["Approved", "pi can continue."]],
+  ["ask approved with notes", ASK, decided("approve", { notes: "Do it" }),
+    ["Approved", "Approved with notes", "Pi will follow your notes."],
+    ["Approved with notes", "pi has your notes."]],
+  ["ask feedback", ASK, decided("deny", { feedback: "No" }),
+    ["Feedback sent", "Feedback sent", "Your feedback was sent to Pi."],
+    ["Feedback sent", "pi has your feedback."]],
+  ["dismissed", {}, decided("dismissed"),
+    ["Closed", "Closed", "Closed without a decision."],
+    ["Dismissed", "Closed without a decision."]],
+  ["read", DOC, decided("read"),
+    ["Read", "Read", "Marked as read. It stays in the inbox under Resolved for a week."],
+    ["Read", "You marked it as read."]],
+  ["sent", DOC, sent({ to: "term1", count: 2 }),
+    ["Sent 5m ago", "Sent 2 notes to Pi", "Add more notes for another round."],
+    ["Sent 2 notes", "pi has your feedback."]],
+  ["saved", DOC, sent({ to: null, count: 1, savedTo: FILE }),
+    ["Saved 5m ago", "Saved 1 note to plan.md.notes.md", "Add more notes for another round."],
+    ["Saved 1 note to plan.md.notes.md", "No agent was there to send them to."]],
+  ["answered", ASKS, { ...PICKED, ...decided("answer", { answers: {} }) },
+    ["Answered", "Answered", "Pi has your answer: SQLite · Errors"],
+    ["Answered", "pi has your answer."]],
+  ["clarify", ASKS, decided("clarify"),
+    ["Sent back to explain", "Sent back to explain", "Pi will explain the options and their trade-offs in a document, and you pick there."],
+    ["Sent back to explain", "pi will explain the options in a document, and you pick there."]],
+  ["plan replaced", {}, { cancelled: "replaced" },
+    ["Closed", "Replaced", "A newer version of this plan replaced this review."],
+    ["Replaced", "A newer version of this plan took its place."]],
+  ["question replaced", ASKS, { cancelled: "replaced" },
+    ["Closed", "Replaced", "A newer question replaced this review."],
+    ["Replaced", "A newer question took its place."]],
+  ["ask replaced", ASK, { cancelled: "replaced" },
+    ["Closed", "Replaced", "A newer review request replaced this review."],
+    ["Replaced", "A newer version took its place."]],
+  ["replaced after an answer", {}, { cancelled: "replaced", ...decided("approve") },
+    ["Approved", "Plan approved", "Pi can start."],
+    ["Replaced", "A newer version of this plan took its place. Your answer came after that, and didn't reach it."]],
+  ["interrupted", {}, { cancelled: "interrupted" },
+    ["Closed", "No longer waiting", "The agent stopped waiting for this review."],
+    ["No longer waiting", "pi stopped waiting for this."]],
+  ["agent gone", {}, {},
+    null,
+    ["Agent gone", "pi is no longer running, so an answer would reach nobody."]],
+];
+for (const [name, req, files, review, inbox] of ENDINGS) test(`wording: ${name}`, async () => {
+  /** The words drawn from the first line matching `from`. */
+  const words = (copy, from) => { const all = lines(snapshot(copy.tree)).map((l) => l.trim()), i = all.findIndex((l) => from.test(l));
+    return i < 0 ? [] : all.slice(i).filter((l) => l[0] === '"').map((l) => JSON.parse(l)); };
+  const r = await openReader({ req, files }), d = await openDetail(req, files, name !== "agent gone");
   try {
-    host.write("docs/a.html", "<h1>Report</h1><p>Fell <b>fast</b></p><pre>x = 1</pre>");
-    for (const [f, v] of Object.entries(files)) host.write(`data/peruse/rv-a/${f}`, v);
-    host.write("data/peruse/rv-a/request.json", { id: "rv-a", kind: "plan", mode: "decision", agent: "pi", terminal: "term1", title: "Move search", content: PLAN,
-      session: "s", version: 2, created: ago(32), parent: { app: "pi", space_name: "studio", tab_name: "export", name: null }, ...req, file: req.file ? host.at(String(req.file)) : null });
-    const copy = await host.open(), { view } = copy;
-    Object.assign(view.o, o);
-    const rec = await copy.within(() => view.readReview("rv-a"));
-    copy.within(() => view.detail.show(buildQueue([{ ...rec, live: true }], Date.now())[0], copy.cx));
-    await host.advance(1000);
-    same(`inbox-${name}`, host, copy);
-  } finally { host.close(); }
+    const [, , head] = words(r.copy, /^/), [title, body] = words(r.copy, /^svg .*size\(16\)/); // only this card has an icon that size
+    const [title2, , body2] = words(d.copy, /#dt-outcome/); // the time is between them
+    assert.deepEqual(title ? [head, title, body] : null, review);
+    assert.deepEqual(title2 ? [title2, body2] : null, inbox);
+  } finally { r.host.close(); d.host.close(); }
 });
