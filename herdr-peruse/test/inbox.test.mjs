@@ -464,10 +464,12 @@ test("a press on the old page, while the next one loads, is about the old one", 
 test("a failed write keeps the picks, stays, and Retry sends them", async (t) => {
   const n = await acting(t, { fill: three });
   await n.press("1");
-  n.host.state.onFile = (call, path) => { if (call === "writeFile" && path.endsWith("decision.json")) throw new Error("disk full"); };
-  await n.press("cmd-enter");
+  let tries = 0;
+  n.host.state.onFile = (call, path) => { if (call === "writeFile" && path.endsWith("decision.json")) { tries++; throw new Error("disk full"); } };
+  n.copy.within(() => { n.view.detail.submit(n.copy.cx); n.view.detail.submit(n.copy.cx); });
   await n.host.advance(3000);
   assert.equal(n.sel(), "rv-1");
+  assert.equal(tries, 1, "a double press isn't a retry");
   assert.match(n.copy.text(n.copy.get("dt-footer")), /Your picks are kept.*Retry/);
   assert.equal(n.view.detail.page.form.answerOf(0), "Yes");
   n.host.state.onFile = null;
