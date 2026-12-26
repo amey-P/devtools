@@ -1,0 +1,31 @@
+// Ways to break wide mode, and the test that must notice each:
+//   node scripts/harness/breaks.mjs herdr-peruse/mod herdr-peruse/test/wide.test.mjs herdr-peruse/test/wide.breaks.mjs
+/** [what breaks, part of the name of the test that catches it, ...[file, text, replacement]] */
+export default [
+  ["nothing eases", "width eases", ["reader-view.js", '"width", WIDEN)', '"width", { duration: 0, easing: "ease-out" })']],
+  ["the place isn't held", "width eases", ["reader-view.js", "if (v.held) holdPlace(v, rowList);", ""]],
+  ["only the block is kept, not how far into it", "width eases", ["reader-view.js", "Math.round(part * (v.heights[row] ?? 0))", "0"]],
+  ["the hold goes past the end", "near the end", ["reader-view.js", "Math.min(v.viewHeight, below)", "v.viewHeight"]],
+  ["scrolling is fought", "own scrolling", ["reader-view.js", ".on_scroll_wheel(() => { v.held = null; })", ".on_scroll_wheel(() => {})"]],
+  ["reduced motion ignored", "reduced motion", ["reader.js", "const time = !m.reduced && ", "const time = "]],
+  ["no command", "the command", ["reader.js", 'else if (c === "wide") this.toggleWide(cx);', ""]],
+  ["it doesn't wait", "in a pane it waits", ["reader.js", "!this.canWiden || this.wideWaits || this.moving", "!this.canWiden || this.moving"]],
+  ["a note begun meanwhile is lost", "begun while", ["reader.js", "if (!this.canWiden || this.wideWaits) return false;", ""]],
+  ["the document flashes at its top", "larger one, and back", ["reader-view.js", "!v.arriving && ", ""]],
+  ["the linked page is lost", "larger one, and back", ["reader.js", "page: back.length ?", "page: false ?"]],
+  ["the sidebar is lost", "larger one, and back", ["reader.js", "this.from ? this.from.side : store", "store"]],
+  ["the place is lost", "larger one, and back", ["reader.js", "spot: this.spot()", "spot: null"]],
+  ["it opens where the old one was", "larger one, and back", ["spool.js", "if (!id || !at) return id;", "return id;"]],
+  ["the replaced window is put off", "isn't put off", ["reader.js", "if (!this.moving && this.status", "if (this.status"]],
+  ["no window is ever put off", "closed any other way", ["reader.js", "if (!this.moving && this.status", "if (false && this.status"]],
+  ["a failed reopen sticks", "goes on", ["reader.js", "      this.moving = false;\n", ""]],
+  ["a failed reopen loses where it is", "opens nothing", ["spool.js", "if (overlay) await", "await"]],
+  ["the notes may be late", "on disk before", ["reader.js", "      await fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(saved));", "      fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(saved));"]],
+  ["a changed file moves the place", "a file: same window", ["reader.js", "this.blocks.findIndex((b) => b.src === spot.src)", "spot.row"]],
+  ["the screen is read again", "from the screen", ["reader.js", "if (asShown) this.error = null;\n    else if", "if"]],
+  ["ui.wide does nothing", "ui.wide: a review", ["reader.js", "if (!from) this.wide =", "if (false) this.wide ="]],
+  ["a decision form widens", "decision form", ["reader.js", '!!this.cfg.ui.wide && this.kind !== "choice"', "!!this.cfg.ui.wide"]],
+  ["a decision's window is wide", "opens a decision", ["spool.js", 'req?.kind === "choice" ? { wide: false } : { from }', "{ from }"]],
+  ["the launcher's reply isn't sized", "the last reply with", ["launcher.js", "openWindow(replyKey(f?.tab), props, cfg)", "openWindow(replyKey(f?.tab), props, { window: cfg.window })"]],
+  ["a file link isn't sized", "a file link", ["link.js", "wide = raw?.ui?.wide === true;", ""]],
+];
