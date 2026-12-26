@@ -1,0 +1,137 @@
+// A document with every kind of code, table, callout and task list, some of it annotated, played by
+// scripts/harness/lab.mjs (--still) in real frames, at three widths:
+//   node scripts/harness/lab.mjs herdr-peruse/mod --name peruse --still --scenario herdr-peruse/test/code.scenario.js#narrow
+// #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
+// same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
+// No imports: the lab copies this file alone into its dev mod.
+//   [ms from the start, name, (view, cx, files) => …]
+
+const BT = "```";
+/** @param {string} lang @param {string} code */
+const block = (lang, code) => `${BT}${lang}\n${code}\n${BT}`;
+
+const DOC = `# Code and notes
+
+A paragraph with \`inline code\` in it, to set the text size against.
+
+## Languages
+
+${block("js", "// Totals the basket\nexport function total(items) {\n  return items.reduce((n, x) => n + x.price, 0);\n}")}
+
+${block("ts", "interface Item { name: string; price: number }\nconst first = (xs: Item[]): Item | undefined => xs[0];")}
+
+${block("python", "class Basket:\n    def add(self, name: str, price: float = 0.5) -> None:\n        self.items[name] = price  # one of each")}
+
+${block("bash", "set -euo pipefail\nfor f in *.log; do gzip \"$f\" && echo \"packed $f\"; done")}
+
+${block("json", "{ \"name\": \"peruse\", \"wide\": false, \"size\": 13 }")}
+
+${block("diff", "--- a/basket.js\n+++ b/basket.js\n@@ -1,3 +1,3 @@\n const items = [];\n-let count = 0;\n+const count = items.length;")}
+
+${block("brainfuck", "++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]")}
+
+${block("js", "const url = \"https://example.invalid/a/very/long/address/that/does/not/fit?with=a&query=that&goes=on&and=on&until=it&leaves=the&column=behind\";")}
+
+## Table
+
+| Part | Owner | State |
+|---|---|---|
+| Index | data | building |
+| Readers | search | waiting on the index |
+
+## Tasks
+
+- [x] Build the **index**
+- [ ] Switch the readers, one team at a time, and watch the error rate for a day before the next
+1. [ ] An ordered one
+
+## Callouts
+
+> [!NOTE]
+> Something worth knowing.
+
+> [!TIP]
+> A better way to do it.
+
+> [!IMPORTANT]
+> Don't skip this.
+
+> [!WARNING]
+> This can lose data if **both** run at once.
+
+> [!CAUTION]
+> There is no way back.
+
+> A plain quote, for comparison.
+
+## Annotated
+
+${block("python", "def deleted():\n    return None")}
+
+${block("python", "def partly_quoted():\n    return 'this word'")}
+
+${block("python", "def commented():\n    return 1")}
+`;
+
+const SPOOL = "data/peruse";
+
+/** @param {{ write: (path: string, value: unknown) => unknown }} files */
+export function seed(files) {
+  const src = (/** @type {string} */ name) => block("python", `def ${name}():\n    return ${name === "deleted" ? "None" : name === "commented" ? "1" : "'this word'"}`);
+  // The blocks' numbers: the last three of the document.
+  const last = DOC.split(/\n{2,}(?=\S)/).length;
+  const note = (/** @type {string} */ id, /** @type {number} */ back, /** @type {string} */ type, /** @type {string} */ quote) =>
+    ({ id, block: last - back, type, quote, text: type === "delete" ? "" : "Why?", created: Date.now() });
+  files.write(`${SPOOL}/config.json`, {});
+  files.write(`${SPOOL}/rv-code/draft.json`, [note("n1", 3, "delete", src("deleted")), note("n2", 2, "comment", "this word"), note("n3", 1, "comment", src("commented"))]);
+  return files.write(`${SPOOL}/rv-code/request.json`, { id: "rv-code", kind: "doc", mode: "send", agent: "pi", terminal: "term1", target: "term1",
+    title: "Code and notes", content: DOC, file: null, cwd: "/demo", session: "rv-code", version: 1, created: Date.now(), space: "s", tab: "t", place: "float" });
+}
+
+const props = { id: "rv-code", float: true, overlay: "o" };
+
+/** Scrolls so that the block holding `words` is at, or near, the top. @param {string} words */
+const to = (words) => (/** @type {any} */ view, /** @type {any} */ cx) => {
+  const v = view.reader, i = v.blocks.findIndex((/** @type {any} */ b) => b.src.includes(words));
+  v.side = "0";
+  // Scrolling shows a block by as little as it can: ask for one further down.
+  v.reveal(Math.min(v.blocks.length - 1, i + 5));
+  cx.notify();
+};
+/** @typedef {import("../../scripts/harness/host.mjs").Step[]} Steps */
+const down = /** @type {Steps} */ ([
+  [0, "top", (view, cx) => { view.reader.side = "0"; cx.notify(); }],
+  [1100, "javascript", to("export function total")],
+  [2200, "python-bash", to("class Basket")],
+  [3300, "diff-unknown", to("@@ -1,3")],
+  [4400, "long-line-table", to("leaves=the")],
+  [5500, "tasks", to("| Part |")],
+  [6600, "callouts", to("Build the **index**")],
+  [7700, "callouts-end", to("[!IMPORTANT]")],
+  [8800, "annotated", to("def commented")],
+  [9900, "sidebar", (view, cx) => { view.reader.side = "1"; cx.notify(); }],
+]);
+
+/** @param {string} theme */
+const paint = (theme) => (/** @type {any} */ _view, /** @type {any} */ _cx, /** @type {any} */ files) => files.write(`${SPOOL}/config.json`, { ui: { codeTheme: theme } });
+const themes = /** @type {Steps} */ ([
+  [0, "herdr-top", to("export function total")],
+  [900, "herdr", to("class Basket")],
+  [1800, "github", paint("github")],
+  [2900, "one", paint("one")],
+  [4000, "catppuccin", paint("catppuccin")],
+  [5100, "grey", paint("grey")],
+  [6200, "code-tab", (view, cx, files) => { files.write(`${SPOOL}/config.json`, {}); view.reader.toggleSettings(cx); }],
+  [7300, "code-tab-open", (view, cx) => { view.reader.settings.showTab("code"); cx.notify(); }],
+  [8500, "code-tab-preview", (view, cx) => { view.reader.settings.scroll.scroll_to_item(1); cx.notify(); }],
+  [9700, "code-tab-fonts", (view, cx) => { const s = view.reader.settings; s.scroll.scroll_to_item(0); s.fontOpen = "ui.codeFont"; cx.notify(); }],
+]);
+
+/** @param {number} width @param {Steps} steps */
+const at = (width, steps) => ({ size: { width, height: 800 }, props, seed, steps });
+export const narrow = at(440, down);
+export const mid = at(680, down);
+export const wide = at(1200, down);
+export const narrowThemes = at(440, themes);
+export const midThemes = at(680, themes);
+export const wideThemes = at(1200, themes);

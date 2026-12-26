@@ -44,6 +44,8 @@ export function renderDetail(d, t, { narrow = false, focused = false } = {}) {
       d.width = s.width / (Number(settings().zoom) || 1);
       if (was !== d.width >= 640) cx.notify();
     });
+  // Also with nothing to show: that releases what the last document had.
+  d.code.frame(page?.blocks);
   if (!page) return root;
   const px = narrow ? 16 : 20;
   const banners = [renderBanner(d, page, t, px), renderUnsaved(d, page, t, px)].filter(Boolean), footer = renderFooter(d, page, t, px);
@@ -164,7 +166,7 @@ function renderBlock(d, b, i, first, page, t) {
     // A ```choice block is answered in the full review.
     .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: d.sz,
       picked: page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [] })
-      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, onPress: (cx) => pressText(d, cx) }));
+      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, code: d.code, cfg: d.cfg, onPress: (cx) => pressText(d, cx) }));
 }
 
 /** @param {Detail} d @param {Annotation} a @param {QueueItem} item @param {Theme} t @returns {Element} */

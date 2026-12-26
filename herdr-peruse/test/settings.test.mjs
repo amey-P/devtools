@@ -349,7 +349,7 @@ test("inside a review: no second title or ✕, and a way back", () =>
     assert.equal(back(), 1);
   }, { inReview: true }));
 
-test("narrow: controls go under their labels; no tab for a page with nothing on it", () =>
+test("narrow: controls go under their labels; every page with something on it has a tab", () =>
   open({}, async ({ copy, host }) => {
     const beside = () => copy.get("st-row-window.width").tag === "h_flex";
     assert.ok(beside());
@@ -357,7 +357,6 @@ test("narrow: controls go under their labels; no tab for a page with nothing on 
     copy.draw();
     assert.ok(!beside());
     assert.equal(copy.get("st-row-window.arrive").tag, "v_flex");
-    assert.equal(copy.get("st-tabs-code"), undefined);
-    assert.ok(TABS.some((t) => t.id === "code"));
+    for (const t of TABS) assert.ok(copy.get(`st-tabs-${t.id}`), t.id);
     await host.settle();
   }));

@@ -98,7 +98,7 @@ test("a pending plan: its header, all of its text as selectable blocks, and one 
   d.put("rv-a", { version: 2, content: "# Title of rv-a\n\nFirst.\n\n## Steps\n\n1. One\n\n```choice\nWhen?\n- Now: at once\n- Later\n```\n" });
   const text = await d.see(await d.item("rv-a"));
   for (const s of ["Implementation plan", "v2", "pi · studio › export · waiting 32m", "When?", "Pick one", "Now", "Later"]) assert.ok(text.includes(s), s);
-  assert.deepEqual(d.textViews().map(srcOf), ["First.", "## Steps", "1. One"], "the title isn't said twice");
+  assert.deepEqual(d.textViews().map(srcOf), ["First.", "Steps", "1. One"], "the title isn't said twice");
   assert.ok(d.textViews().every((n) => n.styles.selectable?.[0] === true));
   const chip = walk(d.copy.tree).find(({ node }) => /^dt-chip-\d+-0$/.test(node.id)).node;
   assert.equal(chip.handlers.length, 0, "a choice block is read here, not answered");

@@ -281,17 +281,17 @@ export function toggle(id, t, { on, onToggle, disabled = false }) {
   return dimmed(h_flex().flex_none().h(30).items_center(), disabled).child(track);
 }
 
-/** Where stepping from "Default" starts: the text size in effect then. */
+/** Where stepping from "Default" starts unless told (`from`): the text size in effect then. */
 const STEP_FROM = 13;
 
 /** Minus, the value, plus. A value of 0 means "Default".
  *  @param {string} id @param {Theme} t
  *  @param {{ value: number, min: number, max: number, onChange: (value: number, cx: Context) => void,
- *    unit?: string, disabled?: boolean }} o
+ *    unit?: string, disabled?: boolean, from?: number }} o
  *  @returns {Element} */
-export function stepper(id, t, { value, min, max, onChange, unit = "", disabled = false }) {
+export function stepper(id, t, { value, min, max, onChange, unit = "", disabled = false, from = STEP_FROM }) {
   /** @param {number} d @returns {(cx: Context) => void} */
-  const step = (d) => (cx) => onChange(Math.min(max, Math.max(min, (value || STEP_FROM) + d)), cx);
+  const step = (d) => (cx) => onChange(Math.min(max, Math.max(min, (value || from) + d)), cx);
   // Each button dims itself: fading the whole row too would dim them twice.
   return h_flex().id(id).flex_none().h(30).gap(4).items_center()
     .child(btn(`${id}-dn`, t, { label: "−", disabled: disabled || (value > 0 && value <= min), onClick: step(-1) }))
