@@ -61,7 +61,7 @@ test("the steps select reviews that exist", async (t) => {
   for (const scenario of [wide, narrow, empty]) {
     const { all } = await records(t, scenario);
     const picked = [];
-    for (const [, , act] of scenario.steps) act({ inbox: { items: all.map((r) => ({ id: r.id, key: `key of ${r.id}` })), select: (key) => picked.push(key) } }, {}, null);
+    for (const [, , act] of scenario.steps) act({ inbox: { items: all.map((r) => ({ id: r.id, key: `key of ${r.id}` })), select: (key) => picked.push(key), openRight() {} } }, {}, null);
     assert.ok(picked.length);
     for (const key of picked) assert.ok(all.some((r) => `key of ${r.id}` === key), key);
   }

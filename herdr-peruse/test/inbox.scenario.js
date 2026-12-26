@@ -193,7 +193,14 @@ const steps = going([[800, "question", KEYS.question], [1500, "plan", KEYS.plan]
 export const wide = { size: { width: 1040, height: 700 }, props, agents, seed, steps };
 export const narrow = { size: { width: 560, height: 700 }, props, agents, seed, steps };
 /** Nothing waits: only history. */
-export const empty = { size: wide.size, props, agents, seed: seedResolved, steps: going([[800, "resolved", KEYS.resolved]]) };
+export const empty = { size: wide.size, props, agents, seed: seedResolved, steps: /** @type {Steps} */ ([...going([[800, "resolved", KEYS.resolved]]),
+  [1500, "row open", (v, cx) => v.inbox.openRight(cx)]]) };
+/** What goes wrong, as the person is told: picks that couldn't be saved, and a "Done reading" that was refused. */
+export const trouble = { size: narrow.size, props, agents, seed, steps: /** @type {Steps} */ ([...going([[800, "question", KEYS.question]]),
+  [1400, "picked", (v, cx) => v.inbox.detail.page.form.pick(0, 0, cx)],
+  [2000, "unsaved", (v, cx) => { v.inbox.detail.draftOf(KEYS.question).failed = true; cx.notify(); }],
+  [2500, "document", (v, cx) => select(v, cx, "rv-retries")],
+  [3000, "refused", (v, cx) => { v.inbox.detail.page.why = "It is open in the full review: finish it there"; cx.notify(); }]]) };
 /** Answers the first question, is moved on to the second, and dismisses that. Between "submitted" and "next": the outcome. */
 const detail = (/** @type {any} */ view) => view.inbox.detail;
 export const acts = { size: wide.size, props, agents, seed, steps: /** @type {Steps} */ ([
