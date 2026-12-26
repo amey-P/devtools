@@ -73,5 +73,6 @@ test("the inbox opens on it and takes its size", async (t) => {
   t.after(() => host.close());
   wide.seed(host);
   const copy = await host.open(wide.props);
+  await copy.send("inbox", "on_size_change", wide.size);
   assert.match(copy.text(), /Move search to the new index/);
 });
