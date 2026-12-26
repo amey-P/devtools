@@ -60,6 +60,7 @@ export const TABS = [
         option("closed", "Closed", "Closed until you open it."),
       ] },
       { path: "ui.readingTime", label: "Reading time", control: "toggle", hint: "The “N min read” above the document." },
+      { path: "ui.wide", label: "Wide by default", control: "toggle", hint: "Reviews open in wide mode: the text fills the window." },
     ] },
   ] },
   { id: "code", label: "Code", sections: [] },
