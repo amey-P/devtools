@@ -281,7 +281,7 @@ function scrollTo(v, rows) {
 function renderDoc(v, t) {
   const r = roles(t);
   const open = v.status === "open";
-  v.code.frame();
+  v.code.frame(v.blocks);
   const general = notesForPage(v.anns, v.hopFile).filter((a) => a.type === "general");
   const editingGeneral = v.editing?.type === "general";
   const narrow = v.width > 0 && v.width < 640;

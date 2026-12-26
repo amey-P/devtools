@@ -61,7 +61,8 @@ export class Reader {
     // Arrived on its own (not opened by the person): fade in, and leave the keyboard where it is.
     this.gentle = !!p.gentle;
     this.appear = new Appear(cx); // entrances (kit.js)
-    this.code = new CodeBlocks(cx, { submit: (cx, shift) => (shift ? this.approveKey(cx) : this.submitKey(cx)) });
+    this.code = new CodeBlocks(cx, { submit: (cx, shift) => (shift ? this.approveKey(cx) : this.submitKey(cx)),
+      refocus: () => { if (!this.editing) this.h.focus(); } });
     this.leaving = false;         // a floating window fading out before it closes
     this.h = cx.focus_handle();
     // Scroll positions held by the view, not the frame: an overflow_y_scrollbar() area without a handle

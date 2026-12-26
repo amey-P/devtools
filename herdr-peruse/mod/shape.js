@@ -6,6 +6,8 @@
 const CALLOUT = /^ {0,3}>[ \t]*\[!(note|tip|important|warning|caution)\][ \t]*$/i;
 const TASK = /^\s*([-*+]|(\d{1,9}[.)]))\s+\[([ xX])\][ \t]+/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+/;
+// A list, quote, heading or rule mark at the start; the group is what comes before the character to escape.
+const BLOCK_MARK = /^(\d{1,9})(?=[.)](\s|$))|^(?=[-+*](\s|$)|>|#{1,6}(\s|$)|([-*_])(\s*\5){2,}\s*$)/;
 
 /** `text`: what is left to draw. `map`: an offset into the source, as one into `text`.
  *  @typedef {{ text: string, map: (at: number) => number }} Rest */
@@ -40,7 +42,12 @@ export function markdownShape(b) {
     const m = HEADING.exec(first);
     if (!m) return null;
     const rest = cutLines(src, () => m[0].length);
-    return { ...rest, text: rest.text.replace(/[ \t]+#+[ \t]*$/, ""), level: m[1].length };
+    const text = rest.text.replace(/[ \t]+#+[ \t]*$/, "");
+    // What is left is read as a block of its own: "2) Roll out" would be a list item, "# of users" a heading.
+    const mark = BLOCK_MARK.exec(text);
+    if (!mark) return { ...rest, text, level: m[1].length };
+    const at = mark[1]?.length ?? 0;
+    return { text: `${text.slice(0, at)}\\${text.slice(at)}`, map: (x) => { const y = rest.map(x); return y > at ? y + 1 : y; }, level: m[1].length };
   }
   if (b.kind === "quote") {
     const m = CALLOUT.exec(first);

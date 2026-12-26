@@ -171,7 +171,7 @@ div#around
       TextView.markdown new("dt-2-5","2. Switch the readers") selectable(true)
    div#dt-row-2-17 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
-     div bg("#b226c6") border_1 border_color("#d812f3") p(10) rounded(6) on_mouse_down:left
+     div on_mouse_down:left
       TextView.markdown new("dt-2-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true)
    div#dt-row-2-18 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
@@ -180,7 +180,7 @@ div#around
    div#dt-row-2-19 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      div on_mouse_down:left
-      v_flex#dt-2-8-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover:
+      v_flex#dt-2-8-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover: on_mouse_up:left
        h_flex flex_none gap(6) items_center px(10) h(24)
         div text_color("#04b321") text_size(11)
          "js"

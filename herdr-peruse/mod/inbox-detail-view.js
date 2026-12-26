@@ -44,6 +44,8 @@ export function renderDetail(d, t, { narrow = false, focused = false } = {}) {
       d.width = s.width / (Number(settings().zoom) || 1);
       if (was !== d.width >= 640) cx.notify();
     });
+  // Also with nothing to show: that releases what the last document had.
+  d.code.frame(page?.blocks);
   if (!page) return root;
   const px = narrow ? 16 : 20;
   const banners = [renderBanner(d, page, t, px), renderUnsaved(d, page, t, px)].filter(Boolean), footer = renderFooter(d, page, t, px);
@@ -139,7 +141,6 @@ function renderBody(d, page, t, narrow) {
   }
   if (page.error) rows.push(div().pb(8).child(renderError(d, page.error, t)));
   if (outcome || page.notes.length) rows.push(caption(isDoc(item.req) ? "The document" : item.req.kind === "ask" ? "The request" : "The plan"));
-  d.code.frame();
   if (!blocks.length) return page.error ? rows : [...rows, quiet("Nothing to read.")];
   const size = d.cfg?.ui?.textSize > 0 ? d.cfg.ui.textSize : TYPE.read;
   // A document that opens with its own title has just been given one, here or by its row.

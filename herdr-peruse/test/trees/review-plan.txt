@@ -151,7 +151,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
       div flex_none w(0)
       div#bw-6 flex_1 min_w(0) px(10) py(3) relative rounded(6)
-       div bg("#b226c6") border_1 border_color("#d812f3") p(10) rounded(6) on_mouse_down:left
+       div on_mouse_down:left
         TextView.markdown new("b-0-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true) on_link_click:
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]

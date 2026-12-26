@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { walk } from "../../scripts/harness/host.mjs";
 import { splitBlocks } from "../mod/blocks.js";
 import { markdownShape } from "../mod/shape.js";
-import { diffKind, fence, syntaxFor } from "../mod/syntax.js";
+import { diffKinds, diffSource, fence, syntaxFor } from "../mod/syntax.js";
 import { openReader } from "./reader.scenario.js";
 
 const CONFIG = "data/peruse/config.json";
@@ -26,10 +26,11 @@ function editors(host) {
   const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()].at(-1);
   const made = [], make = values["gpui-base/EditorState"].new;
   values["gpui-base/EditorState"].new = (o) => {
-    host.refuse?.(o);
-    const s = make(o), e = { o, released: 0, on: {} };
+    host.refuse?.(o, host);
+    const s = make(o), e = { o, released: 0, on: {}, range: { start: 0, end: 0 } };
     made.push(e);
-    return new Proxy(s, { get: (t, k) => (k === "release" ? () => { e.released++; } : k === "on" ? (ev, fn) => { e.on[ev] = fn; } : t[k]) });
+    return new Proxy(s, { get: (t, k) => (k === "release" ? () => { e.released++; } : k === "on" ? (ev, fn) => { e.on[ev] = fn; }
+      : k === "selected_range" ? () => e.range : k === "made" ? e : t[k]) });
   };
   const live = () => made.filter((e) => !e.released);
   return { made, live };
@@ -54,9 +55,13 @@ test("each code block gets one read-only editor, in the language its name stands
   assert.equal(r.log.made.length, 2, "redraws reuse them");
 }));
 
-test("the height follows the lines, before and after the editor is there", () => reviewOf("```js\na\nb\nc\n```\n", async (r) => {
-  assert.deepEqual(r.copy.get("b-0-0-text").styles.h, [63]);
-}));
+test("the height follows the lines, before and after the editor is there", async () => {
+  const before = [];
+  await reviewOf("```js\na\nb\nc\n```\n", async (r) => {
+    assert.deepEqual(before, [[63]]);
+    assert.deepEqual(r.copy.get("b-0-0-text").styles.h, [63]);
+  }, { refuse: (_o, host) => before.push(host.copy.get("b-0-0-text").styles.h) });
+});
 
 test("equal blocks get an editor each", () => reviewOf("```js\na\n```\n\n```js\na\n```\n", async (r) => {
   assert.equal(r.log.live().length, 2);
@@ -115,11 +120,84 @@ test("struck-out code keeps its colours under the strike; a partly quoted note b
   }
 });
 
-test("a diff is coloured by its added and removed lines", () => reviewOf("```diff\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n same\n```\n", async (r) => {
+const DIFF = "```diff\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n--- a comment\n same\n```\n";
+test("a diff is one selectable text, its added and removed lines tinted", () => reviewOf(DIFF, async (r) => {
   assert.equal(r.log.made.length, 0);
-  const inks = Object.fromEntries(r.nodes().filter((n) => n.styles.min_h && typeof n.kids[0] === "string").map((n) => [n.kids[0], [n.styles.text_color[0], !!n.styles.bg]]));
-  assert.notEqual(inks["-old"][0], inks["+new"][0]);
-  assert.deepEqual([inks["-old"][1], inks["+new"][1], inks[" same"][1], inks["+++ b"][1], inks["--- a"][1]], [true, true, false, false, false]);
+  const views = r.nodes().filter((n) => n.tag === "TextView.markdown");
+  assert.equal(views.length, 1);
+  assert.deepEqual([views[0].styles.selectable, views[0].styles.new[1]], [[true], DIFF.trimEnd().replace("diff", "")]);
+  assert.ok(views[0].styles.highlight_range, "tinted");
+  assert.equal(r.nodes().filter((n) => n.styles.rounded && n.styles.pb).length, 0, "no second surface around TextView's");
+  assert.ok(r.copy.get("b-0-0-copy"));
+}));
+
+test("a diff's marks: removed comments are removals, and offsets land on the drawn text", () => {
+  const src = DIFF.trimEnd(), d = diffSource(src);
+  assert.deepEqual(d.marks.map((m) => [m.kind, d.text.slice(m.start, m.end)]), [["remove", "-old"], ["add", "+new"], ["remove", "--- a comment"]]);
+  assert.equal(d.text.slice(d.map(src.indexOf("old")), d.map(src.indexOf("old") + 3)), "old");
+  assert.deepEqual(diffKinds(["--- a", "+++ b", "++ x", "+++ y", "-- z"]), ["file", "file", "add", "add", "remove"]);
+});
+
+test("a partly quoted diff stays in its box, with the quote's tint on the words", async () => {
+  const src = DIFF.trimEnd();
+  const r = await openReader({ req: { content: DIFF }, files: { "draft.json": [{ id: "n1", block: 0, type: "comment", quote: "old", text: "x", created: 1 }] } });
+  try {
+    assert.ok(r.copy.get("b-0-0-copy"));
+    const tv = walk(r.copy.tree).map((n) => n.node).find((n) => n.tag === "TextView.markdown" && n.styles.new[0] === "b-0-0");
+    const [start, end] = tv.styles.highlight_range;
+    assert.equal(tv.styles.new[1].slice(start, end), "old", src);
+  } finally { r.host.close(); }
+});
+
+test("a changed block or style keeps its old editor until the new one is there", () => reviewOf(DOC, async (r) => {
+  const frames = [];
+  r.host.refuse = (_o, host) => frames.push(walk(host.copy.tree).filter((n) => n.node.tag === "Editor.new").length);
+  await r.write("docs/x.md", DOC.replace("b = 2", "b = 3"));
+  await r.write(CONFIG, { ui: { codeTheme: "github" } });
+  assert.deepEqual(frames, [2, 2, 2]);
+  assert.equal(r.log.live().length, 2);
+}));
+
+test("a block put in above doesn't borrow the editor of one that only moved down", () => reviewOf("```js\none\n```\n", async (r) => {
+  let drawn;
+  r.host.refuse = (_o, host) => { drawn = walk(host.copy.tree).filter((n) => n.node.tag === "Editor.new").length; };
+  await r.write("docs/x.md", "```js\nzero\n```\n\n```js\none\n```\n");
+  assert.equal(drawn, 1);
+  assert.deepEqual(r.log.made.map((e) => e.released), [0, 0]);
+}));
+
+test("when the editor with the keyboard is replaced, the review takes it back", () => reviewOf(DOC, async (r) => {
+  const h = r.copy.view.reader.h;
+  r.log.made[1].on.focus();
+  r.host.state.keyboard = "editor";
+  await r.write("docs/x.md", DOC.replace("const a = 1", "const a = 2"));
+  assert.equal(r.host.state.keyboard, "editor", "another one was replaced");
+  await r.write("docs/x.md", DOC.replace("b = 2", "b = 3"));
+  assert.equal(r.host.state.keyboard, h);
+}));
+
+test("but not from a note being written", () => reviewOf(DOC, async (r) => {
+  r.log.made[0].on.focus();
+  await r.copy.send("blk-0", "on_hover", true);
+  await r.copy.click("tb-comment-0");
+  await r.host.advance(100);
+  r.host.state.keyboard = "note";
+  await r.write(CONFIG, { ui: { codeTheme: "github" } });
+  assert.equal(r.host.state.keyboard, "note");
+}));
+
+test("a long code file gets its editors a few at a time", () => reviewOf("", async (r) => {
+  const sizes = [];
+  r.host.refuse = () => sizes.push(r.host.state.now);
+  await r.write("docs/x.md", Array.from({ length: 70 }, (_, i) => "```js\n" + i + "\n```").join("\n\n") + "\n");
+  const per = Object.values(sizes.reduce((o, t) => ({ ...o, [t]: (o[t] ?? 0) + 1 }), {}));
+  assert.deepEqual(per, [30, 30, 10]);
+}));
+
+test("+ on the code size starts from the size in effect", () => settingsOf({ ui: { textSize: 18 } }, async ({ copy, host }) => {
+  await copy.click("st-ui.codeSize-up");
+  await host.advance(300);
+  assert.equal(copy.view.settingsWindow.draft.ui.codeSize, 17);
 }));
 
 test("callouts, task items and headings draw their words, and are quoted as written", () => reviewOf(
@@ -157,7 +235,7 @@ test("a heading's closing hashes and a plain quote or item are left as they were
 test("fences lose their own indent, and an unclosed one runs to the end", () => {
   assert.deepEqual(fence("  ```Py title=a\n  x\n    y\n  ```"), { lang: "py", code: "x\n  y" });
   assert.deepEqual(fence("~~~\na\n```\nb"), { lang: "", code: "a\n```\nb" });
-  assert.equal(diffKind("index 1..2"), "file");
+  assert.deepEqual(diffKinds(["index 1..2"]), ["file"]);
 });
 
 test("every code theme has a colour for each kind, light and dark", () => {
@@ -168,7 +246,25 @@ test("every code theme has a colour for each kind, light and dark", () => {
   }
 });
 
-test("the inbox's editors go with what it showed, and with the inbox", async () => {
+/** The settings window on its Code tab, over `config`. */
+async function settingsOf(config, body) {
+  const { load } = await import("../../scripts/harness/host.mjs");
+  const { MOD } = await import("./reader.scenario.js");
+  const host = await load(MOD, { name: "peruse" });
+  try {
+    host.write(CONFIG, config);
+    const log = editors(host);
+    const copy = await host.open({ settings: true, float: true, overlay: "o" });
+    await host.advance(500);
+    copy.within(() => copy.view.settingsWindow.showTab("code"));
+    copy.draw();
+    await host.advance(100);
+    await body({ host, copy, log });
+  } finally { host.close(); }
+}
+
+/** The inbox's right side alone, showing what `body` asks. */
+async function inboxOf(body) {
   const { load } = await import("../../scripts/harness/host.mjs");
   const { cpSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -180,7 +276,7 @@ test("the inbox's editors go with what it showed, and with the inbox", async () 
 import { theme } from "herdr";
 import { Detail } from "./inbox-detail.js";
 export default class extends View {
-  init(_p, cx) { const no = () => {}; this.detail = new Detail({ sz: (n) => n, cfg: null, refocusList: no, onOutcome: no, openFull: no, goToAgent: no }, cx); }
+  init(_p, cx) { const no = () => {}; this.back = 0; this.detail = new Detail({ sz: (n) => n, cfg: null, refocusList: () => { this.back++; }, onOutcome: no, openFull: no, goToAgent: no }, cx); }
   render() { return this.detail.render(theme()); }
 }`);
   const host = await load(dir);
@@ -189,13 +285,34 @@ export default class extends View {
     const item = (id, content) => ({ id, key: id, state: "pending", needsYou: true, removed: false, at: 1, req: { id, kind: "plan", title: id, content, created: 1 } });
     const copy = await host.open({});
     const show = async (it) => { copy.within(() => copy.view.detail.show(it, copy.cx)); await host.advance(600); };
-    await show(item("a", "```js\n1\n```"));
-    await show(item("b", "```js\n2\n```"));
-    assert.deepEqual(log.made.map((e) => e.released), [1, 0]);
-    copy.view.detail.release();
-    assert.equal(log.live().length, 0);
+    await body({ copy, log, show, item });
   } finally { host.close(); rmSync(dir, { recursive: true, force: true }); }
-});
+}
+
+test("the inbox's editors go with what it showed, and with the inbox", () => inboxOf(async ({ copy, log, show, item }) => {
+  await show(item("a", "```js\n1\n```"));
+  await show(item("b", "```js\n2\n```"));
+  assert.deepEqual(log.made.map((e) => e.released), [1, 0]);
+  await show(item("c", "No code."));
+  assert.equal(log.live().length, 0);
+  await show(item("d", "```js\n3\n```"));
+  await show(null);
+  assert.equal(log.live().length, 0);
+  await show(item("e", "```js\n4\n```"));
+  copy.view.detail.release();
+  assert.equal(log.live().length, 0);
+}));
+
+test("in the inbox a plain click in code gives the keys back, a selection keeps them", () => inboxOf(async ({ copy, log, show, item }) => {
+  await show(item("a", "```js\n1\n```"));
+  const box = walk(copy.tree).map((n) => n.node.id).find((id) => id?.endsWith("-code"));
+  log.made[0].range = { start: 0, end: 1 };
+  await copy.send(box, "on_mouse_up", { button: "left" });
+  assert.equal(copy.view.back, 0);
+  log.made[0].range = { start: 1, end: 1 };
+  await copy.send(box, "on_mouse_up", { button: "left" });
+  assert.equal(copy.view.back, 1);
+}));
 
 test("the Code tab previews two languages through the same editors, and releases them", async () => {
   const { load } = await import("../../scripts/harness/host.mjs");
@@ -216,4 +333,14 @@ test("the Code tab previews two languages through the same editors, and releases
     await copy.view.settingsWindow.release();
     assert.equal(log.live().length, 0);
   } finally { host.close(); }
+});
+
+test("a heading that would read as a list, quote or heading is escaped, and quotes still land", () => {
+  for (const [md, text] of [["## 2) Roll out", "2\\) Roll out"], ["## 1. Setup", "1\\. Setup"], ["## - Dash", "\\- Dash"],
+    ["## # of users", "\\# of users"], ["## > x", "\\> x"], ["## -1 is fine", "-1 is fine"], ["## 2.5 times", "2.5 times"]]) {
+    const s = markdownShape(splitBlocks(md)[0]);
+    assert.equal(s.text, text, md);
+    const word = md.split(" ").at(-1);
+    assert.equal(text.slice(s.map(md.indexOf(word)), s.map(md.length)), word, md);
+  }
 });

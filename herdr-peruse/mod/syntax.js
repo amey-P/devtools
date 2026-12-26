@@ -22,12 +22,35 @@ export function fence(src) {
   return { lang: info.trim().split(/[\s{,]+/)[0].toLowerCase(), code: body.map((l) => l.replace(strip, "")).join("\n") };
 }
 
-/** What a diff line does: "add", "remove", "hunk", "file" (the ---/+++ and index headers) or "" for context.
- *  @param {string} line @returns {"add" | "remove" | "hunk" | "file" | ""} */
-export function diffKind(line) {
-  if (/^(\+\+\+|---)( |$)|^(diff|index) /.test(line)) return "file";
-  if (line.startsWith("@@")) return "hunk";
-  return line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : "";
+/** What each diff line does: "add", "remove", "hunk", "file" (the ---/+++ and index headers) or "" for context. `---`
+ *  is a header only with `+++` under it: otherwise it is a removed `-- comment`.
+ *  @param {string[]} lines @returns {("add" | "remove" | "hunk" | "file" | "")[]} */
+export function diffKinds(lines) {
+  const from = (/** @type {number} */ i) => /^---( |$)/.test(lines[i] ?? "") && /^\+\+\+( |$)/.test(lines[i + 1] ?? "");
+  return lines.map((line, i) => {
+    if (from(i) || from(i - 1) || /^(diff|index) /.test(line)) return "file";
+    if (line.startsWith("@@")) return "hunk";
+    return line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : "";
+  });
+}
+
+/** A diff fence as TextView draws it: without its language (the block has its own label), with where each added and
+ *  removed line is. `map`: an offset into `src`, as one into `text`.
+ *  @param {string} src */
+export function diffSource(src) {
+  const lines = src.split("\n");
+  const first = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0])?.[0] ?? lines[0];
+  const cut = lines[0].length - first.length;
+  const closed = lines.length > 1 && lines.at(-1)?.trimStart().startsWith(first.trimStart());
+  const body = lines.slice(1, closed ? -1 : undefined);
+  /** @type {{ kind: "add" | "remove", start: number, end: number }[]} */
+  const marks = [];
+  let at = first.length + 1;
+  diffKinds(body).forEach((kind, i) => {
+    if (kind === "add" || kind === "remove") marks.push({ kind, start: at, end: at + body[i].length });
+    at += body[i].length + 1;
+  });
+  return { text: [first, ...lines.slice(1)].join("\n"), marks, map: (/** @type {number} */ x) => Math.max(0, x - cut) };
 }
 
 /** Herdr's editor places lines this far apart at `size` px, and doesn't size itself to them.

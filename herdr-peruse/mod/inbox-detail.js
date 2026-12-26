@@ -160,7 +160,9 @@ export class Detail {
     /** @type {AsyncContext | null} */
     this.acx = null;
     cx.spawn(async (acx) => { this.acx = acx; });
-    this.code = new CodeBlocks(cx);
+    const back = () => { if (!this.typing) this.opts.refocusList(); };
+    // An editor keeps the arrows and Enter, which step through the inbox: a plain click gives them back.
+    this.code = new CodeBlocks(cx, { refocus: back, clicked: back });
   }
 
   /** The settings changed. @param {{ sz: Scale, cfg: ReviewConfig | null }} o */

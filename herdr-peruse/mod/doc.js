@@ -8,6 +8,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { HTML } from "./content.js";
 import { choiceChip, icon, rail, tint } from "./kit.js";
 import { markdownShape } from "./shape.js";
+import { ALIASES, fence } from "./syntax.js";
 import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
 import { base, plural } from "./util.js";
 
@@ -45,12 +46,12 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
     return tv;
   };
   const shape = choice || html ? null : markdownShape(b);
-  // Only TextView can tint part of a text, so partly quoted code gives up its colours.
-  const editor = !choice && b.kind === "code" && !ranges.length ? code : undefined;
+  // Only TextView can tint part of a text, so partly quoted code gives up its colours. A diff is TextView's anyway.
+  const editor = !choice && b.kind === "code" && (!ranges.length || isDiff(b.markdown ?? b.src)) ? code : undefined;
   const size = cfg?.ui?.textSize || TYPE.read;
   const body = () => {
     if (choice) return choice;
-    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg);
+    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg, { ranges });
     if (!shape) return text();
     const shown = text(shape.text, ranges.map((x) => ({ ...x, start: shape.map(x.start), end: shape.map(x.end) })).filter((x) => x.end > x.start));
     if ("callout" in shape) return callout(shape.callout, shown, t, size);
@@ -60,12 +61,14 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
       .when(shape.level <= 2, (el) => el.pt(6)).child(shown);
   };
   return div().when(struck, (el) => el.line_through().opacity(0.5))
-    .when(b.kind === "table", (el) => el.p(10).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken))
     // Quotes keep TextView's own rule (a second one here drew two bars).
     .when(b.kind === "quote" && !(shape && "callout" in shape), (el) => el.text_color(r.ink2))
     .on_mouse_down("left", (_e, cx) => onPress(cx))
     .child(body());
 }
+
+/** @param {string} src a fence */
+const isDiff = (src) => { const { lang } = fence(src); return (ALIASES[lang] ?? lang) === "diff"; };
 
 /** Heading sizes over the text's, by level, and whether bold (else semibold). @type {[number, boolean][]} */
 const HEADINGS = [[1.6, true], [1.35, true], [1.15, false], [1, false]];

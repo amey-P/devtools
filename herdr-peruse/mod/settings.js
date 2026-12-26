@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
 import { theme, fonts, home, notify, settings, closeOverlay } from "herdr";
-import { CodeBlocks } from "./code.js";
+import { CodeBlocks, codeSize } from "./code.js";
 import * as core from "./config-core.js";
 import { TABS, FIELDS } from "./settings-spec.js";
 import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./config.js";
@@ -77,7 +77,7 @@ export class Settings {
     this.confirming = false; // "Reset all" asked
     /** Opened agent texts. @type {Set<string>} */
     this.open = new Set();
-    this.code = new CodeBlocks(cx); // the Code tab's preview
+    this.code = new CodeBlocks(cx, { refocus: () => this.h.focus() }); // the Code tab's preview
     /** Whose font list is open. @type {string | null} */
     this.fontOpen = null;
     /** @type {string[]} */
@@ -444,7 +444,8 @@ export class Settings {
     if (f.control === "options") return optionList(id, t, { items: items(), value, onPick: pick });
     if (f.control === "stepper") {
       const [min, max] = /** @type {[number, number]} */ (f.range);
-      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick });
+      // "+" from the default starts at the size in effect, which for code follows the text.
+      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : undefined });
     }
     if (f.control === "font") return this.fontPicker(t, path);
     return field(id, t, { state: this.inputs[path], width: 120, unit: f.unit, invalid: !!this.errors[path] });
