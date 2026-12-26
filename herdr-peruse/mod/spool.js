@@ -132,3 +132,55 @@ export async function readReview(id) {
   const at = decision?.at ?? sent?.at ?? req.created;
   return { id, dir, req, state, decision, sent, seen, notes, at, needsYou: state === "pending" || state === "draft" || state === "open" };
 }
+
+/** draft.json as it is now. `lost`: it is there and can't be read, which is not the same as no notes.
+ *  @param {string} dir @returns {Promise<{ draft: any, lost: boolean }>} */
+export async function readDraft(dir) {
+  const path = `${dir}/draft.json`;
+  try { return { draft: JSON.parse(await fs.readFile(path, "utf8")), lost: false }; }
+  catch { return { draft: null, lost: await fs.exists(path) }; }
+}
+
+/** Whether the full review has it open: in the pane it recorded (meta.json) while that is there; or in a window, of
+ *  which Herdr lists none, but the review notes when it was opened and when it was closed undecided (seen.json).
+ *  @param {string} dir @returns {Promise<boolean>} */
+export async function openElsewhere(dir) {
+  const [meta, seen] = await Promise.all([readJson(`${dir}/meta.json`), readJson(`${dir}/seen.json`)]);
+  if (meta?.pane) return panes().some((p) => p.pane === meta.pane);
+  return !!(meta?.overlay || meta?.opening) && (seen?.opened_at ?? 0) > (seen?.deferred_at ?? 0);
+}
+
+/** What says where a review stands: these go last, and come back if one of them won't. */
+const STANDING = ["sent.json", "decision.json", "cancelled", "request.json"];
+/** Deletes a review's folder, and only a real folder directly in the spool. A link inside it goes, not what it points
+ *  at. When something can't be deleted the review is still whole enough to be listed, as over, and tried again.
+ *  @param {string} id */
+export async function removeReview(id) {
+  const dir = `${spool()}/${id}`;
+  if (!(await fs.exists(dir))) return;
+  if (!(await reviewIds()).includes(id)) throw new Error(`${id} is not a review`);
+  /** @param {string} d @param {string[]} [but] */
+  const empty = async (d, but = []) => {
+    for (const e of await fs.readdir(d, { withFileTypes: true })) {
+      if (but.includes(e.name)) continue;
+      if (e.isDirectory()) { await empty(`${d}/${e.name}`); await fs.rmdir(`${d}/${e.name}`); }
+      else await fs.unlink(`${d}/${e.name}`);
+    }
+  };
+  await empty(dir, STANDING);
+  /** @type {[path: string, text: string][]} */
+  const gone = [];
+  try {
+    for (const name of STANDING) {
+      const path = `${dir}/${name}`;
+      if (!(await fs.exists(path))) continue;
+      const text = await fs.readFile(path, "utf8");
+      await fs.unlink(path);
+      gone.push([path, text]);
+    }
+  } catch (e) {
+    for (const [path, text] of gone) await fs.writeFile(path, text).catch(() => {});
+    throw e;
+  }
+  await fs.rmdir(dir);
+}
