@@ -36,8 +36,11 @@ export const FILTERS = [["all", "All"], ["docs", "Docs"], ["plan", "Plans"], ["a
 const DECIDED = ["approved", "changes", "answered", "clarify", "sent", "read", "dismissed"];
 
 /** Documents to read: what agents published (doc), files the person opened, and send-mode asks.
- *  @param {ReviewRequest} req @returns {boolean} */
+ *  @param {Pick<ReviewRequest, "kind" | "mode">} req @returns {boolean} */
 export const isDoc = (req) => req.kind === "doc" || req.kind === "file" || (req.kind === "ask" && req.mode === "send");
+
+/** The icon for what a review is. @param {Pick<ReviewRequest, "kind" | "mode">} req */
+export const iconOf = (req) => (isDoc(req) ? "doc" : req.kind === "choice" ? "decision" : (req.kind ?? "plan") === "plan" ? "plan" : "ask");
 
 /** Pending oldest first, then drafts and unread oldest first, then resolved newest first.
  *  @param {InboxRecord} r @returns {Slot} */

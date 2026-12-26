@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { HTML } from "./content.js";
-import { choiceChip, icon, rail, tint } from "./kit.js";
+import { card, choiceChip, icon, rail, tint } from "./kit.js";
 import { markdownShape } from "./shape.js";
 import { ALIASES, fence } from "./syntax.js";
 import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
@@ -134,9 +134,7 @@ export function noteCard(id, type, t, { meta, sz, label, selected = false, tags 
   // Read only, the header has no buttons to make room for, and its text may be longer than the line.
   if (readOnly) { head.w_full().text_size(sz(TYPE.xs)); age.min_w(0).truncate(); }
   else { head.h(22); name.text_size(sz(TYPE.xs)); age.text_size(sz(TYPE.xs)); }
-  return v_flex().id(id).when(readOnly, (el) => el.relative().w_full()).gap(5).pl(14).pr(readOnly ? 12 : 8).py(8).rounded(RADIUS.card).bg(r.surface)
-    .border_1().border_color(selected ? color : r.line).overflow_hidden()
-    .child(rail(color))
+  return card(id, t, { rail: color }).gap(5).pl(14).pr(readOnly ? 12 : 8).py(8).when(selected, (el) => el.border_color(color))
     .child(head.child(name).children(tags).child(age).children(tools))
     .when(!!quote, (el) => el.child(quote))
     .children(body);

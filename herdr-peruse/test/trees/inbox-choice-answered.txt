@@ -52,7 +52,7 @@ div#around
      "The questions"
    div#dt-row-2-3 min_w(0) px(20) w_full on_size_change:
     v_flex gap(14) w_full
-     v_flex#chq-0 bg("#d93875") border_1 border_color("#d812f3") gap(10) overflow_hidden pl(18) pr(16) py(16) relative rounded(10) w_full
+     v_flex#chq-0 bg("#d93875") border_1 border_color("#d812f3") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full
       div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(6) items_center text_color("#04b321") text_size(11)
        div flex_none
@@ -104,7 +104,7 @@ div#around
         svg flex_none new("mods/peruse/icons/comment.svg") size(12)
        div#chn-0-text bg("#b226c6") border_1 border_color("#d812f3") flex_1 min_h(30) px(10) py(6) rounded(6) text_color("#894c8a") text_size(12) whitespace_normal
         "Small"
-     v_flex#chq-1 bg("#d93875") border_1 border_color("#d812f3") gap(10) overflow_hidden pl(18) pr(16) py(16) relative rounded(10) w_full
+     v_flex#chq-1 bg("#d93875") border_1 border_color("#d812f3") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full
       div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(6) items_center text_color("#04b321") text_size(11)
        div flex_none

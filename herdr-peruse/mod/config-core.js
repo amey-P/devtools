@@ -27,7 +27,7 @@ const between = (lo, hi) => (n) => n >= lo && n <= hi;
 const oneOf = (list) => (v) => list.includes(v);
 /** Extra rules beyond "same type as the default", with what to say when one fails.
  *  @type {Record<string, Rule>} */
-export const RULES = {
+const RULES = {
   "window.place": [oneOf(PLACES), `one of ${PLACES.join(", ")}`],
   "window.arrive": [oneOf(ARRIVALS), `one of ${ARRIVALS.join(", ")}`],
   "window.width": [size, "px (200 or more) or a share of the window (0 to 1)"],

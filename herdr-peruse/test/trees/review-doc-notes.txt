@@ -71,7 +71,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div flex_none text_color("#28ddc4")
         svg flex_none new("mods/peruse/icons/globe.svg") size(12)
        "On the whole document"
-      v_flex#note-n6 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#note-n6 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#28ddc4") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#28ddc4") text_size(11)
@@ -79,7 +79,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Global comment"
         div flex_1 text_color("#04b321") text_size(11)
          "4m"
-        div#rm-n6 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#rm-n6 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div text_color("#894c8a") text_size(13) whitespace_normal
         "Too fast."
@@ -109,7 +109,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
         TextView.markdown highlight_range(9,18,"#7c91a930") new("b-0-1","Keep the old index until the new one is **checked**. See [notes](notes.md).") selectable(true) on_link_click:
      v_flex pl(32) w_full
       v_flex gap(6) pl(10) py(6)
-       v_flex#note-n1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+       v_flex#note-n1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
         div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
         h_flex gap(8) items_center h(22)
          h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -117,13 +117,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "Comment"
          div flex_1 text_color("#04b321") text_size(11)
           "9m"
-         div#rm-n1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+         div#rm-n1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
          "old index"
         div text_color("#894c8a") text_size(13) whitespace_normal
          "Which one?"
-       v_flex#note-n2 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+       v_flex#note-n2 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
         div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
         h_flex gap(8) items_center h(22)
          h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -131,7 +131,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "Comment"
          div flex_1 text_color("#04b321") text_size(11)
           "8m"
-         div#rm-n2 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+         div#rm-n2 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div text_color("#894c8a") text_size(13) whitespace_normal
          "All of it."
@@ -161,7 +161,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
         TextView.markdown new("b-0-3","1. Build the index") selectable(true) on_link_click:
      v_flex pl(32) w_full
       v_flex gap(6) pl(10) py(6)
-       v_flex#note-n3 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+       v_flex#note-n3 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
         div absolute bg("#e11c05") bottom(10) left(0) rounded_full w(2) top(10)
         h_flex gap(8) items_center h(22)
          h_flex flex_none font_semibold gap(5) items_center text_color("#e11c05") text_size(11)
@@ -169,7 +169,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "Delete"
          div flex_1 text_color("#04b321") text_size(11)
           "7m"
-         div#rm-n3 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+         div#rm-n3 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
    div#row-4 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-4 w_full on_hover:
@@ -198,7 +198,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6)
        TextView.markdown new("r-0-5","2. Switch *half* the readers") selectable(true)
       v_flex gap(6) pl(10) py(6)
-       v_flex#note-n4 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+       v_flex#note-n4 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
         div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
         h_flex gap(8) items_center h(22)
          h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8") text_size(11)
@@ -206,7 +206,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "Replace"
          div flex_1 text_color("#04b321") text_size(11)
           "6m"
-         div#rm-n4 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+         div#rm-n4 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div text_color("#04b321") text_size(13) whitespace_normal
          "Replacement shown above."
@@ -237,7 +237,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6)
        TextView.markdown new("r-0-7","never go") selectable(true)
       v_flex gap(6) pl(10) py(6)
-       v_flex#note-n5 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+       v_flex#note-n5 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
         div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
         h_flex gap(8) items_center h(22)
          h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8") text_size(11)
@@ -245,7 +245,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "Replace"
          div flex_1 text_color("#04b321") text_size(11)
           "5m"
-         div#rm-n5 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+         div#rm-n5 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
          "not go"
@@ -366,7 +366,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
      v_flex gap(6) p(10)
       div#side-grp-main font_semibold px(4) pt(4) text_color("#04b321") text_size(11) truncate
        "Main page"
-      v_flex#side-n1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -374,13 +374,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Comment"
         div flex_1 text_color("#04b321") text_size(11)
          "9m"
-        div#srm-n1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "old index"
        div text_color("#894c8a") text_size(12) whitespace_normal
         "Which one?"
-      v_flex#side-n2 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n2 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -388,13 +388,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Comment"
         div flex_1 text_color("#04b321") text_size(11)
          "8m"
-        div#srm-n2 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n2 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "Keep the old index until the new one is checked. See notes."
        div text_color("#894c8a") text_size(12) whitespace_normal
         "All of it."
-      v_flex#side-n3 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n3 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#e11c05") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#e11c05") text_size(11)
@@ -402,11 +402,11 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Delete"
         div flex_1 text_color("#04b321") text_size(11)
          "7m"
-        div#srm-n3 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n3 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "Build the index"
-      v_flex#side-n4 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n4 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8") text_size(11)
@@ -414,13 +414,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Replace"
         div flex_1 text_color("#04b321") text_size(11)
          "6m"
-        div#srm-n4 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n4 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "Switch the readers"
        div font_family("Mono") text_color("#7c91a8") text_size(12) whitespace_normal
         "2. Switch *half* the readers"
-      v_flex#side-n5 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n5 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8") text_size(11)
@@ -428,13 +428,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Replace"
         div flex_1 text_color("#04b321") text_size(11)
          "5m"
-        div#srm-n5 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n5 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "not go"
        div font_family("Mono") text_color("#7c91a8") text_size(12) whitespace_normal
         "never go"
-      v_flex#side-n8 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n8 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8") text_size(11)
@@ -442,13 +442,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Decision"
         div flex_1 text_color("#04b321") text_size(11)
          "2m"
-        div#srm-n8 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n8 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "When do we switch?"
        div text_color("#894c8a") text_size(12) whitespace_normal
         "Later"
-      v_flex#side-n6 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n6 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#28ddc4") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#28ddc4") text_size(11)
@@ -456,13 +456,13 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Global comment"
         div flex_1 text_color("#04b321") text_size(11)
          "4m"
-        div#srm-n6 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n6 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "Whole document"
        div text_color("#894c8a") text_size(12) whitespace_normal
         "Too fast."
-      v_flex#side-n7 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n7 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -472,7 +472,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "stale"
         div flex_1 text_color("#04b321") text_size(11)
          "3m"
-        div#srm-n7 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n7 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "Text that has gone"
@@ -480,7 +480,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
         "Still sent."
       div#side-grp-/HOME/docs/notes.md font_semibold px(4) pt(4) text_color("#04b321") text_size(11) truncate
        "From notes.md"
-      v_flex#side-n9 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) opacity(1) overflow_hidden pl(14) pr(8) py(8) relative rounded(10) top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
+      v_flex#side-n9 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
        div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(8) items_center h(22)
         h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9") text_size(11)
@@ -488,7 +488,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "Comment"
         div flex_1 text_color("#04b321") text_size(11)
          "1m"
-        div#srm-n9 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
+        div#srm-n9 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(11) whitespace_normal
         "A linked page."

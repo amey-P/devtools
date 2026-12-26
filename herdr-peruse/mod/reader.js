@@ -19,18 +19,12 @@
 // .approve, .deny, .general, .sidebar, .refresh, .settings, .wide (wide or normal text), .done (Done reading).
 /** @import { Annotation, Block, ReviewKind, Seen } from "./types"
  *  @import { AsyncContext, Context, KeyEvent } from "gpui-kit"
- *  @import { ChoiceDraft } from "./choice.js" */
-/** A place in the document: `part` (0 to 1) of the way down one of its rows. `src`: the block's text, to find it again.
- *  @typedef {{ row: "head" | number, part: number, src?: string }} Spot */
-/** What a floating review hands to the window that replaces it, wide or back to normal: whatever isn't on disk.
- *  `page`: the linked page shown, with the pages Back goes to (the first is the review's own, without its blocks).
- *  @typedef {{ wide: boolean, spot: Spot | null, side: string | null, sideTab: string, selected: string | null, target: string | null,
- *    seq: number, lastSent: any, text: string | null, replyAt: number | null, replySource: string | null,
- *    page: { file: string, serial: number, blocks: Block[], back: { file: string | null, savedBlocks: Block[] }[] } | null }} Carried */
+ *  @import { ChoiceDraft } from "./choice.js"
+ *  @import { Carried, Spot } from "./wide.js" */
 import { TextareaState, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import {
-  agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile, closeOverlay, window, writeTextFile, settings,
+  agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, readTextFile, closeOverlay, settings,
 } from "herdr";
 import { splitBlocks } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
@@ -44,23 +38,17 @@ import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { EXIT } from "./motion.js";
 import { addNote, editNote, holds, isRepeat, lastId, pickOption, reanchor, removeNote, saysSomething } from "./notes.js";
 import { approve, clarify, deny, done, send, submitChoice } from "./finish.js";
-import { mergeDraft, saveChoice } from "./quick.js";
 import { Settings } from "./settings.js";
-import { openInboxAction, openReviewWindow, fileKey, openWindow, recordOwnPane, replyKey, spool, writeMeta } from "./spool.js";
+import { openInboxAction, recordOwnPane, spool, writeMeta } from "./spool.js";
 import { agentNameOf, base, readJson, store } from "./util.js";
-import { createGate } from "./visible.js";
+import { refreshStatus, saveForm, watch } from "./watch.js";
+import { QUIET_MS, fills, reopen, settle, takeUp, widen } from "./wide.js";
 
-/** The directory part of path `f`. @param {string} f @returns {string} */
-const dirOf = (f) => f.replace(/[\\/][^\\/]*$/, "") || "/";
 /** `~/…` → the home directory; null/undefined pass through. @param {string | null | undefined} f @returns {string | null | undefined} */
 const expand = (f) => (f && f.startsWith("~/") ? home() + f.slice(1) : f);
 
 /** From this width on the sidebar sits beside the document; below, it lies over it. */
 export const WIDE = 940;
-/** The text getting wider, or narrower again. @type {import("gpui-shell").TransitionPolicy} */
-export const WIDEN = { duration: 180, easing: "ease-out" };
-/** How long the document's rows must have kept their heights before it counts as laid out, and how long that may take. */
-const QUIET_MS = 80, SETTLE_MS = 1000;
 /** The empty space under the document's last row. */
 export const DOC_END = 120;
 
@@ -158,14 +146,11 @@ export class Reader {
       // The window this one replaced may be gone before it could write this.
       if (this.from && this.id) await writeMeta(this.id, { overlay: this.overlay, pane: null });
       if (this.id && this.status === "open") this.markSeen({ opened_at: Date.now() });
-      if (this.held) this.settle(cx, QUIET_MS);
+      if (this.held) settle(this, cx, QUIET_MS);
       cx.notify();
       if (this.cfg?.window?.focus !== false && !this.gentle) this.h.focus();
       if (this.id && !this.floating) this.recordPane();
-      this.watchConfig(cx);
-      if (this.id) this.watchSpool(cx);
-      if (this.liveFile) this.watchFile(cx);
-      if (this.kind === "reply") this.watchReplies(cx);
+      watch(this, cx);
     });
     cx.spawn(async (cx) => {
       for (;;) {
@@ -319,25 +304,9 @@ export class Reader {
     if (asShown) this.error = null;
     else if (this.liveFile || this.launch) await this.reloadContent(null, false);
     else this.setContent((await requestText(this.req, readTextFile)).text ?? "");
-    if (from) this.takeUp(from);
+    if (from) takeUp(this, from);
     this.status = "open";
-    await this.refreshStatus();
-  }
-
-  /** The page and the place the replaced window was showing, over the content just loaded. @param {Carried} from */
-  takeUp({ page, spot }) {
-    if (page) {
-      this.mainEntry = { ...page.back[0], savedBlocks: this.blocks };
-      for (const e of [this.mainEntry, ...page.back.slice(1)]) this.hops.push(e);
-      this.hopFile = page.file;
-      this.pageSerial = page.serial;
-      this.blocks = page.blocks;
-    }
-    if (!spot) return;
-    // The file may have changed meanwhile: the block with that text, else the one now in its place.
-    const row = spot.row === "head" || this.blocks[spot.row]?.src === spot.src ? spot.row : this.blocks.findIndex((b) => b.src === spot.src);
-    if (row !== "head" && !this.blocks.length) return;
-    this.held = { ...spot, row: row === -1 ? Math.min(/** @type {number} */ (spot.row), this.blocks.length - 1) : row, quiet: 0 };
+    await refreshStatus(this);
   }
 
   get title() {
@@ -458,24 +427,6 @@ export class Reader {
     if (this.setContent(text ?? "") || manual) cx?.notify();
   }
 
-  /** Settings saved anywhere (the settings screen, the CLI) apply to this open review.
-   *  @param {AsyncContext} cx */
-  watchConfig(cx) {
-    cx.spawn(async (cx) => {
-      let last = JSON.stringify(this.cfg);
-      for (;;) {
-        try { await watchFolder(spool()); } catch { return; }
-        const cfg = await readConfig();
-        const now = JSON.stringify(cfg);
-        if (now === last) continue;
-        last = now;
-        this.cfg = cfg;
-        this.sz = scaler(cfg);
-        cx.notify();
-      }
-    });
-  }
-
   /** The ⚙ button: the settings screen in place of the document, and back.
    *  @param {AsyncContext} cx */
   toggleSettings(cx) {
@@ -494,107 +445,14 @@ export class Reader {
     cx.notify();
   }
 
-  /** @param {AsyncContext} cx */
-  watchSpool(cx) {
-    cx.spawn(async (cx) => {
-      for (;;) {
-        try { await watchFolder(this.dir); } catch { return; }
-        if (await this.refreshStatus()) { cx.notify(); this.closeSoon(cx); }
-        else if (this.choice) await this.takeChoice(cx);
-      }
-    });
-  }
-
-  /** Fallback poll for the open file. Pauses while the window is hidden; one reload on return.
-   *  @param {AsyncContext} cx */
-  pollContent(cx) {
-    const gate = createGate();
-    cx.timer.every(2000, (cx) => { if (gate.step(window()?.visible ?? false) === "resume") cx.spawn(async (cx) => this.reloadContent(cx, false)); });
-    cx.timer.every(3000, (cx) => { if (!gate.paused) cx.spawn(async (cx) => this.reloadContent(cx, false)); });
-  }
-
-  /** @param {AsyncContext} cx */
-  watchFile(cx) {
-    if (this.launch?.on) {
-      this.pollContent(cx);
-      return;
-    }
-    cx.spawn(async (cx) => {
-      for (;;) {
-        try { await watchFolder(dirOf(this.file)); } catch { this.pollContent(cx); return; }
-        await this.reloadContent(cx, false);
-      }
-    });
-  }
-
-  /** Reopens the reply review whenever the agent's reply file changes.
-   *  @param {AsyncContext} cx */
-  watchReplies(cx) {
-    if (this.id) return;
-    const dir = `${spool()}/replies`;
-    cx.spawn(async (cx) => {
-      await fs.mkdir(dir, { recursive: true }).catch(() => {});
-      for (;;) {
-        try { await watchFolder(dir); } catch { return; }
-        await this.reloadContent(cx, false);
-      }
-    });
-  }
-
-  async refreshStatus() {
-    if (this.status !== "open") return false;
-    const d = await readJson(`${this.dir}/decision.json`);
-    if (d?.decision) { this.status = d.decision === "dismissed" ? "cancelled" : "sent"; this.sent = d; this.dropEditor(); return true; }
-    if (await fs.exists(`${this.dir}/cancelled`)) {
-      let why = "";
-      try { why = (await fs.readFile(`${this.dir}/cancelled`, "utf8")).trim(); } catch {}
-      this.status = "cancelled";
-      this.sent = { decision: "cancelled", reason: why };
-      this.dropEditor();
-      return true;
-    }
-    return false;
-  }
-
   saveDraft() {
-    if (this.choice) { this.saveChoice(); return; }
+    if (this.choice) { saveForm(this); return; }
     fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(this.anns)).catch(() => {});
   }
 
   /** @param {ChoiceDraft | null} draft */
   newChoice(draft) {
     return new ChoiceForm(this.req?.questions ?? [], draft, { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
-  }
-
-  /** The form over what the inbox or the notch saved meanwhile (quick.js saveChoice), one save at a time. */
-  saveChoice() {
-    this.choiceSaves++;
-    this.choiceSaving = this.choiceSaving.then(async () => {
-      const mine = this.choice.toDraftCopy();
-      let took = false; // something of another view's came along
-      try {
-        const there = await saveChoice(`${this.dir}/draft.json`, this.choice.qs, this.choiceBase, mine, { readText: (p) => readTextFile(p), writeText: writeTextFile });
-        this.choiceBase = mine;
-        took = JSON.stringify(there) !== JSON.stringify(mine);
-      } catch {}
-      this.choiceSaves--;
-      if (took && this.appear.acx) await this.takeChoice(this.appear.acx);
-    });
-  }
-
-  /** Takes in a draft that changed on disk, under what was changed here, unless a field has the keyboard.
-   *  @param {AsyncContext} cx */
-  async takeChoice(cx) {
-    const draft = (await readJson(`${this.dir}/draft.json`))?.choice, was = this.choice;
-    if (!draft || this.status !== "open") return;
-    const next = mergeDraft(was.qs, this.choiceBase, was.toDraft(), draft);
-    if (JSON.stringify(next) === JSON.stringify(was.toDraft())) return;
-    if (this.choiceSaves || was.typing) { cx.timer.after(500, (cx) => cx.spawn((cx) => this.takeChoice(cx))); return; }
-    this.choiceBase = mergeDraft(was.qs, null, null, draft);
-    this.choice = this.newChoice(next);
-    Object.assign(this.choice, { fq: was.fq, fo: was.fo, compare: was.compare });
-    was.release();
-    cx.notify();
   }
 
   /** Where hop-note groups are labelled from: the review's file, else absolute paths with home as `~`. */
@@ -754,26 +612,17 @@ export class Reader {
   get canWiden() { return this.status !== "loading" && !this.choice && !this.settings && !this.closing && (this.status === "open" || !this.floating); }
   /** Why it can't be switched just now; null when it can. @returns {string | null} */
   get wideWaits() { return this.editing ? "Save or cancel the note first" : this.sending ? "Wait until your notes are sent"
-    : this.fills ? "The text already fills this pane" : null; }
-  /** Whether a pane's text is as wide as it gets, wide or not. */
-  get fills() { return !this.floating && !this.wide && this.docWidth > 0 && this.textWidth(this.docWidth, true) <= this.textWidth(this.docWidth, false); }
-  /** The document area has a new width: redraws when that changes what the wide button can do. @param {number} width @param {Context} cx */
-  docSized(width, cx) {
-    const was = this.fills;
-    this.docWidth = width;
-    if (this.fills !== was) cx.notify();
-  }
-
+    : fills(this) ? "The text already fills this pane" : null; }
   /** Wide or back to normal, for this review only. A pane's text widens in place; Herdr can't resize an open window, so a
    *  floating one is replaced by another. @param {Context | AsyncContext} cx */
   toggleWide(cx) {
     if (!this.canWiden || this.wideWaits || this.moving) return;
-    if (!this.floating) { this.widen(cx); return; }
+    if (!this.floating) { widen(this, cx); return; }
     this.moving = true;
     cx.notify();
     cx.spawn(async (cx) => {
       let why = null;
-      try { if (await this.reopen()) { cx.timer.after(100, () => closeOverlay(this.overlay)); return; } } // still here: it had another key
+      try { if (await reopen(this)) { cx.timer.after(100, () => closeOverlay(this.overlay)); return; } } // still here: it had another key
       catch (e) { why = e?.message ?? String(e); }
       this.moving = this.replaced = false;
       if (why) notify({ title: "Peruse", body: `Couldn't change the window's size: ${why}`, level: "error" });
@@ -781,102 +630,10 @@ export class Reader {
     });
   }
 
-  /** Opens the window that replaces this one. False when the review moved on while its notes were being saved.
-   *  @returns {Promise<boolean>} */
-  async reopen() {
-    // The next window reads the notes from the draft, so they must be there first.
-    for (let saved = null; saved !== this.anns;) {
-      saved = this.anns;
-      await fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(saved));
-    }
-    if (!this.canWiden || this.wideWaits) return false;
-    const from = this.carried(), at = { pane: this.pane, tab: this.tab };
-    this.replaced = true; // Herdr may close this one before the call returns
-    const opened = this.launch ? openWindow(this.launch.kind === "file" ? fileKey(this.launch.file) : replyKey(this.tab), { ...this.launch, ...at }, this.cfg, { from }) : await openReviewWindow(this.id, this.req, this.cfg, { ...at, from });
-    if (!opened) throw new Error("Herdr opened no window");
-    return true;
-  }
-
-  /** @returns {Carried} */
-  carried() {
-    /** @type {{ file: string | null, savedBlocks: Block[] }[]} */
-    const back = [];
-    while (this.hops.depth) back.unshift(this.hops.pop());
-    for (const e of back) this.hops.push(e);
-    return { wide: !this.wide, spot: this.spot(), side: this.side, sideTab: this.sideTab, selected: this.selected, target: this.pickedTarget,
-      seq: this.seq, lastSent: this.lastSent, text: this.liveFile || this.launch ? this.text ?? null : null,
-      replyAt: this.replyAt ?? null, replySource: this.replySource ?? null,
-      page: back.length ? { file: this.hopFile, serial: this.pageSerial, blocks: this.blocks, back: back.map((e, i) => (i ? e : { ...e, savedBlocks: [] })) } : null };
-  }
-
   /** The text's width in a document area `room` px wide, wide or not. @param {number} room @param {boolean} [wide] */
   textWidth(room, wide = this.wide) { return wide ? room - 2 * this.edge : Math.min(this.cfg?.ui?.contentWidth ?? 720, room); }
   /** The space left at each side of wide text: none, then a little more as the window gets very wide. */
   get edge() { return Math.round(Math.min(64, Math.max(0, (this.width / (Number(settings().zoom) || 1) - 1000) / 10))); }
-
-  /** Switches in place: the width eases, and what is at the top of the view stays there.
-   *  @param {Context | AsyncContext} cx */
-  widen(cx) {
-    const room = this.docScroll.viewport_size().width, from = this.textWidth(room), going = this.easing;
-    const spot = this.held ?? this.spot(), m = motionNow();
-    this.wide = !this.wide;
-    const to = this.textWidth(room);
-    const time = !m.reduced && room > 0 && (going || from !== to) ? m.wait(WIDEN.duration) + 40 : 0;
-    this.easing = null;
-    if (time) {
-      // Switched back on its way: it turns round from where it is.
-      const e = this.easing = { from, to, on: !!going?.on };
-      cx.timer.after(16, (cx) => { e.on = true; cx.notify(); });
-      cx.timer.after(time, (cx) => { if (this.easing === e) { this.easing = null; cx.notify(); } });
-    }
-    this.held = spot && { ...spot, quiet: 0 };
-    if (this.held) this.settle(cx, time + QUIET_MS);
-    cx.notify();
-  }
-
-  /** What is at the top of the view; null at the top of the document. @returns {Spot | null} */
-  spot() {
-    const y = this.docScroll.offset().y;
-    if (!(y > 0)) return null;
-    let top = 0;
-    for (const row of this.rowKeys) {
-      const height = this.heights[row] ?? 0;
-      if (top + height > y && row !== "editor") return { row, part: (y - top) / height, src: row === "head" ? undefined : this.blocks[row]?.src };
-      top += height;
-    }
-    return null;
-  }
-
-  /** Lets go of the held place once `ms` have passed and the rows have kept their heights for a moment.
-   *  @param {Context | AsyncContext} cx @param {number} ms */
-  settle(cx, ms) {
-    const held = this.held, end = Date.now() + ms + SETTLE_MS;
-    held.quiet = Date.now() + ms;
-    this.viewHeight = this.docScroll.viewport_size().height;
-    const look = (/** @type {AsyncContext} */ cx) => {
-      if (this.held !== held) { cx.notify(); return; } // something else was scrolled to
-      const now = Date.now(), height = this.docScroll.viewport_size().height;
-      if (height !== this.viewHeight) { this.viewHeight = height; held.quiet = Math.max(held.quiet, now + QUIET_MS); }
-      // Not before it has been laid out once.
-      const laid = height > 0 && this.heights[held.row] !== undefined;
-      if (now < end && (now < held.quiet || !laid)) cx.timer.after(Math.max(16, Math.min(held.quiet, end) - now), look);
-      else this.held = null;
-      cx.notify();
-    };
-    cx.timer.after(ms, look);
-  }
-
-  /** A row of the document was laid out at a new height. @param {"head" | "editor" | number} row @param {number} height @param {Context} cx */
-  rowSized(row, height, cx) {
-    this.heights[row] = height;
-    if (!this.held) return;
-    this.held.quiet = Math.max(this.held.quiet, Date.now() + QUIET_MS);
-    this.viewHeight = this.docScroll.viewport_size().height;
-    cx.notify(); // it may have moved the held place: scroll again
-  }
-
-  /** The document isn't shown yet: a window that replaced another is still finding its place. */
-  get arriving() { return !!this.from && (this.status === "loading" || !!this.held); }
 
   // ---- keys --------------------------------------------------------------------
 

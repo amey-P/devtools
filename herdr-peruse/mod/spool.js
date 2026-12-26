@@ -1,6 +1,6 @@
 // The review folders (<app home>/data/peruse/<id>/, see bin/bridge.mjs): where each review stands, and opening its window.
 /** @import { Decision, ReviewConfig, ReviewRequest, ReviewRecord, ReviewState } from "./types"
- *  @import { Carried } from "./reader.js" */
+ *  @import { Carried } from "./wide.js" */
 import * as fs from "fs/promises";
 import { appHome, openOverlay, closeOverlay, agents, panes, spaces, focused, run, settings, terminals } from "herdr";
 import { fnv1a32, safe } from "./links.js";

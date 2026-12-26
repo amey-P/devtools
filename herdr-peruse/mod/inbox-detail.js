@@ -20,9 +20,9 @@ import { requestText, toBlocks } from "./content.js";
 import { ordered } from "./feedback.js";
 import { isOpen, renderDetail, twins, whoOf } from "./inbox-detail-view.js";
 import { GUARD_MS } from "./motion.js";
-import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
+import { answerDraft, mergeDraft, sameAnswer, saveChoice, writeDecision } from "./quick.js";
 import { STATE_OF, isReviewId, openElsewhere, readDraft, readReview, removeReview, reviewIds, running, spool } from "./spool.js";
-import { readJson } from "./util.js";
+import { dirOf, readJson } from "./util.js";
 
 /** @import { Annotation, Block, Decision, Question, ReviewConfig, ReviewState, Theme } from "./types"
  *  @import { QueueItem } from "./inbox-core.js"
@@ -52,13 +52,13 @@ import { readJson } from "./util.js";
  *    act: Act | null, ask: Ask | null, heights: number[], stepped: { to: number, from: number } | null }} Page */
 
 /** Holding ↑↓ passes over items faster than this; their text is never read. */
-export const LOAD_MS = 80;
+const LOAD_MS = 80;
 /** After this long the panel stops showing the last item and says it is loading. */
-export const SLOW_MS = 400;
+const SLOW_MS = 400;
 /** A page comes in with its first BLOCKS blocks and gets the others once it has been up this long: every redraw builds
  *  every block again, and a long document would make each ↑↓ pay for that. */
-export const REST_MS = 200;
-export const BLOCKS = 60;
+const REST_MS = 200;
+const BLOCKS = 60;
 
 /** How long an outcome stays up before the inbox moves on. */
 export const OUTCOME_MS = 1500;
@@ -73,43 +73,6 @@ const FOLLOW_MS = 3000;
 const memberOf = ({ id, state, at, req }) => ({ id, state, at, created: req.created, terminal: req.terminal, session: req.session ?? null });
 
 const LOST = "Can't read the notes saved with it.";
-/** Whether what a form would send is what the decision says. @param {ChoiceForm} f @param {Decision | null} d @returns {boolean} */
-function sameAnswer(f, d) {
-  /** @param {Record<string, string>} [a] @param {Record<string, string>} [b] */
-  const same = (a = {}, b = {}) => f.qs.every((q) => (a[q.question] ?? "") === (b[q.question] ?? ""));
-  if (d?.decision === "answer") { const r = f.result(); return same(r.answers, d.answers) && same(r.notes, d.notes); }
-  if (d?.decision === "clarify") { const r = f.clarifyResult(); return same(r.asks, d.asks) && same(r.picks, d.picks); }
-  return false;
-}
-
-/** A sent answer as a form's draft: which options its labels are, and what is left as the Other text (the reverse of
- *  ChoiceForm.answerOf). @param {Question[]} questions @param {{ answers?: Record<string, string>, notes?: Record<string, string> }} decision
- *  @returns {ChoiceDraft} */
-export function answerDraft(questions, { answers = {}, notes = {} }) {
-  /** @type {Required<Pick<ChoiceDraft, "picks" | "other" | "otherOn" | "notes">>} */
-  const out = { picks: [], other: [], otherOn: [], notes: [] };
-  for (const q of questions) {
-    let left = answers[q.question] ?? "";
-    /** @type {number[]} */
-    let picks = [];
-    const whole = q.options.findIndex((o) => o.label === left);
-    if (whole >= 0) { picks = [whole]; left = ""; }
-    else if (q.multiSelect) for (;;) {
-      // The longest label that fits: "Errors, late" may be one option and "Errors" another.
-      const next = q.options.map((o, i) => ({ i, n: o.label.length, fits: left === o.label || left.startsWith(`${o.label}, `) }))
-        .filter((o) => o.fits && o.n && !picks.includes(o.i)).sort((x, y) => y.n - x.n)[0];
-      if (!next) break;
-      picks.push(next.i);
-      left = left.slice(next.n + 2);
-    }
-    out.picks.push(picks);
-    out.other.push(left);
-    out.otherOn.push(!!left);
-    out.notes.push(notes[q.question] ?? "");
-  }
-  return out;
-}
-
 /** The form, which takes no change while `blocked`. */
 class Form extends ChoiceForm {
   /** @param {Question[]} questions @param {ChoiceDraft | null} saved @param {{ onChange: () => void, refocus: () => void, blocked: () => boolean }} opts */
@@ -289,7 +252,7 @@ export class Detail {
     const { file, mode } = this.item.req;
     if (!file || mode !== "send") return;
     for (;;) {
-      const watch = this.watch = watchFolder(file.replace(/[\\/][^\\/]*$/, "") || "/");
+      const watch = this.watch = watchFolder(dirOf(file));
       let polls = false;
       watch.catch(() => { polls = true; });
       if (this.settled && !this.item.removed) await this.reread(cx); // what changed before the watch began

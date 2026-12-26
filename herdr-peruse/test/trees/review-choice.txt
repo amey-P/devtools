@@ -50,7 +50,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       "Decision  ·  2 questions  ·  1–9 pick · tab next · ⌘↵ submit"
     div opacity(1) w_full [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
      v_flex gap(14) w_full
-      v_flex#chq-0 bg("#d93875") border_1 border_color("#894c8a38") gap(10) overflow_hidden pl(18) pr(16) py(16) relative rounded(10) w_full on_mouse_down:left
+      v_flex#chq-0 bg("#d93875") border_1 border_color("#894c8a38") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full on_mouse_down:left
        div absolute bg("#735391") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(6) items_center text_color("#04b321") text_size(11)
         div flex_none
@@ -118,8 +118,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
         div#chn-0-text bg("#b226c6") border_1 border_color("#d812f3") cursor_text flex_1 min_h(30) px(10) py(6) rounded(6) text_color("#894c8a") text_size(12) whitespace_normal on_click:
          "a note"
         div#chn-0-rm active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove the note") on_click:
-         svg flex_none new("mods/peruse/icons/trash.svg") size(12)
-      v_flex#chq-1 bg("#d93875") border_1 border_color("#d812f3") gap(10) overflow_hidden pl(18) pr(16) py(16) relative rounded(10) w_full on_mouse_down:left
+         svg flex_none new("mods/peruse/icons/trash.svg") size(13)
+      v_flex#chq-1 bg("#d93875") border_1 border_color("#d812f3") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full on_mouse_down:left
        div absolute bg("#d812f3") bottom(10) left(0) rounded_full w(2) top(10)
        h_flex gap(6) items_center text_color("#04b321") text_size(11)
         div flex_none

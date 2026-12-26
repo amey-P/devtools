@@ -23,26 +23,23 @@
 // Rows stay mounted while it closes so they can fade. What is coming in, on show or going, the notch itself included,
 // is `appear`'s to know. Reduced motion drops the springs, slides, stagger and pulse.
 /** @import { ReviewConfig, ReviewRecord } from "./types"
- *  @import { Motion } from "./motion.js"
- *  @import { Context, AsyncContext, KeyEvent, MouseButton, Element } from "gpui-kit" */
-import { div, image, PathBuilder } from "gpui-kit";
-import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+ *  @import { Context, AsyncContext, KeyEvent, MouseButton } from "gpui-kit" */
+import { ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { theme, watchFolder, closeOverlay, openOverlay, props, window as herdrWindow, focused, settings, writeTextFile, run } from "herdr";
-import { NOTCH, STALE_MS, cardMax, clickTarget, dueHere, isLive, notchLeft, notchSize, pillItems, pillLabel } from "./arrival.js";
-import { AnswerCard, HOLD_MS, canQuick, cardFate, draftBlocksQuick, isQuick, notBusy, submit } from "./quick.js";
-import { cardContent, cardHeader, holdHeader, holdProgress, noteHeader } from "./card.js";
+import { watchFolder, closeOverlay, openOverlay, props, window as herdrWindow, focused, writeTextFile, run } from "herdr";
+import { NOTCH, STALE_MS, clickTarget, dueHere, isLive, notchLeft, pillItems } from "./arrival.js";
+import { AnswerCard, HOLD_MS, canQuick, cardFate, draftBlocksQuick, notBusy, submit } from "./quick.js";
+import { renderNotch, rowKey } from "./card.js";
 import { createGate } from "./visible.js";
-import { NOTCH_INK, TYPE, roles } from "./tokens.js";
-import { readConfig, withFont } from "./config.js";
-import { Appear, dot, icon, kbd, motionNow, pressable, stopPress } from "./kit.js";
+import { readConfig } from "./config.js";
+import { Appear, motionNow } from "./kit.js";
 import { isReviewId, openReviewPlaced, readReview, spool } from "./spool.js";
-import { NOISE, NOTCH_GONE, agentNameOf, clip, readJson } from "./util.js";
-import { CLOSE, EXIT, OPEN, ROW_IN, STAGGER } from "./motion.js";
+import { NOTCH_GONE, readJson } from "./util.js";
+import { EXIT, OPEN } from "./motion.js";
 
 /** Reviews waiting on the pill (meta.json {pill: true}, still needing the person), newest first.
  *  @returns {Promise<ReviewRecord[]>} */
-export async function onPill() {
+async function onPill() {
   /** @type {string[]} */
   let ids = [];
   try { ids = (await fs.readdir(spool())).filter(isReviewId); } catch {}
@@ -100,36 +97,8 @@ export function openNotch(w) {
     at: { x: notchLeft(w), y: 0 }, width: NOTCH.window });
 }
 
-/** The concave piece beside the top edge, on the `left` or the right of the body.
- *  @param {boolean} left @returns {import("gpui-kit").Element} */
-function shoulder(left) {
-  const r = NOTCH.shoulder;
-  const path = left
-    ? PathBuilder.fill().move_to(0, 0).line_to(r, 0).line_to(r, r).curve_to(0, 0, r, 0).close().build()
-    : PathBuilder.fill().move_to(0, 0).line_to(r, 0).curve_to(0, r, 0, 0).line_to(0, 0).close().build();
-  return window.paint_path(path, NOTCH_INK.fill).w(r).h(r);
-}
-
 /** A waiting review's meta.json, moved to the inbox. @param {ReviewRecord} r */
 const toInbox = (r) => fs.writeFile(`${r.dir}/meta.json`, JSON.stringify({ inbox: true, pane: null })).catch(() => {});
-
-/** A review's row, as `appear` knows it. @param {ReviewRecord} r */
-const rowKey = (r) => `row-${r.id}`;
-
-/** What a press on a waiting review does, for its tooltip. @param {ReviewRecord} r */
-const clickHint = (r) => isQuick(r.req)
-  ? "Click to answer here · right-click for the full view"
-  : "Click to go to the review · right-click to open here";
-
-/** A 24px round button in the header. `once`: the later clicks of a double-click do nothing.
- *  @param {string} id @param {(cx: Context) => void} onClick @param {boolean} [once] */
-const headerButton = (id, onClick, once = false) => pressable(div().id(id).flex_none().h(24).rounded_full().flex()
-  .items_center().justify_center().cursor_pointer().text_color(NOTCH_INK.ink3)
-  .hover((s) => s.bg(NOTCH_INK.chip).text_color(NOTCH_INK.ink)))
-  .on_mouse_down("left", stopPress)
-  .on_mouse_down("middle", stopPress)
-  .on_mouse_down("right", stopPress)
-  .on_click((e, cx) => { cx.stop_propagation(); if (!once || e.click_count <= 1) onClick(cx); });
 
 export class Pill {
   /** `overlay`: this frameless window's id (closes it), null when constructed without one.
@@ -591,186 +560,6 @@ export class Pill {
     cx.notify();
   }
 
-  /** One list row, at `index` in the list: clickable at origin (left) or here (right). `leaving`: its review is
-   *  gone and it fades where it was.
-   *  @param {ReviewRecord} r @param {number} index @param {boolean} leaving @param {boolean} staggering @param {Motion} m
-   *  @returns {Element} */
-  renderRow(r, index, leaving, staggering, m) {
-    const shown = !leaving && this.expanded && !this.closing && this.appear.is(rowKey(r));
-    const delay = shown && staggering ? Math.min(index, NOTCH.cap - 1) * STAGGER : 0;
-    const at = m.to(m.to(div().id(`pill-at-${r.id}`).absolute().left(0).w_full().h(NOTCH.row)
-      .top(index * NOTCH.row - (shown || leaving ? 0 : m.shift(6))).opacity(shown ? 1 : 0),
-    "opacity", shown ? ROW_IN : EXIT, delay), "top", ROW_IN, delay);
-    let row = pressable(h_flex().id(`pill-row-${r.id}`).w_full().h(NOTCH.row - 4).px(10).gap(9).items_center()
-      .rounded(10).text_color(NOTCH_INK.ink).cursor_pointer()
-      .hover((s) => s.bg(NOTCH_INK.chip)))
-      .on_mouse_down("left", stopPress)
-      .on_mouse_down("middle", stopPress)
-      .child(div().flex_none().w(5).h(5).rounded_full().bg(NOTCH_INK.ink3))
-      .child(div().flex_1().min_w(0).truncate().child(clip(pillLabel(r.req), 56)));
-    // A row that is fading out takes no presses: it lies over the one that moved into its place.
-    if (!leaving) {
-      row = row.tooltip(clickHint(r))
-        .on_mouse_down("right", (e, cx) => this.press(r, e.button, cx))
-        .on_click((e, cx) => { if (e.click_count <= 1) this.press(r, "left", cx); });
-    }
-    return at.child(row);
-  }
-
-  /** The waiting reviews under the header. It stays mounted while the notch is closed (clipped away).
-   *  @param {Motion} m @returns {Element} */
-  renderRows(m) {
-    // Rows that are fading keep their room: the springing shape does the shrinking.
-    const items = this.appear.on.items(), count = items.length;
-    const staggering = this.expanded && !this.appear.is("rows", m.wait((NOTCH.cap - 1) * STAGGER + ROW_IN.duration));
-    const rows = items.map((it) => this.renderRow(it.value, it.index, it.leaving, staggering, m));
-    return v_flex().id("pill-list").w_full().h(notchSize(count, true).body).px(8)
-      .overflow_y_scrollbar().track_scroll(this.scroll)
-      .child(div().relative().flex_none().w_full().h(count * NOTCH.row).children(rows));
-  }
-
-  /** What goes under the header: the list, or the card that takes its place. `body`: the card's height, when one is
-   *  up; it scrolls when its content is taller. @param {number | null} body @param {Motion} m */
-  renderBody(body, m) {
-    const s = this.session;
-    if (!s) return this.renderRows(m);
-    if (body === null) return null;
-    const zoom = Number(settings().zoom) || 1;
-    const content = cardContent(s.card, {
-      pick: (option, cx) => this.pick(option, cx),
-      back: (cx) => this.back(cx),
-      send: (cx) => this.send(cx),
-      full: (cx) => this.openFull(cx),
-    }, { shown: this.appear.is(this.questionKey), m });
-    return v_flex().id("card-scroll").flex_none().w_full().h(body).items_center()
-      .overflow_y_scrollbar().track_scroll(this.cardScroll)
-      .child(v_flex().id("card-measure").flex_none()
-        .on_size_change((size, cx) => {
-          const h = Math.ceil(size.height / zoom);
-          if (h !== this.cardHeight) { this.cardHeight = h; cx.notify(); }
-        })
-        .child(content));
-  }
-
-  /** The header while a review is being answered: the card's, the hold's, or how it ended.
-   *  @param {NonNullable<Pill["session"]>} s @returns {Element} */
-  renderSessionHeader(s) {
-    if (s.note) return noteHeader(s.note);
-    const req = s.r.req;
-    const who = agentNameOf(req) ?? "An agent";
-    const close = this.laterButton(true);
-    if (s.card.asking) {
-      const where = [req.parent?.space_name, req.parent?.tab_name].filter(Boolean).join(" › ");
-      return cardHeader({ who, where, position: s.card.answer.position }, dot(roles(theme()).primary, false, 7), close);
-    }
-    return holdHeader(who, s.card.hold.state !== "holding", (cx) => this.undo(cx), close);
-  }
-
-  /** ✕. `one`: only the review being answered. @param {boolean} [one] @returns {Element} */
-  laterButton(one = false) {
-    return headerButton("pill-later", (cx) => cx.spawn(async (cx) => (one ? this.laterOne(cx) : this.later(cx))), true).w(24)
-      .tooltip(one ? "Later: this one waits in the review inbox" : "Later: wait in the review inbox")
-      .child(icon("x", 12));
-  }
-
-  /** The header: the newest waiting review, how many more there are, and ✕.
-   *  @param {ReviewRecord} r @param {Motion} m @returns {Element} */
-  renderHeader(r, m) {
-    const who = agentNameOf(r.req) ?? "An agent";
-    const what = `${r.req.kind === "plan" ? "Plan" : r.req.kind === "choice" ? "Decision" : "Review"} from ${who}`;
-    const where = [r.req.parent?.space_name, r.req.parent?.tab_name].filter(Boolean).join(" › ");
-    // Retracting with nothing left: keep drawing what was there.
-    const more = this.items.length ? this.items.length - 1 : Math.max(0, this.more);
-    const listOpen = this.expanded && more > 0;
-    if (more !== this.more) {
-      this.appear.forget(`count-${this.more}`);
-      this.more = more;
-    }
-    // The dot is the one coloured thing: the theme's accent, since an agent waits on you. It pulses three times to
-    // catch the eye, then holds still (again for each new arrival).
-    const color = roles(theme()).primary;
-    const pulsing = !m.reduced && !this.appear.is(`pulse-done-${r.id}`, 3 * 1800);
-    const counted = more > 0 && this.appear.is(`count-${more}`);
-    const count = m.to(m.to(div().relative().top(counted ? 0 : m.shift(5)).opacity(counted ? 1 : 0), "opacity", ROW_IN), "top", ROW_IN);
-
-    return h_flex().id("pill").flex_none().w_full().h(NOTCH.header).pl(16).pr(8).gap(9).items_center().cursor_pointer()
-      .on_mouse_down("left", stopPress)
-      .on_mouse_down("middle", stopPress)
-      .on_mouse_down("right", (e, cx) => this.headerPress(r, e.button, cx))
-      .on_click((e, cx) => { if (e.click_count <= 1) this.headerPress(r, "left", cx); })
-      .tooltip(listOpen ? "Click to collapse · ✕ for later"
-        : more > 0 ? `Click to unstack ${more + 1} waiting reviews · ✕ for later`
-        : `${clickHint(r)} (ctrl-shift-r opens the full view)`)
-      .child(div().flex_none().child(dot(color, pulsing, 7)))
-      .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(5)
-        .child(div().flex_none().font_medium().child(clip(what, 30)))
-        .when(!!where, (el) => el.child(div().min_w(0).truncate().text_color(NOTCH_INK.ink3).child(`· ${where}`))))
-      .when(more === 0, (el) => el.child(div().flex_none().pr(4).child(kbd("⌃⇧R", NOTCH_INK.ink2))))
-      .when(more > 0, (el) => el
-        .child(headerButton("pill-more", (cx) => this.toggle(cx)).h(20).px(7).bg(NOTCH_INK.chip)
-          .text_size(TYPE.xs).font_medium().text_color(NOTCH_INK.ink2).overflow_hidden()
-          .child(count.child(`+${more}`)))
-        .child(headerButton("pill-toggle", (cx) => this.toggle(cx)).w(24).text_size(TYPE.md)
-          .tooltip(listOpen ? "Collapse" : `Show all (${more + 1})`)
-          .child(listOpen ? "▴" : "▾")))
-      .child(this.laterButton());
-  }
-
-  /** The notch. `cx`: the render context.
-   *  @param {Context} cx */
-  render(cx) {
-    const s = this.session;
-    const r = s?.r ?? this.items[0] ?? (this.closing ? this.last : null);
-    if (r) this.last = r;
-    const m = this.motion, reduced = m.reduced;
-    const listOpen = !s && this.expanded && this.items.length > 1;
-    const cardUp = !!s && !s.note && s.card.asking;
-    // No taller than the window: past that the card scrolls.
-    let body = null;
-    if (cardUp) body = Math.min(this.cardHeight, cardMax(window.viewport_size().height / (Number(settings().zoom) || 1)));
-    const shown = !!r && !this.closing && this.appear.is("notch");
-    const size = notchSize(this.items.length, listOpen, body);
-    // Reduced motion never changes the height to come and go, only the opacity. Full drops from and retracts to 0.
-    const height = !r ? 0 : reduced ? (this.closing ? this.lastHeight : size.height) : shown ? size.height : 0;
-    if (height !== this.lastHeight) {
-      this.spring = height > this.lastHeight ? OPEN : CLOSE;
-      this.lastHeight = height;
-    }
-    const visible = reduced ? shown : !this.closing;
-
-    let notch = div().id("notch").relative().flex_none().w(size.width).h(height).text_color(NOTCH_INK.ink)
-      .text_size(TYPE.sm)
-      .when(reduced, (el) => m.to(el.opacity(shown ? 1 : 0), "opacity", EXIT))
-      .when(listOpen, (el) => el.on_mouse_down_out((_e, cx) => this.collapse(cx)))
-      .when(cardUp, (el) => el.on_mouse_down_out((_e, cx) => this.fold(cx)));
-    notch = m.to(m.to(notch, "width", this.spring), "height", this.spring);
-    if (r) {
-      // Three layers: the fill with its grain (kept out of the rounded corners, which overflow_hidden doesn't
-      // clip), the content cut off at the current height (short of the corner curve), and the shoulders.
-      const grain = Array.from({ length: Math.ceil((size.height + 32) / 256) }, (_, row) => [0, 256].map((x) =>
-        image(NOISE).absolute().left(x).top(row * 256).w(256).h(256))).flat();
-      const corner = (/** @type {boolean} */ left) => m.to(div().absolute().top(0)[left ? "left" : "right"](-NOTCH.shoulder)
-        .w(NOTCH.shoulder).h(NOTCH.shoulder).opacity(shown ? 1 : 0), "opacity", EXIT).child(shoulder(left));
-      notch = notch
-        .child(div().absolute().top(0).left(0).right(0).bottom(0).rounded_bl(NOTCH.radius).rounded_br(NOTCH.radius)
-          .bg(NOTCH_INK.fill))
-        .child(div().absolute().top(0).left(0).right(0).bottom(NOTCH.radius).overflow_hidden().children(grain))
-        .child(m.to(v_flex().absolute().top(0).left(0).right(0).bottom(4).overflow_hidden().opacity(visible ? 1 : 0), "opacity", EXIT)
-          .child(s ? this.renderSessionHeader(s) : this.renderHeader(r, m))
-          .children([this.renderBody(body, m)].filter((el) => el !== null)))
-        // The hold's progress line (none under reduced motion: the header says it is sending).
-        .children(!reduced && s && !s.note && !s.card.asking
-          ? [holdProgress(this.appear.is(`hold-${s.card.hold.until}`), s.card.hold.until, m)] : [])
-        .child(corner(true))
-        .child(corner(false));
-    }
-    // Every press stops here, so the window can't be dragged away from the edge.
-    return withFont(div().id("pill-root"), this.cfg).flex().justify_center().w(NOTCH.window)
-      .track_focus(this.h)
-      .on_key_down((e, cx) => this.onKey(e, cx))
-      .on_mouse_down("left", (_e, cx) => { this.h.focus(); cx.stop_propagation(); })
-      .on_mouse_down("middle", stopPress)
-      .on_mouse_down("right", stopPress)
-      .child(notch);
-  }
+  /** The notch. `cx`: the render context. @param {Context} cx */
+  render(cx) { return renderNotch(this, cx); }
 }

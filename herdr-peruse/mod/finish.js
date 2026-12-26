@@ -8,6 +8,7 @@ import { agents, exec, home, notify, writeTextFile } from "herdr";
 import { toMarkdown } from "./feedback.js";
 import { notesFraming } from "./framing.js";
 import { base } from "./util.js";
+import { refreshStatus } from "./watch.js";
 
 /** Writes decision.json and starts the floating window's goodbye. Callers: the decision buttons,
  *  the choice form and the dismiss command.
@@ -23,7 +24,7 @@ export async function decide(v, decision, cx, extra = {}) {
     await writeTextFile(`${v.dir}/decision.json`, JSON.stringify(d), null);
   } catch (e) {
     // Already decided: show that outcome instead.
-    if (await v.refreshStatus()) { cx.notify(); v.closeSoon(cx); }
+    if (await refreshStatus(v)) { cx.notify(); v.closeSoon(cx); }
     else notify({ title: "Peruse", body: `Could not send: ${e?.message ?? e}`, level: "error" });
     return;
   }

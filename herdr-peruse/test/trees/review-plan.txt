@@ -49,8 +49,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        "▾"
       v_flex mt(4) opacity(0) relative w(280) top(-4) [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":140,"easing":"ease-out"}}]
        v_flex#pr-approve-list bg("#aa98be") border_1 border_color("#d812f3") gap(1) p(4) rounded(10) shadow_sm w_full on_key_down:
-        h_flex#pr-am-dismiss active({"top":[1],"opacity":[0.82]}) cursor_pointer gap(10) hover({"bg":["#b226c6"]}) items_start px(10) py(8) relative rounded(6) on_click:
-         div pt(1) text_color("#28ddc4")
+        h_flex#pr-am-dismiss active({"top":[1],"opacity":[0.82]}) cursor_pointer gap(10) hover({"bg":["#dfb595"]}) items_start min_h(30) px(10) py(8) relative rounded(6) w_full on_click:
+         div flex_none pt(1) text_color("#28ddc4")
           svg flex_none new("mods/peruse/icons/x.svg") size(14)
          v_flex flex_1 gap(2) min_w(0)
           div font_medium text_color("#894c8a") text_size(12)

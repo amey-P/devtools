@@ -25,7 +25,7 @@ div#around
      "9 unsent notes"
    div#dt-row-2-2 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n1 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n1 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
@@ -39,7 +39,7 @@ div#around
        "Which one?"
    div#dt-row-2-3 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n2 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n2 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
@@ -53,7 +53,7 @@ div#around
        "All of it."
    div#dt-row-2-4 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n9 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n9 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
@@ -67,7 +67,7 @@ div#around
        "From there."
    div#dt-row-2-5 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n3 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n3 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#e11c05") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#e11c05")
@@ -79,7 +79,7 @@ div#around
        "Build the index"
    div#dt-row-2-6 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n4 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n4 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
@@ -93,7 +93,7 @@ div#around
        "2. Switch *half* the readers"
    div#dt-row-2-7 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n5 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n5 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
@@ -107,7 +107,7 @@ div#around
        "never go"
    div#dt-row-2-8 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n8 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n8 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
@@ -121,7 +121,7 @@ div#around
        "Later"
    div#dt-row-2-9 min_w(0) px(20) w_full on_size_change:
     div pb(6)
-     v_flex#dt-note-n6 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n6 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#28ddc4") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#28ddc4")
@@ -133,7 +133,7 @@ div#around
        "Too fast."
    div#dt-row-2-10 min_w(0) px(20) w_full on_size_change:
     div pb(8)
-     v_flex#dt-note-n7 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+     v_flex#dt-note-n7 bg("#d93875") border_1 border_color("#d812f3") gap(5) min_w(0) overflow_hidden px(12) pl(14) py(8) pr(12) relative rounded(10) w_full
       div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
       h_flex gap(8) items_center w_full text_size(11)
        h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")

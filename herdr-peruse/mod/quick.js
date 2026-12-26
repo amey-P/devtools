@@ -44,6 +44,43 @@ export function draftBlocksQuick(draft) {
   return [c?.other, c?.notes, c?.unclear].some((list) => Array.isArray(list) && list.some((s) => typeof s === "string" && s.trim()));
 }
 
+/** Whether what a form would send is what the decision says. @param {import("./choice.js").ChoiceForm} f @param {Decision | null} d @returns {boolean} */
+export function sameAnswer(f, d) {
+  /** @param {Record<string, string>} [a] @param {Record<string, string>} [b] */
+  const same = (a = {}, b = {}) => f.qs.every((q) => (a[q.question] ?? "") === (b[q.question] ?? ""));
+  if (d?.decision === "answer") { const r = f.result(); return same(r.answers, d.answers) && same(r.notes, d.notes); }
+  if (d?.decision === "clarify") { const r = f.clarifyResult(); return same(r.asks, d.asks) && same(r.picks, d.picks); }
+  return false;
+}
+
+/** A sent answer as a form's draft: which options its labels are, and what is left as the Other text (the reverse of
+ *  ChoiceForm.answerOf). @param {Question[]} questions @param {{ answers?: Record<string, string>, notes?: Record<string, string> }} decision
+ *  @returns {ChoiceDraft} */
+export function answerDraft(questions, { answers = {}, notes = {} }) {
+  /** @type {Required<Pick<ChoiceDraft, "picks" | "other" | "otherOn" | "notes">>} */
+  const out = { picks: [], other: [], otherOn: [], notes: [] };
+  for (const q of questions) {
+    let left = answers[q.question] ?? "";
+    /** @type {number[]} */
+    let picks = [];
+    const whole = q.options.findIndex((o) => o.label === left);
+    if (whole >= 0) { picks = [whole]; left = ""; }
+    else if (q.multiSelect) for (;;) {
+      // The longest label that fits: "Errors, late" may be one option and "Errors" another.
+      const next = q.options.map((o, i) => ({ i, n: o.label.length, fits: left === o.label || left.startsWith(`${o.label}, `) }))
+        .filter((o) => o.fits && o.n && !picks.includes(o.i)).sort((x, y) => y.n - x.n)[0];
+      if (!next) break;
+      picks.push(next.i);
+      left = left.slice(next.n + 2);
+    }
+    out.picks.push(picks);
+    out.other.push(left);
+    out.otherOn.push(!!left);
+    out.notes.push(notes[q.question] ?? "");
+  }
+  return out;
+}
+
 /** Two forms of one decision, joined question by question: what `mine` changed since `base` (what that form last read
  *  or wrote), over `theirs` (what is on disk now). Always whole, in ChoiceForm.toDraft()'s shape.
  *  @param {Question[]} questions @param {ChoiceDraft | null} base @param {ChoiceDraft | null} mine @param {ChoiceDraft | null} theirs

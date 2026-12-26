@@ -11,6 +11,9 @@ export const agentNameOf = (req) => AGENT_NAMES[req?.agent] ?? AGENT_NAMES[req?.
  *  @param {string | null | undefined} f @returns {string} */
 export const base = (f) => /** @type {string} */ ((f ?? "").split(/[\\/]/).pop());
 
+/** The directory part of path `f`. @param {string} f @returns {string} */
+export const dirOf = (f) => f.replace(/[\\/][^\\/]*$/, "") || "/";
+
 /** @param {string} s @param {number} n @returns {string} */
 export const clip = (s, n) => { const o = s.replace(/\s+/g, " ").trim(); return o.length > n ? o.slice(0, n - 1) + "…" : o; };
 /** Parses the JSON file at `p` (any JSON value); null when it can't be read or parsed.

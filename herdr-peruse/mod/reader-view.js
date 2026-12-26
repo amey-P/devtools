@@ -17,14 +17,15 @@ import { HTML } from "./content.js";
 import { KIND_LABEL, NOTE_KINDS, blockText, choiceBlock, noteCard, noteLabel, outcomeCard, outcomeOf, quoteLine } from "./doc.js";
 import { ordered, fileGroups, fileLabel } from "./feedback.js";
 import { approve, clarify, copy, copyFeedback, deny, dismiss, done, send, submitChoice } from "./finish.js";
-import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, chevron, pressable, segmented } from "./kit.js";
+import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, chevron, pressable, segmented, menuRow, trashBtn } from "./kit.js";
 import { SOFT, QUICK, SPRING_SNAPPY, INSTANT } from "./motion.js";
 import { isPartial } from "./notes.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
-import { DOC_END, WIDE, WIDEN } from "./reader.js";
+import { DOC_END, WIDE } from "./reader.js";
 import { docRows } from "./rows.js";
 import { STATE_OF } from "./spool.js";
 import { roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
+import { WIDEN, arriving, docSized, rowSized } from "./wide.js";
 import { ago, base, clip, plural } from "./util.js";
 
 /** The header's word for an ending, where it isn't the result card's title. @type {Partial<Record<ReviewState, string>>} */
@@ -67,7 +68,7 @@ export function renderReader(v) {
     .child(renderSide(v, t));
   return root
     .child(renderHeader(v, t))
-    .child(fadeIn(h_flex().flex_1().min_h(0), !v.arriving && v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
+    .child(fadeIn(h_flex().flex_1().min_h(0), !arriving(v) && v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
       // A floating window drags by its header only: presses in the body stay here.
       .when(v.floating, (el) => el.on_mouse_down("left", (_e, cx) => { v.h.focus(); cx.stop_propagation(); }))
       .child(renderDoc(v, t))
@@ -206,17 +207,10 @@ function renderApproveMenu(v, t, okLabel) {
   const r = roles(t);
   const n = v.anns.length;
   const shown = v.approveMenu && v.appear.is("approve-menu");
-  /** One menu row. `k`: its keystroke, when it has one.
- *  @param {string} id @param {string} ic @param {Color} color @param {string} title
- *  @param {string} sub @param {string | null} k @param {(cx: Context) => void} act */
-  const item = (id, ic, color, title, sub, k, act) => pressable(h_flex().id(id).gap(10).px(10).py(8).items_start().rounded(RADIUS.control).cursor_pointer()
-    .hover((s) => s.bg(r.sunken))
-    .on_click((_e, cx) => { v.approveMenu = false; act(cx); }))
-    .child(div().pt(1).text_color(color).child(icon(ic, 14)))
-    .child(v_flex().flex_1().min_w(0).gap(2)
-      .child(div().text_size(TYPE.sm).font_medium().text_color(r.ink).child(title))
-      .child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(sub)))
-    .when(!!k, (el) => el.child(div().pt(1).text_size(TYPE.xs).text_color(r.ink3).child(k)));
+  /** `k`: its keystroke, when it has one. @param {string} id @param {string} ic @param {Color} color @param {string} label
+   *  @param {string} description @param {string | null} k @param {(cx: Context) => void} act */
+  const item = (id, ic, color, label, description, k, act) => menuRow(id, t, { ic, color, label, description, kbd: k,
+    onClick: (cx) => { v.approveMenu = false; act(cx); } }).py(8);
   const rule = () => div().mx(8).my(2).h(1).bg(r.line);
   const list = v_flex().id("pr-approve-list").w_full().p(4).gap(1).rounded(RADIUS.card).bg(r.popover).border_1().border_color(r.line).shadow_sm()
     // The menu has the keyboard while it's open: ⌘⇧↵ again approves with the notes.
@@ -264,7 +258,7 @@ function renderParent(v, t, sendMode, tabAgents, compact) {
  *  @param {Reader} v @param {"head" | "editor" | number} key @param {Element} el @returns {Element} */
 function column(v, key, el) {
   const narrow = v.width > 0 && v.width < 640, e = v.easing;
-  el = el.id(`row-${key}`).on_size_change((s, cx) => v.rowSized(key, s.height / (Number(settings().zoom) || 1), cx))
+  el = el.id(`row-${key}`).on_size_change((s, cx) => rowSized(v, key, s.height / (Number(settings().zoom) || 1), cx))
     .mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
   if (e) return motionNow().to(el.w(e.on ? e.to : e.from), "width", WIDEN);
   return v.wide ? el.w_full() : el.w_full().max_w(v.cfg?.ui?.contentWidth ?? 720);
@@ -349,7 +343,7 @@ function renderDoc(v, t) {
   scrollTo(v, rows);
   if (v.held) holdPlace(v, rowList);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
-    .on_size_change((s, cx) => v.docSized(s.width / (Number(settings().zoom) || 1), cx))
+    .on_size_change((s, cx) => docSized(v, s.width / (Number(settings().zoom) || 1), cx))
     // While the width eases, the rows have it in px and leave this space themselves.
     .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
     // The person's own scrolling wins.
@@ -455,17 +449,6 @@ function hoverBlock(v, i, h, cx) {
   if (now !== v.hovered) { v.hovered = now; cx.notify(); }
 }
 
-/** A remove (trash) control for a note card. @param {Reader} v @param {string} id @param {Annotation} a
- *  @param {Theme} t @returns {Element} */
-function removeBtn(v, id, a, t) {
-  const r = roles(t);
-  return pressable(div().id(id).w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
-    .text_color(r.ink3).cursor_pointer().tooltip("Remove annotation")
-    .hover((s) => s.bg(tint(r.remove, FILL)).text_color(r.remove))
-    .on_click((_e, cx) => { cx.stop_propagation(); v.remove(a.id, cx); }))
-    .child(icon("trash", 13));
-}
-
 /** One annotation, under its block or among the global ones. @param {Reader} v @param {Annotation} a @param {Theme} t @returns {Element} */
 function renderNote(v, a, t) {
   if (v.editing?.ann === a.id) return div();
@@ -473,7 +456,7 @@ function renderNote(v, a, t) {
   const text = replace ? (partial ? "" : "Replacement shown above.") : a.text.trim();
   const words = (/** @type {string} */ s) => div().text_size(v.sz(TYPE.md)).whitespace_normal().text_color(r.ink).child(s);
   const card = noteCard(`note-${a.id}`, a.type, t, { sz: v.sz, meta: ago(a.created ?? Date.now()), selected: v.selected === a.id,
-    tools: open ? [removeBtn(v, `rm-${a.id}`, a, t)] : [],
+    tools: open ? [trashBtn(`rm-${a.id}`, t, "Remove annotation", (cx) => v.remove(a.id, cx))] : [],
     quote: partial ? quoteLine(clip(a.quote, 200), t, v.sz(TYPE.sm)) : null,
     body: [...(replace && partial ? [words(a.text).px(8).py(4).rounded(RADIUS.control - 1).bg(tint(r.replace, FILL))] : []),
       ...(text ? [words(text).text_color(replace ? r.ink3 : r.ink)] : [])] });
@@ -573,7 +556,7 @@ function renderList(v, list, t) {
     const card = noteCard(`side-${a.id}`, a.type, t, { sz: v.sz, meta: ago(a.created ?? Date.now()), selected: v.selected === a.id,
       tags: a.stale ? [div().flex_none().text_size(v.sz(TYPE.xs)).italic().text_color(r.ink3)
         .tooltip("Its text is no longer in the document. It is still sent, with the quote.").child("stale")] : [],
-      tools: open ? [removeBtn(v, `srm-${a.id}`, a, t)] : [],
+      tools: open ? [trashBtn(`srm-${a.id}`, t, "Remove annotation", (cx) => v.remove(a.id, cx))] : [],
       quote: quoteLine(where, t, v.sz(TYPE.xs)),
       body: a.text.trim() ? [div().text_size(v.sz(TYPE.sm)).text_color(r.ink).whitespace_normal()
         .when(a.type === "replace", (e) => e.font_family(settings().font_family).text_color(r.replace)).child(clip(a.text, 260))] : [] });
