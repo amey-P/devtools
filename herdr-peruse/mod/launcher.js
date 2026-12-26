@@ -14,12 +14,11 @@
  *  @import { ReviewConfig, ReviewRequest } from "./types" */
 import { div } from "gpui-kit";
 import * as fs from "fs/promises";
-import { focused, notify, run, openOverlay, closeOverlay } from "herdr";
+import { focused, notify, run, closeOverlay } from "herdr";
 import { arriveAction } from "./arrival.js";
 import { readConfig } from "./config.js";
-import { safe } from "./links.js";
 import { newestOnPill, notchLive, openDue, openNotch } from "./pill.js";
-import { isReviewId, openInboxAction, openReviewPlaced, openReviewWindow, spool, writeMeta } from "./spool.js";
+import { isReviewId, openInboxAction, openReviewPlaced, openReviewWindow, openWindow, replyKey, spool, writeMeta } from "./spool.js";
 import { agentNameOf, readJson } from "./util.js";
 
 export class Launcher {
@@ -72,9 +71,9 @@ export class Launcher {
   }
 
   /** The focused tab's last reply, where the config says. @param {ReviewConfig} cfg */
-  openReply({ window: { place, width, height } }) {
-    const f = focused(), props = { kind: "reply", pane: f?.pane ?? null, tab: f?.tab ?? null };
-    if (place === "float") openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true }, key: `peruse-reply-${safe(f?.tab ?? "")}`, width, height });
+  openReply(cfg) {
+    const { place } = cfg.window, f = focused(), props = { kind: "reply", pane: f?.pane ?? null, tab: f?.tab ?? null };
+    if (place === "float") openWindow(replyKey(f?.tab), props, cfg);
     else if (place === "tab") run("tab.new", { space: f?.space, mod: "peruse", props, name: "Peruse" });
     else run("pane.split", { direction: place === "down" ? "down" : "right", mod: "peruse", props });
   }

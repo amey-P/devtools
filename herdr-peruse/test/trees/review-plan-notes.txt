@@ -42,6 +42,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
     svg flex_none new("mods/peruse/icons/globe.svg") size(14)
    h_flex#pr-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Copy feedback as markdown") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
     svg flex_none new("mods/peruse/icons/copy.svg") size(14)
+   h_flex#pr-wide active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Wide: the text fills the window") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/wide.svg") size(14)
    h_flex#pr-side-toggle active({"top":[1],"opacity":[0.82]}) bg("#b226c6") cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#894c8a") text_size(12) tooltip("Annotations") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
     svg flex_none new("mods/peruse/icons/sidebar.svg") size(14)
    h_flex#pr-settings active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Settings") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
@@ -90,7 +92,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
            "Stop waiting here: Pi falls back to its own prompt."
  h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
   v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
-   v_flex gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full
+   v_flex#row-head gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full on_size_change:
     v_flex gap(3) pl(32)
      div text_color("#04b321") text_size(11)
       "Implementation plan  ·  2 sections  ·  3 steps  ·  1 min read"
@@ -112,7 +114,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          svg flex_none new("mods/peruse/icons/trash.svg") size(13)
        div text_color("#894c8a") text_size(13) whitespace_normal
         "Too fast."
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-0 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-0 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(8) self_stretch w(32)
@@ -124,7 +126,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div on_mouse_down:left
         TextView.markdown new("b-0-0","# Move search") selectable(true) on_link_click:
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-1 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-1 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -163,7 +165,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div text_color("#894c8a") text_size(13) whitespace_normal
          "All of it."
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-2 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-2 mt(16) w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(8) self_stretch w(32)
@@ -175,7 +177,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div on_mouse_down:left
         TextView.markdown new("b-0-2","## Steps") selectable(true) on_link_click:
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-3 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-3 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -198,7 +200,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           "7m"
          div#rm-n3 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove annotation") on_click:
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-4 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-4 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -210,7 +212,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div on_mouse_down:left
         TextView.markdown new("b-0-4","- One shard at a time") selectable(true) on_link_click:
      v_flex pl(52) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-5 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-5 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -237,7 +239,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
           svg flex_none new("mods/peruse/icons/trash.svg") size(13)
         div text_color("#04b321") text_size(13) whitespace_normal
          "Replacement shown above."
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-6 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-6 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -249,7 +251,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div bg("#b226c6") p(10) rounded(6) on_mouse_down:left
         TextView.markdown new("b-0-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true) on_link_click:
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-7 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-7 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -278,7 +280,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
          "not go"
         div bg("#7c91a81a") px(8) py(4) rounded(5) text_color("#894c8a") text_size(13) whitespace_normal
          "never go"
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-8 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-8 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -290,7 +292,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div on_mouse_down:left
         TextView.markdown new("b-0-8","```js\nconst a = 1;\n```") selectable(true) on_link_click:
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-9 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-9 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -318,7 +320,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
            div font_medium text_color("#894c8a")
             "Later"
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-10 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-10 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -346,7 +348,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
            div font_medium text_color("#28ddc4")
             "Speed"
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-11 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-11 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
@@ -358,7 +360,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div on_mouse_down:left
         TextView.markdown new("b-0-11","---") selectable(true) on_link_click:
      v_flex pl(32) w_full
-   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+   div#row-12 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-12 w_full on_hover:
      h_flex items_start w_full
       h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)

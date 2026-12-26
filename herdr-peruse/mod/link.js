@@ -1,13 +1,19 @@
 // Cmd/Ctrl-click on an existing .md/.markdown/.mdx path in a terminal opens it in a peruse file view.
-import { readTextFile, appHome, openOverlay, run } from "herdr";
-import { decideLink, fnv1a32 } from "./links.js";
+import { readTextFile, appHome, run } from "herdr";
+import { decideLink } from "./links.js";
+import { fileKey, openWindow } from "./spool.js";
 
-/** window.place/width/height from the peruse config (defaults: float). @returns {Promise<{place: string, width: number, height: number}>} */
+/** window.place/width/height and ui.wide from the peruse config (defaults: float).
+ *  @returns {Promise<{ window: { place: string, width: number, height: number }, ui: { wide: boolean } }>} */
 async function windowCfg() {
   /** @type {{place?: string, width?: number, height?: number}} */
-  let w = {};
-  try { w = JSON.parse((await readTextFile(`${appHome()}/data/peruse/config.json`)) ?? "{}")?.window ?? {}; } catch { w = {}; }
-  return { place: w.place ?? "float", width: w.width ?? 0.6, height: w.height ?? 0.8 };
+  let w = {}, wide = false;
+  try {
+    const raw = JSON.parse((await readTextFile(`${appHome()}/data/peruse/config.json`)) ?? "{}");
+    w = raw?.window ?? {};
+    wide = raw?.ui?.wide === true;
+  } catch { w = {}; }
+  return { window: { place: w.place ?? "float", width: w.width ?? 0.6, height: w.height ?? 0.8 }, ui: { wide } };
 }
 
 /** @param {import("herdr").LinkClick} click @returns {Promise<"handled" | "pass">} */
@@ -16,11 +22,11 @@ export async function handleLink(click) {
   return decideLink(click, {
     exists: async (p) => (await readTextFile(p)) !== null,
     open: async (file) => {
-      const cfg = await windowCfg();
+      const cfg = await windowCfg(), { place } = cfg.window;
       const props = { kind: "file", file, pane: source.pane, tab: source.tab };
-      if (cfg.place === "tab") run("tab.new", { space: source.space, mod: "peruse", props, name: "Peruse" });
-      else if (cfg.place === "right" || cfg.place === "down") run("pane.split", { direction: cfg.place, mod: "peruse", props });
-      else openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true }, key: `peruse-file-${fnv1a32(file)}`, width: cfg.width, height: cfg.height });
+      if (place === "tab") run("tab.new", { space: source.space, mod: "peruse", props, name: "Peruse" });
+      else if (place === "right" || place === "down") run("pane.split", { direction: place, mod: "peruse", props });
+      else openWindow(fileKey(file), props, cfg);
     },
   });
 }

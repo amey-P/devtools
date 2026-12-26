@@ -1,8 +1,9 @@
 // The review folders (<app home>/data/peruse/<id>/, see bin/bridge.mjs): where each review stands, and opening its window.
-/** @import { Decision, ReviewConfig, ReviewRequest, ReviewRecord, ReviewState } from "./types" */
+/** @import { Decision, ReviewConfig, ReviewRequest, ReviewRecord, ReviewState } from "./types"
+ *  @import { Carried } from "./reader.js" */
 import * as fs from "fs/promises";
-import { appHome, openOverlay, agents, panes, spaces, focused, run, terminals } from "herdr";
-import { safe } from "./links.js";
+import { appHome, openOverlay, closeOverlay, agents, panes, spaces, focused, run, settings, terminals } from "herdr";
+import { fnv1a32, safe } from "./links.js";
 import { readJson } from "./util.js";
 
 export const spool = () => `${appHome()}/data/peruse`;
@@ -26,16 +27,53 @@ export async function writeMeta(id, meta) {
 /** The name a review's tab gets. @param {ReviewRequest | null} req @returns {string} */
 const tabName = (req) => req?.kind === "plan" ? "Plan review" : req?.kind === "choice" ? "Decision" : "Peruse";
 
+/** A wide review's window, as shares of Herdr's. */
+const WIDE_WINDOW = { width: 0.94, height: 0.9 };
+/** @typedef {{ window: { width: number, height: number }, ui?: { wide?: boolean } }} Sizes */
+/** Where a window of this size is centred, or undefined when there is nothing to measure.
+ *  @param {number} width a share of Herdr's window, or px @param {number} height */
+function centred(width, height) {
+  try {
+    const room = window.viewport_size(), zoom = Number(settings().zoom) || 1;
+    /** @param {number} side @param {number} full */
+    const start = (side, full) => Math.max(0, Math.round((full - (side <= 1 ? side * full : side * zoom)) / 2));
+    if (room.width > 0 && room.height > 0) return { x: start(width, room.width), y: start(height, room.height) };
+  } catch {}
+}
+
+/** Opens a review's floating window at its size; every review window opens here. Normally it goes where its key's last
+ *  window was. A wide one is centred, and so is one that replaces another (`from`): in the old place it could hang off an
+ *  edge. @param {string} key @param {Record<string, unknown>} props @param {Sizes} cfg
+ *  @param {{ wide?: boolean, from?: Carried }} [o] @returns {string} the overlay id, empty when nothing opened */
+export function openWindow(key, props, cfg, { from, wide = from ? from.wide : !!cfg.ui?.wide } = {}) {
+  const { width, height } = wide ? WIDE_WINDOW : cfg.window;
+  const at = wide || from ? centred(width, height) : undefined;
+  const open = () => openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true, ...(from ? { from } : {}) }, key, width, height, ...(at ? { at } : {}) });
+  const id = open();
+  // One that replaces a window under the same key takes its place, whatever `at` says. So it is closed and opened again;
+  // the old window goes only once a new one could open.
+  if (!id || !at) return id;
+  closeOverlay(id);
+  return open();
+}
+
+/** The key of a file's window, and of the window with the last reply in a tab. @param {string} file */
+export const fileKey = (file) => `peruse-file-${fnv1a32(file)}`;
+/** @param {string | null | undefined} tab */
+export const replyKey = (tab) => `peruse-reply-${safe(tab ?? "")}`;
+
 /** Opens (or reopens) review `id` as a floating window, one spot per agent, and records where it is
- *  so the bridge can close it after a decision. `extra`: more props ({gentle: true}: fade in, leave the keyboard).
+ *  so the bridge can close it after a decision. `extra`: more props ({gentle: true}: fade in, leave the keyboard;
+ *  `from`: what the window it replaces was showing, reader.js).
  *  Reopening with the same key replaces the window in place (no duplicate).
- *  Returns the overlay id.
+ *  Returns the overlay id (empty when nothing opened: meta.json is then left alone).
  *  @param {string} id @param {ReviewRequest | null} req @param {ReviewConfig} cfg
- *  @param {{ gentle?: boolean }} extra @returns {Promise<string>} */
+ *  @param {{ gentle?: boolean, from?: Carried, pane?: string | null, tab?: string | null }} extra @returns {Promise<string>} */
 export async function openReviewWindow(id, req, cfg, extra = {}) {
-  const overlay = openOverlay({ kind: "window", mod: "peruse", props: { id, float: true, ...extra },
-    key: `peruse-${safe(req?.terminal ?? id)}`, width: cfg.window.width, height: cfg.window.height });
-  await writeMeta(id, { overlay, pane: null });
+  const { from, ...props } = extra;
+  // A decision form has no text to widen.
+  const overlay = openWindow(`peruse-${safe(req?.terminal ?? id)}`, { id, ...props }, cfg, req?.kind === "choice" ? { wide: false } : { from });
+  if (overlay) await writeMeta(id, { overlay, pane: null });
   return overlay;
 }
 

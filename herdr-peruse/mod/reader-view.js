@@ -4,7 +4,7 @@
 // Hover a block: a toolbar at its top-right offers Comment · Delete · Replace. Select part of a block, ⌘C, then "Use
 // copied text" in the note narrows the quote to that span. A ```choice block shows its options as chips to click.
 // Motion: the toolbar, the editor and new notes appear almost at once (INSTANT); the result card fades in; the sidebar
-// slides; a floating window fades out as it closes.
+// slides; a floating window fades out as it closes; going wide eases the text's width.
 /** @import { Annotation, Block, ReviewState, Theme } from "./types"
  *  @import { Color, Context, Element } from "gpui-kit"
  *  @import { Reader } from "./reader.js" */
@@ -21,7 +21,7 @@ import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, 
 import { SOFT, QUICK, SPRING_SNAPPY, INSTANT } from "./motion.js";
 import { isPartial } from "./notes.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
-import { WIDE } from "./reader.js";
+import { DOC_END, WIDE, WIDEN } from "./reader.js";
 import { docRows } from "./rows.js";
 import { STATE_OF } from "./spool.js";
 import { roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
@@ -55,7 +55,7 @@ export function renderReader(v) {
   if (v.status === "loading") return root.child(renderHeader(v, t))
     .child(div().flex_1().min_h(0).flex().items_center().justify_center()
       .when(v.floating, (el) => el.on_mouse_down("left", (_e, cx) => { v.h.focus(); cx.stop_propagation(); }))
-      .child(div().text_size(13).text_color(t.dim).child("Loading…")));
+      .child(div().text_size(13).text_color(t.dim).child(v.from ? "" : "Loading…")));
   if (!v.req && !v.launch) return root.items_center().justify_center().child(div().text_size(13).text_color(t.muted).child(v.error ?? "Nothing to review."));
   const wide = v.width >= WIDE;
   const side = v.showSide;
@@ -67,7 +67,7 @@ export function renderReader(v) {
     .child(renderSide(v, t));
   return root
     .child(renderHeader(v, t))
-    .child(fadeIn(h_flex().flex_1().min_h(0), v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
+    .child(fadeIn(h_flex().flex_1().min_h(0), !v.arriving && v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
       // A floating window drags by its header only: presses in the body stay here.
       .when(v.floating, (el) => el.on_mouse_down("left", (_e, cx) => { v.h.focus(); cx.stop_propagation(); }))
       .child(renderDoc(v, t))
@@ -159,6 +159,8 @@ function renderHeader(v, t) {
         // HTML: the styled page (CSS, scripts) in the system browser; this pane draws only its structure.
         .when(HTML.test(v.file ?? "") && !v.launch?.on && !!v.file?.startsWith("/"), (el) => el.child(btn("pr-browser", t, { ic: "globe",
           tooltip: "Open in browser (with its styles)", onClick: (cx) => v.openOutside(v.file, cx) }))))
+      .when(v.canWiden, (el) => el.child(btn("pr-wide", t, { ic: "wide", active: v.wide, disabled: !!v.wideWaits || v.moving,
+        tooltip: v.wideWaits ?? (v.wide ? "Normal width" : "Wide: the text fills the window"), onClick: (cx) => v.toggleWide(cx) })))
       .when(!loading && !v.settings && !v.choice, (el) => el.child(btn("pr-side-toggle", t, { ic: "sidebar", active: v.showSide, tooltip: "Annotations", onClick: (cx) => v.toggleSide(cx) })))
       .when(!loading, (el) => el.child(btn("pr-settings", t, { ic: "settings", active: !!v.settings, tooltip: v.settings ? "Back to the review" : "Settings", onClick: (cx) => v.toggleSettings(cx) })))
       .when(primary.length > 0, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
@@ -258,14 +260,33 @@ function renderParent(v, t, sendMode, tabAgents, compact) {
 }
 
 /** The reading column, and the only place that sets the text's width. Every child of the scroll area sits in one, so
- *  blocks and the open editor are direct children that scroll_to_item reaches (their indices: rows.js). @param {Reader} v @param {Element} el @returns {Element} */
-function column(v, el) {
-  const narrow = v.width > 0 && v.width < 640;
-  return el.w_full().max_w(v.cfg?.ui?.contentWidth ?? 720).mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
+ *  blocks and the open editor are direct children that scroll_to_item reaches (their indices: rows.js). `key`: which row it is.
+ *  @param {Reader} v @param {"head" | "editor" | number} key @param {Element} el @returns {Element} */
+function column(v, key, el) {
+  const narrow = v.width > 0 && v.width < 640, e = v.easing;
+  el = el.id(`row-${key}`).on_size_change((s, cx) => v.rowSized(key, s.height / (Number(settings().zoom) || 1), cx))
+    .mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
+  if (e) return motionNow().to(el.w(e.on ? e.to : e.from), "width", WIDEN);
+  return v.wide ? el.w_full() : el.w_full().max_w(v.cfg?.ui?.contentWidth ?? 720);
 }
 
-/** Runs the pending scroll request once, against this render's rows, if it still names something on the page.
- *  @param {Reader} v @param {{ editor: number | null, block: (i: number) => number }} rows */
+/** Keeps the held place (v.held) at the top of the view, whatever height the rows above it take. A mod can only ask
+ *  Herdr to reveal a child, so this puts in one exactly as tall as the view, which takes up no room, and reveals it: that
+ *  is right in the same layout, with no frame in the old place. @param {Reader} v @param {Element[]} rowList */
+function holdPlace(v, rowList) {
+  const { row, part } = v.held, at = v.rowKeys.indexOf(row);
+  if (at < 0) return;
+  const into = Math.round(part * (v.heights[row] ?? 0));
+  // Not past the end of the document, or it could be scrolled too far and jump back afterwards.
+  let below = DOC_END - into;
+  for (const k of v.rowKeys.slice(at)) below += v.heights[k] ?? Infinity;
+  const tall = Math.max(0, Math.min(v.viewHeight, below));
+  rowList.splice(at, 0, div().id("pr-hold").flex_none().w_full().h(tall).mt(into).mb(-(tall + into)));
+  try { v.docScroll.scroll_to_item(at); } catch {}
+}
+
+/** Runs the pending scroll request once, against this render's rows, if it still names something on the page. It wins over
+ *  a held place. @param {Reader} v @param {{ editor: number | null, block: (i: number) => number }} rows */
 function scrollTo(v, rows) {
   const t = v.docTarget;
   if (!t) return;
@@ -274,6 +295,7 @@ function scrollTo(v, rows) {
     : "block" in t ? (t.block < v.blocks.length && !v.choice ? rows.block(t.block) : null)
     : v.editing?.seq === t.editor ? rows.editor : null;
   if (index === null) return;
+  v.held = null;
   try { v.docScroll.scroll_to_item(index); } catch {}
 }
 
@@ -299,7 +321,7 @@ function renderDoc(v, t) {
   if (!general.length && !editingGeneral) v.appear.forget("general-card");
   const g = kindColor("general", t);
   const shownFile = v.hopFile ?? v.file;
-  const head = column(v, v_flex()).pt(narrow ? 14 : 28).pb(12).gap(14)
+  const head = column(v, "head", v_flex()).pt(narrow ? 14 : 28).pb(12).gap(14)
     .when(!open, (el) => el.child(renderResult(v, t)))
     .when(open && v.mode === "send" && !!v.lastSent && !v.anns.length, (el) => el.child(renderSent(v, t)))
     .child(v_flex().pl(32).gap(3)
@@ -318,14 +340,20 @@ function renderDoc(v, t) {
     .when(!v.choice && !v.blocks.length, (el) => el.child(div().py(30).text_center().text_size(v.sz(TYPE.md)).text_color(r.ink3).whitespace_normal()
       .child(v.error ?? (v.kind === "reply" ? `No reply from ${v.agentName} yet. It appears here after its next turn.` : "Nothing to review."))));
   // The page is the canvas itself: no card, no ribbon. Dims (gently) once the review is decided.
-  const rowList = [head, ...(v.choice ? [] : v.blocks.map((b, i) => motionNow().to(column(v, div()).text_size(readSize)
+  const rowList = [head, ...(v.choice ? [] : v.blocks.map((b, i) => motionNow().to(column(v, i, div()).text_size(readSize)
     .opacity(open ? 1 : 0.6), "opacity", SOFT).child(renderBlock(v, b, i, t))))];
   const rows = docRows(v.editing, v.choice ? 0 : v.blocks.length);
-  if (rows.editor !== null) rowList.splice(rows.editor, 0, renderEditorRow(v, t, readSize));
+  v.rowKeys = ["head", ...(v.choice ? [] : v.blocks.keys())];
+  if (rows.editor !== null) { rowList.splice(rows.editor, 0, renderEditorRow(v, t, readSize)); v.rowKeys.splice(rows.editor, 0, "editor"); }
   scrollTo(v, rows);
+  if (v.held) holdPlace(v, rowList);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
+    // While the width eases, the rows have it in px and leave this space themselves.
+    .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
+    // The person's own scrolling wins.
+    .when(!!v.held, (el) => el.on_scroll_wheel(() => { v.held = null; }))
     .children(rowList)
-    .child(div().flex_none().h(120));
+    .child(div().flex_none().h(DOC_END));
 }
 
 /** How a decided review ended, as doc.js names it. @param {Reader} v @returns {ReviewState} */
@@ -469,7 +497,7 @@ function quoteTints(v, b, i, notes, t) {
 function renderEditorRow(v, t, readSize) {
   const b = v.editing.block === null ? null : v.blocks[v.editing.block];
   const indent = b ? 32 + b.level * 20 + 10 : 32;
-  return column(v, div()).text_size(readSize).child(div().pl(indent).pt(b ? 6 : 0).pb(b ? 6 : 12).child(renderEditor(v, t)));
+  return column(v, "editor", div()).text_size(readSize).child(div().pl(indent).pt(b ? 6 : 0).pb(b ? 6 : 12).child(renderEditor(v, t)));
 }
 
 /** The open note editor (v.editing). @param {Reader} v @param {Theme} t @returns {Element} */
