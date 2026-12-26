@@ -1,10 +1,12 @@
-// The one home of Peruse's reusable components: the small widgets and their motion.
+// The one home of Peruse's reusable components: the small widgets, their motion, and the controls built from them.
+// A component is a plain function, (id, t, options); state (what is picked, open or typed) belongs to the caller.
 // ui.js re-exports the older ones, so this file must never import ui.js.
 /** @import { Theme } from "./types"
  *  @import { Motion } from "./motion.js"
- *  @import { AsyncContext, Color, Element, Context, MouseButtonEvent } from "gpui-kit" */
+ *  @import { AsyncContext, Color, Element, Context, MouseButtonEvent } from "gpui-kit"
+ *  @import { InputState, TextareaState } from "gpui-base" */
 import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex, Input, Textarea, Scrollbar } from "gpui-base";
 import { layoutOptions } from "herdr";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
 import { ENTER, EXIT, Presence, follow, motion, QUICK, SOFT, SPRING, SPRING_SNAPPY } from "./motion.js";
@@ -168,11 +170,17 @@ export function chevron(id, t, { variant = "tinted", color, disabled = false, op
     .child(open ? "▴" : "▾");
 }
 
+/** A generous guess at a label's width: nothing in a mod can measure text.
+ *  @param {string} text @param {number} size */
+const textWidth = (text, size) => text.length * size * 0.62;
+
 /** A segmented control: equal-width options over a thumb that slides to the picked one. `width`: the control's
- *  outer width in px (the slide animates in pixels); without it the thumb jumps.
+ *  outer width in px (the slide animates in pixels); without it the thumb jumps. `wrap`: when `width` can't hold
+ *  every label at equal widths, the options wrap onto more lines instead (no thumb).
  *  @param {string} id @param {Theme} t
  *  @param {{ key: string, label: string, count?: number }[]} items @param {string} value
- *  @param {(key: string, cx: Context) => void} onPick @param {{ width?: number, sz?: (n: number) => number }} [o]
+ *  @param {(key: string, cx: Context) => void} onPick
+ *  @param {{ width?: number, sz?: (n: number) => number, wrap?: boolean }} [o]
  *  @returns {Element} */
 export function segmented(id, t, items, value, onPick, o = {}) {
   const r = roles(t);
@@ -181,22 +189,28 @@ export function segmented(id, t, items, value, onPick, o = {}) {
   const at = Math.max(0, items.findIndex((it) => it.key === value));
   const pad = 3;
   const inner = o.width ? o.width - pad * 2 : 0;
+  const widest = Math.max(0, ...items.map((it) => textWidth(it.label, sz(TYPE.sm)) + (it.count ? textWidth(` ${it.count}`, sz(TYPE.xs)) + 6 : 0) + 16));
+  const wrapped = !!o.wrap && !!o.width && widest * n > inner;
+  /** @param {{ key: string, label: string, count?: number }} it @returns {Element} */
+  const option = (it) => {
+    const on = it.key === value;
+    let el = h_flex().id(`${id}-${it.key}`).gap(6).justify_center().items_center()
+      .text_size(sz(TYPE.sm)).font_medium().cursor_pointer().text_color(on ? r.ink : r.ink2)
+      .hover((s) => s.text_color(r.ink))
+      .on_click((_e, cx) => { if (!on) onPick(it.key, cx); });
+    el = wrapped ? el.flex_auto().h(24).px(8).rounded(RADIUS.control - 1).when(on, (e) => e.bg(r.surface).shadow_sm()) : el.flex_1().h_full();
+    return pressable(el).child(it.label)
+      .when(!!it.count, (e) => e.child(div().text_size(sz(TYPE.xs)).text_color(r.ink3).child(String(it.count))));
+  };
+  const box = h_flex().id(id).relative().when(!!o.width, (el) => el.w(/** @type {number} */ (o.width))).p(pad).rounded(RADIUS.control + 2)
+    .bg(r.sunken);
+  if (wrapped) return box.max_w_full().flex_wrap().gap(2).children(items.map(option));
   const thumb = div().absolute().top(pad).bottom(pad).rounded(RADIUS.control - 1).bg(r.surface).shadow_sm()
     .border_1().border_color(r.line);
   const placed = inner
     ? motionNow().to(thumb.left(pad + (inner / n) * at).w(inner / n), "left", QUICK)
     : thumb.left(/** @type {`${number}%`} */ (`${(100 / n) * at}%`)).w(/** @type {`${number}%`} */ (`${100 / n}%`));
-  return h_flex().id(id).relative().when(!!o.width, (el) => el.w(/** @type {number} */ (o.width))).h(30).p(pad).rounded(RADIUS.control + 2)
-    .bg(r.sunken).child(placed)
-    .children(items.map((it) => {
-      const on = it.key === value;
-      return pressable(h_flex().id(`${id}-${it.key}`).flex_1().h_full().gap(6).justify_center().items_center()
-        .text_size(sz(TYPE.sm)).font_medium().cursor_pointer().text_color(on ? r.ink : r.ink2)
-        .hover((s) => s.text_color(r.ink))
-        .on_click((_e, cx) => { if (!on) onPick(it.key, cx); }))
-        .child(it.label)
-        .when(!!it.count, (el) => el.child(div().text_size(sz(TYPE.xs)).text_color(r.ink3).child(String(it.count))));
-    }));
+  return box.h(30).child(placed).children(items.map(option));
 }
 
 /** An option chip (```choice blocks and the decision form). Picking it fills it with a light `ok` tint and slides a check
@@ -218,4 +232,214 @@ export function choiceChip(t, id, label, on, o = {}) {
     ? pressable(el.cursor_pointer().hover((s) => s.border_color(on ? r.ok : r.lineStrong))
       .on_click((_e, cx) => { cx.stop_propagation(); o.onPick?.(cx); }))
     : el;
+}
+
+/** A vertical single choice for long labels, each with a line about it.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ items: { key: string, label: string, description?: string }[], value: string,
+ *    onPick: (key: string, cx: Context) => void, disabled?: boolean }} o
+ *  @returns {Element} */
+export function optionList(id, t, { items, value, onPick, disabled = false }) {
+  const r = roles(t);
+  return dimmed(v_flex().id(id).w_full().min_w(0).gap(6), disabled)
+    .children(items.map((it) => {
+      const on = it.key === value;
+      const mark = div().flex_none().mt(1).w(16).h(16).rounded_full().border_1().border_color(on ? r.ok : r.lineStrong)
+        .flex().items_center().justify_center()
+        .when(on, (el) => el.child(div().w(8).h(8).rounded_full().bg(r.ok)));
+      return h_flex().id(`${id}-${it.key}`).w_full().gap(10).px(12).py(8).items_start().rounded(RADIUS.control + 2).border_1()
+        .border_color(on ? tint(r.ok, "77") : r.line).bg(on ? tint(r.ok, FILL) : r.surface)
+        .when(!disabled, (el) => pressable(el.cursor_pointer().hover((s) => s.border_color(on ? r.ok : r.lineStrong))
+          .on_click((_e, cx) => { if (!on) onPick(it.key, cx); })))
+        .child(mark)
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().text_size(TYPE.md).font_medium().text_color(r.ink).whitespace_normal().child(it.label))
+          .when(!!it.description, (el) => el.child(div().text_size(TYPE.sm).text_color(r.ink2).whitespace_normal().child(it.description))));
+    }));
+}
+
+// ---- controls ----------------------------------------------------------------
+
+/** A sliding switch, in a 30px box so it lines up with the other controls.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ on: boolean, onToggle: (on: boolean, cx: Context) => void, disabled?: boolean }} o
+ *  @returns {Element} */
+export function toggle(id, t, { on, onToggle, disabled = false }) {
+  const r = roles(t);
+  const track = div().id(id).relative().flex_none().w(34).h(20).rounded_full()
+    .bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
+    .when(!disabled, (el) => pressable(el.cursor_pointer().hover((s) => s.border_color(on ? t.accent : r.lineStrong))
+      .on_click((_e, cx) => onToggle(!on, cx))))
+    .child(motionNow().to(div().id(`${id}-knob`).absolute().top(2).left(on ? 16 : 2), "left", SPRING_SNAPPY)
+      .w(14).h(14).rounded_full().bg(on ? t.background : t.muted));
+  return dimmed(h_flex().flex_none().h(30).items_center(), disabled).child(track);
+}
+
+/** Minus, the value, plus. A value of 0 means "Default"; stepping from it starts at `from`.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ value: number, min: number, max: number, onChange: (value: number, cx: Context) => void,
+ *    from?: number, unit?: string, disabled?: boolean }} o
+ *  @returns {Element} */
+export function stepper(id, t, { value, min, max, onChange, from = 13, unit = "", disabled = false }) {
+  /** @param {number} d @returns {(cx: Context) => void} */
+  const step = (d) => (cx) => onChange(Math.min(max, Math.max(min, (value || from) + d)), cx);
+  // Each button dims itself: fading the whole row too would dim them twice.
+  return h_flex().id(id).flex_none().h(30).gap(4).items_center()
+    .child(btn(`${id}-dn`, t, { label: "−", disabled: disabled || (value > 0 && value <= min), onClick: step(-1) }))
+    .child(dimmed(div().w(56).text_center().text_size(TYPE.md).font_medium(), disabled).child(value ? `${value}${unit}` : "Default"))
+    .child(btn(`${id}-up`, t, { label: "+", disabled: disabled || value >= max, onClick: step(1) }));
+}
+
+/** An Input (or with `multiline`, a Textarea) around the caller's state, which holds the placeholder. It keeps its own
+ *  left press: whatever is around it would take the keyboard back, and the field couldn't be typed in.
+ *  `width`: the input's width in px; without it the field fills its row.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ state: InputState | TextareaState, multiline?: boolean, width?: number, invalid?: boolean, unit?: string }} o
+ *  @returns {Element} */
+export function field(id, t, { state, multiline = false, width, invalid = false, unit }) {
+  const r = roles(t);
+  const input = multiline
+    ? Textarea.new(/** @type {TextareaState} */ (state)).p(8)
+    : Input.new(/** @type {InputState} */ (state)).h(30).px(9).items_center();
+  const framed = input.rounded(RADIUS.control).border_1().border_color(invalid ? r.remove : t.input ?? r.line).bg(r.surface)
+    .focus((s) => s.border_color(invalid ? r.remove : r.primary));
+  return h_flex().id(id).gap(6).items_center().min_w(0).max_w_full().text_size(TYPE.md).text_color(r.ink)
+    .when(!width, (el) => el.w_full())
+    .on_mouse_down("left", stopPress)
+    .child(width ? framed.w(width) : framed.flex_1().min_w(0))
+    .when(!!unit, (el) => el.child(div().flex_none().text_size(TYPE.xs).text_color(r.ink3).child(unit)));
+}
+
+// The select's list: row height (28 + 1 gap), how tall it gets, and how many rows it draws before "keep typing".
+const SELECT_ROW = 29;
+const SELECT_LIST_H = 240;
+const SELECT_CAP = 200;
+
+/** A button that opens a list inside the page. The caller keeps `open` and the `search` state (leave it out for no
+ *  search field), and closes the list in `onPick`. An option's `font` previews it. `appear` grows the list open.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ items: { key: string, label: string, font?: string }[], value: string, open: boolean,
+ *    onToggle: (open: boolean, cx: Context) => void, onPick: (key: string, cx: Context) => void,
+ *    search?: InputState | null, appear?: Appear, width?: number, disabled?: boolean }} o
+ *  @returns {Element} */
+export function select(id, t, { items, value, open, onToggle, onPick, search, appear, width = 200, disabled = false }) {
+  const r = roles(t);
+  const cur = items.find((it) => it.key === value);
+  const button = dimmed(h_flex().id(id).w(width).max_w_full().h(30).px(10).gap(8).items_center().rounded(RADIUS.control).border_1()
+    .border_color(open ? r.primary : r.line).bg(r.surface).text_size(TYPE.md).text_color(r.ink), disabled)
+    .when(!disabled, (el) => pressable(el.cursor_pointer().hover((s) => s.bg(r.sunken)).on_click((_e, cx) => onToggle(!open, cx))))
+    .child(div().flex_1().min_w(0).truncate().when(!!cur?.font, (el) => el.font_family(cur.font)).child(cur?.label ?? value))
+    .child(div().flex_none().text_size(9).text_color(r.ink2).child(open ? "▴" : "▾"));
+  if (!open || disabled) { appear?.forget(`${id}-list`); return button; }
+
+  const q = (search?.value() ?? "").trim().toLowerCase();
+  const matches = q ? items.filter((it) => it.label.toLowerCase().includes(q)) : items;
+  const shown = matches.slice(0, SELECT_CAP);
+  const rows = shown.map((it) => {
+    const on = it.key === value;
+    return pressable(h_flex().id(`${id}-opt-${it.key}`).flex_none().h(28).px(10).items_center().rounded(RADIUS.control).cursor_pointer()
+      .text_size(TYPE.md).when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => onPick(it.key, cx)))
+      .child(div().flex_1().min_w(0).truncate().when(!!it.font, (el) => el.font_family(it.font)).child(it.label))
+      .when(on, (el) => el.child(div().text_color(r.primary).child(icon("check", 12))));
+  });
+  /** @param {string} text @returns {Element} */
+  const note = (text) => div().flex_none().px(10).py(6).text_size(TYPE.xs).text_color(r.ink3).child(text);
+  if (matches.length > shown.length) rows.push(note(`${matches.length - shown.length} more: keep typing to narrow it down`));
+  if (!matches.length) rows.push(note("Nothing matches"));
+
+  // A definite height with the scroll area pinned inside it (absolute, inset 0) and its own bar: a max-height scroll
+  // area nested in the page's scroll area never got a viewport of its own, so it didn't scroll.
+  const grown = appear ? appear.is(`${id}-list`) : true, m = motionNow();
+  const height = grown ? Math.min(SELECT_LIST_H, rows.length * SELECT_ROW + 4) : 0;
+  return v_flex().gap(6).w_full().min_w(0)
+    .child(button)
+    .child(v_flex().p(6).gap(4).rounded(RADIUS.card).border_1().border_color(r.line).bg(r.popover)
+      .when(!!search, (el) => el.child(field(`${id}-search`, t, { state: /** @type {InputState} */ (search) })))
+      .child(m.to(m.to(div().id(`${id}-frame`).relative().w_full().overflow_hidden().h(height).opacity(grown ? 1 : 0),
+        "height", SOFT), "opacity", QUICK)
+        // The list takes the wheel: the page doesn't scroll along with it.
+        .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+        .child(v_flex().id(`${id}-list`).absolute().inset_0().overflow_y_scroll().gap(1).pr(8).children(rows))
+        .child(Scrollbar.vertical(`${id}-list`).absolute().inset_0())));
+}
+
+// ---- layout ------------------------------------------------------------------
+
+/** The least a setting's text column gets before its control moves below it. */
+const TEXT_MIN = 220;
+
+/** A setting: its label, hint, changed dot with reset, and error, beside `control` or (`stacked`) above it. Beside,
+ *  the control also wraps below by itself when the text would get too narrow.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ label: string, control: Element, hint?: string, changed?: boolean, onReset?: (cx: Context) => void,
+ *    error?: string, stacked?: boolean }} o
+ *  @returns {Element} */
+export function settingRow(id, t, { label, control, hint, changed = false, onReset, error, stacked = false }) {
+  const r = roles(t);
+  const head = h_flex().gap(6).items_center().flex_wrap().min_w(0)
+    .child(div().min_w(0).whitespace_normal().text_size(TYPE.md).font_medium().text_color(r.ink).child(label))
+    .when(changed, (el) => el.child(div().flex_none().w(6).h(6).rounded_full().bg(t.accent))
+      .child(pressable(div().id(`${id}-reset`).flex_none().px(4).rounded(RADIUS.control).text_size(TYPE.xs).text_color(r.ink3).cursor_pointer()
+        .tooltip("Back to the default").hover((s) => s.bg(r.sunken).text_color(r.ink))
+        .on_click((_e, cx) => onReset?.(cx))).child("reset")));
+  const text = v_flex().min_w(stacked ? 0 : TEXT_MIN).gap(2).when(!stacked, (el) => el.flex_1()).child(head)
+    .when(!!hint, (el) => el.child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(hint)))
+    .when(!!error, (el) => el.child(div().text_size(TYPE.xs).text_color(r.remove).whitespace_normal().child(error)));
+  const row = stacked ? v_flex().gap(8) : h_flex().flex_wrap().gap_x(16).gap_y(8).items_center();
+  return row.id(id).w_full().min_w(0).py(10).border_b_1().border_color(tint(t.border, "88"))
+    .child(text)
+    .child((stacked ? div().w_full() : div().flex_none()).min_w(0).max_w_full().child(control));
+}
+
+/** A surface with a border; `rail` colours its left edge. Add the content with `.child()`.
+ *  @param {string} id @param {Theme} t @param {{ rail?: Color }} [o]
+ *  @returns {Element} */
+export function card(id, t, { rail: color } = {}) {
+  const r = roles(t);
+  return v_flex().id(id).relative().w_full().min_w(0).gap(8).p(12).when(!!color, (el) => el.pl(16))
+    .rounded(RADIUS.card).bg(r.surface).border_1().border_color(r.line).overflow_hidden()
+    .when(!!color, (el) => el.child(rail(/** @type {Color} */ (color))));
+}
+
+/** A group's heading. @param {string} id @param {Theme} t @param {{ title: string, note?: string }} o
+ *  @returns {Element} */
+export function section(id, t, { title, note }) {
+  const r = roles(t);
+  return v_flex().id(id).w_full().pt(14).pb(4).gap(2)
+    .child(div().text_size(TYPE.sm).font_semibold().text_color(r.ink).child(title))
+    .when(!!note, (el) => el.child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(note)));
+}
+
+/** A menu's row: icon (in `color`), label, a line about it, and its key.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ ic: string, label: string, onClick: (cx: Context) => void, description?: string, color?: Color,
+ *    kbd?: string | null, disabled?: boolean }} o
+ *  @returns {Element} */
+export function menuRow(id, t, { ic, label, onClick, description, color, kbd: k, disabled = false }) {
+  const r = roles(t);
+  return dimmed(h_flex().id(id).w_full().min_h(30).gap(10).px(10).py(6).items_start().rounded(RADIUS.control), disabled)
+    .when(!disabled, (el) => pressable(el.cursor_pointer().hover((s) => s.bg(r.sunken)).on_click((_e, cx) => onClick(cx))))
+    .child(div().flex_none().pt(1).text_color(color ?? r.ink2).child(icon(ic, 14)))
+    .child(v_flex().flex_1().min_w(0).gap(2)
+      .child(div().text_size(TYPE.sm).font_medium().text_color(r.ink).child(label))
+      .when(!!description, (el) => el.child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(description))))
+    .when(!!k, (el) => el.child(kbd(/** @type {string} */ (k), r.ink3)));
+}
+
+/** A header that shows and hides a body. The body fades and lifts in when opened (`appear`) and goes at once when
+ *  closed: its height is unknown, and only a known height can ease. `body` is built only while open.
+ *  @param {string} id @param {Theme} t
+ *  @param {{ title: string, open: boolean, onToggle: (open: boolean, cx: Context) => void, body: () => Element,
+ *    appear?: Appear }} o
+ *  @returns {Element} */
+export function collapsible(id, t, { title, open, onToggle, body, appear }) {
+  const r = roles(t);
+  const head = pressable(h_flex().id(`${id}-head`).w_full().h(30).px(6).gap(8).items_center().rounded(RADIUS.control).cursor_pointer()
+    .hover((s) => s.bg(r.sunken)).on_click((_e, cx) => onToggle(!open, cx)))
+    .child(div().flex_none().w(10).text_size(9).text_color(r.ink2).child(open ? "▾" : "▸"))
+    .child(div().flex_1().min_w(0).truncate().text_size(TYPE.sm).font_medium().text_color(r.ink).child(title));
+  const out = v_flex().id(id).w_full().min_w(0).gap(4).child(head);
+  if (!open) { appear?.forget(`${id}-body`); return out; }
+  return out.child(fadeIn(v_flex().id(`${id}-body`).w_full(), appear ? appear.is(`${id}-body`) : true, -4).child(body()));
 }
