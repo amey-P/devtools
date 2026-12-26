@@ -23,7 +23,7 @@ import { HTML, requestText, toBlocks } from "./content.js";
 import { fileLabel, ordered } from "./feedback.js";
 import { isDoc } from "./inbox-core.js";
 import { GUARD_MS } from "./motion.js";
-import { writeDecision } from "./quick.js";
+import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
 
 /** @import { Annotation, Block, Decision, Question, ReviewConfig, ReviewState, Theme } from "./types"
  *  @import { QueueItem } from "./inbox-core.js"
@@ -37,11 +37,12 @@ import { writeDecision } from "./quick.js";
  *    onTouch?: () => void, onShowNewer?: (key: string, cx: Context) => void, onPress?: (cx: Context) => void }} DetailOpts */
 /** What is being done about a review, and how it went. "gone": someone else settled it first. `later`: how the list said
  *  it stands while the write was on its way.
- *  @typedef {{ kind: "answer" | "clarify" | "read" | "dismissed" | "discard", state: "sending" | "done" | "failed" | "gone", later?: QueueItem }} Act */
+ *  @typedef {{ item: QueueItem, kind: "answer" | "clarify" | "read" | "dismissed" | "discard", state: "sending" | "done" | "failed" | "gone", later?: QueueItem }} Act */
 /** The question in the footer. `members`: exactly what Discard would delete, as it was when asked. `refused`: it can't be done.
  *  @typedef {{ kind: "dismissed" | "discard", at: number, onConfirm: boolean, error: string, refused: boolean, members: { id: string, state: ReviewState }[] }} Ask */
-/** A review's draft. `disk`: draft.json as last read or written; `want`: what is still to be written; `stamp` changes with either.
- *  @typedef {{ disk: string | null, want: string | null, stamp: number }} Draft */
+/** A review's draft, as JSON of a ChoiceDraft. `base`: the form as it was when it last met draft.json; `want`: the form
+ *  now, while that isn't on disk; `failed`: it couldn't be written; `stamp` changes with each.
+ *  @typedef {{ item: QueueItem | null, base: string | null, want: string | null, failed: boolean, stamp: number }} Draft */
 /** What is drawn. `serial`: unique, for TextView ids. `loading`: "quiet" draws no text yet, "slow" says so. `limit`: how
  *  many blocks are drawn (see REST_MS). `kept`: the form holds picks that were never sent, though the item is over.
  *  @typedef {{ serial: number, item: QueueItem, loading: "quiet" | "slow" | null, form: ChoiceForm | null, kept: boolean,
@@ -165,6 +166,8 @@ export class Detail {
     this.drafts = new Map();
     /** The last write in line, by review. @type {Map<string, Promise<unknown>>} */
     this.lines = new Map();
+    /** Decisions on their way to disk. @type {Set<Promise<unknown>>} */
+    this.sending = new Set();
     this.scroll = ScrollHandle.new();
     /** @type {AsyncContext | null} */
     this.acx = null;
@@ -188,12 +191,21 @@ export class Detail {
   release() {
     if (this.released) return;
     this.released = true;
+    this.lastWords();
     this.item = null;
     this.run++;
     this.reads++;
     this.page?.form?.release();
     this.page = null;
     this.scroll.release();
+  }
+
+  /** The window goes, now: what it takes with it is said outside it. */
+  lastWords() {
+    const tell = (/** @type {QueueItem} */ item, /** @type {string} */ what) =>
+      notify({ title: "Review inbox", body: `The inbox closed before ${what} on “${item.req.title || "Review"}” ${what === "your decision" ? "was" : "were"} saved. Open it again to check.`, level: "error" });
+    for (const act of this.acts.values()) if (act.kind !== "discard") tell(act.item, "your decision");
+    for (const [id, d] of this.drafts) if (d.want !== null && d.item && !this.settledHere(id)) tell(d.item, "your picks");
   }
 
   // ---- what is selected ---------------------------------------------------------
@@ -304,10 +316,9 @@ export class Detail {
     if (item.req.kind === "choice") {
       const d = this.draftOf(item.id);
       // What was picked here and isn't on disk yet, or got there after this read, is newer than what was read.
-      if (d.want !== null) draft = JSON.parse(d.want);
-      else if (d.stamp !== stamp && d.disk) draft = JSON.parse(d.disk);
-      else d.disk = draft && JSON.stringify(draft);
-      page.form = this.newForm(item, draft?.choice ?? null);
+      const known = d.want ?? (d.stamp !== stamp ? d.base : null);
+      if (known === null) d.base = JSON.stringify(mergeDraft(item.req.questions ?? [], null, null, draft?.choice ?? null));
+      page.form = this.newForm(item, JSON.parse(known ?? d.base));
     }
     else Object.assign(page, { text, notes: this.notesOf(draft), ...this.split(text, error, item) });
     return page;
@@ -356,7 +367,7 @@ export class Detail {
   /** @param {string} id @returns {Draft} */
   draftOf(id) {
     let d = this.drafts.get(id);
-    if (!d) this.drafts.set(id, d = { disk: null, want: null, stamp: 0 });
+    if (!d) this.drafts.set(id, d = { item: null, base: null, want: null, failed: false, stamp: 0 });
     return d;
   }
 
@@ -369,7 +380,7 @@ export class Detail {
   }
 
   /** Once everything asked for so far is on disk (or has failed). */
-  async flushed() { while (this.lines.size) await Promise.all(this.lines.values()); }
+  async flushed() { while (this.lines.size + this.sending.size) await Promise.all([...this.lines.values(), ...this.sending]); }
 
   /** A pick or a keystroke in the form. A field's change comes from outside a click, so this asks for the redraw.
    *  @param {QueueItem} item @param {ChoiceForm} form */
@@ -381,45 +392,59 @@ export class Detail {
     this.acx?.notify();
   }
 
-  /** The form as draft.json, as main.js saveDraft writes it. One that can't be written is kept, for when the item is
-   *  shown again. @param {QueueItem} item @param {ChoiceForm} form */
-  save({ id, dir }, form) {
-    const d = this.draftOf(id), text = JSON.stringify({ choice: form.toDraft() }), path = `${dir}/draft.json`;
-    if (text === (d.want ?? d.disk)) return;
-    d.want = text;
+  /** The form as draft.json (main.js writes the same). One that can't be written is kept, and the page says so.
+   *  @param {QueueItem} item @param {ChoiceForm} form */
+  save(item, form) {
+    const d = this.draftOf(item.id), want = JSON.stringify(form.toDraft());
+    if (want === (d.want ?? d.base)) return;
+    Object.assign(d, { item, want });
     d.stamp++;
+    this.writeDraft(item);
+  }
+
+  /** @param {QueueItem} item */
+  writeDraft({ id, dir, req }) {
+    const d = this.draftOf(id), qs = req.questions ?? [];
     this.inLine(id, async () => {
-      if (d.want !== text) return; // changed again since: that one is behind this in the line
-      for (let tries = 0; tries < 2; tries++) {
-        try {
-          const over = !(await fs.exists(dir)) || (await fs.exists(`${dir}/decision.json`)) || (await fs.exists(`${dir}/cancelled`));
-          const was = over ? null : await readTextFile(path);
-          if (this.released || d.want !== text) return;
+      if (d.want === null || this.released || this.settledHere(id)) return; // it went with an earlier one, or it is over
+      const mine = d.want;
+      let there = null;
+      try {
+        const over = !(await fs.exists(dir)) || (await fs.exists(`${dir}/decision.json`)) || (await fs.exists(`${dir}/cancelled`));
+        if (!over) {
           // Whole or not at all, which fs.writeFile doesn't promise.
-          if (!over && was !== text) await writeTextFile(path, text, was);
-          if (!over) d.disk = text;
-          if (d.want === text) d.want = null;
-          d.stamp++;
-          return;
-        } catch {} // someone wrote it in between: these picks are newer
-      }
+          there = await saveChoice(`${dir}/draft.json`, qs, JSON.parse(d.base ?? "null"), JSON.parse(mine),
+            { readText: (p) => readTextFile(p), writeText: writeTextFile, still: () => !this.released && !this.settledHere(id) });
+          if (!there) return;
+          d.base = mine;
+        }
+        if (d.want === mine) d.want = null;
+        d.failed = false;
+      } catch { d.failed = true; }
+      d.stamp++;
+      this.acx?.notify();
+      // Another view's changes went along: this form hasn't got them yet.
+      if (there && this.acx && JSON.stringify(there) !== mine && this.page?.item.id === id) this.takeDraft(this.page, this.acx);
     });
   }
 
-  /** Takes in a draft that the full review or the notch changed, unless what is here is newer or being typed.
-   *  @param {Page} page @param {Context | AsyncContext} cx */
+  /** Takes in a draft that the full review or the notch changed, under what was changed here, unless a field has the
+   *  keyboard. @param {Page} page @param {Context | AsyncContext} cx */
   takeDraft(page, cx) {
-    const { item } = page, d = this.draftOf(item.id), stamp = d.stamp, n = ++this.reads;
-    if (d.want !== null) return;
+    const { item } = page, d = this.draftOf(item.id), stamp = d.stamp, n = ++this.reads, qs = item.req.questions ?? [];
+    if (d.want !== null && !d.failed) return; // that write brings it along
     cx.spawn(async (cx) => {
       const draft = await readJson(`${item.dir}/draft.json`);
       if (n !== this.reads || page !== this.page || !this.settled || d.stamp !== stamp || !isOpen(page.item) || this.settledHere(item.id)) return;
-      const text = draft && JSON.stringify(draft);
-      if (!text || text === d.disk) return; // our own, or half written
-      const was = page.form;
+      if (!draft) return; // none, or half written
+      const was = page.form, there = mergeDraft(qs, null, null, draft.choice ?? null), theirs = JSON.stringify(there);
+      const next = d.want === null ? theirs : JSON.stringify(mergeDraft(qs, JSON.parse(d.base ?? "null"), JSON.parse(d.want), there));
+      if (next === JSON.stringify(was.toDraft())) return;
       if (was.typing) { cx.timer.after(TYPING_MS, (cx) => { if (page === this.page) this.takeDraft(page, cx); }); return; }
-      d.disk = text;
-      page.form = this.newForm(page.item, draft.choice ?? null);
+      d.base = theirs;
+      if (d.want !== null) d.want = next === theirs ? null : next;
+      d.failed = d.want !== null;
+      page.form = this.newForm(page.item, JSON.parse(next));
       page.form.fq = was.fq;
       page.form.fo = was.fo;
       page.form.compare = was.compare;
@@ -461,11 +486,16 @@ export class Detail {
     const { item } = page, kind = decision.decision, act = this.begin(page, kind, cx);
     cx.spawn(async () => {
       let at = Date.now();
-      const outcome = await this.inLine(item.id, async () => {
+      // It waits for nothing of ours: a draft that is slow to save doesn't hold up the answer it is a draft of.
+      const write = async () => {
         // Notes made in the full review a moment ago: it isn't done with.
         if (kind === "read" && this.notesOf(await readJson(`${item.dir}/draft.json`)).length) return "notes";
         return writeDecision(item.dir, decision, { readJson, exists: (p) => fs.exists(p), writeFile: (p, text) => writeTextFile(p, text, null), now: () => (at = Date.now()) });
-      });
+      };
+      const sent = write();
+      this.sending.add(sent);
+      const outcome = await sent;
+      this.sending.delete(sent);
       if (outcome === "sent") this.mine.set(item.id, { state: STATE_OF[kind], needsYou: false, at, decision: /** @type {Decision} */ ({ ...decision, at }) });
       this.finish(item, act, outcome === "sent" ? "done" : outcome, page.form ? "Your picks are kept." : "");
     });
@@ -474,7 +504,7 @@ export class Detail {
   /** @param {Page} page @param {Act["kind"]} kind @param {Context} cx @returns {Act} */
   begin(page, kind, cx) {
     /** @type {Act} */
-    const act = { kind, state: "sending" };
+    const act = { item: page.item, kind, state: "sending" };
     page.act = act;
     this.acts.set(page.item.id, act);
     this.dropField(page);
@@ -504,6 +534,7 @@ export class Detail {
         else if (outcome === "gone") this.endAsk(page);
         // What was typed while it was on its way.
         if (page.form) this.save(item, page.form);
+        this.writeDraft(item);
         if (acx && this.item?.id === item.id) this.update(this.item, acx);
       }
     }
@@ -671,12 +702,12 @@ export class Detail {
       });
     if (!page) return root;
     const px = narrow ? 16 : 20;
-    const banner = this.renderBanner(page, t, px), footer = this.renderFooter(page, t, px);
+    const banners = [this.renderBanner(page, t, px), this.renderUnsaved(page, t, px)].filter(Boolean), footer = this.renderFooter(page, t, px);
     const rows = this.renderBody(page, t, narrow);
     page.heights.length = rows.length;
     return root
       .child(this.renderHeader(page, t, px, narrow, focused))
-      .when(!!banner, (el) => el.child(banner))
+      .children(banners)
       .child(div().id("dt-body").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
         // scroll_to_item(0) goes here: revealing a taller first child could stop at its end.
         .child(div().h(1))
@@ -705,6 +736,21 @@ export class Detail {
         .child(btn("dt-go", t, { label: "Go to agent", ic: "send", tooltip: `Go to ${who}`, onClick: () => this.opts.goToAgent(item) }))));
   }
 
+  /** One line above the text. @param {string} id @param {string} says @param {Color} ink @param {Theme} t @param {number} px @returns {Element} */
+  bar(id, says, ink, t, px) {
+    const r = roles(t);
+    return h_flex().id(id).flex_none().w_full().min_h(36).py(4).pl(px).pr(px - 10).gap(8).items_center().bg(r.sunken).border_b_1().border_color(r.line)
+      .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.sm)).font_medium().text_color(ink).child(says));
+  }
+
+  /** The picks on screen that couldn't be written. @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
+  renderUnsaved({ item, form }, t, px) {
+    if (!form || !isOpen(item) || !this.drafts.get(item.id)?.failed || this.settledHere(item.id)) return null;
+    return this.bar("dt-unsaved", "Your picks could not be saved. They are only here.", roles(t).remove, t, px)
+      .child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
+        .child(btn("dt-save", t, { label: "Retry", ic: "refresh", onClick: () => this.writeDraft(item) })));
+  }
+
   /** What happened to the item since it was selected. @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
   renderBanner(page, t, px) {
     const { item } = page, r = roles(t), newer = item.newer;
@@ -713,8 +759,7 @@ export class Detail {
       : item.fate !== "answered" || this.mine.has(item.id) ? null
       : item.state === "dismissed" ? "Dismissed elsewhere" : item.state === "read" ? "Marked as read elsewhere" : "Answered elsewhere";
     if (!says) return null;
-    return h_flex().id("dt-banner").flex_none().w_full().min_h(36).py(4).pl(px).pr(px - 10).gap(8).items_center().bg(r.sunken).border_b_1().border_color(r.line)
-      .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.sm)).font_medium().text_color(r.ink2).child(says))
+    return this.bar("dt-banner", says, r.ink2, t, px)
       .when(!!newer, (el) => el.child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
         .child(btn("dt-newer", t, { label: "Show it", onClick: (cx) => {
           if (page !== this.page || !this.settled) return;

@@ -64,6 +64,7 @@ import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill, newestOnPill, notchLive, openDue, openNotch } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
+import { mergeDraft, saveChoice } from "./quick.js";
 import { arriveAction } from "./arrival.js";
 import { docRows } from "./rows.js";
 
@@ -167,6 +168,10 @@ export default class Review extends View {
     this.side = store.get("side"); // "1" | "0" | null (null: open when wide)
     this.sideTab = "notes";    // notes | preview
     this.lastKey = 0;          // dedupes a chord that reaches us twice (key handler + bound command)
+    /** The form as it was when it last met draft.json. @type {import("./choice.js").ChoiceDraft | null} */
+    this.choiceBase = null;
+    this.choiceSaves = 0;      // on their way to disk, in line behind choiceSaving
+    this.choiceSaving = Promise.resolve();
     this.sz = scaler(null);    // text size, scaled by the ui.textSize setting
     this.settings = null;      // the settings screen, while it's shown in place of the document
 
@@ -409,8 +414,8 @@ export default class Review extends View {
     }
     const draft = await readJson(`${this.dir}/draft.json`);
     if (this.kind === "choice") {
-      this.choice = new ChoiceForm(this.req?.questions ?? [], draft?.choice ?? null,
-        { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
+      this.choice = this.newChoice(draft?.choice ?? null);
+      this.choiceBase = this.choice.toDraftCopy();
     } else if (Array.isArray(draft)) {
       this.anns = draft;
       for (const a of draft) { this.appear.mark(`note-${a.id}`); this.appear.mark(`side-${a.id}`); }
@@ -592,6 +597,7 @@ export default class Review extends View {
       for (;;) {
         try { await watchFolder(this.dir); } catch { return; }
         if (await this.refreshStatus()) { cx.notify(); this.closeSoon(cx); }
+        else if (this.choice) await this.takeChoice(cx);
       }
     });
   }
@@ -648,8 +654,44 @@ export default class Review extends View {
   }
 
   saveDraft() {
-    const draft = this.choice ? { choice: this.choice.toDraft() } : this.anns;
-    fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(draft)).catch(() => {});
+    if (this.choice) { this.saveChoice(); return; }
+    fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(this.anns)).catch(() => {});
+  }
+
+  /** @param {import("./choice.js").ChoiceDraft | null} draft */
+  newChoice(draft) {
+    return new ChoiceForm(this.req?.questions ?? [], draft, { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
+  }
+
+  /** The form over what the inbox or the notch saved meanwhile (quick.js saveChoice), one save at a time. */
+  saveChoice() {
+    this.choiceSaves++;
+    this.choiceSaving = this.choiceSaving.then(async () => {
+      const mine = this.choice.toDraftCopy();
+      let took = false; // something of another view's came along
+      try {
+        const there = await saveChoice(`${this.dir}/draft.json`, this.choice.qs, this.choiceBase, mine, { readText: (p) => readTextFile(p), writeText: writeTextFile });
+        this.choiceBase = mine;
+        took = JSON.stringify(there) !== JSON.stringify(mine);
+      } catch {}
+      this.choiceSaves--;
+      if (took && this.appear.acx) await this.takeChoice(this.appear.acx);
+    });
+  }
+
+  /** Takes in a draft that changed on disk, under what was changed here, unless a field has the keyboard.
+   *  @param {import("gpui-kit").AsyncContext} cx */
+  async takeChoice(cx) {
+    const draft = (await readJson(`${this.dir}/draft.json`))?.choice, was = this.choice;
+    if (!draft || this.status !== "open") return;
+    const next = mergeDraft(was.qs, this.choiceBase, was.toDraft(), draft);
+    if (JSON.stringify(next) === JSON.stringify(was.toDraft())) return;
+    if (this.choiceSaves || was.typing) { cx.timer.after(500, (cx) => cx.spawn((cx) => this.takeChoice(cx))); return; }
+    this.choiceBase = mergeDraft(was.qs, null, null, draft);
+    this.choice = this.newChoice(next);
+    Object.assign(this.choice, { fq: was.fq, fo: was.fo, compare: was.compare });
+    was.release();
+    cx.notify();
   }
 
   /** How the feedback is headed for this kind of review. */

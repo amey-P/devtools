@@ -847,6 +847,83 @@ test("closing right after an answer still writes it, whole", async (t) => {
   assert.equal(stuck.host.read(`${SPOOL}/rv-1/decision.json`), null);
 });
 
+test("an answer doesn't wait for the draft it came from, and closing can't lose it", async (t) => {
+  const n = await acting(t, { fill: three });
+  hold(n, "draft.json");
+  await n.press("1", "cmd-enter", "escape");
+  await n.host.advance(3000);
+  assert.equal(file(n, "rv-1", "decision").answers["Only?"], "Yes");
+  assert.equal(n.host.did.closed.length, 1);
+  assert.deepEqual(n.host.did.notes, []);
+});
+
+test("a window that closes on an answer or picks not yet written says which review", async (t) => {
+  for (const close of [async (n) => { await n.press("escape"); await n.host.advance(3000); }, async (n) => n.copy.close()]) {
+    const n = await acting(t, { fill: three });
+    await n.press("1");
+    hold(n, "decision.json");
+    await n.press("cmd-enter");
+    await close(n);
+    assert.deepEqual(n.host.did.notes.map((x) => x.body.match(/your \w+ on “.*”/)[0]), ["your decision on “rv-1”"]);
+    const d = await acting(t, { fill: three });
+    hold(d, "draft.json");
+    await d.press("1", "2");
+    await close(d);
+    assert.deepEqual(d.host.did.notes.map((x) => x.body.match(/your \w+ on “.*”/)[0]), ["your picks on “rv-1”"]);
+  }
+});
+
+test("picks that can't be saved say so, Retry saves them, and closing without warns", async (t) => {
+  for (const retry of [true, false]) {
+    const n = await acting(t, { fill: three });
+    n.host.state.onFile = (call, path) => { if (call === "writeFile" && path.endsWith("draft.json")) throw new Error("disk full"); };
+    await n.press("1");
+    assert.match(n.copy.text(n.copy.get("dt-unsaved")), /could not be saved/);
+    n.host.state.onFile = null;
+    if (retry) {
+      await n.copy.click("dt-save");
+      assert.equal(n.copy.get("dt-unsaved"), undefined);
+      assert.deepEqual(file(n, "rv-1", "draft").choice.picks, [[0]]);
+    }
+    await n.press("escape");
+    await n.host.advance(3000);
+    assert.equal(n.host.did.notes.length, retry ? 0 : 1);
+  }
+});
+
+/** The full review of a decision, open beside the inbox. */
+const beside = async (n, id) => { const c = await n.host.open({ id, float: true }); await n.host.advance(600); return c; };
+const set = async (n, copy, form, field, i, v) => { copy.within(() => { form()[field][i] = v; if (field === "other") form().otherOn[i] = true; form().onChange(); }); await n.host.settle(); };
+
+test("the inbox and the full review of one decision keep each other's changes", async (t) => {
+  const n = await acting(t, { fill: (h) => { ask(h, "rv-1", 50, { questions: TWO }); } });
+  const full = await beside(n, "rv-1"), here = () => n.view.detail.page.form, there = () => full.view.choice;
+  await set(n, full, there, "notes", 0, "a note");
+  n.copy.within(() => here().pick(0, 0, n.copy.cx));
+  await n.host.settle();
+  await set(n, full, there, "notes", 0, "a note, longer");
+  await set(n, n.copy, here, "other", 1, "Redis");
+  full.within(() => there().pick(0, 1, full.cx));
+  await n.host.advance(1000);
+  const want = { picks: [[1], []], other: ["", "Redis"], otherOn: [false, true], notes: ["a note, longer", ""], unclear: ["", ""] };
+  assert.deepEqual(file(n, "rv-1", "draft").choice, want);
+  assert.deepEqual([here().toDraft(), there().toDraft()], [want, want]);
+});
+
+test("a save over a draft it hasn't seen keeps what is there, in both views", async (t) => {
+  for (const which of ["inbox", "full"]) {
+    const n = await acting(t, { fill: (h) => { ask(h, "rv-1", 50); } });
+    const full = await beside(n, "rv-1");
+    n.host.state.deaf = true; // neither has heard
+    n.host.write(`${SPOOL}/rv-1/draft.json`, { choice: { notes: ["theirs"] } });
+    const copy = which === "inbox" ? n.copy : full, form = () => (which === "inbox" ? n.view.detail.page.form : full.view.choice);
+    copy.within(() => form().pick(0, 0, copy.cx));
+    await n.host.advance(1000);
+    const { picks, notes } = file(n, "rv-1", "draft").choice;
+    assert.deepEqual([picks, notes, form().notes], [[[0]], ["theirs"], ["theirs"]], which);
+  }
+});
+
 test("the acts scenario plays through", async (t) => {
   const host = await load(MOD, { name: "peruse", herdr: { agents: acts.agents } });
   t.after(() => host.close());

@@ -78,6 +78,9 @@ export class ChoiceForm {
     return { picks: this.picks.map((p) => [...p].sort((a, b) => a - b)), other: this.other, otherOn: this.otherOn, notes: this.notes, unclear: this.unclear };
   }
 
+  /** toDraft(), which goes on sharing the form's own lists, as it is at this moment. @returns {ChoiceDraft} */
+  toDraftCopy() { return JSON.parse(JSON.stringify(this.toDraft())); }
+
   /** The answer to question `i` ("" when none).
    *  @param {number} i @returns {string} */
   answerOf(i) {
