@@ -54,7 +54,6 @@ test("saving the settings keeps an old motion line, which only the person delete
     const copy = await host.open(WINDOWS.settings);
     await host.advance(500);
     await copy.click("st-window.focus");
-    await copy.click("st-save");
     await host.advance(50);
     assert.deepEqual((({ ui, window }) => ({ ui, window }))(JSON.parse(host.read("data/peruse/config.json"))), { ui: { motion: "reduced" }, window: { focus: false } });
   } finally { host.close(); }

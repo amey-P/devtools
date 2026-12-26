@@ -3,7 +3,7 @@
 /** @import { ReviewConfig } from "./types"
  *  @import { Element } from "gpui-kit" */
 import * as fs from "fs/promises";
-import { appHome } from "herdr";
+import { appHome, readTextFile, writeTextFile } from "herdr";
 import * as core from "./config-core.js";
 import { setReducedMotion } from "./kit.js";
 import { readJson } from "./util.js";
@@ -29,20 +29,64 @@ export async function readConfig() {
   setReducedMotion(raw.ui?.motion === "reduced");
   return cfg;
 }
-/** Saves settings `cfg` (keeping only what differs from the defaults, and keys this version doesn't know).
- *  @param {ReviewConfig} cfg */
-export async function writeConfig(cfg) {
-  const d = await configDefaults();
-  let text = null;
-  try { text = await fs.readFile(configPath(), "utf8"); } catch {}
-  let raw = {};
-  if (text !== null && text.trim()) {
-    try { raw = JSON.parse(text); } catch { throw new Error("config.json isn't valid JSON: fix it or delete it, then save again"); }
-  }
-  const next = core.toFile(d, core.merge(d, cfg), raw);
-  await fs.mkdir(`${appHome()}/data/peruse`, { recursive: true }).catch(() => {});
-  await fs.writeFile(configPath(), JSON.stringify(next, null, 2) + "\n");
-  return next;
+/** config.json as it stands, for writing over: its text (null: no file) and contents. Throws rather than let a file
+ *  that can't be read or parsed be replaced.
+ *  @returns {Promise<{ text: string | null, raw: Record<string, any> }>} */
+export async function readConfigForWrite() {
+  const text = await readTextFile(configPath());
+  if (!text?.trim()) return { text, raw: {} };
+  let raw = null;
+  try { raw = JSON.parse(text); } catch {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${configPath()} isn't valid JSON: nothing is saved until you fix or delete it`);
+  return { text, raw };
+}
+/** How often a write starts over because the file changed under it. */
+const WRITE_TRIES = 5;
+/** The settings screen's writes. Each re-reads config.json, changes it and writes it only if it is still as read, one
+ *  after another, so a change made elsewhere (another window, the CLI) is kept. Each resolves to the settings then in
+ *  effect. The queue belongs to the caller: a closed window's pending calls never settle, and would stall a shared one. */
+export function configWriter() {
+  /** @type {Promise<unknown>} */
+  let tail = Promise.resolve();
+  /** @param {(defaults: any, raw: any) => any} change the file's new contents, from its current ones
+   *  @returns {Promise<ReviewConfig>} */
+  const write = (change) => {
+    const done = tail.then(async () => {
+      const d = await configDefaults();
+      // Without the defaults every prompt would look like "not different from the default" and be dropped.
+      if (!d.prompts) throw new Error("config.defaults.json can't be read: reinstall the mod");
+      for (let tries = 1; ; tries++) {
+        const { text, raw } = await readConfigForWrite();
+        const next = change(d, raw);
+        await fs.mkdir(`${appHome()}/data/peruse`, { recursive: true }).catch(() => {});
+        try { await writeTextFile(configPath(), JSON.stringify(next, null, 2) + "\n", text); }
+        catch (e) { if (tries < WRITE_TRIES) continue; throw e; }
+        return /** @type {ReviewConfig} */ (core.merge(d, next));
+      }
+    });
+    tail = done.catch(() => {});
+    return done;
+  };
+  return {
+    /** Sets one setting and leaves the rest of the file as written. A default is not stored; text that reads like the
+     *  default's is one.
+     *  @param {string} path @param {unknown} value */
+    save: (path, value) => write((d, raw) => {
+      const def = core.get(d, path);
+      const isText = typeof def === "string" || Array.isArray(def);
+      const v = isText && core.text(/** @type {any} */ (value)) === core.text(def) ? def : value;
+      const why = core.problem(d, path, v);
+      if (why) throw new Error(why);
+      const out = core.migrate(raw);
+      if (JSON.stringify(v) === JSON.stringify(def)) core.unset(out, path);
+      else core.set(out, path, v);
+      return { $schema: core.SCHEMA_REF, ...out };
+    }),
+    /** Every setting back to its default. */
+    reset: () => write((d, raw) => core.toFile(d, core.merge(d, {}), raw)),
+    /** Resolves once everything asked for so far is done. */
+    idle: () => tail,
+  };
 }
 export const fillText = core.text;
 /** Text sizes scaled by the `ui.textSize` setting: sizes are designed for 13px text; 0 (the default) leaves them.
