@@ -33,8 +33,9 @@ export default class Peruse extends View {
     return this.launcher ? this.launcher.render() : (this.arrivalPill ?? this.inbox).render(cx);
   }
 
-  close() {
-    this.settingsWindow?.release();
-    return (this.arrivalPill ?? this.inbox ?? this.reader)?.close();
+  /** Resolves once what was typed in the settings is written. */
+  async close() {
+    if (this.settingsWindow) await this.settingsWindow.release();
+    else await (this.arrivalPill ?? this.inbox ?? this.reader)?.close();
   }
 }

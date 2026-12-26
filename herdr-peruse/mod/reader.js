@@ -162,6 +162,7 @@ export class Reader {
   /** A floating window closes itself (once), after a short fade. */
   closeWindow() {
     if (!this.floating || this.closing) return;
+    this.settings?.flush(); // written during the fade: what the window still waits for when it goes is cancelled
     this.closing = true;
     const acx = this.appear?.acx;
     try {
@@ -180,12 +181,13 @@ export class Reader {
   }
 
   async close() {
-    this.settings?.release();
+    const settings = this.settings?.release();
     this.editing?.state.release();
     this.choice?.release();
     // Closed without a decision: later. The agent keeps waiting and the review stays in the inbox
     // (Dismiss is the way to let the agent fall back to its own prompt).
     if (this.status === "open" && this.id) await this.markSeen({ deferred_at: Date.now() });
+    await settings;
   }
 
   /** Records when this review was opened / put off (seen.json, read by the inbox).
