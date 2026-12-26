@@ -14,16 +14,18 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import * as fs from "fs/promises";
 import { agents, notify, panes, readTextFile, settings, watchFolder, writeTextFile } from "herdr";
-import {
-  AGENT_NAMES, ago, base, btn, choiceChip, clip, icon, isReviewId, kindColor, plural, rail, readJson, readReview, reviewIds, roles, running, spool, stopPress, tint, FILL, RADIUS, TYPE,
-} from "./ui.js";
 import { plain } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
-import { HTML, requestText, toBlocks } from "./content.js";
+import { requestText, toBlocks } from "./content.js";
+import { KIND_LABEL, NOTE_KINDS, blockText, choiceBlock, noteCard, outcomeCard, outcomeOf, quoteLine } from "./doc.js";
 import { fileLabel, ordered } from "./feedback.js";
 import { isDoc } from "./inbox-core.js";
+import { btn, icon, rail, stopPress, tint } from "./kit.js";
 import { GUARD_MS } from "./motion.js";
 import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
+import { STATE_OF, isReviewId, readReview, reviewIds, running, spool } from "./spool.js";
+import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
+import { ago, agentNameOf, clip, plural, readJson } from "./util.js";
 
 /** @import { Annotation, Block, Decision, Question, ReviewConfig, ReviewState, Theme } from "./types"
  *  @import { QueueItem } from "./inbox-core.js"
@@ -51,8 +53,8 @@ import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
  *  @typedef {{ serial: number, item: QueueItem, loading: "quiet" | "slow" | null, form: ChoiceForm | null, kept: boolean,
  *    text: string | null, error: string | null, blocks: Block[], notes: Annotation[], limit: number, why: string,
  *    act: Act | null, ask: Ask | null, heights: number[], stepped: { to: number, from: number } | null }} Page */
-/** @typedef {{ color: Color, ic: string, title: string, body: string, when: string, rows: { label: string, text: string, note?: string }[],
- *    md: string }} Outcome */
+/** How it ended, with what was sent: `rows` the answers, `md` the notes.
+ *  @typedef {{ rows: { label: string, text: string, note?: string }[], md: string, when: string } & import("./doc.js").Outcome} Ending */
 
 /** Holding ↑↓ passes over items faster than this; their text is never read. */
 export const LOAD_MS = 80;
@@ -73,17 +75,10 @@ const TYPING_MS = 500;
 const FOLLOW_MS = 3000;
 
 const DONE = { answer: "Answered", clarify: "Sent back", read: "Read", dismissed: "Dismissed", discard: "Discarded" };
-/** @type {Record<"answer" | "clarify" | "read" | "dismissed", ReviewState>} */
-const STATE_OF = { answer: "answered", clarify: "clarify", read: "read", dismissed: "dismissed" };
-
-const KIND = { plan: "Implementation plan", doc: "Document", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
-/** @type {Record<Annotation["type"], [icon: string, label: string]>} */
-const NOTE = { comment: ["comment", "Comment"], delete: ["trash", "Delete"], replace: ["pencil", "Replace"], general: ["globe", "On the whole document"], choice: ["check", "Decision"] };
-
 /** @param {number} ms @returns {string} */
 const since = (ms) => { const a = ago(ms); return a === "just now" ? a : `${a} ago`; };
 /** @param {QueueItem} item @returns {string} */
-const whoOf = (item) => item.who ?? AGENT_NAMES[item.req.agent] ?? AGENT_NAMES[item.req.parent?.app] ?? "Agent";
+const whoOf = (item) => item.who ?? agentNameOf(item.req) ?? "Agent";
 /** @param {QueueItem} item @returns {string} */
 const whereOf = (item) => item.where ?? [item.req.parent?.space_name, item.req.parent?.tab_name].filter(Boolean).join(" › ");
 /** Whether it still takes an answer (or a "read"). @param {QueueItem} item @returns {boolean} */
@@ -482,7 +477,7 @@ export class Detail {
     this.acx?.notify();
   }
 
-  /** The form as draft.json (main.js writes the same). One that can't be written is kept, and the page says so.
+  /** The form as draft.json (reader.js writes the same). One that can't be written is kept, and the page says so.
    *  @param {QueueItem} item @param {ChoiceForm} form */
   save(item, form) {
     const d = this.draftOf(item.id), want = JSON.stringify(form.toDraft());
@@ -859,7 +854,7 @@ export class Detail {
       .child(div().flex_none().text_color(r.ink2).child(icon(ic, 16)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().w_full().min_w(0).gap(6).items_baseline()
-          .child(div().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(KIND[req.kind ?? "plan"] ?? "Review"))
+          .child(div().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(KIND_LABEL[req.kind ?? "plan"] ?? "Review"))
           .when(!!version, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(version))))
         .when(!narrow, (el) => el.child(div().w_full().min_w(0).truncate().text_size(this.sz(TYPE.xs)).text_color(r.ink3)
           .child([who, whereOf(item), age].filter(Boolean).join(" · ")))))
@@ -910,7 +905,7 @@ export class Detail {
     const rows = [narrow ? div().h(8) : div().id("dt-title").pt(16).pb(10).text_size(this.sz(TYPE.title)).font_semibold().whitespace_normal().child(title)];
     if (page.loading) return page.loading === "slow" ? [...rows, quiet("Loading…")] : rows;
 
-    const outcome = this.outcomeOf(item, t);
+    const outcome = this.endingOf(item, t);
     if (outcome) rows.push(div().pb(8).child(this.renderOutcome(outcome, page, t)));
     // Notes that went with a send or an approval are in the outcome.
     if (page.notes.length && (!item.decision || item.decision.decision === "read")) {
@@ -944,108 +939,58 @@ export class Detail {
   /** Text keeps its own presses (selection, ⌘C), but the keys come to this side. @param {Context} cx */
   pressText(cx) { this.opts.onPress?.(cx); cx.stop_propagation(); }
 
-  /** One block of the text (main.js renderBlock without its notes and toolbar).
-   *  @param {Block} b @param {number} i @param {boolean} first @param {Page} page @param {Theme} t @returns {Element} */
+  /** @param {Block} b @param {number} i @param {boolean} first @param {Page} page @param {Theme} t @returns {Element} */
   renderBlock(b, i, first, page, t) {
-    const r = roles(t), id = `dt-${page.serial}-${i}`, heading = b.kind === "heading";
-    const html = HTML.test(page.item.req.file ?? "") && !b.markdown;
+    const heading = b.kind === "heading";
     return div().w_full().min_w(0).pl(b.level * 20).pt(!heading ? 3 : first ? 6 : 22).pb(heading ? 6 : 3)
-      .child(b.kind === "choice" ? this.renderChoice(b, i, page, t)
-        : div().when(b.kind === "table", (el) => el.p(10).rounded(RADIUS.control).bg(r.sunken))
-          .when(b.kind === "quote", (el) => el.text_color(r.ink2))
-          .on_mouse_down("left", (_e, cx) => this.pressText(cx))
-          .child((html ? TextView.html(id, b.html ?? b.src) : TextView.markdown(id, b.markdown ?? b.src)).selectable(true)));
-  }
-
-  /** A ```choice block to read; it is answered in the full review. @param {Block} b @param {number} i @param {Page} page
-   *  @param {Theme} t @returns {Element} */
-  renderChoice(b, i, page, t) {
-    const r = roles(t);
-    const picked = page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [];
-    return v_flex().w_full().gap(10).py(4)
-      .child(h_flex().w_full().gap(8).items_baseline()
-        .child(div().flex_1().min_w(0).font_semibold().whitespace_normal().child(b.question ?? ""))
-        .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(b.multi ? "Pick any" : "Pick one")))
-      .child(h_flex().w_full().flex_wrap().gap(6).children((b.options ?? []).map((o, oi) =>
-        choiceChip(t, `dt-chip-${i}-${oi}`, o.label, picked.includes(o.label), { open: false, sz: this.sz, tooltip: o.description }))));
+      // A ```choice block is answered in the full review.
+      .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: this.sz, readOnly: true,
+        picked: page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [] })
+        : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, onPress: (cx) => this.pressText(cx) }));
   }
 
   /** @param {Annotation} a @param {QueueItem} item @param {Theme} t @returns {Element} */
   renderNote(a, item, t) {
-    const r = roles(t), color = kindColor(a.type, t), [ic, label] = NOTE[a.type] ?? NOTE.comment;
-    const quote = a.type === "choice" ? a.question : a.quote;
-    const text = a.type === "choice" ? (a.picked ?? []).join(", ") || a.text : a.text;
-    return v_flex().id(`dt-note-${a.id}`).relative().w_full().gap(5).pl(14).pr(12).py(8).rounded(RADIUS.card).bg(r.surface)
-      .border_1().border_color(r.line).overflow_hidden()
-      .child(rail(color))
-      .child(h_flex().w_full().gap(8).items_center().text_size(this.sz(TYPE.xs))
-        .child(h_flex().flex_none().gap(5).items_center().text_color(color).font_semibold().child(icon(ic, 12)).child(label))
-        .child(div().flex_1().min_w(0).truncate().text_color(r.ink3)
-          .child([a.file && fileLabel(a.file, item.req.file, undefined), since(a.created ?? Date.now())].filter(Boolean).join(" · "))))
-      .when(!!quote, (el) => el.child(div().pl(8).border_l_2().border_color(r.line).text_size(this.sz(TYPE.sm)).italic()
-        .text_color(r.ink2).whitespace_normal().when(a.type === "delete", (q) => q.line_through()).child(clip(plain(quote), 200))))
-      .when(!!text?.trim(), (el) => el.child(div().text_size(this.sz(TYPE.md)).whitespace_normal()
-        .when(a.type === "replace", (e) => e.px(8).py(4).rounded(RADIUS.control - 1).bg(tint(color, FILL))).child(text.trim())));
+    const type = NOTE_KINDS[a.type] ? a.type : "comment", quote = a.type === "choice" ? a.question : a.quote;
+    const text = ((a.type === "choice" && (a.picked ?? []).join(", ")) || a.text)?.trim();
+    return noteCard(`dt-note-${a.id}`, type, t, { sz: this.sz, readOnly: true, label: a.type === "general" ? "On the whole document" : undefined,
+      meta: [a.file && fileLabel(a.file, item.req.file, undefined), since(a.created ?? Date.now())].filter(Boolean).join(" · "),
+      quote: quote ? quoteLine(clip(plain(quote), 200), t, this.sz(TYPE.sm)).when(a.type === "delete", (q) => q.line_through()) : null,
+      body: text ? [div().text_size(this.sz(TYPE.md)).whitespace_normal()
+        .when(a.type === "replace", (e) => e.px(8).py(4).rounded(RADIUS.control - 1).bg(tint(kindColor(a.type, t), FILL))).child(text)] : [] });
   }
 
-  /** How it ended; null while it hasn't, or when nobody knows (removed first). Wording as in main.js renderResult.
-   *  @param {QueueItem} item @param {Theme} t @returns {Outcome | null} */
-  outcomeOf(item, t) {
+  /** How it ended; null while it hasn't, or when nobody knows (removed first). @param {QueueItem} item @param {Theme} t @returns {Ending | null} */
+  endingOf(item, t) {
     if (item.needsYou) return null;
-    const r = roles(t), who = whoOf(item), plan = (item.req.kind ?? "plan") === "plan", d = item.decision, s = item.sent;
-    // These leave no time of their own: `at` is when it was asked.
-    const asked = `Asked ${since(item.req.created)}`, when = since(item.at);
-    const late = d && d.decision !== "dismissed" ? " Your answer came after that, and didn't reach it." : "";
-    /** @param {Color} color @param {string} ic @param {string} title @param {string} body @param {Partial<Outcome>} [more] @returns {Outcome} */
-    const out = (color, ic, title, body, more = {}) => ({ color, ic, title, body, when, rows: [], md: "", ...more });
-    switch (item.state) {
-      case "answered": {
-        const { answers = {}, notes = {} } = d?.decision === "answer" ? d : {};
-        return out(r.ok, "check", "Answered", `${who} has your answer.`,
-          { rows: Object.entries(answers).map(([label, text]) => ({ label, text, note: notes[label] })) });
-      }
-      case "clarify": {
-        const { asks = {}, picks = {} } = d?.decision === "clarify" ? d : {};
-        return out(r.comment, "help", "Sent back to explain", `${who} will explain the options in a document, and you pick there.`,
-          { rows: [...new Set([...Object.keys(asks), ...Object.keys(picks)])].map((q) => ({ label: q, text: asks[q] ?? "", note: picks[q] && `Leaning towards: ${picks[q]}` })) });
-      }
-      case "approved": {
-        const notes = d?.decision === "approve" ? d.notes ?? "" : "";
-        return out(r.ok, "check", `${plan ? "Plan approved" : "Approved"}${notes ? " with notes" : ""}`,
-          notes ? `${who} has your notes.` : plan ? `${who} can start.` : `${who} can continue.`, { md: notes });
-      }
-      case "changes": return out(r.comment, "send", plan ? "Changes requested" : "Feedback sent",
-        plan ? `${who} will revise the plan.` : `${who} has your feedback.`, { md: d?.decision === "deny" ? d.feedback ?? "" : "" });
-      case "sent": return out(r.ok, "send", s?.savedTo ? `Saved ${plural(s.count ?? 1, "note")} to ${base(s.savedTo)}` : s?.count ? `Sent ${plural(s.count, "note")}` : "Feedback sent",
-        s?.savedTo ? "No agent was there to send them to." : `${who} has your feedback.`, { md: (d?.decision === "deny" ? d.feedback : null) ?? s?.md ?? "" });
-      case "read": return out(r.ok, "check", "Read", "You marked it as read.");
-      case "dismissed": return out(r.ink3, "x", "Dismissed", "Closed without a decision.");
-      case "replaced": return out(r.ink3, "pencil", "Replaced", `A newer ${plan ? "version of this plan" : item.req.kind === "choice" ? "question" : "version"} took its place.${late}`, { when: asked });
-      case "interrupted": return out(r.ink3, "x", "No longer waiting", `${who} stopped waiting for this.${late}`, { when: asked });
-      case "orphaned": return out(r.ink3, "x", "Agent gone", `${who} is no longer running, so an answer would reach nobody.`, { when: asked });
-      default: return null;
+    const { state, decision: d, sent } = item;
+    const notes = (d?.decision === "approve" && d.notes) || "", feedback = (d?.decision === "deny" && d.feedback) || "";
+    const o = outcomeOf(state, t, { who: whoOf(item), kind: item.req.kind ?? "plan", notes: !!notes, sent });
+    if (!o) return null;
+    /** @type {Ending} */
+    const end = { ...o, when: since(item.at), rows: [], md: state === "approved" ? notes : state === "changes" ? feedback : state === "sent" ? feedback || (sent?.md ?? "") : "" };
+    if (state === "answered" && d?.decision === "answer") end.rows = Object.entries(d.answers ?? {}).map(([label, text]) => ({ label, text, note: d.notes?.[label] }));
+    if (state === "clarify" && d?.decision === "clarify") {
+      const { asks = {}, picks = {} } = d;
+      end.rows = [...new Set([...Object.keys(asks), ...Object.keys(picks)])].map((q) => ({ label: q, text: asks[q] ?? "", note: picks[q] && `Leaning towards: ${picks[q]}` }));
     }
+    // These leave no time of their own: `at` is when it was asked.
+    if (state === "replaced" || state === "interrupted" || state === "orphaned") end.when = `Asked ${since(item.req.created)}`;
+    if ((state === "replaced" || state === "interrupted") && d && d.decision !== "dismissed") end.body += " Your answer came after that, and didn't reach it.";
+    return end;
   }
 
-  /** @param {Outcome} o @param {Page} page @param {Theme} t @returns {Element} */
+  /** @param {Ending} o @param {Page} page @param {Theme} t @returns {Element} */
   renderOutcome(o, page, t) {
     const r = roles(t);
     const part = () => v_flex().w_full().gap(3).pt(10).border_t_1().border_color(r.line);
-    return v_flex().id("dt-outcome").relative().w_full().gap(10).pl(16).pr(14).py(12).rounded(RADIUS.card).bg(tint(o.color, FILL)).overflow_hidden()
-      .child(rail(o.color))
-      .child(h_flex().w_full().gap(12).items_center()
-        .child(div().flex_none().text_color(o.color).child(icon(o.ic, 16)))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(h_flex().w_full().gap(8).items_baseline()
-            .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(o.title))
-            .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(o.when)))
-          .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(o.body))))
-      .children(o.rows.map((row) => part()
-        .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.label))
-        .when(!!row.text, (el) => el.child(div().text_size(this.sz(TYPE.md)).font_medium().whitespace_normal().child(row.text)))
-        .when(!!row.note, (el) => el.child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.note)))))
-      .when(!!o.md.trim(), (el) => el.child(part().text_size(this.sz(TYPE.sm)).on_mouse_down("left", (_e, cx) => this.pressText(cx))
-        .child(TextView.markdown(`dt-${page.serial}-out`, o.md).selectable(true))));
+    const more = o.rows.map((row) => part()
+      .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.label))
+      .when(!!row.text, (el) => el.child(div().text_size(this.sz(TYPE.md)).font_medium().whitespace_normal().child(row.text)))
+      .when(!!row.note, (el) => el.child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.note))));
+    if (o.md.trim()) more.push(part().text_size(this.sz(TYPE.sm)).on_mouse_down("left", (_e, cx) => this.pressText(cx))
+      .child(TextView.markdown(`dt-${page.serial}-out`, o.md).selectable(true)));
+    return outcomeCard(o, t, { sz: this.sz, when: o.when, more, readOnly: true }).id("dt-outcome");
   }
 
   /** What can be done about it: the ways out on the left, the one main action last on the right. None once it's removed.

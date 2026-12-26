@@ -1,4 +1,4 @@
-// What the review does: notes, sending, deciding, following links, closing; and the launcher (main.js without props).
+// What the review does: notes, sending, deciding, following links, closing; and the launcher (launcher.js).
 //   node --test herdr-peruse/test/reader.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ async function write(r, block, kind, text) {
   await r.copy.send(`blk-${block}`, "on_hover", true);
   await r.copy.click(`tb-${kind}-${block}`);
   await r.host.advance(100);
-  r.copy.view.editing.state.set_value(text);
+  r.copy.view.reader.editing.state.set_value(text);
   await r.copy.click("pr-e-save");
 }
 const short = (list) => list.map(({ id, block, type, quote, text }) => [id, block, type, quote, text]);
@@ -34,13 +34,13 @@ review("notes: written, edited, left empty, and removed; each lands in the draft
   await host.advance(20);
   assert.deepEqual(short(r.read("draft.json")), [["n1", 0, "comment", "# Move search", "Why?"], ["n2", 3, "delete", "1. Build the index", ""], ["n3", 5, "replace", "2. Switch the readers", "2. Later"]]);
   await copy.click("note-n1");
-  copy.view.editing.state.set_value("Because");
+  copy.view.reader.editing.state.set_value("Because");
   await copy.key("cmd-enter");
   await copy.click("rm-n2");
   await host.advance(20);
   assert.deepEqual(short(r.read("draft.json")).map((n) => [n[0], n[4]]), [["n1", "Because"], ["n3", "2. Later"]]);
   await write(r, 0, "comment", "Next");
-  assert.equal(copy.view.anns.at(-1).id, "n4", "an id is never used again");
+  assert.equal(copy.view.reader.anns.at(-1).id, "n4", "an id is never used again");
 });
 
 let out = "";
@@ -54,7 +54,7 @@ review("Use copied text narrows the quote, and only to text in the block", { her
   }
   out = "is checked";
   await copy.click("pr-e-copied");
-  assert.equal(copy.view.editing.quote, "is checked", "the text as it reads, without its markdown");
+  assert.equal(copy.view.reader.editing.quote, "is checked", "the text as it reads, without its markdown");
 });
 
 review("a choice block: one pick, or several, and off again", {}, async (r, copy, host) => {
@@ -72,7 +72,7 @@ review("a choice block: one pick, or several, and off again", {}, async (r, copy
 
 review("Approve asks what to do with notes; the menu's keys and rows", { props: FLOAT, files: draft }, async (r, copy, host) => {
   await copy.key("cmd-shift-enter");
-  assert.equal(copy.view.approveMenu, true);
+  assert.equal(copy.view.reader.approveMenu, true);
   assert.equal(r.read("decision.json"), null);
   await host.advance(300);
   await copy.click("pr-am-notes");
@@ -87,8 +87,7 @@ review("Approve asks what to do with notes; the menu's keys and rows", { props: 
 });
 
 review("Approve, discarding the notes", { files: draft }, async (r, copy, host) => {
-  copy.view.approve(copy.cx);
-  await host.settle();
+  await copy.key("cmd-shift-enter");
   await copy.click("pr-am-discard");
   await host.advance(20);
   assert.deepEqual(Object.keys(r.read("decision.json")), ["decision", "at"]);
@@ -96,12 +95,12 @@ review("Approve, discarding the notes", { files: draft }, async (r, copy, host) 
 
 review("Request changes: with nothing to say it opens a global note, whose text is then sent", {}, async (r, copy, host) => {
   await copy.key("cmd-enter");
-  assert.equal(copy.view.editing.type, "general");
-  copy.view.editing.state.set_value("Slower");
+  assert.equal(copy.view.reader.editing.type, "general");
+  copy.view.reader.editing.state.set_value("Slower");
   await host.advance(300);
   await copy.key("cmd-enter");
   await host.advance(300);
-  assert.equal(copy.view.editing, null);
+  assert.equal(copy.view.reader.editing, null);
   assert.equal(await copy.key("cmd-enter"), true);
   await host.advance(20);
   const d = r.read("decision.json");
@@ -109,12 +108,16 @@ review("Request changes: with nothing to say it opens a global note, whose text 
   assert.match(d.feedback, /^# Plan Feedback[^]*Slower/);
 });
 
-review("⌘↵ that arrives twice counts once", { files: draft }, async (_r, copy) => {
-  const calls = [];
-  copy.view.deny = () => calls.push(1);
+review("⌘↵ that arrives twice counts once: it saves the note, and doesn't send it as well", { files: draft }, async (r, copy, host) => {
+  await copy.click("note-n1");
   await copy.key("cmd-enter");
   await copy.key("ctrl-enter");
-  assert.equal(calls.length, 1);
+  await host.advance(20);
+  assert.deepEqual([copy.view.reader.editing, r.read("decision.json")], [null, null]);
+  await host.advance(300);
+  await copy.key("cmd-enter");
+  await host.advance(20);
+  assert.equal(r.read("decision.json").decision, "deny");
 });
 
 review("a decision made elsewhere is shown, and never overwritten", {}, async (r, copy, host) => {
@@ -134,7 +137,7 @@ review("Dismiss lets the agent go on, and closes", { props: FLOAT }, async (r, c
 });
 
 review("Esc: the note, the menu, the selection, then later, which is told once", { props: FLOAT, files: draft }, async (r, copy, host) => {
-  const v = copy.view;
+  const v = copy.view.reader;
   await copy.click("note-n1");
   await copy.key("escape");
   assert.deepEqual([v.editing, v.selected], [null, "n1"]);
@@ -170,7 +173,7 @@ const LIVE = [{ ...AGENT }];
 review("Send that fails keeps the notes; an agent on a prompt isn't typed at", { req: doc(), files: draft, herdr: { exec: async () => ({ code: 1, stdout: "", stderr: "no such terminal" }) }, agents: LIVE }, async (r, copy, host) => {
   await copy.click("pr-send");
   assert.match(host.did.notes.at(-1).body, /Could not send: no such terminal/);
-  assert.equal(copy.view.anns.length, 9);
+  assert.equal(copy.view.reader.anns.length, 9);
   LIVE[0].status = "blocked";
   copy.draw();
   await copy.click("pr-send");
@@ -196,9 +199,13 @@ review("Copy puts the feedback on the clipboard", { files: draft }, async (_r, c
   assert.equal(host.did.notes.at(-1).body, "Feedback copied.");
 });
 
-review("Done reading marks it read; with notes it says no", { req: doc(), props: FLOAT }, async (r, copy, host) => {
+/** What the mod still waits for a bound command with. */
+const told = [];
+const commands = { nextCommand: () => new Promise((r) => told.push(r)) };
+review("Done reading marks it read; with notes it says no", { req: doc(), props: FLOAT, herdr: commands }, async (r, copy, host) => {
   await write(r, 0, "comment", "Hm");
-  copy.view.done(copy.cx);
+  told.pop()("done");
+  await host.settle();
   assert.match(host.did.notes.at(-1).body, /Send or delete your notes first/);
   await copy.click("rm-n1");
   await copy.click("pr-done");
@@ -211,7 +218,7 @@ review("Done reading marks it read; with notes it says no", { req: doc(), props:
 review("a changed file: notes follow their text, or go stale and come back", { req: doc(), files: draft }, async (r, copy, host) => {
   host.write("docs/plan.md", "New first.\n\n" + PLAN.replace("> It must not go down.", ""));
   await host.advance(50);
-  const by = () => Object.fromEntries(copy.view.anns.map((a) => [a.id, [a.block, !!a.stale]]));
+  const by = () => Object.fromEntries(copy.view.reader.anns.map((a) => [a.id, [a.block, !!a.stale]]));
   assert.deepEqual([by().n1, by().n5, by().n9], [[2, false], [null, true], [1, false]]);
   assert.deepEqual(r.read("draft.json").find((a) => a.id === "n5").stale, true);
   host.write("docs/plan.md", PLAN);
@@ -223,12 +230,12 @@ review("links: a page in place with notes of its own, Back, and a note that lead
   await r.link("b-0-1", "notes.md");
   assert.match(copy.text(), /Back.*From there\./);
   await write(r, 0, "comment", "Here");
-  assert.equal(copy.view.anns.at(-1).file, host.at("docs/notes.md"));
+  assert.equal(copy.view.reader.anns.at(-1).file, host.at("docs/notes.md"));
   await copy.click("pr-back");
   assert.equal(copy.get("pr-back"), undefined);
   await r.link("b-0-1", "notes.md");
   await copy.click("side-n1");
-  assert.deepEqual([copy.view.hopFile, copy.view.editing.ann], [null, "n1"]);
+  assert.deepEqual([copy.view.reader.hopFile, copy.view.reader.editing.ann], [null, "n1"]);
   await r.link("b-0-1", "none.md");
   assert.match(host.did.notes.at(-1)?.body ?? "", /Can't open .*none\.md/);
   await r.link("b-0-1", "https://example.com");
@@ -239,21 +246,21 @@ review("a reply: a newer one waits while there are notes, until it is asked for"
   before: (h) => h.write("data/peruse/replies/term1.json", { text: "First.", at: 1 }) }, async (r, copy, host) => {
   host.write("data/peruse/replies/term1.json", { text: "Second.", at: 2 });
   await host.advance(20);
-  assert.equal(copy.view.blocks[0].src, "Second.");
+  assert.equal(copy.view.reader.blocks[0].src, "Second.");
   await write(r, 0, "comment", "Hm");
   host.write("data/peruse/replies/term1.json", { text: "Third.", at: 3 });
   await host.advance(20);
-  assert.equal(copy.view.blocks[0].src, "Second.");
+  assert.equal(copy.view.reader.blocks[0].src, "Second.");
   await copy.click("pr-newer");
   await host.advance(20);
-  assert.deepEqual([copy.view.blocks[0].src, copy.view.anns[0].stale], ["Third.", true]);
+  assert.deepEqual([copy.view.reader.blocks[0].src, copy.view.reader.anns[0].stale], ["Third.", true]);
 });
 
 review("two agents in the tab: the ▾ changes which one gets the notes", { req: null, agents: [AGENT, { ...AGENT, address: "term2", focused: false }],
   props: (h) => ({ kind: "file", file: h.at("docs/plan.md"), pane: "p1", tab: "t1" }) }, async (_r, copy) => {
-  assert.equal(copy.view.target, "term1");
+  assert.equal(copy.view.reader.target, "term1");
   await copy.click("pr-target");
-  assert.equal(copy.view.target, "term2");
+  assert.equal(copy.view.reader.target, "term2");
 });
 
 review("a decision form: Submit needs every answer; a draft saved elsewhere comes in", { req: { kind: "choice", questions: QS } }, async (r, copy, host) => {
@@ -263,7 +270,7 @@ review("a decision form: Submit needs every answer; a draft saved elsewhere come
   assert.match(host.did.notes.at(-1).body, /1 of 2 answered/);
   host.write("data/peruse/rv-a/draft.json", { choice: { picks: [[0], [1]], other: ["", ""], otherOn: [false, false], notes: ["", ""], unclear: ["", ""] } });
   await host.advance(20);
-  assert.equal(copy.view.choice.answered, 2);
+  assert.equal(copy.view.reader.choice.answered, 2);
   await copy.click("pr-submit");
   await host.advance(20);
   const { at: _at, ...d } = r.read("decision.json");
@@ -278,26 +285,25 @@ review("Explain first sends the questions back", { req: { kind: "choice", questi
 
 review("the settings and the sidebar open and close, and saved settings apply at once", {}, async (_r, copy, host) => {
   await copy.click("pr-side-toggle");
-  assert.equal(copy.view.showSide, false);
+  assert.equal(copy.view.reader.showSide, false);
   await copy.click("pr-settings");
-  assert.ok(copy.view.settings && !copy.get("pr-doc"));
+  assert.ok(copy.view.reader.settings && !copy.get("pr-doc"));
   await copy.click("pr-settings");
-  assert.ok(!copy.view.settings && copy.get("pr-doc"));
+  assert.ok(!copy.view.reader.settings && copy.get("pr-doc"));
   host.write("data/peruse/config.json", { ui: { contentWidth: 900 } });
   await host.advance(20);
-  assert.equal(copy.view.cfg.ui.contentWidth, 900);
+  assert.equal(copy.view.reader.cfg.ui.contentWidth, 900);
 });
 
-const told = [];
-review("bound commands do what the buttons do", { files: draft, herdr: { nextCommand: () => new Promise((r) => told.push(r)) } }, async (r, copy, host) => {
+review("bound commands do what the buttons do", { files: draft, herdr: commands }, async (r, copy, host) => {
   const say = async (/** @type {string} */ c) => { told.pop()(c); await host.advance(20); };
   await say("sidebar");
-  assert.equal(copy.view.showSide, false);
+  assert.equal(copy.view.reader.showSide, false);
   await say("general");
-  assert.equal(copy.view.editing.type, "general");
+  assert.equal(copy.view.reader.editing.type, "general");
   await copy.key("escape");
   await say("settings");
-  assert.ok(copy.view.settings);
+  assert.ok(copy.view.reader.settings);
   await say("settings");
   await say("deny");
   assert.equal(r.read("decision.json").decision, "deny");

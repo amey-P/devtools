@@ -905,7 +905,7 @@ const set = async (n, copy, form, field, i, v) => { copy.within(() => { form()[f
 
 test("the inbox and the full review of one decision keep each other's changes", async (t) => {
   const n = await acting(t, { fill: (h) => { ask(h, "rv-1", 50, { questions: TWO }); } });
-  const full = await beside(n, "rv-1"), here = () => n.view.detail.page.form, there = () => full.view.choice;
+  const full = await beside(n, "rv-1"), here = () => n.view.detail.page.form, there = () => full.view.reader.choice;
   await set(n, full, there, "notes", 0, "a note");
   n.copy.within(() => here().pick(0, 0, n.copy.cx));
   await n.host.settle();
@@ -926,7 +926,7 @@ test("a save over a draft it hasn't seen keeps what is there, in both views", as
     const full = await beside(n, "rv-1");
     n.host.state.deaf = true; // neither has heard
     n.host.write(`${SPOOL}/rv-1/draft.json`, { choice: { notes: ["theirs"] } });
-    const copy = which === "inbox" ? n.copy : full, form = () => (which === "inbox" ? n.view.detail.page.form : full.view.choice);
+    const copy = which === "inbox" ? n.copy : full, form = () => (which === "inbox" ? n.view.detail.page.form : full.view.reader.choice);
     copy.within(() => form().pick(0, 0, copy.cx));
     await n.host.advance(1000);
     const { picks, notes } = file(n, "rv-1", "draft").choice;

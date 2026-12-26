@@ -58,7 +58,7 @@ test("the review: a sent file is live and keeps its text when the file goes; a d
     writeFileSync(file, "a = 1\n\nb = 2\n");
     const req = JSON.parse(host.read("data/peruse/rv-doc/request.json"));
     host.write("data/peruse/rv-doc/request.json", { ...req, kind: "doc", mode: "send", file, content: "old" });
-    const doc = (await host.open({ id: "rv-doc", float: true, overlay: "o" })).view;
+    const doc = (await host.open({ id: "rv-doc", float: true, overlay: "o" })).view.reader;
     assert.equal(doc.text, "a = 1\n\nb = 2\n");
     assert.deepEqual(doc.blocks.map((b) => b.kind), ["code", "code"]);
     assert.equal(doc.error, null);
@@ -66,7 +66,7 @@ test("the review: a sent file is live and keeps its text when the file goes; a d
     await doc.reloadContent(null, true);
     assert.equal(doc.error, `Can't read ${file}.`);
     assert.equal(doc.blocks.length, 2);
-    const plan = (await host.open({ id: "rv-plan", float: true, overlay: "o2" })).view;
+    const plan = (await host.open({ id: "rv-plan", float: true, overlay: "o2" })).view.reader;
     assert.equal(plan.text, "# Plan");
     assert.equal(plan.status, "open");
   } finally { host.close(); }

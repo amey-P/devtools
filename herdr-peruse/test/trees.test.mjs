@@ -38,7 +38,7 @@ const REVIEWS = {
   "plan-notes": [{ files: draft }],
   "plan-notes-narrow": [{ files: draft, width: 600 }, (r) => r.copy.click("pr-side-toggle")],
   "plan-preview": [{ files: draft }, (r) => r.copy.click("pr-tabs-preview")],
-  "plan-approve-menu": [{ files: draft }, async (r) => { r.copy.view.approve(r.copy.cx); await r.host.advance(300); }],
+  "plan-approve-menu": [{ files: draft }, async (r) => { await r.copy.key("cmd-shift-enter"); await r.host.advance(300); }],
   "plan-editor-new": [{ files: draft }, async (r) => { await r.copy.send("blk-7", "on_hover", true); await r.copy.click("tb-comment-7"); await r.host.advance(300); }],
   "plan-editor-partial": [{ files: draft }, async (r) => { await r.copy.click("note-n1"); await r.host.advance(300); }],
   "plan-editor-delete": [{}, async (r) => { await r.copy.send("blk-7", "on_hover", true); await r.copy.click("tb-delete-7"); await r.host.advance(300); }],

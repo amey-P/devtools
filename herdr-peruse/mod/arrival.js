@@ -1,5 +1,5 @@
 // Arrival routing: where a review that arrives on its own goes. Pure helpers, no imports, so Node can test them
-// alongside the mod (main.js) and the bridge. The rule under "auto": a waiting review opens as soon as the person is
+// alongside the mod (launcher.js) and the bridge. The rule under "auto": a waiting review opens as soon as the person is
 // in its workspace (its exact space id); every other one waits on the pill. Arrival and switching workspaces are the
 // same event (pill.js openDue). A request without req.space is never due, so it waits on the pill.
 
@@ -73,7 +73,7 @@ export const STALE_MS = 1500;
  *  @param {{ closed: boolean, age: number, closing: boolean }} n `age`: ms since its last beat */
 export const isLive = ({ closed, age, closing }) => !closed && !closing && age < STALE_MS;
 
-/** Display names by agent app (same as ui.js AGENT_NAMES; duplicated here because arrival.js has no imports).
+/** Display names by agent app (same as util.js AGENT_NAMES; duplicated here because arrival.js has no imports).
  *  @type {Record<string, string | undefined>} */
 const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
 /** Kind names for a pill row. @type {Record<string, string | undefined>} */

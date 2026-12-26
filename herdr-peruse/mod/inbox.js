@@ -364,7 +364,7 @@ export class Inbox {
     // Enter in the search field can arrive twice: as a key and as its submit.
     if (this.opening || item.removed) return;
     this.opening = true;
-    // The pill's left click rule (ui.js openReviewPlaced, target "origin"): go to the review; if it is already
+    // The pill's left click rule (spool.js openReviewPlaced, target "origin"): go to the review; if it is already
     // open (a split/tab pane, or a floating window) reuse that instead of opening a duplicate.
     try { await openReviewPlaced(item.id, item.req, this.cfg ?? (await readConfig()), { target: "origin" }); }
     catch (e) { notify({ title: "Review inbox", body: `Could not open: ${e?.message ?? e}`, level: "error" }); }

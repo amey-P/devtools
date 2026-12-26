@@ -32,7 +32,7 @@
 //   cancelled      the caller stopped waiting (interrupted, or a newer request replaced this one)
 // Replies: <herdr-app home>/data/peruse/replies/<terminal>.json  {agent, text, at}  (agent hooks write it)
 //
-// States (mod/ui.js readReview; the review inbox lists them): pending (decision mode, no decision.json, no cancelled),
+// States (mod/spool.js readReview; the review inbox lists them): pending (decision mode, no decision.json, no cancelled),
 // draft / open (send mode, with / without unsent notes), approved, changes, answered, clarify, sent, dismissed, replaced, interrupted.
 // Closing an undecided review (✕, Esc) is "later": nothing is written but seen.json, and the caller keeps waiting.
 // Only Dismiss (decision.json "dismissed") lets the caller fall back to its own prompt.

@@ -1,11 +1,11 @@
 // The arrival notch: reviews that came in while the person was on another workspace wait here instead of opening
-// over their work. The launcher (main.js launch) marks them meta.json {pill: true} and opens this as one frameless
+// over their work. The launcher (launcher.js) marks them meta.json {pill: true} and opens this as one frameless
 // window at the top centre of the Herdr window (props {pill: true}, key "peruse-notch"). The window has a fixed
 // width and no height, so it is as tall as the shape inside: a near-black body flush with the top edge, with a
 // concave shoulder on each side, that springs between sizes (arrival.js notchSize). It is opened once; while it
 // lives it follows the spool by itself (notchLive).
 //
-// Collapsed with one review: click (or ctrl-shift-r, main.js runLauncher) goes to the review: its workspace, tab
+// Collapsed with one review: click (or ctrl-shift-r, launcher.js) goes to the review: its workspace, tab
 // and pane, and the review there (reusing a review that is already open). Right-click opens it here, in the current
 // space/window, without leaving where the person is. ✕: later, they wait in the review inbox.
 // Collapsed with several: it shows the newest plus +N; clicking it or +N opens it into a list, newest first
@@ -53,7 +53,7 @@ export async function onPill() {
 }
 
 /** Opens the waiting reviews that are due where the person is now (arrival.js dueHere): quietly, in place. Run on
- *  arrival (main.js runLauncher) and when the person switches workspace (Pill). Idempotent: opening rewrites
+ *  arrival (launcher.js) and when the person switches workspace (Pill). Idempotent: opening rewrites
  *  meta.json without `pill`, so a review opens once. Returns the reviews still waiting.
  *  @param {import("./types").ReviewConfig} cfg @returns {Promise<ReviewRecord[]>} */
 export async function openDue(cfg) {

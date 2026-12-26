@@ -1,7 +1,7 @@
 // The inbox's rules as pure functions (no herdr, gpui or fs): what's in the queue, its order, filters, counts, where
 // the selection goes, and how what's on disk now joins what's on screen. inbox.js only draws the result.
 //
-// Records in: ui.js readReview()'s, with `live` set by the caller, plus `who` (agent name) and `where`
+// Records in: spool.js readReview()'s, with `live` set by the caller, plus `who` (agent name) and `where`
 // ("space › tab") for search, and `silent`: its terminal runs, but no agent in it reports to Herdr.
 //
 // Items out (QueueItem): the newest record of a version group, plus

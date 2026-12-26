@@ -50,7 +50,7 @@ test("for comparison, a decision form's text field stops the press before anythi
     title: "Pick", content: "", file: null, session: null, version: 1, created: host.state.now,
     questions: [{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] });
   const copy = await host.open({ id: "rv-ask" });
-  copy.view.choice.toggleOther(0, copy.cx); // picks Other, which makes its field
+  copy.view.reader.choice.toggleOther(0, copy.cx); // picks Other, which makes its field
   await host.advance(500);
   copy.draw();
   const field = walk(copy.tree).find((n) => n.node.tag === "Input.new");

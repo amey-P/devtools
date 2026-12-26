@@ -1,5 +1,5 @@
 // Review settings for node (the bridge, the agent hooks, the installer). The rules live in ../config-core.js and the
-// defaults in ../config.defaults.json; the mod reads the same files (ui.js readConfig).
+// defaults in ../config.defaults.json; the mod reads the same files (config.js readConfig).
 //
 // File: <herdr-app home>/data/peruse/config.json, nested like the defaults, holding only what differs from them:
 //   window   place "float" | "right" | "down" | "tab" · width / height (px, or a share of the window up to 1) · focus · arrive "auto" | "pill" | "open" | "inbox"

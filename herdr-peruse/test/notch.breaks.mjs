@@ -29,5 +29,5 @@ export default [
   ["rows come in together", "rows come in", ["motion.js", "export const STAGGER = 30;", "export const STAGGER = 0;"]],
   ["rows go at once", "before it is taken away", ["pill.js", "this.motion.wait(EXIT.duration + 100)", "20"]],
   ["reduced motion ignored", "reduced motion", ["motion.js", "LAB.reduced ?? options.reduce_motion === true", "false"]],
-  ["Peruse's old motion setting is dropped", "reduced motion", ["ui.js", 'raw.ui?.motion === "reduced"', "false"]],
+  ["Peruse's old motion setting is dropped", "reduced motion", ["config.js", 'raw.ui?.motion === "reduced"', "false"]],
 ];

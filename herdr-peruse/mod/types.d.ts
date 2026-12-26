@@ -48,7 +48,7 @@ export interface Annotation {
 /** theme(): color name → hex color. */
 export type Theme = Record<string, import("gpui-kit").Color>;
 
-// ---- settings (config-core.js, ui.js readConfig) -----------------------------------------------------------
+// ---- settings (config-core.js, config.js readConfig) -----------------------------------------------------------
 
 /** A text setting: one string, or an array of lines (config-core text() joins them). */
 export type Text = string | string[];
@@ -87,14 +87,14 @@ export interface Prompts {
   pi: { planMode: Text; planOff: Text };
 }
 
-/** The settings in effect (ui.js readConfig(): config-core merge() of the defaults and config.json). */
+/** The settings in effect (config.js readConfig(): config-core merge() of the defaults and config.json). */
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
   ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean };
   plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
   web?: { enabled: boolean; port: number };
-  /** null only when config.defaults.json can't be read (ui.js FALLBACK). */
+  /** null only when config.defaults.json can't be read (config.js FALLBACK). */
   prompts: Prompts | null;
 }
 
@@ -164,7 +164,7 @@ export interface SentRecord { at: number; md: string; to: string | null; count?:
 export type ReviewState =
   | "pending" | "orphaned" | "draft" | "open" | "approved" | "changes" | "answered" | "clarify" | "sent" | "read" | "dismissed" | "replaced" | "interrupted";
 
-/** One review as ui.js readReview() returns it. The inbox adds `live` and `versions` afterwards. */
+/** One review as spool.js readReview() returns it. The inbox adds `live` and `versions` afterwards. */
 export interface ReviewRecord {
   id: string;
   dir: string;
