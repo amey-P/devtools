@@ -75,6 +75,56 @@ export async function writeConfig(cfg) {
   await fs.writeFile(configPath(), JSON.stringify(next, null, 2) + "\n");
   return next;
 }
+/** config.json as it stands, for writing over: empty when there is no file, and it throws rather than let a file
+ *  that can't be read or parsed be replaced.
+ *  @returns {Promise<Record<string, any>>} */
+export async function readConfigForWrite() {
+  if (!(await fs.exists(configPath()))) return {};
+  const text = await fs.readFile(configPath(), "utf8");
+  if (!text.trim()) return {};
+  let raw = null;
+  try { raw = JSON.parse(text); } catch {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("config.json isn't valid JSON: nothing is saved until you fix or delete it");
+  return raw;
+}
+/** The settings screen's writes. Each re-reads config.json, changes it and writes it, one after another, so a change
+ *  made elsewhere (another window, the CLI) is kept. Each resolves to the settings then in effect.
+ *  The queue belongs to the caller: a closed window's pending calls never settle, and would stall a shared one. */
+export function configWriter() {
+  /** @type {Promise<unknown>} */
+  let tail = Promise.resolve();
+  /** @param {(defaults: any, cfg: any) => any} change @returns {Promise<ReviewConfig>} */
+  const write = (change) => {
+    const done = tail.then(async () => {
+      const d = await configDefaults();
+      // Without the defaults every prompt would look like "not different from the default" and be dropped.
+      if (!d.prompts) throw new Error("config.defaults.json can't be read: reinstall the mod");
+      const raw = await readConfigForWrite();
+      const next = core.toFile(d, change(d, core.merge(d, raw)), raw);
+      await fs.mkdir(`${appHome()}/data/peruse`, { recursive: true }).catch(() => {});
+      await fs.writeFile(configPath(), JSON.stringify(next, null, 2) + "\n");
+      return /** @type {ReviewConfig} */ (core.merge(d, next));
+    });
+    tail = done.catch(() => {});
+    return done;
+  };
+  return {
+    /** Sets one setting. Text that reads like the default's is stored as the default itself (so not at all).
+     *  @param {string} path @param {unknown} value */
+    save: (path, value) => write((d, cfg) => {
+      const def = core.get(d, path);
+      const isText = typeof def === "string" || Array.isArray(def);
+      const v = isText && core.text(/** @type {any} */ (value)) === core.text(def) ? def : value;
+      const why = core.problem(d, path, v);
+      if (why) throw new Error(why);
+      return core.set(cfg, path, v);
+    }),
+    /** Every setting back to its default. */
+    reset: () => write((d) => core.merge(d, {})),
+    /** Resolves once everything asked for so far is done. */
+    idle: () => tail,
+  };
+}
 export const fillText = core.text;
 /** Text sizes scaled by the `ui.textSize` setting: sizes are designed for 13px text; 0 (the default) leaves them.
  *  @param {ReviewConfig | null} cfg @returns {(n: number) => number} */
