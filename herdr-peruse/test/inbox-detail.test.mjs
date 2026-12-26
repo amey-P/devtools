@@ -41,7 +41,9 @@ async function open(t) {
   t.after(() => rmSync(mod, { recursive: true, force: true }));
   cpSync(MOD, mod, { recursive: true });
   writeFileSync(join(mod, "main.js"), VIEW);
-  const host = await load(mod, { name: "peruse" });
+  // The agent of every review put here runs, unless a test ends it.
+  const agents = [];
+  const host = await load(mod, { name: "peruse", herdr: { agents: () => agents } });
   t.after(() => host.close());
   const copy = await host.open();
   const { view } = copy, { detail } = view;
@@ -57,6 +59,7 @@ async function open(t) {
   };
   const at = (id) => join(host.home, SPOOL, id);
   const put = (id, req = {}, files = {}) => {
+    agents.push({ address: `t-${id}` });
     for (const [name, v] of Object.entries(files)) host.write(`${SPOOL}/${id}/${name}`, v);
     host.write(`${SPOOL}/${id}/request.json`, { id, kind: "plan", mode: "decision", agent: "pi", terminal: `t-${id}`, title: `Title of ${id}`, content: "", file: null,
       session: id, version: 1, created: Date.now() - 32 * MIN, parent: { app: "pi", space_name: "studio", tab_name: "export", name: null }, ...req });
@@ -70,7 +73,7 @@ async function open(t) {
   const show = (it) => act(() => detail.show(it, copy.cx));
   /** Shown, loaded and at rest. */
   const see = async (it) => { await show(it); await host.advance(1000); return copy.text(); };
-  return { host, copy, view, detail, fields, put, item, act, show, see, at,
+  return { agents, host, copy, view, detail, fields, put, item, act, show, see, at,
     update: (it) => act(() => detail.update(it, copy.cx)), body: () => copy.text(copy.get("dt-body")),
     textViews: () => walk(copy.tree).filter(({ node }) => node.tag.startsWith("TextView")).map(({ node }) => node) };
 }
@@ -356,6 +359,36 @@ test("answered elsewhere, a newer version, removed: said above it, with the cont
   assert.match(d.copy.text(d.copy.get("dt-banner")), /No longer available/);
   assert.deepEqual(d.textViews().map(srcOf), ["New text"]);
   assert.ok(!d.copy.get("dt-footer") && !d.copy.get("dt-go"));
+});
+
+test("answered elsewhere with what was picked here: nothing is left unsent", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS });
+  const it = await d.item("rv-q");
+  await d.see(it);
+  await d.copy.click("cho-0-1");
+  await d.copy.click("cho-1-2");
+  await d.update({ ...it, state: "answered", needsYou: false, fate: "answered", decision: { decision: "answer", at: Date.now(), answers: { "Which database?": "SQLite", "Which checks?": "Speed" } } });
+  assert.match(d.body(), /Answered/);
+  assert.doesNotMatch(d.body(), /not sent/);
+});
+
+test("a document on a file follows the file while it is shown, and is drawn whole however it grows", async (t) => {
+  const d = await open(t);
+  const path = d.host.at("docs/a.md"), long = (n) => Array.from({ length: n }, (_, i) => `Paragraph ${i}`).join("\n\n");
+  d.host.write("docs/a.md", "Short");
+  d.put("rv-d", { kind: "doc", mode: "send", file: path });
+  d.put("rv-b", { content: "Text" });
+  await d.see(await d.item("rv-d"));
+  d.host.write("docs/a.md", long(143));
+  await d.host.settle();
+  assert.equal(d.textViews().length, 143);
+  await d.see(await d.item("rv-b"));
+  const reads = [];
+  d.host.state.onFile = (_c, p) => { reads.push(p); };
+  d.host.write("docs/a.md", "Later");
+  await d.host.advance(5000);
+  assert.deepEqual([reads, d.textViews().map(srcOf)], [[], ["Text"]]);
 });
 
 test("under its row it doesn't repeat the row", async (t) => {

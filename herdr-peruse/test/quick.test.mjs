@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const HOME = mkdtempSync(join(tmpdir(), "peruse-quick-"));
 process.env.HERDR_APP_HOME = HOME;
-const { isQuick, draftBlocksQuick, canQuick, QuickAnswer, AnswerCard, Hold, HOLD_MS, GUARD_MS, FATES, cardFate, notBusy, submit } = await import("../mod/quick.js");
+const { isQuick, draftBlocksQuick, canQuick, QuickAnswer, AnswerCard, Hold, HOLD_MS, GUARD_MS, FATES, cardFate, mergeDraft, notBusy, saveChoice, submit } = await import("../mod/quick.js");
 const { buildDecision, writeDecision } = await import("../mod/bin/web.mjs");
 
 const opts = (...labels) => labels.map((label) => ({ label }));
@@ -397,4 +397,33 @@ test("the review being answered is never opened on its own", () => {
   const list = [{ id: "a" }, { id: "b" }];
   assert.deepEqual(notBusy(list, "a"), [{ id: "b" }]);
   assert.deepEqual(notBusy(list, null), list);
+});
+
+test("two forms of one decision join question by question: only what this one changed goes over the disk", () => {
+  const many = { ...q2, multiSelect: true };
+  const d = (o) => ({ picks: [[], []], other: ["", ""], otherOn: [false, false], notes: ["", ""], unclear: ["", ""], ...o });
+  const base = d({ notes: ["old", ""] });
+  assert.deepEqual(mergeDraft([q1, many], base, d({ picks: [[0], []], notes: ["old", ""] }), d({ notes: ["theirs", ""], unclear: ["", "why?"] })),
+    d({ picks: [[0], []], notes: ["theirs", ""], unclear: ["", "why?"] }));
+  assert.deepEqual(mergeDraft([q1, many], base, d(), d({ notes: ["old", "x"] })).notes, ["", "x"], "a cleared note stays cleared");
+  // Pick one: never an option and Other together; the text is kept, switched off. Pick any: both stand.
+  const typed = d({ other: ["Redis", "Disk"], otherOn: [true, true] });
+  assert.deepEqual(mergeDraft([q1, many], d(), d({ picks: [[1], [2]] }), typed), d({ picks: [[1], [2]], other: ["Redis", "Disk"], otherOn: [false, true] }));
+  assert.deepEqual(mergeDraft([q1], null, { picks: [[1]] }, null), { picks: [[1]], other: [""], otherOn: [false], notes: [""], unclear: [""] });
+});
+
+test("saving a form joins what is there, tries once more when it changes in between, and never over what it can't read", async () => {
+  let disk = JSON.stringify({ choice: { notes: ["theirs"] } }), sneak = JSON.stringify({ choice: { notes: ["later"] } });
+  const io = { readText: async () => disk, writeText: async (_p, text, was) => {
+    if (sneak) { disk = sneak; sneak = null; }
+    if (was !== disk) throw new Error("stale");
+    disk = text;
+  } };
+  const saved = await saveChoice("p", [q1], null, { picks: [[1]] }, io);
+  assert.deepEqual([saved.picks, saved.notes], [[[1]], ["later"]]);
+  assert.deepEqual(JSON.parse(disk), { choice: saved });
+  assert.equal(await saveChoice("p", [q1], null, { picks: [[0]] }, { ...io, still: () => false }), null);
+  disk = "{ half";
+  await assert.rejects(saveChoice("p", [q1], null, { picks: [[0]] }, io));
+  assert.equal(disk, "{ half");
 });

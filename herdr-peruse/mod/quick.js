@@ -44,6 +44,51 @@ export function draftBlocksQuick(draft) {
   return [c?.other, c?.notes, c?.unclear].some((list) => Array.isArray(list) && list.some((s) => typeof s === "string" && s.trim()));
 }
 
+/** Two forms of one decision, joined question by question: what `mine` changed since `base` (what that form last read
+ *  or wrote), over `theirs` (what is on disk now). Always whole, in ChoiceForm.toDraft()'s shape.
+ *  @param {Question[]} questions @param {ChoiceDraft | null} base @param {ChoiceDraft | null} mine @param {ChoiceDraft | null} theirs
+ *  @returns {Required<ChoiceDraft>} */
+export function mergeDraft(questions, base, mine, theirs) {
+  /** @type {Required<ChoiceDraft>} */
+  const out = { picks: [], other: [], otherOn: [], notes: [], unclear: [] };
+  questions.forEach((q, i) => {
+    const at = (/** @type {ChoiceDraft | null} */ d) => {
+      const p = d?.picks?.[i];
+      return { picks: Array.isArray(p) ? [...p].sort((a, b) => a - b) : [], other: d?.other?.[i] ?? "", otherOn: d?.otherOn?.[i] ?? false,
+        notes: d?.notes?.[i] ?? "", unclear: d?.unclear?.[i] ?? "" };
+    };
+    const was = at(base), here = at(mine), there = at(theirs);
+    const picked = String(here.picks) !== String(was.picks), typed = here.other !== was.other, turned = here.otherOn !== was.otherOn;
+    // Pick one: an option and Other rule each other out, so the answer is taken from one side.
+    const answered = !q.multiSelect && (picked || typed || turned);
+    out.picks.push(picked || answered ? here.picks : there.picks);
+    out.otherOn.push(turned || typed || answered ? here.otherOn : there.otherOn);
+    out.other.push(typed ? here.other : there.other);
+    out.notes.push(here.notes !== was.notes ? here.notes : there.notes);
+    out.unclear.push(here.unclear !== was.unclear ? here.unclear : there.unclear);
+  });
+  return out;
+}
+
+/** Saves a form as the review's draft.json, joined with what another view saved there. Rejects when it can't, or when
+ *  what is there can't be read.
+ *  @param {string} path @param {Question[]} questions @param {ChoiceDraft | null} base @param {ChoiceDraft} mine
+ *  @param {{ readText: (path: string) => Promise<string | null>, writeText: (path: string, text: string, expected: string | null) => Promise<unknown>,
+ *    still?: () => boolean }} io  in the mod: readTextFile and writeTextFile. `still`: asked just before writing
+ *  @returns {Promise<Required<ChoiceDraft> | null>} what is there now; null when `still` said no */
+export async function saveChoice(path, questions, base, mine, io) {
+  for (let last = false; ; last = true) {
+    try {
+      const was = await io.readText(path);
+      const draft = was === null ? mergeDraft(questions, null, mine, null) : mergeDraft(questions, base, mine, choiceOf(JSON.parse(was)));
+      if (io.still && !io.still()) return null;
+      const text = JSON.stringify({ choice: draft });
+      if (text !== was) await io.writeText(path, text, was);
+      return draft;
+    } catch (e) { if (last) throw e; } // someone wrote it in between: once more, over that
+  }
+}
+
 export class QuickAnswer {
   /** `questions`: ones isQuick() accepted. `savedDraft`: the parsed draft.json, or null.
    *  @param {Question[]} questions @param {unknown} savedDraft */

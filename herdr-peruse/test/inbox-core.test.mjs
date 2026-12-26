@@ -262,6 +262,14 @@ test("arrivals: the shown version deleted, leaving an older one", () => {
   assert.deepEqual([item.id, item.removed, item.newer], ["v2", true, undefined]);
 });
 
+test("arrivals: the shown version deleted, with a newer one there: it is offered, and taken when asked for", () => {
+  const shown = open(version("v1", "pending", 1));
+  const selected = shown[0].key, now = [version("v2", "pending", 2)];
+  const out = merge(shown, now, { selected });
+  assert.deepEqual([out.items[0].id, out.items[0].removed, out.items[0].newer.id, out.unshown], ["v1", true, "v2", 1]);
+  assert.deepEqual(ids(merge(out.items, now, { selected, hold: false }).items), ["v2"]);
+});
+
 test("arrivals: inputs are left alone", () => {
   const shown = open(rec("a"), rec("b"));
   const latest = queue(resolved("a", NOW));
