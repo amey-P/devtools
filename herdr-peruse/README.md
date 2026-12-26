@@ -106,12 +106,35 @@ Chrome and text stay grey. Colour appears only where it means something: amber f
 green for replacements and approvals, and the theme accent for the one main button. Each colour shows as a thin rail
 beside what it marks, sometimes with a light tint. Point at a block and a small toolbar (Comment, Delete, Replace)
 appears at its top-right corner, inside the block, so moving onto it never leaves the block. Buttons,
-chips and rows dip a pixel when you press them. The web page (`peruse web`) draws from the same roles, in light and
+chips and rows dip a pixel when you press them. A review with no agent to show wears its kind's icon in the header.
+The web page (`peruse web`) draws from the same roles, in light and
 dark, and honours *reduce motion*.
 
 Motion stays out of the way. What you do many times a minute (the block toolbar on hover, the note editor, a new
 note) appears almost at once. The sidebar slides, the result card fades in once you decide (it is the confirmation:
 no toast on top), and a floating window fades out as it closes. Nothing bounces or keeps pulsing.
+
+## Wide mode
+
+The wide button in the header (or the `peruse.wide` command) lets the text fill the window instead of stopping at
+`ui.contentWidth`. It switches this review only; **Wide by default** (`ui.wide`, off) sets how reviews open. The same
+block stays at the top while the text reflows.
+
+- In a split or tab the column widens in place.
+- A floating window is replaced by a larger one (about 94% × 90% of Herdr), and back again, keeping your notes, place,
+  sidebar and linked page. It doesn't count as putting the review off.
+- The button waits while a note is being written or notes are being sent, and in a pane whose text already fills it.
+  Decision forms and the inbox have no wide mode.
+
+## Code blocks, callouts and task lists
+
+- **Code** is highlighted, with its language and, on hover, a copy button. TypeScript takes JavaScript's colours; a
+  language Herdr can't colour is plain text. Diffs tint added and removed lines. Font, size and colours are on the
+  settings window's **Code** tab.
+- A code block with a note on only part of it shows the tint without colours. Code nested in a list item isn't
+  highlighted.
+- **Callouts** (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) draw as a titled, tinted card, and **task
+  list** items (`- [ ]`, `- [x]`) with a read-only checkbox. Notes still quote the markdown as written.
 
 ## Read and annotate
 
@@ -343,15 +366,21 @@ starts, its commit ends with a `Bead: <id>` trailer, and its issue closes with t
 
 ## Settings
 
-Click **⚙** in a review's header (or in the inbox), or pick "Peruse settings" in the command palette, to open the settings. Edits stay a draft until **Save** (⌘S).
-**Revert** undoes them, **Reset all** goes back to the defaults, and each changed field has its own *reset*. Saving
-updates every open review and the inbox straight away. To bind a key, add `mod.open {"name": "peruse-settings"}` to
-`keys.json`, or bind the `peruse.settings` command inside a review.
+Click **⚙** in a review's header (or in the inbox), or pick "Peruse settings" in the command palette, to open the
+settings. There is no Save button. A switch or a choice saves at once; a field you type in saves when you leave it, on
+Enter (one-line fields), on ⌘S, on a tab change and when the window closes. A value that isn't allowed is never saved,
+and its row says why. Each save writes that one setting onto the file as it is now, and open reviews and the inbox
+update straight away. Each changed setting has its own *reset*; **Reset all** asks first. Inside a review the header
+keeps ✕ but drops the Approve and Send buttons until you go back to the document.
+
+To bind a key, add `mod.open {"name": "peruse-settings"}` to `keys.json`, or bind the `peruse.settings` command inside
+a review.
 
 | Tab | What it sets |
 |---|---|
-| **Window** | where reviews open (floating, split right/down, tab), floating size, focus, how a review arrives (open here and pill elsewhere, always a pill, open at once, wait in the inbox) |
-| **Appearance** | font (any installed family), text size, document and sidebar width, sidebar default, reading time, motion |
+| **Window** | where reviews open (`window.place`), how one arrives (`window.arrive`), keyboard focus, floating size |
+| **Reading** | font, text size, document and sidebar width, sidebar default, reading time, wide by default |
+| **Code** | code font (`ui.codeFont`; empty is Herdr's), code text size (`ui.codeSize`; 0 follows the text size) and colours (`ui.codeTheme`: `herdr`, `github`, `one`, `catppuccin`, `grey`), with a preview |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from
@@ -375,7 +404,8 @@ so editors complete and check it. You can edit it by hand:
 - A value of the wrong type or out of range is ignored; the default is used. The old flat keys (`place`, `width`,
   `height`, `focus`, `arrive`) still work and move under `window` on the next save.
 - Changes apply to the next review and the next decision (Claude's hook reads them on each plan; pi on its next turn).
-- `ui.textSize` 0 means the default reading size (15px). Code blocks keep the theme's code font.
+- `ui.textSize` 0 means the default reading size (15px). Code blocks have their own font and size (`ui.codeFont`,
+  `ui.codeSize`); inline code keeps Herdr's code font.
 
 From the command line:
 
