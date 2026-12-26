@@ -254,6 +254,62 @@ review("a note begun while the notes are being saved keeps this window", { props
   assert.deepEqual([host.did.opened, host.did.notes, v.moving, !!v.editing], [[], [], false, true]);
 });
 
+review("the new window records itself, should the old one go before it could", { props: FLOAT, name: KEY, mounts: () => true, files: { "meta.json": { overlay: "o", pane: null } } }, async (r, copy, host) => {
+  let held = 0;
+  host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith("meta.json") && !held++ ? new Promise(() => {}) : undefined);
+  await copy.click("pr-wide");
+  await host.advance(50);
+  assert.ok(held > 0);
+  assert.deepEqual(r.read("meta.json"), { overlay: host.did.opened.at(-1).id, pane: null });
+});
+
+review("closed while its notes are being saved, it is put off, and no window opens", { props: FLOAT }, async (r, copy, host) => {
+  let go = () => {};
+  host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith("draft.json") ? new Promise((r) => { go = () => r(undefined); }) : undefined);
+  await copy.click("pr-wide");
+  assert.ok(await closed(r, copy, host));
+  go();
+  await host.advance(50);
+  assert.deepEqual(host.did.opened, []);
+});
+
+review("the next normal window after a wide one is centred; the one after that keeps its place", { props: FLOAT, name: KEY, mounts: () => true }, async (r, copy, host) => {
+  await copy.click("pr-wide");
+  host.write("data/peruse/config.json", { window: { arrive: "open" } });
+  for (const [id, at] of [["rv-b", NORMAL_AT], ["rv-c", undefined]]) {
+    host.write(`data/peruse/${id}/request.json`, { id, kind: "plan", mode: "decision", agent: "pi", terminal: "term1", title: "T", content: PLAN, created: 1 });
+    host.write(`data/peruse/.float/${id}`, "");
+    const before = host.did.opened.length;
+    await host.open({ overlay: `launcher-${id}` });
+    await host.advance(1000);
+    const spec = host.did.opened.at(-1);
+    assert.deepEqual([spec.props.id, spec.width, spec.at], [id, 0.6, NORMAL_AT]);
+    assert.equal(host.did.opened.length - before, at ? 2 : 1, "only the first has to be put in place");
+  }
+});
+
+/** Zoomed in, sizes from Herdr's events are that much larger than those a mod writes. */
+review("zoomed in, the side space goes by the room there really is", { herdr: { settings: () => ({ zoom: 1.5, font_family: "Mono" }) } }, async (r, copy) => {
+  const v = copy.view.reader;
+  v.width = 1400;
+  assert.equal(v.edge, 0);
+  v.width = 2100;
+  assert.equal(v.edge, 40);
+});
+
+review("where the text already fills the pane the button waits, until there is room", {}, async (r, copy) => {
+  const width = (/** @type {number} */ w) => copy.send("pr-doc", "on_size_change", { width: w, height: 700 });
+  await width(700);
+  assert.match(copy.get("pr-wide").styles.tooltip[0], /already fills/);
+  await copy.click("pr-wide", { inert: true });
+  await width(1000); // the pane grew, or the sidebar closed
+  await copy.click("pr-wide");
+  assert.equal(copy.view.reader.wide, true);
+  await width(700);
+  await copy.click("pr-wide"); // from wide there is always a way back
+  assert.equal(copy.view.reader.wide, false);
+});
+
 review("a file: same window, and what changed on disk meanwhile is there, at the same block", { req: null, props: (h) => ({ kind: "file", file: h.at("docs/plan.md"), ...FLOAT }), mounts: () => true }, async (r, copy, host) => {
   await layout(copy, NARROWER);
   copy.view.reader.docScroll.y = 800; // block 3

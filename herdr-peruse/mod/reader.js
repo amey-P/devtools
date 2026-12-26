@@ -30,7 +30,7 @@
 import { TextareaState, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import {
-  agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile, closeOverlay, window, writeTextFile,
+  agents, panes, focused, appHome, home, exec, hc, notify, nextCommand, watchFolder, readTextFile, closeOverlay, window, writeTextFile, settings,
 } from "herdr";
 import { splitBlocks } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
@@ -45,7 +45,7 @@ import { addNote, editNote, holds, isRepeat, lastId, pickOption, reanchor, remov
 import { approve, clarify, deny, done, send, submitChoice } from "./finish.js";
 import { mergeDraft, saveChoice } from "./quick.js";
 import { Settings } from "./settings.js";
-import { openInboxAction, openReviewWindow, fileKey, openWindow, recordOwnPane, replyKey, spool } from "./spool.js";
+import { openInboxAction, openReviewWindow, fileKey, openWindow, recordOwnPane, replyKey, spool, writeMeta } from "./spool.js";
 import { agentNameOf, base, readJson, store } from "./util.js";
 import { createGate } from "./visible.js";
 
@@ -85,7 +85,9 @@ export class Reader {
     /** Set when this window replaced a floating one that went wide or back. @type {Carried | null} */
     this.from = p.from ?? null;
     this.wide = !!this.from?.wide;     // the text fills the window (load() reads ui.wide)
-    this.moving = false;               // a window that replaces this one is opening
+    this.moving = false;               // on its way to being replaced by another window
+    this.replaced = false;             // that window has been opened
+    this.docWidth = 0;                 // of the document area
     /** The text's width on its way: `from` for a frame, then `to`. @type {{ from: number, to: number, on: boolean } | null} */
     this.easing = null;
     /** What stays at the top of the view while the text reflows, until `quiet`. @type {(Spot & { quiet: number }) | null} */
@@ -150,6 +152,8 @@ export class Reader {
       // A failed load says so instead of showing "Loading…" for good.
       try { await this.load(); }
       catch (e) { this.error = `Couldn't open this review: ${e?.message ?? e}`; this.status = "cancelled"; this.req = null; this.launch = null; cx.notify(); return; }
+      // The window this one replaced may be gone before it could write this.
+      if (this.from && this.id) await writeMeta(this.id, { overlay: this.overlay, pane: null });
       if (this.id && this.status === "open") this.markSeen({ opened_at: Date.now() });
       if (this.held) this.settle(cx, QUIET_MS);
       cx.notify();
@@ -209,12 +213,13 @@ export class Reader {
   }
 
   async close() {
+    this.closing = true; // a reopen still saving its notes stops there
     const settings = this.settings?.release();
     this.editing?.state.release();
     this.choice?.release();
     // Closed without a decision: later. The agent keeps waiting and the review stays in the inbox
     // (Dismiss is the way to let the agent fall back to its own prompt). Replaced by a wider window isn't closed.
-    if (!this.moving && this.status === "open" && this.id) await this.markSeen({ deferred_at: Date.now() });
+    if (!this.replaced && this.status === "open" && this.id) await this.markSeen({ deferred_at: Date.now() });
     await settings;
   }
 
@@ -744,7 +749,16 @@ export class Reader {
   /** Whether it can be switched at all: not a decision form, and not a floating window about to go. */
   get canWiden() { return this.status !== "loading" && !this.choice && !this.settings && !this.closing && (this.status === "open" || !this.floating); }
   /** Why it can't be switched just now; null when it can. @returns {string | null} */
-  get wideWaits() { return this.editing ? "Save or cancel the note first" : this.sending ? "Wait until your notes are sent" : null; }
+  get wideWaits() { return this.editing ? "Save or cancel the note first" : this.sending ? "Wait until your notes are sent"
+    : this.fills ? "The text already fills this pane" : null; }
+  /** Whether a pane's text is as wide as it gets, wide or not. */
+  get fills() { return !this.floating && !this.wide && this.docWidth > 0 && this.textWidth(this.docWidth, true) <= this.textWidth(this.docWidth, false); }
+  /** The document area has a new width: redraws when that changes what the wide button can do. @param {number} width @param {Context} cx */
+  docSized(width, cx) {
+    const was = this.fills;
+    this.docWidth = width;
+    if (this.fills !== was) cx.notify();
+  }
 
   /** Wide or back to normal, for this review only. A pane's text widens in place; Herdr can't resize an open window, so a
    *  floating one is replaced by another. @param {Context | AsyncContext} cx */
@@ -757,7 +771,7 @@ export class Reader {
       let why = null;
       try { if (await this.reopen()) { cx.timer.after(100, () => closeOverlay(this.overlay)); return; } } // still here: it had another key
       catch (e) { why = e?.message ?? String(e); }
-      this.moving = false;
+      this.moving = this.replaced = false;
       if (why) notify({ title: "Peruse", body: `Couldn't change the window's size: ${why}`, level: "error" });
       cx.notify();
     });
@@ -773,6 +787,7 @@ export class Reader {
     }
     if (!this.canWiden || this.wideWaits) return false;
     const from = this.carried(), at = { pane: this.pane, tab: this.tab };
+    this.replaced = true; // Herdr may close this one before the call returns
     const opened = this.launch ? openWindow(this.launch.kind === "file" ? fileKey(this.launch.file) : replyKey(this.tab), { ...this.launch, ...at }, this.cfg, { from }) : await openReviewWindow(this.id, this.req, this.cfg, { ...at, from });
     if (!opened) throw new Error("Herdr opened no window");
     return true;
@@ -790,10 +805,10 @@ export class Reader {
       page: back.length ? { file: this.hopFile, serial: this.pageSerial, blocks: this.blocks, back: back.map((e, i) => (i ? e : { ...e, savedBlocks: [] })) } : null };
   }
 
-  /** The text's width in a document area `room` px wide, wide or not. @param {number} room */
-  textWidth(room) { return this.wide ? room - 2 * this.edge : Math.min(this.cfg?.ui?.contentWidth ?? 720, room); }
+  /** The text's width in a document area `room` px wide, wide or not. @param {number} room @param {boolean} [wide] */
+  textWidth(room, wide = this.wide) { return wide ? room - 2 * this.edge : Math.min(this.cfg?.ui?.contentWidth ?? 720, room); }
   /** The space left at each side of wide text: none, then a little more as the window gets very wide. */
-  get edge() { return Math.round(Math.min(64, Math.max(0, (this.width - 1000) / 10))); }
+  get edge() { return Math.round(Math.min(64, Math.max(0, (this.width / (Number(settings().zoom) || 1) - 1000) / 10))); }
 
   /** Switches in place: the width eases, and what is at the top of the view stays there.
    *  @param {Context | AsyncContext} cx */

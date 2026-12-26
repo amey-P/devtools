@@ -61,7 +61,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
      h_flex#pr-approve-more bg("#7c91a81a") flex_none items_center justify_center ml(1) opacity(0.4) rounded_r(6) h(28) w(24) text_color("#7c91a8") text_size(9) tooltip("Save or cancel the note first") [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
       "▾"
  h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
-  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) on_size_change:
    v_flex#row-head gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full on_size_change:
     v_flex gap(3) pl(32)
      div text_color("#04b321") text_size(11)

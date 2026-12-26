@@ -41,18 +41,22 @@ function centred(width, height) {
   } catch {}
 }
 
+/** The keys whose last window was wide (every copy of the mod shares this). @type {Set<string>} */
+const wasWide = new Set();
+
 /** Opens a review's floating window at its size; every review window opens here. Normally it goes where its key's last
- *  window was. A wide one is centred, and so is one that replaces another (`from`): in the old place it could hang off an
- *  edge. @param {string} key @param {Record<string, unknown>} props @param {Sizes} cfg
+ *  window was. A wide one is centred, and so is one that replaces another (`from`) or follows a wide one: the
+ *  old place is wrong for its size. @param {string} key @param {Record<string, unknown>} props @param {Sizes} cfg
  *  @param {{ wide?: boolean, from?: Carried }} [o] @returns {string} the overlay id, empty when nothing opened */
 export function openWindow(key, props, cfg, { from, wide = from ? from.wide : !!cfg.ui?.wide } = {}) {
   const { width, height } = wide ? WIDE_WINDOW : cfg.window;
-  const at = wide || from ? centred(width, height) : undefined;
+  const at = wide || from || wasWide.has(key) ? centred(width, height) : undefined;
   const open = () => openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true, ...(from ? { from } : {}) }, key, width, height, ...(at ? { at } : {}) });
   const id = open();
-  // One that replaces a window under the same key takes its place, whatever `at` says. So it is closed and opened again;
-  // the old window goes only once a new one could open.
-  if (!id || !at) return id;
+  if (!id) return id;
+  if (wide) wasWide.add(key); else wasWide.delete(key);
+  if (!at) return id;
+  // Seen in Herdr: a window that replaces one under its key keeps the old place, but closed and opened again in one turn it lands at `at`.
   closeOverlay(id);
   return open();
 }

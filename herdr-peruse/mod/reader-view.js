@@ -348,6 +348,7 @@ function renderDoc(v, t) {
   scrollTo(v, rows);
   if (v.held) holdPlace(v, rowList);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
+    .on_size_change((s, cx) => v.docSized(s.width / (Number(settings().zoom) || 1), cx))
     // While the width eases, the rows have it in px and leave this space themselves.
     .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
     // The person's own scrolling wins.
