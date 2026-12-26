@@ -7,7 +7,9 @@
 //
 //   items      what is listed (inbox-core QueueItems); `latest`: the disk as last read; `unshown`: the N of "N new"
 //   sel        the selected item's key: it outlives a new version, a reorder and a reload
+//   stays      the selected item stays listed while it is selected, though a reload renamed it out of the filter
 //   side       "list" | "detail": which side the keys go to
+//   peek       nothing waits, and the person opened a row all the same: it has its right side
 //   searching  the search field has the keyboard
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ScrollHandle } from "gpui-base";
@@ -41,6 +43,8 @@ const ALONE = 640;
 const FILTERS_W = 440;
 /** How long a closing window waits, at most, for the right side's writes. */
 const FLUSH_MS = 2000;
+/** The outcomes to move on from; after any other the person still has something to do or to read here. */
+const SETTLED = ["answered", "clarify", "read", "dismissed", "discarded"];
 /** Under its row the detail takes this share of the list's height, so the row stays in view with it. */
 const UNDER_ROW = 0.62;
 
@@ -100,8 +104,11 @@ export class Inbox {
     this.searching = false;
     /** @type {string | null} */
     this.sel = null;
+    /** @type {string | null} */
+    this.stays = null;
     /** @type {"list" | "detail"} */
     this.side = "list";
+    this.peek = false;
     /** What the right side was last given. @type {{ key: string, id: string } | null} */
     this.shown = null;
     /** The row the last single click was on. @type {string | null} */
@@ -122,7 +129,8 @@ export class Inbox {
       refocusList: () => { this.searching = false; this.h.focus(); },
       onPress: (cx) => { this.goSide("detail"); this.searching = false; cx.notify(); },
       onShowNewer: (key, cx) => this.showNewer(key, cx),
-      onOutcome: (key, outcome) => this.onOutcome(key, outcome),
+      onOutcome: (key, outcome, id) => this.onOutcome(key, outcome, id),
+      onTouch: () => { this.moved++; },
       openFull: (item) => { this.open(item); },
       goToAgent: (item) => this.goToAgent(item),
     }, cx);
@@ -210,9 +218,11 @@ export class Inbox {
 
   /** Joins the disk with what is listed, then settles the selection and gives it to the right side. Call it after
    *  anything that changes the queue, the filter, the search or the selection.
-   *  @param {Context | AsyncContext} cx @param {{ hold?: boolean, auto?: boolean }} [o] hold false: shows what was held
-   *  back; auto: the person didn't ask for this */
-  settle(cx, { hold = true, auto = false } = {}) {
+   *  @param {Context | AsyncContext} cx @param {{ hold?: boolean, auto?: boolean, filtered?: boolean }} [o] hold false:
+   *  shows what was held back; auto: the person didn't ask for this; filtered: they changed what is listed */
+  settle(cx, { hold = true, auto = false, filtered = false } = {}) {
+    const { sel: was, quiet } = this;
+    if (filtered) this.stays = null;
     // Twice at most: a selection that moved lets go of the place its old row was holding.
     for (let i = 0; i < 2; i++) {
       const { items, unshown } = mergeArrivals(this.items, this.latest, { hold, selected: this.sel });
@@ -222,6 +232,12 @@ export class Inbox {
       if (sel === this.sel) break;
       this.sel = sel;
     }
+    // The first to wait on an idle inbox.
+    if (quiet && !this.selected?.needsYou) this.sel = nextWaiting(null, this.visible)?.key ?? this.sel;
+    this.stays = this.sel;
+    if (this.selected?.needsYou) this.peek = false;
+    // What the person had selected isn't any more, and they didn't do that.
+    if (this.sel !== was) { auto = true; this.reveal(); }
     const item = this.quiet ? null : this.selected;
     if (item?.key !== this.shown?.key) {
       this.side = "list";
@@ -233,10 +249,12 @@ export class Inbox {
     this.shown = item && { key: item.key, id: item.id };
   }
 
-  get visible() { return this.items.filter((x) => matches(x, this.filter, this.query)); }
+  get visible() { return this.items.filter((x) => x.key === this.stays || matches(x, this.filter, this.query)); }
   get selected() { return this.items.find((x) => x.key === this.sel) ?? null; }
-  /** Nothing waits on you: history only, with no right side. An item that was just dealt with elsewhere still says so. */
-  get quiet() { return !this.items.some((x) => x.needsYou) && !this.selected?.fate; }
+  get idle() { return !this.items.some((x) => x.needsYou); }
+  /** Nothing waits on you: history only, with no right side until a row is opened. An item that was just dealt with
+   *  elsewhere still says so. */
+  get quiet() { return this.idle && !this.peek && !this.selected?.fate; }
 
   /** @returns {Entry[]} */
   entries() {
@@ -279,7 +297,7 @@ export class Inbox {
   }
 
   /** @param {string} f @param {Context} cx */
-  setFilter(f, cx) { this.moved++; this.filter = f; this.settle(cx); this.reveal(); cx.notify(); }
+  setFilter(f, cx) { this.moved++; this.filter = f; this.settle(cx, { filtered: true }); this.reveal(); cx.notify(); }
 
   /** @param {string} q @param {Context} cx */
   setQuery(q, cx) {
@@ -287,7 +305,7 @@ export class Inbox {
     this.moved++;
     this.query = q;
     if (this.search && this.search.value() !== q) this.search.set_value(q);
-    this.settle(cx);
+    this.settle(cx, { filtered: true });
     this.reveal();
     cx.notify();
   }
@@ -300,6 +318,7 @@ export class Inbox {
 
   /** One row gives way to the version offered for it; what else is new still waits. @param {string} key @param {Context} cx */
   showNewer(key, cx) {
+    this.moved++;
     this.items = this.items.map((x) => (x.key === key && x.newer ? x.newer : x));
     this.settle(cx);
     this.reveal();
@@ -307,7 +326,13 @@ export class Inbox {
   }
 
   /** The person's keys go to this side. @param {"list" | "detail"} side */
-  goSide(side) { if (this.side !== side) this.moved++; this.side = side; }
+  goSide(side) { if (this.side !== side) this.moved++; this.side = side; this.detail.away(); }
+
+  /** Nothing waits, and the person wants to see the selected row all the same. @param {Context} cx */
+  openRight(cx) { if (this.quiet && this.selected) { this.peek = true; this.settle(cx); } }
+
+  /** Back to the centred list. @param {Context} cx */
+  closeRight(cx) { this.peek = false; this.focusList(); this.settle(cx); this.reveal(); }
 
   /** The search field takes the keyboard. Call it from a handler: the field is made on first use. @param {Context} cx */
   focusSearch(cx) {
@@ -323,7 +348,7 @@ export class Inbox {
     this.moved++;
     this.goSide("list");
     // It can take the keyboard only once it has been drawn.
-    cx.timer.after(30, () => this.search?.focus());
+    cx.timer.after(30, () => { if (this.searching) this.search?.focus(); });
     cx.notify();
   }
 
@@ -356,19 +381,20 @@ export class Inbox {
   }
 
   /** The right side settled an item, or couldn't: the list hears of it, and after a moment the next one waiting is
-   *  selected, unless the person has moved. @param {string} key @param {string} outcome */
-  onOutcome(key, outcome) {
+   *  selected, unless the person has moved. @param {string} key @param {string} outcome @param {string} id */
+  onOutcome(key, outcome, id) {
     const moved = this.moved;
     this.appear.acx?.spawn(async (cx) => {
       const shown = new Promise((r) => cx.timer.after(OUTCOME_MS, () => r()));
       await this.load(cx);
-      if (outcome === "failed" || outcome === "gone") return;
+      if (!SETTLED.includes(outcome)) return;
       await shown;
-      if (this.moved !== moved || this.sel !== key || this.closing || this.released || this.detail.asking) return;
+      if (this.moved !== moved || this.sel !== key || this.shown?.id !== id || this.closing || this.released || this.detail.asking) return;
       const next = nextWaiting(key, this.visible);
       // Something else waits, behind the filter or the search: this stays rather than jump to an old one.
-      if (!next && this.items.some((x) => x.needsYou && x.key !== key)) return;
+      if (!next && (this.selected?.newer?.needsYou || this.items.some((x) => x.needsYou && x.key !== key))) return;
       this.sel = next?.key ?? null;
+      this.peek = false;
       this.settle(cx, { auto: true });
       this.reveal();
       cx.notify();
@@ -383,7 +409,10 @@ export class Inbox {
     // Held down, a key only moves (or types): what it does, it does once.
     const once = this.searching || this.detail.typing ? /^(enter|cmd-enter|escape)$/.test(k) : !/^(up|down|j|k|home|end|tab|shift-tab)$/.test(k);
     if (this.closing || (e.is_held && once)) { cx.stop_propagation(); return; }
+    const form = this.detail.page?.form, focusing = form?.focusing;
     if (!this.key(k, cx)) return;
+    // It did something else than reach the field that was about to get the keyboard.
+    if (focusing && form.focusing === focusing) form.focusing = null;
     cx.stop_propagation();
     cx.notify();
   }
@@ -398,7 +427,10 @@ export class Inbox {
       else return false;
       return true;
     }
-    if (this.detail.asking && this.detail.onKey(k, cx)) return true;
+    if (this.detail.asking) {
+      if (this.detail.onKey(k, cx)) return true;
+      this.focusList(); // through the list, whichever side it was asked from
+    }
     if (this.side === "detail" || this.detail.typing) {
       const typing = this.detail.typing;
       if (this.detail.onKey(k, cx)) {
@@ -406,11 +438,13 @@ export class Inbox {
         return true;
       }
       if (this.detail.typing || (k !== "left" && k !== "escape")) return false;
-      this.focusList();
+      if (k === "escape" && this.peek && this.idle) this.closeRight(cx);
+      else this.focusList();
       return true;
     }
     if (/^([0-9]|cmd-enter)$/.test(k)) return !!this.shown && isDecision(this.selected) && this.detail.onKey(k, cx);
-    if (k === "escape") { if (this.query) this.setQuery("", cx); else this.closeWindow(); }
+    if (k === "enter" && this.detail.justAsked) return true;
+    if (k === "escape") { if (this.peek && this.idle) this.closeRight(cx); else if (this.query) this.setQuery("", cx); else this.closeWindow(); }
     else if (k === "down" || k === "j") this.move(1, cx);
     else if (k === "up" || k === "k") this.move(-1, cx);
     else if (k === "home") this.move(-Infinity, cx);
@@ -420,7 +454,7 @@ export class Inbox {
       this.setFilter(FILTERS[(i + (k === "tab" ? 1 : n - 1)) % n][0], cx);
     }
     else if (k === "enter") this.openSelected();
-    else if (k === "right" && this.shown) this.goSide("detail");
+    else if (k === "right" && this.selected) { this.openRight(cx); this.goSide("detail"); }
     else if (k === "/") this.focusSearch(cx);
     else if (k === "n" && this.unshown) this.showNew(cx);
     else return false;
@@ -469,7 +503,7 @@ export class Inbox {
           .child(div().truncate().text_size(TYPE.title).font_semibold().child("Review inbox"))
           .child(div().id("inbox-counts").truncate().text_size(TYPE.xs).text_color(r.ink2).child(says)))
         .when(this.width > 0, (el) => el.child(this.renderSearch(t)))
-        .child(h_flex().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
+        .child(h_flex().flex_none().gap(2).items_center().on_mouse_down("left", (_e, cx) => this.detail.pressed(cx))
           .child(btn("inbox-settings", t, { ic: "settings", tooltip: "Review settings", onClick: () => openOverlay(SETTINGS_WINDOW) }))
           .when(!!this.overlay, (el) => el.child(btn("inbox-close", t, { ic: "x", tooltip: "Close (esc)", onClick: () => this.closeWindow() })))))
       .child(h_flex().h(40).px(16).pb(10).gap(8).items_center()
@@ -495,7 +529,7 @@ export class Inbox {
       .when(!this.searching && !this.query, (el) => el.child(kbd("/", r.ink3)))
       .when(!!this.query, (el) => el.child(pressable(h_flex().id("inbox-search-clear").flex_none().size(18).items_center().justify_center().rounded(4)
         .cursor_pointer().text_color(r.ink3).hover((h) => h.text_color(r.ink)).tooltip("Clear the search")
-        .on_click((_e, cx) => this.setQuery("", cx))).child(icon("x", 11))));
+        .on_click((_e, cx) => { this.detail.away(); this.setQuery("", cx); })).child(icon("x", 11))));
   }
 
   /** The folder stopped being readable: what is listed may be out of date. @param {Theme} t @returns {Element} */
@@ -533,7 +567,15 @@ export class Inbox {
             : e.kind === "heading" ? this.renderHeading(e, mx, t) : this.renderEntry(e, mx, under, t))))
         .child(this.renderHints(t)))
       .when(two, (el) => el.child(this.rightBox(div().id("inbox-right").flex_1().min_w(0).h_full().border_l_1().border_color(r.line).bg(r.surface))
-        .child(this.detail.render(t, { narrow: false, focused: this.side === "detail" }))));
+        .child(this.detail.render(t, { narrow: false, focused: this.side === "detail" }))
+        .when(this.peek && !this.appear.is("under-row", GUARD_MS), (el) => this.guard(el.relative(), this.selected))));
+  }
+
+  /** Covers the right side just after it opened under the pointer: a double-click's second click must not land in it.
+   *  @template {Element} E @param {E} el @param {QueueItem} item @returns {E} */
+  guard(el, item) {
+    return el.child(div().id("inbox-guard").absolute().inset_0().on_mouse_down("left", stopPress)
+      .on_click((ev) => { if (ev.click_count >= 2) this.openClicked(item); }));
   }
 
   /** The right side's box: a press in it gives it the keys. @template {Element} E @param {E} el @returns {E} */
@@ -574,15 +616,13 @@ export class Inbox {
   renderEntry(e, mx, under, t) {
     if (!under || e.item.key !== this.sel) return this.renderRow(e, t).mx(mx);
     const r = roles(t);
-    // The rows moved under the pointer when this opened: a double-click's second click must not land in it.
     const guarded = !this.appear.is("under-row", GUARD_MS);
     return v_flex().id("inbox-open").mx(mx)
       .child(this.renderRow({ ...e, last: false }, t))
       .child(this.rightBox(div().id("inbox-under").relative().w_full().h(under).overflow_hidden().border_1().border_t_0().border_color(r.line).bg(r.surface)
         .when(e.last, (el) => el.rounded_b(RADIUS.card)))
         .child(this.detail.render(t, { narrow: true, focused: this.side === "detail" }))
-        .when(guarded, (el) => el.child(div().id("inbox-guard").absolute().inset_0().on_mouse_down("left", stopPress)
-          .on_click((ev) => { if (ev.click_count >= 2) this.openClicked(e.item); }))));
+        .when(guarded, (el) => this.guard(el, e.item)));
   }
 
   /** A double-click opens what its first click was on: selecting that may have moved the rows since.
@@ -609,6 +649,7 @@ export class Inbox {
         if (e.click_count >= 2) { this.openClicked(item); return; }
         this.clicked = item.key;
         this.select(item.key, cx);
+        this.openRight(cx);
       })
       // Which row the right side belongs to, in the accent while the list has the keys.
       .when(sel, (el) => el.child(rail(this.side === "list" ? r.primary : r.lineStrong)))
@@ -630,7 +671,7 @@ export class Inbox {
   renderHints(t) {
     const r = roles(t);
     const hints = this.side === "detail" ? ["esc back to the list"]
-      : ["↑↓ select", ...(this.shown ? ["→ work on it"] : []), "↵ full review", "tab filter", "/ search"];
+      : ["↑↓ select", ...(this.shown ? ["→ work on it"] : this.selected ? ["→ see it"] : []), "↵ full review", "tab filter", "/ search"];
     return h_flex().flex_none().w_full().h(29).px(16).items_center().border_t_1().border_color(r.line).text_size(TYPE.xs).text_color(r.ink3)
       .child(div().min_w(0).truncate().child(hints.join("  ·  ")));
   }

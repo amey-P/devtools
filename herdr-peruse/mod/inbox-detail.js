@@ -4,11 +4,11 @@
 // Two items are in play. `item` is the selected one; `page` is what is drawn, with everything it needs loaded. They
 // differ only while a new selection loads: the last page stays up, whole (its header, text and buttons agree with each
 // other), until the next one can replace it in one frame. So ↑↓ never flashes an empty panel, and never waits for text.
-// Keys are refused while they differ, so a digit can't land on an item that is on its way out.
+// While they differ the page on its way out takes nothing, by key or press: only what is selected can be acted on.
 //
 // What it writes, and only when the person does something: a changed form is that review's draft.json; Submit, Explain
 // first, Done reading and Dismiss are its decision.json (quick.js writeDecision: the first writer wins); Discard deletes.
-// Each takes its review from the page it was pressed on, never from the selection, and writes for one review go one at a
+// Each takes its review from the page it was drawn on, never from the selection, and writes for one review go one at a
 // time, in order (inLine). An item decided here stays decided here (`mine`), however late the list hears of it.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
@@ -32,9 +32,9 @@ import { writeDecision } from "./quick.js";
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 
 /** @typedef {(n: number) => number} Scale */
-/** @typedef {{ sz: Scale, cfg: ReviewConfig | null, refocusList: () => void, onOutcome: (key: string, outcome: string) => void,
+/** @typedef {{ sz: Scale, cfg: ReviewConfig | null, refocusList: () => void, onOutcome: (key: string, outcome: string, id: string) => void,
  *    openFull: (item: QueueItem) => void, goToAgent: (item: QueueItem) => void,
- *    onShowNewer?: (key: string, cx: Context) => void, onPress?: (cx: Context) => void }} DetailOpts */
+ *    onTouch?: () => void, onShowNewer?: (key: string, cx: Context) => void, onPress?: (cx: Context) => void }} DetailOpts */
 /** What is being done about a review, and how it went. "gone": someone else settled it first. `later`: how the list said
  *  it stands while the write was on its way.
  *  @typedef {{ kind: "answer" | "clarify" | "read" | "dismissed" | "discard", state: "sending" | "done" | "failed" | "gone", later?: QueueItem }} Act */
@@ -156,6 +156,7 @@ export class Detail {
     this.leaving = false; // the window is on its way out: nothing new starts, and a failure is told outside it
     this.auto = 0;        // the selection (`run`) that the inbox made by itself
     this.until = 0;       // presses that act are ignored until then
+    this.askEnd = 0;      // the same, and Enter too, after the footer's question: its buttons were where others are now
     /** On their way to disk, by review. @type {Map<string, Act>} */
     this.acts = new Map();
     /** What was settled here, by review: how its item reads from then on. @type {Map<string, Partial<QueueItem>>} */
@@ -178,9 +179,11 @@ export class Detail {
   /** A text field in here has the keyboard. */
   get typing() { return this.settled && !!this.page.form?.typing; }
   /** The footer is asking whether to dismiss or discard: it takes the keys first. */
-  get asking() { return this.settled && !!this.page.ask; }
+  get asking() { return this.settled && !!this.page.ask && !this.page.form?.typing; }
   /** The inbox has just moved here by itself: a press now was meant for what was here before. */
-  get guarded() { return (this.auto === this.run && this.page?.item.id !== this.item?.id) || Date.now() < this.until; }
+  get guarded() { return (this.auto === this.run && this.page?.item.id !== this.item?.id) || Date.now() < this.until || this.justAsked; }
+  /** The footer's question has only just gone. */
+  get justAsked() { return Date.now() < this.askEnd; }
 
   release() {
     if (this.released) return;
@@ -206,7 +209,7 @@ export class Detail {
     this.reads++;
     this.auto = auto ? run : 0;
     this.until = 0;
-    if (this.page) this.page.ask = null;
+    this.away();
     if (!item) { this.swap(null); cx.notify(); return; }
     if (!this.page) this.swap(this.blank(item, "quiet"));
     // A redraw now is one more item gone past: don't build the last one's long tail for it (unless they are down there).
@@ -246,7 +249,7 @@ export class Detail {
     if (!this.settled) { if (page?.item.id === item.id) page.item = item; return; }
     page.item = item;
     if (page.act?.state === "gone" && !isOpen(item)) page.act = null;
-    if (page.ask && (item.removed || (page.ask.kind === "dismissed" && !isOpen(item)))) page.ask = null;
+    if (page.ask && (item.removed || (page.ask.kind === "dismissed" && !isOpen(item)))) this.endAsk(page);
     cx.notify();
     if (page.form) {
       if (isOpen(was) && !isOpen(item)) this.closeForm(page);
@@ -322,7 +325,7 @@ export class Detail {
     /** @type {Form} */
     const form = new Form(qs, d?.decision === "answer" ? answerDraft(qs, d) : draft, {
       onChange: () => this.changed(item, form), refocus: () => this.opts.refocusList(),
-      blocked: () => this.guarded || this.leaving || this.settledHere(item.id) || (this.page?.form === form && this.page.act?.state === "gone"),
+      blocked: () => !this.settled || this.page.form !== form || this.guarded || this.leaving || this.settledHere(item.id) || this.page.act?.state === "gone",
     });
     return form;
   }
@@ -373,6 +376,7 @@ export class Detail {
   changed(item, form) {
     const page = this.page;
     if (page?.form === form && page.act?.state === "failed") page.act = null;
+    this.opts.onTouch?.();
     if (!this.settledHere(item.id)) this.save(item, form);
     this.acx?.notify();
   }
@@ -429,26 +433,24 @@ export class Detail {
   /** Decided or discarded here, or about to be. @param {string} id */
   settledHere(id) { return this.acts.has(id) || this.mine.has(id); }
 
-  /** Whether something can be done about the item on this page now. @param {Page | null} page @returns {page is Page} */
+  /** Whether something can be done about the item on this page now. It must be the one selected: a button drawn for
+   *  another page does nothing. @param {Page | null} page @returns {page is Page} */
   free(page) {
-    return !!page && !this.released && !this.leaving && !this.guarded && !this.settledHere(page.item.id) && page.act?.state !== "gone";
+    return !!page && page === this.page && this.settled && !this.released && !this.leaving && !this.guarded && !this.settledHere(page.item.id) && page.act?.state !== "gone";
   }
 
-  /** @param {Context} cx */
-  submit(cx) {
-    const page = this.page;
+  /** @param {Context} cx @param {Page | null} [page] */
+  submit(cx, page = this.page) {
     if (page?.form?.complete) this.decide(page, { decision: "answer", ...page.form.result() }, cx);
   }
 
-  /** @param {Context} cx */
-  explain(cx) {
-    const page = this.page;
+  /** @param {Context} cx @param {Page | null} [page] */
+  explain(cx, page = this.page) {
     if (page?.form) this.decide(page, { decision: "clarify", ...page.form.clarifyResult() }, cx);
   }
 
-  /** @param {Context} cx */
-  done(cx) {
-    const page = this.page;
+  /** @param {Context} cx @param {Page | null} [page] */
+  done(cx, page = this.page) {
     if (page?.item.req.mode === "send" && !page.notes.length) this.decide(page, { decision: "read" }, cx);
   }
 
@@ -494,12 +496,12 @@ export class Detail {
       page.act = outcome === "notes" || (outcome === "failed" && page.ask) ? null : act;
       if (outcome === "done") {
         page.item = this.asShown(act.later ?? page.item);
-        page.ask = null;
+        this.endAsk(page);
         // A little after the inbox moves on, so the buttons don't come back first.
         acx?.timer.after(OUTCOME_MS + 200, (cx) => { if (page.act === act) { page.act = null; cx.notify(); } });
       } else {
         if (page.ask && outcome === "failed" && !page.ask.refused) page.ask.error = act.kind === "discard" ? why : "Could not write it. Nothing was sent.";
-        else if (outcome === "gone") page.ask = null;
+        else if (outcome === "gone") this.endAsk(page);
         // What was typed while it was on its way.
         if (page.form) this.save(item, page.form);
         if (acx && this.item?.id === item.id) this.update(this.item, acx);
@@ -508,20 +510,21 @@ export class Detail {
     if (outcome === "failed" && act.kind !== "discard" && (!page || this.leaving)) {
       notify({ title: "Review inbox", body: `Could not send your decision on “${item.req.title || "Review"}”. ${why}`, level: "error" });
     }
-    this.opts.onOutcome(item.key, outcome === "done" ? (act.kind === "discard" ? "discarded" : STATE_OF[act.kind]) : outcome);
+    this.opts.onOutcome(item.key, outcome === "done" ? (act.kind === "discard" ? "discarded" : STATE_OF[act.kind]) : outcome, item.id);
     acx?.notify();
   }
 
-  /** @param {Context} cx */
-  askDismiss(cx) {
-    const page = this.page;
+  /** @param {Page} page */
+  openFull(page) { if (!this.justAsked) this.opts.openFull(page.item); }
+
+  /** @param {Context} cx @param {Page | null} [page] */
+  askDismiss(cx, page = this.page) {
     if (this.free(page) && isOpen(page.item) && page.item.state === "pending") this.ask(page, "dismissed", cx);
   }
 
-  /** @param {Context} cx */
-  askDiscard(cx) {
-    const page = this.page;
-    if (page && !this.leaving && !this.guarded && !this.acts.has(page.item.id) && !isOpen(page.item) && !page.item.removed && !page.item.newer) this.ask(page, "discard", cx);
+  /** @param {Context} cx @param {Page | null} [page] */
+  askDiscard(cx, page = this.page) {
+    if (page && page === this.page && this.settled && !this.leaving && !this.guarded && !this.acts.has(page.item.id) && !isOpen(page.item) && !page.item.removed && !page.item.newer) this.ask(page, "discard", cx);
   }
 
   /** @param {Page} page @param {Ask["kind"]} kind @param {Context} cx */
@@ -536,13 +539,32 @@ export class Detail {
   /** @param {Context} cx */
   cancelAsk(cx) {
     if (!this.page?.ask || this.acts.has(this.page.item.id)) return;
-    this.page.ask = null;
+    this.endAsk(this.page);
     cx.notify();
   }
 
-  /** @param {Context} cx */
-  confirm(cx) {
-    const page = this.page, ask = page?.ask;
+  /** @param {Page} page */
+  endAsk(page) {
+    if (!page.ask) return;
+    page.ask = null;
+    this.askEnd = Date.now() + GUARD_MS;
+  }
+
+  /** The person pressed, or took the keys, somewhere else: the footer's question is off, and a field that was about to
+   *  get the keyboard doesn't. */
+  away() {
+    const page = this.page;
+    if (!page) return;
+    if (page.form) page.form.focusing = null;
+    if (!this.acts.has(page.item.id)) this.endAsk(page);
+  }
+
+  /** A press on something in here that isn't the footer. @param {Context} cx */
+  pressed(cx) { this.away(); cx.stop_propagation(); cx.notify(); }
+
+  /** @param {Context} cx @param {Page | null} [page] */
+  confirm(cx, page = this.page) {
+    const ask = this.asking && page === this.page ? page.ask : null;
     // The second click of a double-click lands where this button has just appeared.
     if (!ask || ask.refused || this.leaving || Date.now() - ask.at < GUARD_MS || this.acts.has(page.item.id)) return;
     if (ask.kind === "dismissed") this.decide(page, { decision: "dismissed" }, cx);
@@ -579,8 +601,14 @@ export class Detail {
   onKey(k, cx) {
     const page = this.page, f = page?.form;
     if (!this.settled) return false;
-    if (page.ask) return this.askKey(page.ask, k, cx);
-    if (!f || !isOpen(page.item)) return this.step(page, k);
+    if (this.asking) return this.askKey(page.ask, k, cx);
+    this.endAsk(page);
+    if (k === "enter" && this.justAsked) return true;
+    if (!f || !isOpen(page.item)) {
+      if (k !== "enter" || !this.entersFull(page)) return this.step(page, k);
+      this.openFull(page);
+      return true;
+    }
     if (f.onKey(k, cx)) { cx.notify(); return true; }
     if (k === "cmd-enter") {
       if (f.complete) this.submit(cx);
@@ -623,12 +651,18 @@ export class Detail {
     return true;
   }
 
+  /** Whether the footer's button to the full review wears the ↵. @param {Page} page @returns {boolean} */
+  entersFull({ item, form, notes, loading }) {
+    return !loading && !item.removed && (!isOpen(item) || (!form && (item.req.mode !== "send" || notes.length > 0)));
+  }
+
   // ---- view ---------------------------------------------------------------------
 
   /** Fills its container. `narrow`: it is under its own row, which already names it. `focused`: it has the keys.
    *  @param {Theme} t @param {{ narrow?: boolean, focused?: boolean }} [o] @returns {Element} */
   render(t, { narrow = false, focused = false } = {}) {
-    const r = roles(t), page = this.page;
+    // Under a row there is no title of its own: never the last page under the next one's.
+    const r = roles(t), page = narrow && this.item && this.page?.item.id !== this.item.id ? this.blank(this.item, "quiet") : this.page;
     const root = v_flex().id("detail").size_full().min_w(0).min_h(0).overflow_hidden().bg(r.surface).text_color(r.ink)
       .on_size_change((s, cx) => {
         const was = this.width >= 640;
@@ -653,8 +687,8 @@ export class Detail {
   }
 
   /** @param {Page} page @param {Theme} t @param {number} px @param {boolean} narrow @param {boolean} focused @returns {Element} */
-  renderHeader({ item }, t, px, narrow, focused) {
-    const r = roles(t), req = item.req, who = whoOf(item);
+  renderHeader(page, t, px, narrow, focused) {
+    const { item } = page, r = roles(t), req = item.req, who = whoOf(item);
     const version = item.versions > 1 || (req.version ?? 1) > 1 ? `v${req.version ?? item.versions}` : null;
     const age = isOpen(item) && item.state === "pending" ? `waiting ${ago(req.created)}` : since(isOpen(item) ? req.created : item.at);
     const ic = isDoc(req) ? "doc" : req.kind === "choice" ? "decision" : req.kind === "ask" ? "ask" : "plan";
@@ -667,22 +701,26 @@ export class Detail {
           .when(!!version, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(version))))
         .when(!narrow, (el) => el.child(div().w_full().min_w(0).truncate().text_size(this.sz(TYPE.xs)).text_color(r.ink3)
           .child([who, whereOf(item), age].filter(Boolean).join(" · ")))))
-      .when(!!item.live && !item.removed, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress)
-        .child(btn("dt-go", t, { label: "Go to agent", ic: "send", tooltip: `Go to ${who}`, onClick: () => this.opts.goToAgent(this.page.item) }))));
+      .when(!!item.live && !item.removed, (el) => el.child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
+        .child(btn("dt-go", t, { label: "Go to agent", ic: "send", tooltip: `Go to ${who}`, onClick: () => this.opts.goToAgent(item) }))));
   }
 
   /** What happened to the item since it was selected. @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
-  renderBanner({ item }, t, px) {
-    const r = roles(t), newer = item.newer;
-    const says = item.removed ? (this.mine.get(item.id)?.removed ? "Discarded" : "No longer available")
+  renderBanner(page, t, px) {
+    const { item } = page, r = roles(t), newer = item.newer;
+    const says = item.removed ? `${this.mine.get(item.id)?.removed ? "Discarded" : "No longer available"}${newer ? ". A newer version is there" : ""}`
       : newer ? (newer.needsYou ? "A newer version is waiting" : "There is a newer version")
       : item.fate !== "answered" || this.mine.has(item.id) ? null
       : item.state === "dismissed" ? "Dismissed elsewhere" : item.state === "read" ? "Marked as read elsewhere" : "Answered elsewhere";
     if (!says) return null;
     return h_flex().id("dt-banner").flex_none().w_full().min_h(36).py(4).pl(px).pr(px - 10).gap(8).items_center().bg(r.sunken).border_b_1().border_color(r.line)
       .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.sm)).font_medium().text_color(r.ink2).child(says))
-      .when(!!newer && !item.removed, (el) => el.child(div().flex_none().on_mouse_down("left", stopPress)
-        .child(btn("dt-newer", t, { label: "Show it", onClick: (cx) => { this.show(newer, cx); this.opts.onShowNewer?.(item.key, cx); } }))));
+      .when(!!newer, (el) => el.child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
+        .child(btn("dt-newer", t, { label: "Show it", onClick: (cx) => {
+          if (page !== this.page || !this.settled) return;
+          this.show(newer, cx);
+          this.opts.onShowNewer?.(item.key, cx);
+        } }))));
   }
 
   /** The scroll area's rows. @param {Page} page @param {Theme} t @param {boolean} narrow @returns {Element[]} */
@@ -841,7 +879,7 @@ export class Detail {
     const bar = () => h_flex().id("dt-footer").flex_none().w_full().h(52).pl(px - 10).pr(px).gap(8).items_center().border_t_1().border_color(r.line)
       .on_mouse_down("left", stopPress);
     if (act?.state === "done") return bar().child(div().flex_1()).child(btn("dt-outcome-btn", t, { label: DONE[act.kind], ic: "check", variant: "tinted", color: r.ok, disabled: true }));
-    if (ask) return this.renderAsk(bar(), page, ask, t);
+    if (ask && !form?.typing) return this.renderAsk(bar(), page, ask, t);
     const open = isOpen(item), busy = act?.state === "sending" || act?.state === "gone";
     /** @type {Element[]} */
     let right;
@@ -849,30 +887,30 @@ export class Detail {
     /** The button that did it says how it goes. @param {Act["kind"]} kind @param {string} label */
     const label = (kind, label) => (act?.kind !== kind ? label : act.state === "sending" ? "Sending…" : act.state === "failed" ? "Retry" : label);
     const full = (/** @type {string} */ label, /** @type {"solid" | "tinted" | "ghost"} */ variant) =>
-      btn("dt-open", t, { label, variant, kbd: variant === "ghost" ? null : "↵", onClick: () => this.opts.openFull(this.page.item) });
+      btn("dt-open", t, { label, variant, kbd: this.entersFull(page) ? "↵" : null, onClick: () => this.openFull(page) });
     if (page.loading) right = [];
     else if (open && form) {
       if (!says && !form.complete && form.qs.length) says = `${form.answered} of ${form.qs.length} answered`;
       right = [
-        btn("dt-explain", t, { label: label("clarify", "Explain first"), ic: "help", disabled: busy, tooltip: "Ask for an explanation before you pick", onClick: (cx) => this.explain(cx) }),
+        btn("dt-explain", t, { label: label("clarify", "Explain first"), ic: "help", disabled: busy, tooltip: "Ask for an explanation before you pick", onClick: (cx) => this.explain(cx, page) }),
         btn("dt-submit", t, { label: label("answer", "Submit"), variant: "solid", kbd: "⌘↵", disabled: busy || !form.complete,
-          tooltip: form.complete ? null : "Answer every question first", onClick: (cx) => this.submit(cx) }),
+          tooltip: form.complete ? null : "Answer every question first", onClick: (cx) => this.submit(cx, page) }),
       ];
     } else if (open && page.notes.length) right = [full("Continue notes", "solid")];
-    else if (open && item.req.mode === "send") right = [full("Open full review", "ghost"), btn("dt-done", t, { label: label("read", "Done reading"), ic: "check", variant: "solid", disabled: busy, onClick: (cx) => this.done(cx) })];
+    else if (open && item.req.mode === "send") right = [full("Open full review", "ghost"), btn("dt-done", t, { label: label("read", "Done reading"), ic: "check", variant: "solid", disabled: busy, onClick: (cx) => this.done(cx, page) })];
     else right = [full("Open full review", open ? "solid" : "tinted")]; // tinted: nothing is waiting for it
     const dismiss = open && item.state === "pending", discard = !open && !item.newer;
     return bar()
-      .when(dismiss, (el) => el.child(btn("dt-dismiss", t, { label: label("dismissed", "Dismiss…"), disabled: busy, tooltip: `${whoOf(item)} falls back to its own prompt`, onClick: (cx) => this.askDismiss(cx) })))
-      .when(discard, (el) => el.child(btn("dt-discard", t, { label: act?.kind === "discard" && busy ? "Discarding…" : item.versions > 1 ? `Discard ${item.versions} versions…` : "Discard…", disabled: busy, onClick: (cx) => this.askDiscard(cx) })))
+      .when(dismiss, (el) => el.child(btn("dt-dismiss", t, { label: label("dismissed", "Dismiss…"), disabled: busy, tooltip: `${whoOf(item)} falls back to its own prompt`, onClick: (cx) => this.askDismiss(cx, page) })))
+      .when(discard, (el) => el.child(btn("dt-discard", t, { label: act?.kind === "discard" && busy ? "Discarding…" : item.versions > 1 ? `Discard ${item.versions} versions…` : "Discard…", disabled: busy, onClick: (cx) => this.askDiscard(cx, page) })))
       .child(div().flex_1().min_w(0).truncate().text_right().text_size(this.sz(TYPE.xs)).text_color(act?.state === "failed" ? r.remove : r.ink3).child(says))
       .children(right);
   }
 
   /** The question, what follows from it, and the two answers; the one Enter would take has the ring.
    *  @param {Element} bar @param {Page} page @param {Ask} ask @param {Theme} t @returns {Element} */
-  renderAsk(bar, { item }, ask, t) {
-    const r = roles(t), busy = this.acts.has(item.id), n = ask.members.length, dismiss = ask.kind === "dismissed";
+  renderAsk(bar, page, ask, t) {
+    const { item } = page, r = roles(t), busy = this.acts.has(item.id), n = ask.members.length, dismiss = ask.kind === "dismissed";
     const what = item.req.kind === "choice" ? "question" : (item.req.kind ?? "plan") === "plan" ? "plan" : "request";
     const title = ask.refused ? "Not discarded" : dismiss ? `Dismiss this ${what}?` : n > 1 ? `Discard ${n} versions?` : "Discard this review?";
     const says = ask.error || (dismiss ? `${whoOf(item)} falls back to its own prompt` : "Deleted for good, with any notes on it");
@@ -884,6 +922,6 @@ export class Detail {
         .child(div().id("dt-ask-says").truncate().text_size(this.sz(TYPE.xs)).text_color(ask.error ? r.remove : r.ink2).child(says)))
       .child(ring(btn("dt-cancel", t, { label: ask.refused ? "Close" : "Cancel", disabled: busy, onClick: (cx) => this.cancelAsk(cx) }), !ask.onConfirm))
       .when(!ask.refused, (el) => el.child(ring(btn("dt-confirm", t, { variant: "solid", color: r.remove, disabled: busy,
-        label: busy ? (dismiss ? "Sending…" : "Discarding…") : ask.error ? "Retry" : dismiss ? "Dismiss" : "Discard", onClick: (cx) => this.confirm(cx) }), ask.onConfirm)));
+        label: busy ? (dismiss ? "Sending…" : "Discarding…") : ask.error ? "Retry" : dismiss ? "Dismiss" : "Discard", onClick: (cx) => this.confirm(cx, page) }), ask.onConfirm)));
   }
 }

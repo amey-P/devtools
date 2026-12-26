@@ -42,8 +42,8 @@ const seed = (host) => {
 };
 
 /** The inbox, open and settled. `log`: what the right side was told. */
-async function inbox(t, { fill = seed, size = WIDE, zoom = 1, before, real = false } = {}) {
-  const host = await load(MOD, { name: "peruse", herdr: { agents: () => AGENTS, settings: () => ({ zoom }) } });
+async function inbox(t, { fill = seed, size = WIDE, zoom = 1, before, real = false, agents = () => AGENTS, terminals = () => [] } = {}) {
+  const host = await load(MOD, { name: "peruse", herdr: { agents, terminals, settings: () => ({ zoom }) } });
   t.after(() => host.close());
   fill(host);
   before?.(host);
@@ -207,8 +207,8 @@ test("nothing waiting, nothing at all and a missing folder each say so, with no 
   assert.match(quiet.copy.text(), /Nothing waiting on you/);
   assert.deepEqual(quiet.rows(), ["rv-yes", "rv-no"]);
   assert.equal(quiet.copy.get("inbox-right"), undefined);
-  await quiet.press("down", "right", "enter");
-  assert.deepEqual([quiet.view.side, quiet.opened()], ["list", ["rv-no"]]);
+  await quiet.press("down", "enter");
+  assert.deepEqual([quiet.view.side, quiet.opened(), quiet.copy.get("inbox-right")], ["list", ["rv-no"], undefined]);
   const none = await inbox(t, { fill: () => {} });
   assert.match(none.copy.text(), /No reviews yet/);
   assert.equal(none.copy.get("inbox-retry"), undefined);
@@ -445,7 +445,7 @@ test("an answer goes to the review it was drawn on, though the selection has mov
   assert.deepEqual([file(n, "rv-2", "decision"), file(n, "rv-2", "draft").choice.picks, n.sel()], [null, [[1]], "rv-2"]);
 });
 
-test("a press on the old page, while the next one loads, is about the old one", async (t) => {
+test("while the next one loads, the page on its way out takes no key and no press", async (t) => {
   const n = await acting(t, { fill: three });
   await n.press("1");
   let go = () => {};
@@ -454,11 +454,225 @@ test("a press on the old page, while the next one loads, is about the old one", 
   await n.press("2", "cmd-enter"); // keys are for the selection, which isn't here yet
   assert.deepEqual(decided(n), ["rv-no", "rv-yes"]);
   n.host.state.deaf = true; // the list's own reads would hang on the same file
-  await n.copy.click("cho-0-1");
-  await n.copy.click("dt-submit");
-  assert.equal(file(n, "rv-1", "decision").answers["Only?"], "No");
-  assert.equal(file(n, "rv-2", "draft"), null);
+  for (const id of ["cho-0-1", "cho-0-other", "chn-0", "dt-submit", "dt-explain", "dt-dismiss"]) await n.copy.click(id);
+  assert.deepEqual(decided(n), ["rv-no", "rv-yes"]);
+  assert.deepEqual([file(n, "rv-1", "draft").choice.picks, file(n, "rv-2", "draft"), n.view.detail.page.ask], [[[0]], null, null]);
   go();
+});
+
+test("a button drawn for one page does nothing on the next", async (t) => {
+  const n = await acting(t, { fill: three });
+  await n.press("1");
+  const old = ["dt-submit", "dt-explain", "dt-dismiss"].map((id) => n.copy.get(id).handlers.find((h) => h.event === "on_click").fn);
+  await n.press("down");
+  await n.host.advance(500);
+  await n.press("2");
+  for (const fn of old) n.copy.within(fn, {}, n.copy.cx);
+  await n.host.settle();
+  assert.deepEqual([decided(n), n.view.detail.asking], [["rv-no", "rv-yes"], false]);
+});
+
+test("one column: the last page is never drawn under the next one's row", async (t) => {
+  const n = await acting(t, { fill: three, size: NARROW });
+  await n.press("1");
+  n.host.state.onFile = (call, path) => (call === "readFile" && path.endsWith("rv-2/draft.json") ? new Promise(() => {}) : undefined);
+  await n.press("down");
+  assert.ok(n.copy.get("inbox-under"));
+  assert.equal(n.copy.get("chq-0"), undefined);
+  assert.equal(n.copy.get("dt-submit"), undefined);
+});
+
+test("a reload never moves the person off the item they are on; what does move by itself is guarded", async (t) => {
+  let agents = AGENTS;
+  const n = await acting(t, { agents: () => agents, fill: (h) => { ask(h, "rv-1", 50); ask(h, "rv-2", 40); ask(h, "rv-3", 30, { terminal: "t-web" }); } });
+  n.copy.within(() => n.view.setQuery("search", n.copy.cx));
+  await n.host.advance(1000);
+  assert.deepEqual([n.sel(), n.rows()], ["rv-1", ["rv-1", "rv-2"]]);
+  // Its tab is renamed: neither of them matches any more.
+  agents = [{ ...AGENTS[0], tab_name: "renamed" }, { ...AGENTS[1], tab_name: "search" }];
+  n.copy.within(() => { n.view.load(n.copy.cx); });
+  await n.host.settle();
+  assert.deepEqual([n.sel(), n.rows()], ["rv-1", ["rv-1", "rv-3"]]);
+  // The person's own filter does move it, to something they haven't seen.
+  n.copy.within(() => n.view.setQuery("sear", n.copy.cx));
+  await n.host.settle();
+  assert.equal(n.sel(), "rv-3");
+  await n.press("1", "cmd-enter");
+  assert.deepEqual([file(n, "rv-3", "draft"), decided(n)], [null, []]);
+  await n.host.advance(400);
+  await n.press("1", "cmd-enter");
+  assert.deepEqual(decided(n), ["rv-3"]);
+});
+
+test("Show it lands on the newer version, though its new title doesn't match the search", async (t) => {
+  const n = await acting(t, { fill: (h) => { ask(h, "rv-a", 50, { title: "Alpha", session: "s" }); ask(h, "rv-b", 40, { title: "Alpha too" }); } });
+  n.copy.within(() => n.view.setQuery("alpha", n.copy.cx));
+  await n.host.advance(1000);
+  n.host.write(`${SPOOL}/rv-a/cancelled`, "replaced");
+  ask(n.host, "rv-a2", 1, { title: "Beta", session: "s", version: 2 });
+  await n.host.advance(500);
+  await n.copy.click("dt-newer");
+  await n.host.advance(500);
+  assert.equal(n.sel(), "rv-a2");
+});
+
+test("the shown version is deleted with a newer one there: Show it and n both reach it", async (t) => {
+  for (const go of [(n) => n.copy.click("dt-newer"), (n) => n.press("n")]) {
+    const n = await acting(t, { fill: (h) => ask(h, "rv-a", 50, { session: "s" }) });
+    n.host.state.deaf = true;
+    n.host.remove(`${SPOOL}/rv-a`);
+    n.host.state.deaf = false;
+    ask(n.host, "rv-a2", 1, { session: "s", version: 2 });
+    await n.host.advance(500);
+    assert.equal(n.sel(), "rv-a");
+    await go(n);
+    await n.host.advance(500);
+    assert.deepEqual([n.sel(), n.view.detail.page.item.id], ["rv-a2", "rv-a2"]);
+  }
+});
+
+test("moving on after an answer is about that version only", async (t) => {
+  for (const other of [true, false]) {
+    const n = await acting(t, { fill: (h) => { ask(h, "rv-a", 50, { session: "s" }); if (other) ask(h, "rv-b", 40); } });
+    await n.press("1", "cmd-enter");
+    ask(n.host, "rv-a2", 1, { session: "s", version: 2 });
+    await n.host.advance(300);
+    if (other) await n.copy.click("dt-newer");
+    await n.host.advance(3000);
+    assert.equal(n.sel(), other ? "rv-a2" : "rv-a", other ? "the person has moved to it" : "it is offered, not swapped in");
+  }
+  // A pick in it counts as moving too.
+  const n = await acting(t, { fill: three });
+  n.copy.within(() => { n.view.onOutcome(n.key("rv-1"), "answered", "rv-1"); });
+  await n.press("1");
+  await n.host.advance(3000);
+  assert.equal(n.sel(), "rv-1");
+});
+
+test("nothing waits: a click on a row, or →, opens its right side; Esc goes back to the centred list", async (t) => {
+  for (const go of [(n) => n.copy.click("inbox-r-rv-no"), (n) => n.press("down", "right")]) {
+    const n = await acting(t, { fill: resolved });
+    assert.equal(n.copy.get("inbox-right"), undefined);
+    await go(n);
+    await n.host.advance(500);
+    assert.match(n.copy.text(n.copy.get("dt-outcome")), /Changes requested/);
+    assert.doesNotMatch(n.copy.text(), /Nothing waiting on you/);
+    assert.ok(n.copy.get("dt-discard"));
+    await n.press("escape");
+    assert.match(n.copy.text(), /Nothing waiting on you/);
+    assert.deepEqual([n.copy.get("inbox-right"), n.view.closing, n.view.side, n.sel()], [undefined, false, "list", "rv-no"]);
+    await n.press("escape");
+    assert.equal(n.view.closing, true);
+  }
+  const n = await acting(t, { fill: resolved });
+  await n.copy.click("inbox-r-rv-no");
+  await n.copy.click("inbox-guard", { count: 2 });
+  assert.deepEqual(n.opened(), ["rv-no"], "a double-click still opens it");
+});
+
+test("the first question to come in while nothing waits is selected, guarded, unless a row is open", async (t) => {
+  const n = await acting(t, { fill: resolved });
+  ask(n.host, "rv-new", 1);
+  await n.host.settle();
+  assert.equal(n.sel(), "rv-new");
+  await n.press("1");
+  assert.equal(file(n, "rv-new", "draft"), null);
+  await n.host.advance(500);
+  await n.press("1");
+  assert.deepEqual(file(n, "rv-new", "draft").choice.picks, [[0]]);
+  const reading = await acting(t, { fill: resolved });
+  await reading.copy.click("inbox-r-rv-no");
+  ask(reading.host, "rv-new", 1);
+  await reading.host.advance(500);
+  assert.equal(reading.sel(), "rv-no");
+  assert.ok(reading.copy.get("inbox-right"));
+});
+
+test("Enter on the right side of a plan does what its button says; on an unread document it has none", async (t) => {
+  const n = await acting(t);
+  await n.press("down");
+  await n.host.advance(500);
+  await n.press("right", "enter");
+  assert.deepEqual(n.opened(), ["rv-plan"]);
+  await n.press("left", "down", "down");
+  await n.host.advance(500);
+  assert.equal(n.sel(), "rv-doc");
+  assert.doesNotMatch(n.copy.text(n.copy.get("dt-footer")), /↵/);
+  await n.press("right", "enter");
+  assert.deepEqual(n.opened(), ["rv-plan"]);
+});
+
+test("once the footer's question closes, presses and Enter wait: its buttons were where others are now", async (t) => {
+  for (const close of [(n) => n.copy.click("dt-cancel"), (n) => n.press("escape"), (n) => n.press("enter"), (n) => n.copy.click("dt-body")]) {
+    const n = await acting(t, { fill: three });
+    await n.press("1");
+    await n.copy.click("dt-dismiss");
+    await n.host.advance(400);
+    await close(n);
+    assert.equal(n.copy.get("dt-confirm"), undefined);
+    await n.host.advance(150);
+    await n.copy.click("dt-explain");
+    await n.copy.click("dt-submit");
+    await n.press("enter");
+    assert.deepEqual([decided(n), n.opened()], [["rv-no", "rv-yes"], []]);
+    await n.host.advance(400);
+    await n.copy.click("dt-submit");
+    assert.equal(file(n, "rv-1", "decision").decision, "answer");
+  }
+});
+
+test("a press or a move away from the footer's question cancels it, from either side", async (t) => {
+  for (const [side, away] of [["list", (n) => n.copy.click("cho-0-1")], ["detail", (n) => n.copy.click("cho-0-1")], ["list", (n) => n.copy.click("inbox-r-rv-1")],
+    ["list", (n) => n.copy.click("inbox-search")], ["list", (n) => n.copy.click("inbox-settings")], ["detail", (n) => n.copy.click("dt-go")]]) {
+    const n = await acting(t, { fill: three });
+    if (side === "detail") await n.press("right");
+    await n.copy.click("dt-dismiss");
+    await n.host.advance(400);
+    await n.press("right");
+    await away(n);
+    assert.equal(n.copy.get("dt-confirm"), undefined, String(away));
+    await n.press("enter");
+    await n.host.settle();
+    assert.equal(file(n, "rv-1", "decision"), null);
+  }
+  for (const side of ["list", "detail"]) {
+    const n = await acting(t, { fill: three });
+    if (side === "detail") await n.press("right");
+    await n.copy.click("dt-dismiss");
+    await n.press("up"); // already the first
+    assert.equal(n.view.detail.asking, false);
+    await n.copy.key("x");
+    await n.host.advance(400);
+    await n.copy.click("dt-dismiss");
+    await n.press("down");
+    assert.deepEqual([n.sel(), n.view.detail.asking], ["rv-2", false], side);
+  }
+});
+
+test("a field that was about to get the keyboard doesn't, once the keys went elsewhere", async (t) => {
+  const n = await acting(t, { fill: three });
+  const field = async (...keys) => {
+    let focused = 0;
+    await n.press("0");
+    const s = n.view.detail.page.form.focusing;
+    Object.defineProperty(s, "focus", { value: () => { focused++; } });
+    await n.press(...keys);
+    await n.host.advance(100);
+    return focused;
+  };
+  assert.equal(await field(), 1);
+  await n.press("0"); // off again
+  assert.equal(await field("down", "up"), 0);
+  await n.host.advance(500);
+  await n.press("/", "escape");
+  let searched = 0;
+  Object.defineProperty(n.view.search, "focus", { value: () => { searched++; } });
+  await n.press("/", "escape");
+  await n.host.advance(100);
+  assert.equal(searched, 0);
+  await n.press("/");
+  await n.host.advance(100);
+  assert.equal(searched, 1);
 });
 
 test("a failed write keeps the picks, stays, and Retry sends them", async (t) => {
@@ -547,6 +761,7 @@ test("Discard never takes a version that came after it asked, and cancelling tak
   const n = await discarding(t);
   await n.copy.click("dt-cancel");
   assert.ok(exists(n, "rv-old") && exists(n, "rv-new"));
+  await n.host.advance(400);
   await n.copy.click("dt-discard");
   await n.host.advance(400);
   review(n.host, "rv-newer", { ago: 1, session: "s", version: 3 });

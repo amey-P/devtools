@@ -62,10 +62,13 @@ export class ChoiceForm {
     this.fo = 0;          // focused option (options.length is "Other…")
     this.typing = false;  // a text field here has the keyboard
     this.onChange = onChange ?? (() => {});
-    this.refocus = refocus ?? (() => {});
+    /** The field that is about to get the keyboard; null once the keys went elsewhere. @type {InputState | null} */
+    this.focusing = null;
+    this.refocus = () => { this.focusing = null; refocus?.(); };
   }
 
   release() {
+    this.focusing = null;
     for (const s of [...this.otherState, ...this.noteState, ...this.unclearState]) s?.release();
   }
 
@@ -199,8 +202,10 @@ export class ChoiceForm {
       states[qi] = s;
     }
     const s = states[qi];
-    if (cx?.timer) cx.timer.after(30, () => s.focus());
-    else s.focus();
+    this.focusing = s;
+    const go = () => { if (this.focusing === s) { this.focusing = null; s.focus(); } };
+    if (cx?.timer) cx.timer.after(30, go);
+    else go();
   }
 
   /** A key for the form; true when it was used. `k` is the keystroke with ctrl- read as cmd-.
@@ -210,7 +215,7 @@ export class ChoiceForm {
     if (this.typing) { if (k !== "escape") return false; this.typing = false; this.refocus(); return true; }
     if (!this.qs.length) return false;
     const q = this.qs[this.fq];
-    const rows = q.options.length + 1;
+    const rows = q.options.length + 1, { focusing } = this;
     if (/^[1-9]$/.test(k)) {
       const oi = Number(k) - 1;
       if (oi >= q.options.length) return false;
@@ -223,6 +228,7 @@ export class ChoiceForm {
     else if (k === "tab") { this.fq = (this.fq + 1) % this.qs.length; this.fo = 0; }
     else if (k === "shift-tab") { this.fq = (this.fq - 1 + this.qs.length) % this.qs.length; this.fo = 0; }
     else return false;
+    if (this.focusing === focusing) this.focusing = null;
     return true;
   }
 
