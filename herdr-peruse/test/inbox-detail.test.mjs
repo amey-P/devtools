@@ -118,7 +118,8 @@ test("a decision: the real form from its draft; Submit waits until it is complet
   await d.copy.click("cho-1-2");
   assert.doesNotMatch(d.copy.text(), /of 2 answered/);
   assert.ok(!faded(d.copy.get("dt-submit")));
-  for (const id of ["dt-submit", "dt-explain", "dt-dismiss"]) await d.copy.click(id);
+  for (const id of ["dt-explain", "dt-dismiss"]) assert.ok(d.copy.get(id).handlers.length, id);
+  await d.copy.click("dt-submit");
 });
 
 test("previews go beside the options only where there is room", async (t) => {
@@ -371,7 +372,7 @@ test("every text field is released, once, however the panel goes", async (t) => 
   d.put("rv-q", { kind: "choice", questions: QS });
   d.put("rv-a", { content: "Text" });
   const q = await d.item("rv-q"), a = await d.item("rv-a");
-  const type = async () => { await d.see(q); for (const id of ["cho-0-other", "chn-0", "chu-1"]) await d.copy.click(id); };
+  const type = async () => { d.host.remove(`${SPOOL}/rv-q/draft.json`); d.detail.drafts.clear(); await d.see(q); for (const id of ["cho-0-other", "chn-0", "chu-1"]) await d.copy.click(id); };
   await type();
   d.fields[0].hear("focus");
   await d.see(a);
@@ -388,7 +389,156 @@ test("every text field is released, once, however the panel goes", async (t) => 
   assert.equal(d.detail.page, null);
 });
 
-test("nothing is ever written", async (t) => {
+test("a pick is saved in the form's shape, in order, and its own save doesn't rebuild the form", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS });
+  const it = await d.item("rv-q"), draft = () => JSON.parse(d.host.read(`${SPOOL}/rv-q/draft.json`));
+  await d.see(it);
+  const { form } = d.detail.page;
+  await d.copy.click("cho-0-1");
+  assert.deepEqual(draft(), { choice: { picks: [[1], []], other: ["", ""], otherOn: [false, false], notes: ["", ""], unclear: ["", ""] } });
+  let go = () => {}, first = true;
+  d.host.state.onFile = (call, path) => { if (first && call === "writeFile" && path.endsWith("draft.json")) { first = false; return new Promise((r) => { go = r; }); } };
+  await d.copy.click("cho-1-0");
+  await d.copy.click("cho-1-2");
+  await d.update({ ...it }); // the disk is behind what is here
+  assert.equal(d.detail.page.form, form);
+  go();
+  await d.host.settle();
+  assert.deepEqual(draft().choice.picks, [[1], [0, 2]], "the last one wins, though the first was held up");
+  await d.update({ ...it });
+  assert.equal(d.detail.page.form, form);
+});
+
+test("a draft changed elsewhere is taken in, but not while a field here has the keyboard", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS });
+  const it = await d.item("rv-q");
+  await d.see(it);
+  await d.copy.click("cho-0-1");
+  const theirs = (picks) => d.host.write(`${SPOOL}/rv-q/draft.json`, { choice: { picks, other: ["", ""], otherOn: [false, false], notes: ["", ""], unclear: ["", ""] } });
+  theirs([[0], [2]]);
+  await d.update({ ...it });
+  assert.deepEqual([0, 1].map((i) => d.detail.page.form.answerOf(i)), ["Postgres", "Speed"]);
+  await d.copy.click("chn-0");
+  d.fields.at(-1).hear("focus");
+  theirs([[1], []]);
+  await d.update({ ...it });
+  assert.equal(d.detail.page.form.answerOf(0), "Postgres");
+  d.fields.at(-1).hear("blur");
+  await d.host.advance(1000);
+  assert.equal(d.detail.page.form.answerOf(0), "SQLite", "once it lets go");
+});
+
+test("typed text is there again after moving away and back, even before it has reached the disk", async (t) => {
+  for (const fails of [false, true]) {
+    const d = await open(t);
+    d.put("rv-q", { kind: "choice", questions: QS });
+    d.put("rv-a", { content: "Text" });
+    const q = await d.item("rv-q"), a = await d.item("rv-a");
+    await d.see(q);
+    await d.copy.click("cho-0-other");
+    let go = () => {};
+    d.host.state.onFile = (call, path) => {
+      if (call !== "writeFile" || !path.endsWith("draft.json")) return;
+      if (fails) throw new Error("disk full");
+      return new Promise((r) => { go = r; });
+    };
+    d.fields[0].hear("change", "Redis");
+    await d.see(a);
+    await d.see(q);
+    assert.equal(d.detail.page.form.answerOf(0), "Redis");
+    d.host.state.onFile = null;
+    go();
+    await d.host.settle();
+    if (!fails) assert.equal(JSON.parse(d.host.read(`${SPOOL}/rv-q/draft.json`)).choice.other[0], "Redis");
+  }
+});
+
+test("Explain first and Done reading write what the full review writes; no draft follows a decision", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS }, { "draft.json": { choice: { picks: [[1], []], unclear: ["What if it grows?", ""] } } });
+  await d.see(await d.item("rv-q"));
+  const { form } = d.detail.page;
+  await d.copy.click("dt-explain");
+  const { at, ...sent } = JSON.parse(d.host.read(`${SPOOL}/rv-q/decision.json`));
+  assert.equal(at, Date.now());
+  assert.deepEqual(sent, { decision: "clarify", asks: { "Which database?": "What if it grows?" }, picks: { "Which database?": "SQLite" } });
+  const before = d.host.read(`${SPOOL}/rv-q/draft.json`);
+  d.copy.within(() => { form.notes[0] = "late"; form.onChange(); });
+  await d.host.advance(100);
+  assert.equal(d.host.read(`${SPOOL}/rv-q/draft.json`), before);
+
+  d.put("rv-d", { kind: "doc", mode: "send", content: "Text" });
+  await d.see(await d.item("rv-d"));
+  // A note made in the full review that this page hasn't heard of.
+  d.host.write(`${SPOOL}/rv-d/draft.json`, [{ id: "n1", block: null, type: "general", text: "Hm" }]);
+  await d.copy.click("dt-done");
+  assert.equal(d.host.read(`${SPOOL}/rv-d/decision.json`), null);
+  assert.ok(!d.copy.get("dt-done"));
+  assert.match(d.copy.text(d.copy.get("dt-footer")), /Continue notes/);
+  d.host.write(`${SPOOL}/rv-d/draft.json`, []);
+  await d.update(await d.item("rv-d"));
+  await d.copy.click("dt-done");
+  assert.deepEqual(JSON.parse(d.host.read(`${SPOOL}/rv-d/decision.json`)), { decision: "read", at: Date.now() });
+});
+
+test("while it is sent it says so, and takes nothing more; a list read before then doesn't reopen it", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS }, { "draft.json": { choice: { picks: [[1], [0]] } } });
+  const it = await d.item("rv-q");
+  await d.see(it);
+  let go = () => {};
+  let writes = 0;
+  d.host.state.onFile = (call, path) => (call === "writeFile" && path.endsWith("decision.json") ? (writes++, new Promise((r) => { go = r; })) : undefined);
+  await d.copy.click("dt-submit");
+  d.copy.within(() => { d.detail.submit(d.copy.cx); d.detail.explain(d.copy.cx); });
+  assert.match(d.copy.text(d.copy.get("dt-submit")), /Sending…/);
+  for (const id of ["dt-submit", "dt-explain", "dt-dismiss"]) assert.equal(d.copy.get(id).handlers.length, 0, id);
+  await d.copy.click("cho-0-0");
+  go();
+  await d.host.settle();
+  await d.host.advance(100);
+  assert.equal(writes, 1);
+  assert.equal(JSON.parse(d.host.read(`${SPOOL}/rv-q/decision.json`)).answers["Which database?"], "SQLite");
+  await d.update(it);
+  assert.match(d.body(), /Answered/);
+  assert.equal(d.copy.get("cho-0-0").handlers.length, 0);
+});
+
+test("nothing is written after release", async (t) => {
+  const d = await open(t);
+  d.put("rv-q", { kind: "choice", questions: QS });
+  await d.see(await d.item("rv-q"));
+  let go = () => {};
+  d.host.state.onFile = (call) => (call === "exists" || call === "access" ? new Promise((r) => { go = r; }) : undefined);
+  d.copy.within(() => d.detail.page.form.pick(0, 0, d.copy.cx));
+  d.copy.within(() => d.detail.release());
+  d.host.state.onFile = null;
+  go();
+  await d.host.advance(500);
+  assert.equal(d.host.read(`${SPOOL}/rv-q/draft.json`), null);
+});
+
+test("↑↓ step a text by what is on screen", async (t) => {
+  const d = await open(t);
+  d.put("rv-a", { content: "One\n\nTwo\n\nThree\n\nFour" });
+  await d.see(await d.item("rv-a"));
+  const rows = walk(d.copy.tree).filter(({ node }) => node.id?.startsWith("dt-row-")).map(({ node }) => node.id);
+  for (const id of rows) await d.copy.send(id, "on_size_change", { width: 400, height: 100 });
+  let y = 0;
+  const to = [], { scroll } = d.detail;
+  for (const [k, v] of Object.entries({ offset: () => ({ x: 0, y }), viewport_size: () => ({ width: 400, height: 250 }), scroll_to_item: (i) => { to.push(i); } })) Object.defineProperty(scroll, k, { value: v });
+  const key = (k) => d.copy.within(() => d.detail.onKey(k, d.copy.cx));
+  assert.equal(key("down"), true);
+  y = 51; key("down");
+  y = 251; key("down"); // everything is in view: the space under it
+  y = 251; key("up");
+  assert.deepEqual(to, [3, 4, rows.length + 1, 3]);
+  assert.equal(key("left"), false);
+});
+
+test("showing, updating and opening write nothing", async (t) => {
   const d = await open(t);
   d.put("rv-q", { kind: "choice", questions: QS }, { "draft.json": { choice: { picks: [[0], [2]] } } });
   d.put("rv-a", { content: "Text" });
@@ -403,8 +553,8 @@ test("nothing is ever written", async (t) => {
   for (const it of items) {
     await d.see(it);
     await d.update({ ...it });
-    for (const id of ["cho-0-1", "chn-0", "dt-submit", "dt-explain", "dt-done", "dt-dismiss", "dt-discard", "dt-open", "dt-go"]) if (d.copy.get(id)) await d.copy.click(id);
-    for (const k of ["2", "space", "cmd-enter", "?", "tab", "enter"]) d.copy.within(() => d.detail.onKey(k, d.copy.cx));
+    for (const id of ["chn-0", "chc-0", "dt-dismiss", "dt-cancel", "dt-discard", "dt-cancel", "dt-open", "dt-go"]) if (d.copy.get(id)) await d.copy.click(id);
+    for (const k of ["down", "up", "tab", "c"]) d.copy.within(() => d.detail.onKey(k, d.copy.cx));
     await d.host.advance(1000);
   }
   assert.deepEqual([...new Set(calls)], ["readFile"]);

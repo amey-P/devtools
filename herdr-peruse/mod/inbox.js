@@ -3,7 +3,7 @@
 // Opened as a floating window by the peruse-inbox mod (ctrl-shift-i), which gives the review mod props {inbox: true}.
 // This is the window and its left side, the queue; inbox-core.js has its rules (order, filters, versions, arrivals) and
 // inbox-detail.js the right side, what the selected item needs from you.
-// Selecting writes nothing. A click selects; a double-click or Enter opens the full review where it was left.
+// Selecting writes nothing; the right side does the writing and says how it went (onOutcome). A click selects; a double-click or Enter opens the full review where it was left.
 //
 //   items      what is listed (inbox-core QueueItems); `latest`: the disk as last read; `unshown`: the N of "N new"
 //   sel        the selected item's key: it outlives a new version, a reorder and a reload
@@ -21,8 +21,8 @@ import {
 } from "./ui.js";
 import { GUARD_MS } from "./motion.js";
 import { SETTINGS_WINDOW } from "./settings.js";
-import { FILTERS, buildQueue, counts, isDoc, matches, mergeArrivals, resolveSelection } from "./inbox-core.js";
-import { Detail } from "./inbox-detail.js";
+import { FILTERS, buildQueue, counts, isDoc, matches, mergeArrivals, nextWaiting, resolveSelection } from "./inbox-core.js";
+import { Detail, OUTCOME_MS } from "./inbox-detail.js";
 
 /** @import { ReviewConfig, ReviewState, Theme } from "./types"
  *  @import { InboxRecord, QueueItem } from "./inbox-core.js"
@@ -39,6 +39,8 @@ const LIST_SHARE = 0.44;
 const EDGE = 12;
 const ALONE = 640;
 const FILTERS_W = 440;
+/** How long a closing window waits, at most, for the right side's writes. */
+const FLUSH_MS = 2000;
 /** Under its row the detail takes this share of the list's height, so the row stays in view with it. */
 const UNDER_ROW = 0.62;
 
@@ -60,6 +62,8 @@ const STATE = {
   replaced: { label: "Replaced", color: (r) => r.ink3, ink: (r) => r.ink2 },
   interrupted: { label: "Agent stopped waiting", color: (r) => r.ink3, ink: (r) => r.ink2 },
 };
+/** @type {typeof STATE.open} */
+const DISCARDED = { label: "Discarded", color: (r) => r.ink3, ink: (r) => r.ink2 };
 /** @type {typeof STATE.open} */
 const REMOVED = { label: "No longer available", color: (r) => r.ink3, ink: (r) => r.ink2 };
 
@@ -105,6 +109,7 @@ export class Inbox {
     this.opening = false;
     this.width = 0;                // this window's size, before zoom; 0: not known yet
     this.height = 0;
+    this.moved = 0;                // counts the person's own moves: one of them calls off moving on after an answer
     this.closing = false;
     this.leaving = false;          // a floating inbox fading out before it closes
     this.released = false;
@@ -114,7 +119,9 @@ export class Inbox {
     this.sz = scaler(null);
     this.detail = new Detail({
       sz: this.sz, cfg: this.cfg,
-      refocusList: () => this.h.focus(),
+      refocusList: () => { this.searching = false; this.h.focus(); },
+      onPress: (cx) => { this.goSide("detail"); this.searching = false; cx.notify(); },
+      onShowNewer: (key, cx) => this.showNewer(key, cx),
       onOutcome: (key, outcome) => this.onOutcome(key, outcome),
       openFull: (item) => { this.open(item); },
       goToAgent: (item) => this.goToAgent(item),
@@ -148,13 +155,18 @@ export class Inbox {
   closeWindow() {
     if (this.closing || !this.overlay) return;
     this.closing = true;
+    this.detail.leaving = true;
     const overlay = this.overlay;
     const acx = this.appear.acx;
     try {
       if (!acx) throw 0;
       this.leaving = true;
       acx.notify();
-      acx.timer.after(motionNow().wait(EXIT.duration + 20), () => closeOverlay(overlay));
+      acx.timer.after(motionNow().wait(EXIT.duration + 20), (cx) => {
+        // Closing would drop an answer still on its way to disk; a disk that hangs doesn't hold the window for long.
+        cx.timer.after(FLUSH_MS, () => closeOverlay(overlay));
+        this.detail.flushed().then(() => closeOverlay(overlay));
+      });
     } catch { closeOverlay(overlay); }
   }
 
@@ -198,8 +210,9 @@ export class Inbox {
 
   /** Joins the disk with what is listed, then settles the selection and gives it to the right side. Call it after
    *  anything that changes the queue, the filter, the search or the selection.
-   *  @param {Context} cx @param {boolean} [hold] false: shows what was held back */
-  settle(cx, hold = true) {
+   *  @param {Context | AsyncContext} cx @param {{ hold?: boolean, auto?: boolean }} [o] hold false: shows what was held
+   *  back; auto: the person didn't ask for this */
+  settle(cx, { hold = true, auto = false } = {}) {
     // Twice at most: a selection that moved lets go of the place its old row was holding.
     for (let i = 0; i < 2; i++) {
       const { items, unshown } = mergeArrivals(this.items, this.latest, { hold, selected: this.sel });
@@ -216,7 +229,7 @@ export class Inbox {
       this.appear.forget("under-row");
     }
     if (item && item.key === this.shown?.key && item.id === this.shown.id) this.detail.update(item, cx);
-    else if (item || this.shown) this.detail.show(item, cx);
+    else if (item || this.shown) this.detail.show(item, cx, { auto });
     this.shown = item && { key: item.key, id: item.id };
   }
 
@@ -244,6 +257,7 @@ export class Inbox {
   /** Selects an item by key; one that isn't listed changes nothing. @param {string} key @param {Context} cx */
   select(key, cx) {
     if (!this.visible.some((x) => x.key === key)) return;
+    if (key !== this.sel) this.moved++;
     this.sel = key;
     this.settle(cx);
     this.reveal();
@@ -265,11 +279,12 @@ export class Inbox {
   }
 
   /** @param {string} f @param {Context} cx */
-  setFilter(f, cx) { this.filter = f; this.settle(cx); this.reveal(); cx.notify(); }
+  setFilter(f, cx) { this.moved++; this.filter = f; this.settle(cx); this.reveal(); cx.notify(); }
 
   /** @param {string} q @param {Context} cx */
   setQuery(q, cx) {
     if (q === this.query) return;
+    this.moved++;
     this.query = q;
     if (this.search && this.search.value() !== q) this.search.set_value(q);
     this.settle(cx);
@@ -281,27 +296,39 @@ export class Inbox {
   clearFilters(cx) { this.setQuery("", cx); this.setFilter("all", cx); }
 
   /** @param {Context} cx */
-  showNew(cx) { this.settle(cx, false); this.reveal(); cx.notify(); }
+  showNew(cx) { this.settle(cx, { hold: false }); this.reveal(); cx.notify(); }
+
+  /** One row gives way to the version offered for it; what else is new still waits. @param {string} key @param {Context} cx */
+  showNewer(key, cx) {
+    this.items = this.items.map((x) => (x.key === key && x.newer ? x.newer : x));
+    this.settle(cx);
+    this.reveal();
+    cx.notify();
+  }
+
+  /** The person's keys go to this side. @param {"list" | "detail"} side */
+  goSide(side) { if (this.side !== side) this.moved++; this.side = side; }
 
   /** The search field takes the keyboard. Call it from a handler: the field is made on first use. @param {Context} cx */
   focusSearch(cx) {
     if (!this.search) {
       const s = InputState.new({ placeholder: "Search title, agent or place", value: this.query });
       s.on("change", (_e, cx) => this.setQuery(s.value(), cx));
-      s.on("focus", (_e, cx) => { this.searching = true; this.side = "list"; cx.notify(); });
+      s.on("focus", (_e, cx) => { this.searching = true; this.moved++; this.goSide("list"); cx.notify(); });
       s.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
       s.on("submit", () => { this.openSelected(); });
       this.search = s;
     }
     this.searching = true;
-    this.side = "list";
+    this.moved++;
+    this.goSide("list");
     // It can take the keyboard only once it has been drawn.
     cx.timer.after(30, () => this.search?.focus());
     cx.notify();
   }
 
   /** The list takes the keyboard. */
-  focusList() { this.searching = false; this.side = "list"; this.h.focus(); }
+  focusList() { this.searching = false; this.goSide("list"); this.h.focus(); }
 
   openSelected() { if (this.selected) this.open(this.selected); }
 
@@ -328,14 +355,35 @@ export class Inbox {
     run("agent.focus", { terminal: a.address });
   }
 
-  /** The right side settled an item. @param {string} _key @param {string} _outcome */
-  onOutcome(_key, _outcome) {}
+  /** The right side settled an item, or couldn't: the list hears of it, and after a moment the next one waiting is
+   *  selected, unless the person has moved. @param {string} key @param {string} outcome */
+  onOutcome(key, outcome) {
+    const moved = this.moved;
+    this.appear.acx?.spawn(async (cx) => {
+      const shown = new Promise((r) => cx.timer.after(OUTCOME_MS, () => r()));
+      await this.load(cx);
+      if (outcome === "failed" || outcome === "gone") return;
+      await shown;
+      if (this.moved !== moved || this.sel !== key || this.closing || this.released || this.detail.asking) return;
+      const next = nextWaiting(key, this.visible);
+      // Something else waits, behind the filter or the search: this stays rather than jump to an old one.
+      if (!next && this.items.some((x) => x.needsYou && x.key !== key)) return;
+      this.sel = next?.key ?? null;
+      this.settle(cx, { auto: true });
+      this.reveal();
+      cx.notify();
+    });
+  }
 
   // ---- keys ------------------------------------------------------------------
 
   /** @param {KeyEvent} e @param {Context} cx */
   onKey(e, cx) {
-    if (!this.key(e.keystroke.replace(/^ctrl-/, "cmd-"), cx)) return;
+    const k = e.keystroke.replace(/^ctrl-/, "cmd-");
+    // Held down, a key only moves (or types): what it does, it does once.
+    const once = this.searching || this.detail.typing ? /^(enter|cmd-enter|escape)$/.test(k) : !/^(up|down|j|k|home|end|tab|shift-tab)$/.test(k);
+    if (this.closing || (e.is_held && once)) { cx.stop_propagation(); return; }
+    if (!this.key(k, cx)) return;
     cx.stop_propagation();
     cx.notify();
   }
@@ -350,8 +398,13 @@ export class Inbox {
       else return false;
       return true;
     }
+    if (this.detail.asking && this.detail.onKey(k, cx)) return true;
     if (this.side === "detail" || this.detail.typing) {
-      if (this.detail.onKey(k, cx)) return true;
+      const typing = this.detail.typing;
+      if (this.detail.onKey(k, cx)) {
+        if (typing && k === "escape") this.goSide("detail"); // out of the field, and still on its side
+        return true;
+      }
       if (this.detail.typing || (k !== "left" && k !== "escape")) return false;
       this.focusList();
       return true;
@@ -367,7 +420,7 @@ export class Inbox {
       this.setFilter(FILTERS[(i + (k === "tab" ? 1 : n - 1)) % n][0], cx);
     }
     else if (k === "enter") this.openSelected();
-    else if (k === "right" && this.shown) this.side = "detail";
+    else if (k === "right" && this.shown) this.goSide("detail");
     else if (k === "/") this.focusSearch(cx);
     else if (k === "n" && this.unshown) this.showNew(cx);
     else return false;
@@ -485,7 +538,7 @@ export class Inbox {
 
   /** The right side's box: a press in it gives it the keys. @template {Element} E @param {E} el @returns {E} */
   rightBox(el) {
-    return el.on_mouse_down("left", (_e, cx) => { this.searching = false; this.side = "detail"; this.h.focus(); cx.stop_propagation(); cx.notify(); });
+    return el.on_mouse_down("left", (_e, cx) => { this.searching = false; this.goSide("detail"); this.h.focus(); cx.stop_propagation(); cx.notify(); });
   }
 
   /** One centred message in place of the list. @param {Theme} t
@@ -540,7 +593,7 @@ export class Inbox {
   renderRow({ item, first, last }, t) {
     const r = roles(t);
     const { req } = item;
-    const st = item.removed ? REMOVED : STATE[item.state] ?? STATE.interrupted;
+    const st = item.removed ? (this.detail.mine.get(item.id)?.removed ? DISCARDED : REMOVED) : STATE[item.state] ?? STATE.interrupted;
     const color = st.color(r);
     const sel = item.key === this.sel;
     const version = req.version > 1 ? req.version : item.versions;

@@ -194,3 +194,14 @@ export const wide = { size: { width: 1040, height: 700 }, props, agents, seed, s
 export const narrow = { size: { width: 560, height: 700 }, props, agents, seed, steps };
 /** Nothing waits: only history. */
 export const empty = { size: wide.size, props, agents, seed: seedResolved, steps: going([[800, "resolved", KEYS.resolved]]) };
+/** Answers the first question, is moved on to the second, and dismisses that. Between "submitted" and "next": the outcome. */
+const detail = (/** @type {any} */ view) => view.inbox.detail;
+export const acts = { size: wide.size, props, agents, seed, steps: /** @type {Steps} */ ([
+  [0, "open", () => {}],
+  [500, "picked", (v, cx) => { detail(v).page.form.pick(0, 0, cx); cx.notify(); }],
+  [800, "submitted", (v, cx) => detail(v).submit(cx)],
+  [1900, "moving on", () => {}], // so that the lab's still of "submitted" is taken while the outcome is up
+  [2400, "next", () => {}],
+  [2800, "asked", (v, cx) => detail(v).askDismiss(cx)],
+  [3300, "dismissed", (v, cx) => detail(v).confirm(cx)],
+]) };
