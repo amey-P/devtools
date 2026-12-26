@@ -1,7 +1,7 @@
 // Answering a simple decision in the notch: which reviews are small enough, the answer picked one question at a time,
 // the undo hold before it goes, and writing decision.json. No herdr or gpui imports, so Node tests it.
 // The draft and the answer have ChoiceForm's shapes (choice.js), so either view can carry on from the other.
-/** @import { Question } from "./types"
+/** @import { Decision, Question } from "./types"
  *  @import { ChoiceDraft } from "./choice.js" */
 
 import { GUARD_MS } from "./motion.js";
@@ -142,22 +142,46 @@ export class Hold {
  *    exists: in the mod, `(p, text) => writeTextFile(p, text, null)`
  *  @property {() => number} now */
 
-/** Writes the answer as the review's decision.json. "gone": nobody is waiting for it any more (decided elsewhere,
- *  cancelled, removed). "failed": nothing was sent; also when the person has since typed something in the full view.
+/** @template T @typedef {T extends unknown ? Omit<T, "at"> : never} WithoutAt */
+
+/** Whether the review in `dir` takes no decision any more: removed, decided or cancelled.
+ *  @param {string} dir @param {SubmitIo} io */
+const isOver = async (dir, io) => !(await io.exists(dir)) || (await io.exists(`${dir}/decision.json`)) || (await io.exists(`${dir}/cancelled`));
+
+/** How a write that threw ended: another writer got there first, or the disk failed.
+ *  @param {string} dir @param {SubmitIo} io @returns {Promise<"gone" | "failed">} */
+async function whyNot(dir, io) {
+  try { return (await isOver(dir, io)) ? "gone" : "failed"; } catch { return "failed"; }
+}
+
+/** Writes `decision` (`at` is added) as the review's decision.json, unless the review is over. Never throws.
+ *  "sent": it is the review's decision. A waiting agent picks it up; a send-mode "read" has no agent waiting, and only
+ *    takes the document off "Needs you".
+ *  "gone": nothing written, and trying again won't help. The folder was removed, someone decided first (the full
+ *    view, the notch, the web page), or it is cancelled. In decision mode cancelled means the agent stopped waiting
+ *    or asked again. In send mode, where nobody waits, it means a newer version replaced the document or it never
+ *    opened: it has already left "Needs you", and "read" would hide that. The web page refuses both too.
+ *  "failed": the disk refused and the review still stands, so it can be tried again.
+ *  @param {string} dir @param {WithoutAt<Decision>} decision @param {SubmitIo} io
+ *  @returns {Promise<"sent" | "gone" | "failed">} */
+export async function writeDecision(dir, decision, io) {
+  const { decision: what, ...rest } = decision;
+  const over = () => isOver(dir, io);
+  try {
+    if (await over()) return "gone";
+    await io.writeFile(`${dir}/decision.json`, JSON.stringify({ decision: what, at: io.now(), ...rest }));
+    return "sent";
+  } catch { return whyNot(dir, io); }
+}
+
+/** Sends the notch's answer: writeDecision(), but also "failed", with nothing sent, when the person has since typed
+ *  something in the full view.
  *  @param {string} dir @param {{ answers: Record<string, string>; notes?: Record<string, string> }} answer
  *  @param {SubmitIo} io @returns {Promise<"sent" | "gone" | "failed">} */
 export async function submit(dir, answer, io) {
-  const file = `${dir}/decision.json`;
-  const over = async () => !(await io.exists(dir)) || (await io.exists(file)) || (await io.exists(`${dir}/cancelled`));
-  try {
-    if (draftBlocksQuick(await io.readJson(`${dir}/draft.json`))) return "failed";
-    if (await over()) return "gone";
-    await io.writeFile(file, JSON.stringify({ decision: "answer", at: io.now(), ...answer }));
-    return "sent";
-  } catch {
-    // The create was refused because another writer got there first, or the disk failed.
-    try { return (await over()) ? "gone" : "failed"; } catch { return "failed"; }
-  }
+  try { if (draftBlocksQuick(await io.readJson(`${dir}/draft.json`))) return "failed"; }
+  catch { return whyNot(dir, io); }
+  return writeDecision(dir, { decision: "answer", ...answer }, io);
 }
 
 /** Whether a left click opens the review as a card in the notch: a small decision, undecided, with nothing the
