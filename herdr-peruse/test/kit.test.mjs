@@ -113,6 +113,43 @@ test("segmented: with wrap, too narrow for the labels wraps them; otherwise the 
   });
 });
 
+test("on a card whose fill is the track's, the picked option and every hover still show", async () => {
+  const items = [{ key: "a", label: "Open here, pill elsewhere" }, { key: "b", label: "Show a pill" }];
+  const draw = (kit, t, view) => kit.card("all", t)
+    .child(kit.segmented("seg", t, items, "a", () => {}, { width: 200, wrap: true }))
+    .child(kit.optionList("list", t, { items, value: "a", onPick: () => {} }))
+    .child(kit.toggle("tog", t, { on: true, onToggle: () => {} }))
+    .child(kit.select("sel", t, { items, value: "a", open: false, onToggle: () => {}, onPick: () => {} }))
+    .child(kit.menuRow("menu", t, { ic: "check", label: "Approve", onClick: () => {} }))
+    .child(kit.collapsible("more", t, { title: "More", open: false, onToggle: () => {}, body: () => null }));
+  await board(draw, async (copy) => {
+    const s = (id) => copy.get(id).styles;
+    assert.ok(s("seg").border_1, "the track has an edge");
+    assert.ok(s("seg-a").border_1 && s("seg-b").border_1, "so the size doesn't change with the pick");
+    assert.notDeepEqual(s("seg-a").border_color, s("seg-b").border_color);
+    assert.ok(s("list").border_1);
+    assert.equal(s("list-b").border_1, undefined, "no box per option");
+    assert.ok(s("list-b").border_t_1 && !s("list-a").border_t_1, "a hairline between");
+    assert.ok(s("list-a").bg && !s("list-b").bg);
+    const card = s("all").bg[0];
+    for (const id of ["list-b", "sel", "menu", "more-head"]) assert.notEqual(s(id).hover[0].bg[0], card, id);
+    assert.ok(s("tog").hover[0].opacity, "a toggle that is on");
+  });
+});
+
+test("card: rows get a line between them only, and no padding of the card's own on top of theirs", async () => {
+  const draw = (kit, t) => {
+    const row = (id) => kit.settingRow(id, t, { label: id, control: kit.toggle(`${id}-t`, t, { on: false, onToggle: () => {} }) });
+    return kit.card("all", t, { rows: [row("one"), row("two"), row("three")] });
+  };
+  await board(draw, async (copy) => {
+    const all = copy.get("all");
+    assert.deepEqual(all.kids.map((k) => !!k.styles.border_t_1), [false, true, true]);
+    assert.ok(!copy.get("three").styles.border_b_1, "nothing under the last");
+    assert.ok(all.styles.py[0] + copy.get("one").styles.py[0] <= all.styles.px[0]);
+  });
+});
+
 test("settingRow: stacks, and beside keeps a readable text column that the control wraps under", async () => {
   let reset = 0;
   const draw = (kit, t, view) => {
@@ -137,10 +174,13 @@ test("settingRow: stacks, and beside keeps a readable text column that the contr
 
 test("select: filters as typed, caps the rows it draws, and says when nothing matches", async () => {
   const items = Array.from({ length: 250 }, (_, i) => ({ key: `f${i}`, label: `Font ${i}` }));
-  const draw = (kit, t, view) => kit.card("all", t).child(kit.select("sel", t, { items, value: "f1", open: true, search: view.query,
-    onToggle: () => {}, onPick: () => {} }));
+  let presses = 0;
+  const draw = (kit, t, view) => kit.card("all", t).on_mouse_down("left", () => { presses++; })
+    .child(kit.select("sel", t, { items, value: "f1", open: true, search: view.query, onToggle: () => {}, onPick: () => {} }));
   await board(draw, async (copy) => {
     const rows = () => under(copy, "sel-list").filter((n) => n.id?.startsWith("sel-opt-"));
+    await copy.click("sel-search", { inert: true });
+    assert.equal(presses, 0, "the search field keeps its press");
     assert.equal(rows().length, 200);
     assert.ok(copy.text(copy.get("sel-list")).includes("50 more"));
     copy.view.query.set_value("font 24");
