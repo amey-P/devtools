@@ -1,0 +1,222 @@
+#!/usr/bin/env -S nvim -l
+-- nvim-ctl: drive a Neovim instance over its RPC socket for walkthroughs.
+-- Exit codes: 0 ok, 2 usage/remote error, 3 nvim busy (blocking), 4 timeout, 5 no nvim.
+
+local uv = vim.uv
+
+-- `nvim -l` starts its own RPC server; stop it so the socket scan never finds (and deadlocks on) itself
+-- and no socket file is left behind by os.exit.
+for _, s in ipairs(vim.fn.serverlist()) do pcall(vim.fn.serverstop, s) end
+
+local function out(s) io.stdout:write(s, '\n') end
+local function die(code, msg)
+  io.stderr:write('nvim-ctl: ', msg, '\n')
+  os.exit(code)
+end
+
+local self_path = uv.fs_realpath(debug.getinfo(1, 'S').source:sub(2))
+local skill_dir = vim.fs.dirname(vim.fs.dirname(self_path))
+
+local USAGE = [[
+usage: nvim-ctl [--sock PATH] [--timeout SEC] [--reload] <cmd> [args]
+  state                              session, cursor, selection, steps
+  tour  PATH.tour                    open a CodeTour-format walkthrough at step 1
+  explain FILE:L1[-L2] [--title T] (BODY | -)   add a 1-step explanation (stdin with -)
+  go    next|prev|N|ID               move between steps
+  say   (TEXT | -)                   append the agent's reply to the panel thread
+  note  FILE:L [--kind info|warn|q] TEXT        inline virtual-line callout
+  ask   PROMPT OPT1 OPT2 ...         picker in nvim; the choice is sent back via hc
+  clear [--quit]                     close the tour; --quit only quits an nvim nvim-ctl spawned
+  sock                               print the resolved socket path]]
+
+-- argv -----------------------------------------------------------------------
+local argv = {}
+for i = 1, #arg do argv[i] = arg[i] end
+local opt = { timeout = 3 }
+while argv[1] and argv[1]:sub(1, 2) == '--' do
+  local f = table.remove(argv, 1)
+  if f == '--sock' then opt.sock = table.remove(argv, 1)
+  elseif f == '--timeout' then opt.timeout = tonumber(table.remove(argv, 1))
+  elseif f == '--reload' then opt.reload = true
+  elseif f == '--help' then out(USAGE) os.exit(0)
+  else die(2, 'unknown flag ' .. f) end
+end
+local cmd = table.remove(argv, 1)
+if not cmd then out(USAGE) os.exit(2) end
+
+local function take_flag(name)
+  for i, a in ipairs(argv) do
+    if a == name then
+      local v = argv[i + 1]
+      table.remove(argv, i); table.remove(argv, i)
+      return v
+    end
+  end
+end
+local function take_bool(name)
+  for i, a in ipairs(argv) do
+    if a == name then table.remove(argv, i) return true end
+  end
+  return false
+end
+local function body_from(rest)
+  if #rest == 1 and rest[1] == '-' then return io.stdin:read('a') end
+  return table.concat(rest, ' ')
+end
+local function abs(p)
+  if p:sub(1, 1) == '/' then return vim.fs.normalize(p) end
+  return vim.fs.normalize(uv.cwd() .. '/' .. p)
+end
+local function parse_loc(s)
+  local file, a, b = s:match('^(.-):(%d+)%-(%d+)$')
+  if not file then file, a = s:match('^(.-):(%d+)$') end
+  if not file then die(2, 'expected FILE:L or FILE:L1-L2, got ' .. s) end
+  local path = abs(file)
+  if not uv.fs_stat(path) then die(2, 'no such file ' .. path) end
+  return { file = path, start = tonumber(a), ['end'] = tonumber(b or a) }
+end
+
+local args = {}
+if cmd == 'tour' then
+  if not argv[1] then die(2, 'tour needs a path') end
+  args.path = abs(argv[1])
+elseif cmd == 'explain' then
+  args.title = take_flag('--title')
+  local loc = table.remove(argv, 1) or die(2, 'explain needs FILE:L1-L2')
+  args.anchor = parse_loc(loc)
+  args.body = body_from(argv)
+elseif cmd == 'go' then
+  args.to = argv[1] or die(2, 'go needs next|prev|N|ID')
+elseif cmd == 'say' then
+  args.body = body_from(argv)
+  if args.body == '' then die(2, 'say needs text or -') end
+elseif cmd == 'note' then
+  args.kind = take_flag('--kind') or 'info'
+  local loc = table.remove(argv, 1) or die(2, 'note needs FILE:L')
+  args.anchor = parse_loc(loc)
+  args.text = body_from(argv)
+elseif cmd == 'ask' then
+  args.prompt = table.remove(argv, 1) or die(2, 'ask needs a prompt')
+  args.options = argv
+  if #argv < 1 then die(2, 'ask needs at least one option') end
+elseif cmd == 'clear' then
+  args.quit = take_bool('--quit')
+elseif cmd ~= 'state' and cmd ~= 'sock' then
+  die(2, 'unknown command ' .. cmd .. '\n' .. USAGE)
+end
+
+-- timeout covers socket resolution and the request ---------------------------
+local timer = uv.new_timer()
+timer:start(math.floor((opt.timeout + 6) * 1000), 0, function()
+  io.stderr:write('nvim-ctl: timed out\n')
+  os.exit(4)
+end)
+
+-- socket resolution ------------------------------------------------------------
+local agent = vim.env.HC_TERMINAL_ID
+local tmp = (vim.env.TMPDIR or '/tmp/'):gsub('/$', '')
+
+local function git_root(dir)
+  local r = vim.system({ 'git', '-C', dir, 'rev-parse', '--show-toplevel' }, { text = true }):wait()
+  if r.code == 0 then return vim.trim(r.stdout) end
+  return dir
+end
+local root = git_root(uv.cwd())
+local own_sock = tmp .. '/nvimctl/' .. (agent or ('pid' .. vim.fn.getpid())) .. '.sock'
+
+local function connect(path)
+  if not uv.fs_stat(path) then return nil end
+  local ok, ch = pcall(vim.fn.sockconnect, 'pipe', path, { rpc = true })
+  if ok and ch and ch > 0 then return ch end
+end
+
+local function probe(path)
+  local ch = connect(path)
+  if not ch then return nil end
+  -- fast API first: a blocking nvim would never answer nvim_exec_lua
+  local okm, mode = pcall(vim.rpcrequest, ch, 'nvim_get_mode')
+  if not okm or mode.blocking then vim.fn.chanclose(ch) return nil end
+  local ok, info = pcall(vim.rpcrequest, ch, 'nvim_exec_lua',
+    'return { cwd = vim.fn.getcwd(-1, -1), hc = vim.env.HC_TERMINAL_ID or vim.NIL, mode = vim.api.nvim_get_mode() }', {})
+  vim.fn.chanclose(ch)
+  if ok then info.sock = path return info end
+end
+
+local function within(dir, top)
+  return dir == top or dir:sub(1, #top + 1) == top .. '/'
+end
+
+local function herdr_space_terminals()
+  local r = vim.system({ 'herdr-app', 'ls' }, { text = true }):wait()
+  if r.code ~= 0 or not agent then return {} end
+  local ok, d = pcall(vim.json.decode, r.stdout)
+  if not ok then return {} end
+  for _, sp in ipairs(d.spaces or {}) do
+    local set, mine = {}, false
+    for _, tb in ipairs(sp.tabs or {}) do
+      for _, t in ipairs(tb.terminals or {}) do
+        set[t.terminal] = true
+        if t.terminal == agent then mine = true end
+      end
+    end
+    if mine then return set end
+  end
+  return {}
+end
+
+local function spawn()
+  vim.fn.mkdir(vim.fs.dirname(own_sock), 'p')
+  os.remove(own_sock)
+  local r = vim.system({ 'herdr-app', 'do', 'terminal.open',
+    '--argv', vim.json.encode({ 'nvim', '--listen', own_sock }),
+    '--folder', root, '--place', 'right', '--name', 'walkthrough' }, { text = true }):wait()
+  if r.code ~= 0 then die(5, 'spawn failed: ' .. (r.stdout or '') .. (r.stderr or '')) end
+  if not vim.wait(5000, function() return connect(own_sock) ~= nil end, 50) then
+    die(5, 'spawned nvim did not open ' .. own_sock)
+  end
+  return own_sock
+end
+
+local function resolve()
+  if opt.sock then return opt.sock end
+  if vim.env.NVIM_CTL_SOCK then return vim.env.NVIM_CTL_SOCK end
+  if probe(own_sock) then return own_sock end
+  local cands = {}
+  for _, p in ipairs(vim.fn.glob(tmp .. '/nvim.' .. (vim.env.USER or '') .. '/*/nvim.*.0', false, true)) do
+    local pid = tonumber(p:match('nvim%.(%d+)%.0$'))
+    local alive = pid and pid ~= vim.fn.getpid() and pcall(uv.kill, pid, 0) and uv.kill(pid, 0) == 0
+    local info = alive and probe(p)
+    if info and not info.mode.blocking and within(info.cwd, root) then table.insert(cands, info) end
+  end
+  if #cands > 1 then
+    local here = herdr_space_terminals()
+    table.sort(cands, function(a, b)
+      return (here[a.hc] and 1 or 0) > (here[b.hc] and 1 or 0)
+    end)
+  end
+  if cands[1] then return cands[1].sock end
+  if cmd == 'state' or cmd == 'clear' or cmd == 'sock' then die(5, 'no nvim found for ' .. root) end
+  return spawn()
+end
+
+local sock = resolve()
+if cmd == 'sock' then out(sock) os.exit(0) end
+
+local ch = connect(sock) or die(5, 'cannot connect to ' .. sock)
+
+-- busy guard: nvim_get_mode is answered even while nvim waits for input
+local mode = vim.rpcrequest(ch, 'nvim_get_mode')
+if mode.blocking then die(3, 'nvim busy (mode ' .. mode.mode .. '); try again when the user is back in normal mode') end
+
+local ctx = { agent = agent or vim.NIL, root = root, spawned = (sock == own_sock), reload = opt.reload or false }
+local ok, res = pcall(vim.rpcrequest, ch, 'nvim_exec_lua', [[
+  local dir, cmd, args, ctx = ...
+  if not vim.tbl_contains(vim.opt.rtp:get(), dir) then vim.opt.rtp:append(dir) end
+  if ctx.reload then
+    for k in pairs(package.loaded) do if k:match('^nvimctl') then package.loaded[k] = nil end end
+  end
+  return require('nvimctl').dispatch(cmd, args, ctx)
+]], { skill_dir, cmd, args, ctx })
+if not ok then die(2, tostring(res)) end
+out(vim.json.encode(res))
+os.exit(0)

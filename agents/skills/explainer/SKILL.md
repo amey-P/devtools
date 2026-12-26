@@ -1,27 +1,62 @@
 ---
 name: explainer
-description: A generic framework for writing anything meant to make a particular reader understand, do or decide something (explanations, tutorials, docs, runbooks, proposals, summaries, notes). A writer subagent applies literature-backed writing and learning principles. Fresh, isolated cold-reader subagents matched to the target audience then read the draft and try to use it, and the writer revises from their feedback until the material fits that audience. Use when asked to explain X to <audience>, write something for a specific reader, or "make this understandable to…". Needs some way to spawn subagents.
+description: "Use when the user asks to explain something to them or to someone else, to get them up to speed, or to write a doc, tutorial, how-to, runbook, proposal or code walkthrough for a particular reader: \"explain X (to Y)\", \"help me understand X\", \"write a doc for Y\"."
 ---
 
 # Explainer
 
-Material is only as good as its fit to the person who will read it, so test it on a stand-in for that person before it ships.
+Goal: material *this* reader can use to understand, do or decide something, with nothing they already know
+and nothing out of their reach. Failure looks like an expert wading through definitions, a newcomer stopped by
+an undefined term, or a document that reads well but leaves the reader unable to act.
+
+Writers can't see past their own knowledge, so the draft is tested on stand-ins for the reader before the user
+sees it. A model playing a novice drifts back to expert reasoning, so stand-ins work from an explicit profile
+and must do the task, not say they understood.
 
 ## Fixed parts
 
-Only these are fixed:
+1. **Know the reader before drafting.** The profile records what they will do with the material, their time,
+   and each concept tagged *known* (use it bare), *edge* (teach it) or *beyond* (a one-line bridge or a
+   pointer). Guesses stay guesses until the user confirms them or a probe settles them: a task at the suspected
+   edge, with one hint if they're stuck. For a reader other than the user, ask what they build, read or decide,
+   not how expert they are.
+2. **Cold readers stay cold.** Each round uses fresh readers. They see only their profile, the Check and the
+   draft with exercise answers removed. They get no brief, research, earlier drafts, other reports, project
+   context, memory, skills, tools or web. Launch them with the `herdr-core` skill inside Herdr, else with the
+   native subagent tool or a headless CLI with context and tools disabled (check its `--help`). If you can't
+   isolate them, say so; don't simulate a reader yourself. When several models are available, put one reader
+   on a weaker one: if only that reader fails, the text leans on reader intelligence.
+3. **The test is the reader's task.** Turn the intent into a Check the reader performs: restate, predict,
+   decide or carry out a step. A finding blocks when a reader can't do the Check or is misled. A term a reader
+   might not know is a question about the profile, not a defect.
+4. **The user's reading is the final test.** "Lost here" moves an item toward *beyond* or earlier. "Knew this"
+   moves it to *known*, and its scaffold goes.
 
-1. **The writer applies `references/principles.md`** (cognitive load, multimedia learning, desirable difficulties, analogy and structure research), using whatever serves the intent and reader.
-2. **Cold readers match the audience.** Each one knows what the target reader knows, believes what they believe (misconceptions included), and is in their situation (time, pressure, role). Each is **fresh every time** and sees **only the reader profile and the material**: never the brief, the principles, the writer's notes, earlier drafts or other readers' reports. Never role-play a reader yourself, because you have seen the brief. `references/runtime.md` covers how to get this isolation on whatever harness you're on.
-3. **When more than one model is available, at least one reader runs on a weaker model** as a check on legibility and cognitive load. If it fails something stronger readers manage, the text is relying on reader intelligence to fill a gap it should close itself.
+Everything else is your call: form, length, how many readers and rounds, how much to probe.
 
-Everything else is your call, and this skill says nothing about it: form, structure, length, how many readers and in what roles, how many rounds, what counts as good enough, file names and layout.
+## How it usually goes
 
-## The loop
+- **Intent.** One line: what the reader can do afterwards. A correction from the user is the intent.
+- **Research.** For code or a system, find out how it works (read-only exploration) and why it is that way
+  (the commits, PRs and docs that introduced it; mark inferences as inferences). Hand the writer verified
+  facts, not a reading list.
+- **Form.** One Diátaxis mode per document: tutorial, how-to, reference or explanation. Teaching scaffolds
+  (worked then faded examples, check questions, the common mistake) go only where the reader is learning an
+  edge concept; references and runbooks get none. Experts get claims, minimal examples and pitfalls. For many
+  moving parts, use a short series of diagrams that each add one part.
+- **Draft.** A writer subagent (`agents/author.md`) gets intent, profile, mode, verified research and
+  constraints. Its notes list the expected takeaways to compare against reader reports.
+- **Cold read.** One reader per audience role, built from `agents/validator.md`, each with a complete profile
+  for that role (an expert's profile lists what experts know). Give the writer one deduplicated synthesis,
+  never raw reports. Stop when no reader has a blocking finding or further rounds stop helping. List anything
+  unresolved under `## Known gaps`.
+- **Deliver.** Use the `herdr-peruse:peruse` skill, or give the path outside Herdr. For material meant for
+  someone else, say what was tested and what remains open.
 
-1. **Recon.** Ask the user only what you can't infer: the intent (what the reader should understand, be able to do or decide afterwards), the audience (what they know, what they believe, their likely misconceptions or objections, their time and situation), constraints, and sources.
-2. **Brief and reader profile.** Write a brief for the writer. Write a first-person profile for the readers: what I know, what I believe (phrased as beliefs, never labelled as wrong), my situation. Leave out goals, scope and anything that would tell the reader what the material is supposed to achieve.
-3. **Draft.** Spawn the writer (`agents/author.md`). It produces the draft plus notes containing `## Expected takeaways`, the yardstick.
-4. **Cold read.** Turn the intent into a concrete **Check**: what the reader should be able to restate, do or decide after reading. Spawn readers (`agents/validator.md`) with their role line, the Check, the reader profile and the draft.
-5. **Synthesize.** Compare the reports against Expected takeaways, and give the writer one deduplicated feedback document: where readers stalled, guessed or got it wrong (with quotes); in-scope questions left unanswered; out-of-scope questions to point elsewhere; what readers valued and must keep; and, from round two on, whether earlier issues are fixed. Don't pass raw reports on to the writer.
-6. **Revise and re-test** with fresh readers until they can do what the intent requires with no unresolved confusion, or until further rounds stop helping. Then deliver the material and tell the user what was tested, how readers did, and what remains open.
+## Where things go
+
+`ROOT/.explainer/<topic>.md` (`.html` when a diagram or interaction carries it), with `<topic>.profile.md` and
+`<topic>.notes.md` beside it. A series or assets go in a folder `ROOT/.explainer/<topic>/`. `ROOT` is the git
+root, else the working directory. Profiles describe people: the first time you create `.explainer/` in a repo
+that doesn't ignore it, ask whether to add it to `.git/info/exclude`. For an existing topic, read the profile
+and the document first, then ask what changed.

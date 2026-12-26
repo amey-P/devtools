@@ -1,0 +1,22 @@
+{
+  "name": "agentctl-prompt-palette",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Park prompt drafts with Ctrl+Shift+S and find them with Ctrl+Shift+R.",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./pi/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "dependencies": {
+    "fzf": "0.5.2"
+  }
+}

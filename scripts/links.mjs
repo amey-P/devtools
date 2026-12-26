@@ -14,6 +14,11 @@
 // source is gone (status shows them as dangling). Real files and links pointing elsewhere are
 // never touched.
 //
+// Skills: every agents/skills/<name>/ with a SKILL.md whose frontmatter `name` is <name> is linked to
+// both ~/.agents/skills/<name> (pi and other agents) and ~/.claude/skills/<name>. Adding, renaming or
+// removing a skill needs `install links` again; it also removes links into those folders that point at a
+// skill folder this repo no longer has.
+//
 // Windows: folders become junctions (no admin needed); files need Developer Mode for a
 // symlink, so they're copied instead, with a warning.
 import {
@@ -35,10 +40,6 @@ export const LINKS = [
   // the default instructions: one file, both agents
   { src: "agents/AGENTS.md", dst: join(H, ".pi", "agent", "AGENTS.md") },
   { src: "agents/AGENTS.md", dst: join(H, ".claude", "CLAUDE.md") },
-  { src: "agents/skills/explainer", dst: join(H, ".agents", "skills", "explainer") },
-  { src: "agents/skills/git", dst: join(H, ".agents", "skills", "git") },
-  { src: "agents/skills/andragogy", dst: join(H, ".agents", "skills", "andragogy") },
-  { src: "agents/skills/andragogy", dst: join(H, ".claude", "skills", "andragogy") },
 ];
 
 /** @param {string} p */
@@ -61,29 +62,68 @@ export function templateLinks(warn) {
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".md")).sort()) {
     if (!lstatSync(join(dir, f)).isFile()) continue;
     const base = f.slice(0, -3);
-    const name = /^---\r?\n(?:.*\r?\n)*?name:\s*(.+?)\s*\r?\n/.exec(readFileSync(join(dir, f), "utf8"))?.[1];
+    const name = frontmatterName(join(dir, f));
     if (name !== base) { warn?.(`  ${TEMPLATES_SRC}/${f}: frontmatter name '${name ?? "(none)"}' must be '${base}'; skipped`); continue; }
     out.push({ src: `${TEMPLATES_SRC}/${f}`, dst: join(TEMPLATES_DST, f) });
   }
   return out;
 }
 
-/** @param {(s: string) => void} [warn] */
-const allLinks = (warn) => [...LINKS, ...templateLinks(warn)];
+const SKILLS_SRC = "agents/skills";
+export const SKILLS_DSTS = [join(H, ".agents", "skills"), join(H, ".claude", "skills")];
+
+/** @param {string} file @returns {string | undefined} the frontmatter `name` */
+const frontmatterName = (file) =>
+  /^---\r?\n(?:.*\r?\n)*?name:\s*["']?(.+?)["']?\s*\r?\n/.exec(readFileSync(file, "utf8"))?.[1];
 
 /**
- * Links in the templates folder that this checkout made but no longer has a template for
- * (deleted or renamed in the repo). Only links resolving into this checkout's template folder count.
+ * The repo's skills, each linked into every folder in SKILLS_DSTS. A folder without a SKILL.md, or whose
+ * frontmatter `name` differs from the folder name, is skipped: the agent would list it under the other name.
+ * @param {(s: string) => void} [warn]
+ * @returns {{ src: string, dst: string }[]}
+ */
+export function skillLinks(warn) {
+  const dir = join(REPO, SKILLS_SRC);
+  if (!existsSync(dir)) return [];
+  /** @type {{ src: string, dst: string }[]} */
+  const out = [];
+  for (const n of readdirSync(dir).sort()) {
+    if (n.startsWith(".") || !lstatSync(join(dir, n)).isDirectory()) continue;
+    const md = join(dir, n, "SKILL.md");
+    if (!existsSync(md)) { warn?.(`  ${SKILLS_SRC}/${n}: no SKILL.md; skipped`); continue; }
+    const name = frontmatterName(md);
+    if (name !== n) { warn?.(`  ${SKILLS_SRC}/${n}/SKILL.md: frontmatter name '${name ?? "(none)"}' must be '${n}'; skipped`); continue; }
+    for (const d of SKILLS_DSTS) out.push({ src: `${SKILLS_SRC}/${n}`, dst: join(d, n) });
+  }
+  return out;
+}
+
+/** @param {(s: string) => void} [warn] */
+const allLinks = (warn) => [...LINKS, ...skillLinks(warn), ...templateLinks(warn)];
+
+/**
+ * Links in `dstDir` that point into this checkout's `srcRel` folder but aren't wanted any more (the template
+ * or skill was deleted or renamed in the repo). Real files and links pointing elsewhere never count.
+ * @param {string} dstDir @param {string} srcRel @param {{ dst: string }[]} wanted
  * @returns {string[]}
  */
-function staleTemplateLinks() {
-  if (!existsSync(TEMPLATES_DST)) return [];
-  const srcDir = resolve(REPO, TEMPLATES_SRC);
-  const want = new Set(templateLinks().map((l) => l.dst));
-  return readdirSync(TEMPLATES_DST).map((n) => join(TEMPLATES_DST, n)).filter((p) => {
+function staleLinksIn(dstDir, srcRel, wanted) {
+  if (!existsSync(dstDir)) return [];
+  const srcDir = resolve(REPO, srcRel);
+  const want = new Set(wanted.map((l) => l.dst));
+  return readdirSync(dstDir).map((n) => join(dstDir, n)).filter((p) => {
     if (want.has(p) || !lstat(p)?.isSymbolicLink()) return false;
-    return dirname(resolve(TEMPLATES_DST, readlinkSync(p))) === srcDir;
+    return dirname(resolve(dstDir, readlinkSync(p))) === srcDir;
   });
+}
+
+/** Links this checkout made whose template or skill is gone from the repo. @returns {string[]} */
+function staleLinks() {
+  const skills = skillLinks();
+  return [
+    ...staleLinksIn(TEMPLATES_DST, TEMPLATES_SRC, templateLinks()),
+    ...SKILLS_DSTS.flatMap((d) => staleLinksIn(d, SKILLS_SRC, skills)),
+  ];
 }
 
 /** @param {{ src: string, dst: string }} l @returns {"current" | "missing" | "elsewhere" | "real"} */
@@ -126,20 +166,20 @@ export function installLinks(say, warn) {
     symlinkSync(src, l.dst, isDir ? (WIN ? "junction" : "dir") : "file");
     say(`  ${l.dst} → ${l.src}`);
   }
-  for (const p of staleTemplateLinks()) { unlinkSync(p); say(`  removed ${p} (its template is gone from the repo)`); }
+  for (const p of staleLinks()) { unlinkSync(p); say(`  removed ${p} (its source is gone from the repo)`); }
 }
 
 /** @param {(label: string, state: string) => boolean} show @returns {boolean} */
 export function statusLinks(show) {
   let ok = true;
   for (const l of allLinks()) ok = show(l.dst.replace(H, "~"), linkState(l)) && ok;
-  for (const p of staleTemplateLinks()) ok = show(p.replace(H, "~"), "dangling") && ok;
+  for (const p of staleLinks()) ok = show(p.replace(H, "~"), "dangling") && ok;
   return ok;
 }
 
 /** @param {(s: string) => void} say */
 export function uninstallLinks(say) {
-  for (const p of staleTemplateLinks()) { unlinkSync(p); say(`removed ${p}`); }
+  for (const p of staleLinks()) { unlinkSync(p); say(`removed ${p}`); }
   for (const l of allLinks()) {
     const s = linkState(l);
     if (s === "current") { unlinkSync(l.dst); say(`removed ${l.dst}`); }
