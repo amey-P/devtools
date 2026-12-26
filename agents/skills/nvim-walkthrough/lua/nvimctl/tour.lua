@@ -80,7 +80,10 @@ function M.place(step, T)
     return P
   end
   local buf = vim.fn.bufadd(a.file)
-  vim.fn.bufload(buf)
+  -- A leftover swap file would raise E325 and block the RPC call; a
+  -- tour only reads, so load without one.
+  local ok, err = pcall(vim.cmd, ('noswapfile call bufload(%d)'):format(buf))
+  if not ok then error(err) end
   P.buf = buf
   local n = api.nvim_buf_line_count(buf)
   local s, e
