@@ -1,19 +1,17 @@
-// The three settings tabs as their own floating window, played by scripts/harness/lab.mjs (--still) in real frames.
-//   node scripts/harness/lab.mjs herdr-peruse/mod --name peruse --still --scenario herdr-peruse/test/settings.scenario.js#wide
-// Herdr gives a script no way to set a scroll position, so the "lower" steps lift a tab's content by a margin: the
-// widths, and so the layout, are those of the same tab scrolled down.
+// The settings window's tabs, and opened agent texts, played by scripts/harness/lab.mjs (--still) in real frames, at
+// three widths:
+//   node scripts/harness/lab.mjs herdr-peruse/mod --name peruse --still --scenario herdr-peruse/test/settings.scenario.js#narrow
+// (also #mid and #wide). A "lower" step scrolls the page to one of its blocks. Nothing here saves.
 // No imports: the lab copies this file alone into its dev mod.
 //   [ms from the start, name, (view, cx, files) => …]
 
-/** Shows a tab, `up` px above where it starts. @param {string} tab @param {number} [up] */
-const show = (tab, up = 0) => (/** @type {any} */ view, /** @type {any} */ cx) => {
+/** Shows a tab with `open` texts opened, scrolled to block `to` of the page.
+ *  @param {string} tab @param {number} [to] @param {string[]} [open] */
+const show = (tab, to = 0, open = []) => (/** @type {any} */ view, /** @type {any} */ cx) => {
   const s = view.settingsWindow;
-  const method = tab === "window" ? "renderWindow" : tab === "ui" ? "renderUi" : "renderPrompts";
-  const own = Object.getPrototypeOf(s)[method];
-  s[method] = up ? (/** @type {any} */ t) => own.call(s, t).mt(-up) : (/** @type {any} */ t) => own.call(s, t);
-  s.appear.forget(`tab-${tab}`);
-  s.tab = tab;
-  s.fontOpen = false;
+  if (s.tab !== tab) s.showTab(tab);
+  s.open = new Set(open);
+  s.scroll.scroll_to_item(to);
   cx.notify();
 };
 
@@ -21,14 +19,20 @@ const props = { settings: true, float: true, overlay: "o" };
 /** @typedef {import("../../scripts/harness/host.mjs").Step[]} Steps */
 const steps = /** @type {Steps} */ ([
   [0, "window", () => {}],
-  [1100, "window-lower", show("window", 300)],
-  [2200, "appearance", show("ui")],
-  [3300, "appearance-lower", show("ui", 300)],
+  [1100, "window-lower", show("window", 1)],
+  [2200, "reading", show("ui")],
+  [3300, "reading-lower", show("ui", 1)],
   [4400, "agent-text", show("prompts")],
-  // Plan prompting and Mode after approval are the two segmented rows of this tab, far down.
-  [5500, "agent-text-prompting", show("prompts", 1900)],
-  [6600, "agent-text-claude", show("prompts", 3050)],
+  // Agent text's blocks: the note, then plan, decisions, feedback, sections, approve, pi, claude.
+  [5500, "agent-text-feedback", show("prompts", 3)],
+  [6600, "agent-text-end", show("prompts", 7)],
+  [7700, "agent-text-open", show("prompts", 1, ["prompts.deny"])],
+  [8800, "agent-text-long", show("prompts", 6, ["prompts.pi.planMode"])],
+  // Scrolling on to the next block shows where the long text ends.
+  [9900, "agent-text-long-end", show("prompts", 7, ["prompts.pi.planMode"])],
+  [11000, "reset-asks", (view, cx) => { view.settingsWindow.confirming = true; cx.notify(); }],
 ]);
 
-export const wide = { size: { width: 680, height: 800 }, props, steps };
 export const narrow = { size: { width: 440, height: 800 }, props, steps };
+export const mid = { size: { width: 680, height: 800 }, props, steps };
+export const wide = { size: { width: 1000, height: 800 }, props, steps };
