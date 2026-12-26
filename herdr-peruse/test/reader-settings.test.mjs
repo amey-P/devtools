@@ -2,6 +2,7 @@
 //   node --test herdr-peruse/test/reader-settings.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { walk } from "../../scripts/harness/host.mjs";
 import { openReader } from "./reader.scenario.js";
 
 const WIDTH = "ui.contentWidth", FILE = "data/peruse/config.json";
@@ -77,3 +78,20 @@ for (const [name, leave] of /** @type {[string, (copy: any) => Promise<any>][]} 
     assert.ok(!copy.view.reader.settings && copy.get("pr-doc"), "the document is back");
     assert.equal(saved(host), 900);
   });
+
+review("settings in a review: its finishing buttons are gone, so none reads as saving them; ✕ stays", FLOAT, async (host, copy) => {
+  assert.ok(!copy.get("pr-approve") && !copy.get("pr-deny"), "no Approve or Request changes");
+  assert.ok(copy.get("pr-close"));
+  await copy.click("st-back");
+  assert.ok(copy.get("pr-approve") && copy.get("pr-deny"), "back with the document");
+});
+
+test("with no agent to show, the header draws the kind's icon", async () => {
+  for (const [kind, icon] of [["plan", "plan"], ["doc", "doc"], ["ask", "ask"]]) {
+    const { host, copy } = await openReader({ req: { kind }, agents: [] });
+    try {
+      const first = walk(copy.get("pr-head").kids[0]).map((n) => n.node).find((n) => n.tag === "svg");
+      assert.equal(first?.styles.new[0], `mods/peruse/icons/${icon}.svg`, kind);
+    } finally { host.close(); }
+  }
+});

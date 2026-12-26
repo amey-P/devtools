@@ -20,6 +20,7 @@ import { approve, clarify, copy, copyFeedback, deny, dismiss, done, send, submit
 import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, chevron, pressable, segmented, menuRow, trashBtn } from "./kit.js";
 import { SOFT, QUICK, SPRING_SNAPPY, INSTANT } from "./motion.js";
 import { isPartial } from "./notes.js";
+import { iconOf } from "./inbox-core.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import { DOC_END, WIDE } from "./reader.js";
 import { docRows } from "./rows.js";
@@ -80,9 +81,10 @@ export function renderReader(v) {
 function renderHeader(v, t) {
   const r = roles(t);
   const p = v.agent?.program;
+  // With no agent to show, what kind of review it is; that isn't known while it loads.
   const ic = p?.icon
     ? (p.tint ? svg(p.icon).size(18).flex_none().text_color(/** @type {Color} */ (p.color ?? r.ink)) : image(p.icon).w(18).h(18).flex_none())
-    : div().w(16).h(16).rounded(4).bg(r.line).flex_none();
+    : v.status === "loading" ? div().size(18).flex_none() : kindIcon(iconOf({ kind: v.kind, mode: v.mode }), r.ink2, 18);
   const open = v.status === "open";
   const loading = v.status === "loading";
   const n = v.anns.length;
@@ -164,7 +166,8 @@ function renderHeader(v, t) {
         tooltip: v.wideWaits ?? (v.wide ? "Normal width" : "Wide: the text fills the window"), onClick: (cx) => v.toggleWide(cx) })))
       .when(!loading && !v.settings && !v.choice, (el) => el.child(btn("pr-side-toggle", t, { ic: "sidebar", active: v.showSide, tooltip: "Annotations", onClick: (cx) => v.toggleSide(cx) })))
       .when(!loading, (el) => el.child(btn("pr-settings", t, { ic: "settings", active: !!v.settings, tooltip: v.settings ? "Back to the review" : "Settings", onClick: (cx) => v.toggleSettings(cx) })))
-      .when(primary.length > 0, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
+      // Over the settings, a Save or Send button would read as theirs.
+      .when(primary.length > 0 && !v.settings, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
         .child(h_flex().flex_none().gap(8).items_center().children(primary)))
       .when(v.floating, (el) => el.child(div().w(4)).child(btn("pr-close", t, { ic: "x",
         tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => v.later() }))));
