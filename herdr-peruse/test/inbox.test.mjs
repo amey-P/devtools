@@ -2,7 +2,7 @@
 //   node --test herdr-peruse/test/inbox.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load, walk } from "../../scripts/harness/host.mjs";
@@ -42,8 +42,8 @@ const seed = (host) => {
 };
 
 /** The inbox, open and settled. `log`: what the right side was told. */
-async function inbox(t, { fill = seed, size = WIDE, zoom = 1, before, real = false, agents = () => AGENTS, terminals = () => [] } = {}) {
-  const host = await load(MOD, { name: "peruse", herdr: { agents, terminals, settings: () => ({ zoom }) } });
+async function inbox(t, { fill = seed, size = WIDE, zoom = 1, before, real = false, agents = () => AGENTS, terminals = () => [], panes = () => [] } = {}) {
+  const host = await load(MOD, { name: "peruse", herdr: { agents, terminals, panes, settings: () => ({ zoom }) } });
   t.after(() => host.close());
   fill(host);
   before?.(host);
@@ -921,6 +921,224 @@ test("a save over a draft it hasn't seen keeps what is there, in both views", as
     await n.host.advance(1000);
     const { picks, notes } = file(n, "rv-1", "draft").choice;
     assert.deepEqual([picks, notes, form().notes], [[[0]], ["theirs"], ["theirs"]], which);
+  }
+});
+
+test("a link in the spool is no review: it is never listed, and Discard follows none", async (t) => {
+  const outside = (h) => { h.write("other/keep.txt", "mine"); h.write("other/request.json", { id: "x" }); };
+  const listed = await acting(t, { fill: (h) => { ask(h, "rv-1", 5); outside(h); symlinkSync(h.at("other"), h.at(`${SPOOL}/rv-link`)); } });
+  assert.deepEqual(listed.rows(), ["rv-1"]);
+  const n = await discarding(t);
+  outside(n.host);
+  symlinkSync(n.host.at("other"), n.host.at(`${SPOOL}/rv-new/linked`)); // inside one: the link goes, not what it points at
+  await n.copy.click("dt-confirm");
+  assert.equal(exists(n, "rv-new"), false);
+  assert.equal(n.host.read("other/keep.txt"), "mine");
+  // Swapped for a link after it was asked about.
+  const m = await discarding(t);
+  outside(m.host);
+  m.host.state.deaf = true;
+  m.host.remove(`${SPOOL}/rv-new`);
+  symlinkSync(m.host.at("other"), m.host.at(`${SPOOL}/rv-new`));
+  await m.copy.click("dt-confirm");
+  assert.match(m.copy.text(m.copy.get("dt-banner")), /No longer available/);
+  assert.deepEqual([m.host.read("other/keep.txt"), exists(m, "rv-old")], ["mine", true]);
+});
+
+test("an agent that reports nothing but whose terminal runs still waits: no Agent gone, no Discard", async (t) => {
+  const fill = (h) => { ask(h, "rv-1", 5, { terminal: "t-quiet" }); review(h, "rv-d", { ago: 3, kind: "doc", mode: "send" }); };
+  const n = await acting(t, { fill, terminals: () => [{ address: "t-quiet" }] });
+  assert.match(n.copy.text(n.copy.get("inbox-r-rv-1")), /Needs a decision/);
+  assert.deepEqual([n.copy.get("dt-discard"), n.copy.get("dt-go")], [undefined, undefined]);
+  await n.press("1", "cmd-enter");
+  assert.ok(file(n, "rv-1", "decision"));
+  // Seen as gone, and back by the time Discard is confirmed.
+  let terminals = [];
+  const m = await acting(t, { fill, terminals: () => terminals });
+  await m.copy.click("inbox-r-rv-1");
+  await m.host.advance(500);
+  await m.copy.click("dt-discard");
+  await m.host.advance(400);
+  terminals = [{ address: "t-quiet" }];
+  await m.copy.click("dt-confirm");
+  assert.match(m.copy.text(m.copy.get("dt-ask-says")), /is waiting/);
+  assert.ok(exists(m, "rv-1"));
+});
+
+test("a decision is kept until its agent has had time to read it", async (t) => {
+  const n = await acting(t, { fill: three });
+  n.host.write(`${SPOOL}/rv-1/decision.json`, { decision: "dismissed", at: n.host.state.now });
+  await n.host.advance(100);
+  for (const [wait, there] of [[400, true], [6000, false]]) {
+    await n.copy.click("dt-discard");
+    await n.host.advance(wait);
+    await n.copy.click("dt-confirm");
+    assert.equal(exists(n, "rv-1"), there);
+    if (there) { assert.match(n.copy.text(n.copy.get("dt-ask-says")), /may not have read/); await n.copy.click("dt-cancel"); await n.host.advance(400); }
+  }
+});
+
+test("Discard takes the request it was asked about, not another one under the same name, nor what it can't read", async (t) => {
+  const path = `${SPOOL}/rv-new/request.json`;
+  for (const [change, why] of [[(n) => n.host.write(path, { ...JSON.parse(n.host.read(path)), created: 5 }), /changed/], [(n) => n.host.write(path, { ...JSON.parse(n.host.read(path)), terminal: "t-web" }), /No longer available/],
+    [(n) => n.host.write(path, { ...JSON.parse(n.host.read(path)), session: "other" }), /No longer available/], [(n) => n.host.remove(path), /No longer available/]]) {
+    const n = await discarding(t);
+    n.host.state.deaf = true;
+    change(n);
+    await n.copy.click("dt-confirm");
+    assert.match(n.copy.text(), why);
+    assert.ok(file(n, "rv-new", "decision") && exists(n, "rv-old"));
+  }
+});
+
+test("a delete that fails stops there, and leaves the review listed as it was, to try again", async (t) => {
+  for (const stuck of ["rv-new/decision.json", "rv-new/request.json", "rv-new/draft.json"]) {
+    const n = await discarding(t);
+    n.host.write(`${SPOOL}/rv-new/draft.json`, []);
+    n.host.state.onFile = (call, path) => { if (call === "unlink" && path.endsWith(stuck)) throw new Error("not allowed"); };
+    await n.copy.click("dt-confirm");
+    await n.host.advance(3000);
+    assert.deepEqual([n.sel(), n.view.selected.state, n.view.selected.removed], ["rv-new", "approved", undefined], stuck);
+    assert.match(n.copy.text(n.copy.get("dt-footer")), /not allowed.*Retry/);
+    n.host.state.onFile = null;
+    await n.copy.click("dt-confirm");
+    assert.deepEqual(readdirSync(join(n.host.home, SPOOL)), ["rv-1"]);
+  }
+  const n = await discarding(t);
+  n.host.state.onFile = (call, path) => { if (call === "unlink" && path.includes("rv-old")) throw new Error("not allowed"); };
+  await n.copy.click("dt-confirm");
+  assert.ok(exists(n, "rv-old") && exists(n, "rv-new"), "nothing after the one that failed");
+});
+
+const reading = (t, o = {}) => acting(t, { fill: (h) => { review(h, "rv-d", { ago: 50, kind: "doc", mode: "send", content: "Body" }); ask(h, "rv-2", 40); }, ...o });
+const toDoc = async (n) => { await n.copy.click("inbox-r-rv-d"); await n.host.advance(500); };
+const NOTE = [{ id: "n1", block: null, type: "general", text: "Hm" }];
+
+test("Done reading is refused while the full review has it open, and why is said", async (t) => {
+  for (const [files, open] of [
+    [{ "meta.json": { pane: "p9", tab: "t" } }, true], [{ "meta.json": { pane: "closed", tab: "t" } }, false],
+    [{ "meta.json": { overlay: "o1", pane: null }, "seen.json": { opened_at: 20, deferred_at: 10 } }, true],
+    [{ "meta.json": { overlay: "o1", pane: null }, "seen.json": { opened_at: 20, deferred_at: 30 } }, false],
+  ]) {
+    const n = await reading(t, { panes: () => [{ pane: "p9", mod: "peruse" }], fill: (h) => { review(h, "rv-d", { kind: "doc", mode: "send", files }); ask(h, "rv-2", 40); } });
+    await toDoc(n);
+    await n.copy.click("dt-done");
+    assert.equal(!file(n, "rv-d", "decision"), open, JSON.stringify(files));
+    if (!open) continue;
+    assert.match(n.copy.text(n.copy.get("dt-footer")), /open in the full review/);
+    await n.host.advance(3000);
+    assert.equal(n.sel(), "rv-d", "and it stays");
+  }
+  // A real one, in a window: refused until it is closed.
+  const n = await reading(t);
+  await toDoc(n);
+  await n.host.open({ id: "rv-d", float: true });
+  n.host.write(`${SPOOL}/rv-d/meta.json`, { overlay: "o9", pane: null });
+  await n.host.advance(600);
+  await n.copy.click("dt-done");
+  assert.equal(file(n, "rv-d", "decision"), null);
+});
+
+test("notes that can't be read are not no notes, and a refusal never moves on", async (t) => {
+  for (const early of [true, false]) {
+    const n = await reading(t);
+    const breaks = () => { n.host.write(`${SPOOL}/rv-d/draft.json`, NOTE); n.host.state.onFile = (call, path) => { if (call === "readFile" && path.endsWith("rv-d/draft.json")) throw new Error("EIO"); }; };
+    if (early) breaks();
+    await toDoc(n);
+    n.host.state.deaf = true;
+    if (!early) breaks();
+    else assert.match(n.copy.text(n.copy.get("dt-error")), /Can't read the notes/);
+    await n.copy.click("dt-done");
+    await n.host.advance(3000);
+    assert.deepEqual([file(n, "rv-d", "decision"), n.sel()], [null, "rv-d"]);
+    assert.match(n.copy.text(n.copy.get("dt-footer")), /Can't read the notes/);
+  }
+  const n = await reading(t);
+  await toDoc(n);
+  n.host.state.deaf = true;
+  n.host.write(`${SPOOL}/rv-d/draft.json`, NOTE);
+  await n.copy.click("dt-done");
+  await n.host.advance(3000);
+  assert.deepEqual([file(n, "rv-d", "decision"), n.sel()], [null, "rv-d"]);
+});
+
+test("a note that slips in while Done reading is written is shown, not hidden", async (t) => {
+  const n = await reading(t);
+  await toDoc(n);
+  const go = hold(n, "decision.json");
+  await n.copy.click("dt-done");
+  n.host.write(`${SPOOL}/rv-d/draft.json`, NOTE);
+  go();
+  await n.host.advance(3000);
+  assert.equal(file(n, "rv-d", "decision").decision, "read");
+  assert.equal(n.sel(), "rv-d");
+  assert.match(n.copy.text(n.copy.get("dt-body")), /1 unsent note.*Hm/);
+});
+
+test("Done reading marks only a text that was shown", async (t) => {
+  let path;
+  const n = await reading(t, { fill: (h) => { path = h.at("docs/a.md"); h.write("docs/a.md", "First"); review(h, "rv-d", { kind: "doc", mode: "send", file: path }); ask(h, "rv-2", 40); } });
+  await toDoc(n);
+  const texts = () => walk(n.copy.tree).filter(({ node }) => node.tag === "TextView.markdown").map(({ node }) => node.styles.new[1]);
+  n.host.state.deaf = true;
+  n.host.write("docs/a.md", "Second");
+  assert.deepEqual(texts(), ["First"]);
+  await n.copy.click("dt-done");
+  assert.deepEqual([file(n, "rv-d", "decision"), texts()], [null, ["Second"]]);
+  assert.match(n.copy.text(n.copy.get("dt-footer")), /just changed/);
+  await n.copy.click("dt-done");
+  assert.equal(file(n, "rv-d", "decision").decision, "read");
+});
+
+test("an answer that lands after the agent stopped waiting says that, not that it was received", async (t) => {
+  const n = await acting(t, { fill: three });
+  await n.press("1");
+  const go = hold(n, "decision.json");
+  await n.press("cmd-enter");
+  n.host.write(`${SPOOL}/rv-1/cancelled`, "interrupted");
+  go();
+  await n.host.advance(3000);
+  assert.ok(file(n, "rv-1", "decision"));
+  assert.equal(n.sel(), "rv-1");
+  assert.doesNotMatch(n.copy.text(), /has your answer/);
+  assert.match(n.copy.text(n.copy.get("dt-body")), /No longer waiting.*didn't reach it/);
+  assert.match(n.copy.text(n.copy.get("inbox-r-rv-1")), /Agent stopped waiting/);
+});
+
+test("two questions with the same text go to the full review: the answer can't hold both", async (t) => {
+  const n = await acting(t, { fill: (h) => ask(h, "rv-1", 5, { questions: [{ header: "Production", ...ONE[0] }, { header: "Staging", ...ONE[0] }] }) });
+  await n.press("1", "2", "cmd-enter", "?");
+  assert.equal(file(n, "rv-1", "decision"), null);
+  assert.equal(n.copy.get("dt-submit"), undefined);
+  assert.match(n.copy.text(n.copy.get("dt-footer")), /read the same/);
+  await n.copy.click("dt-open");
+  assert.deepEqual(n.opened(), ["rv-1"]);
+});
+
+test("nothing is written for an agent that is gone, and it says so", async (t) => {
+  let agents = AGENTS;
+  const n = await acting(t, { fill: three, agents: () => agents });
+  await n.press("1");
+  agents = [];
+  await n.press("cmd-enter");
+  await n.host.advance(3000);
+  assert.deepEqual([decided(n), n.sel()], [["rv-no", "rv-yes"], "rv-1"]);
+  assert.match(n.copy.text(n.copy.get("dt-footer")), /would reach nobody/);
+  assert.match(n.copy.text(n.copy.get("dt-body")), /Agent gone.*not sent/);
+});
+
+test("an answer that lost the race is told outside once the person has moved on, or closed", async (t) => {
+  for (const leave of ["down", "escape"]) {
+    const n = await acting(t, { fill: three });
+    await n.press("1");
+    const go = hold(n, "decision.json");
+    await n.press("cmd-enter", leave);
+    n.host.write(`${SPOOL}/rv-1/decision.json`, { decision: "dismissed", at: NOW });
+    await n.host.advance(500);
+    go();
+    await n.host.advance(500);
+    assert.equal(file(n, "rv-1", "decision").decision, "dismissed");
+    assert.match(n.host.did.notes.map((x) => x.body).join(), /didn't count on “rv-1”.*settled elsewhere/, leave);
   }
 });
 

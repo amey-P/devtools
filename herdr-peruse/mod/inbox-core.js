@@ -2,7 +2,7 @@
 // the selection goes, and how what's on disk now joins what's on screen. inbox.js only draws the result.
 //
 // Records in: ui.js readReview()'s, with `live` set by the caller, plus `who` (agent name) and `where`
-// ("space › tab") for search.
+// ("space › tab") for search, and `silent`: its terminal runs, but no agent in it reports to Herdr.
 //
 // Items out (QueueItem): the newest record of a version group, plus
 //   key        the group's identity, stable across versions: select by it
@@ -25,7 +25,7 @@
 import { reviewGroupKey } from "./review-key.js";
 
 /** @import { ReviewRecord, ReviewRequest, ReviewState } from "./types" */
-/** @typedef {ReviewRecord & { who?: string; where?: string }} InboxRecord */
+/** @typedef {ReviewRecord & { who?: string; where?: string; silent?: boolean }} InboxRecord */
 /** @typedef {[rank: number, time: number]} Slot */
 /** @typedef {InboxRecord & { key: string; versions: number; members: InboxRecord[]; section: "needs" | "done";
  *    newer?: QueueItem; removed?: boolean; fate?: "removed" | "replaced" | "answered"; slot?: Slot }} QueueItem */

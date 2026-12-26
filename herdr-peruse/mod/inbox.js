@@ -18,7 +18,7 @@ import { theme, agents, spaces, run, notify, settings, watchFolder, openOverlay,
 import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, plural, ago, readConfig, stopPress, icon, dot, btn, kbd,
-  spool, isReviewId, readReview, openReviewPlaced, scaler, withFont,
+  spool, readReview, reviewIds, running, openReviewPlaced, scaler, withFont,
   Appear, SOFT, EXIT, floatIn, motionNow, pressable, rail, segmented, roles, tint, TYPE, RADIUS, FILL,
 } from "./ui.js";
 import { GUARD_MS } from "./motion.js";
@@ -195,7 +195,7 @@ export class Inbox {
     let ids = [];
     /** @type {string | null} */
     let error = null;
-    try { ids = (await fs.readdir(spool())).filter(isReviewId); }
+    try { ids = await reviewIds(); }
     catch (e) { if (await fs.exists(spool())) error = String(e?.message ?? e); } // no folder yet: nothing was ever sent
     const records = (await Promise.all(ids.map(readReview))).filter(Boolean);
     if (read < this.applied || this.released) return;
@@ -207,7 +207,7 @@ export class Inbox {
       this.latest = buildQueue(records.map((r) => {
         const { agent, parent, terminal } = r.req, a = live.get(terminal);
         /** @type {InboxRecord} */
-        const record = { ...r, live: !!a, who: a?.program?.name ?? AGENT_NAMES[agent] ?? AGENT_NAMES[parent?.app] ?? "Agent",
+        const record = { ...r, live: running(terminal), silent: !a, who: a?.program?.name ?? AGENT_NAMES[agent] ?? AGENT_NAMES[parent?.app] ?? "Agent",
           where: [a?.space_name ?? parent?.space_name, a?.tab_name ?? parent?.tab_name].filter(Boolean).join(" › ") };
         return record;
       }), Date.now());
@@ -236,6 +236,8 @@ export class Inbox {
     if (quiet && !this.selected?.needsYou) this.sel = nextWaiting(null, this.visible)?.key ?? this.sel;
     this.stays = this.sel;
     if (this.selected?.needsYou) this.peek = false;
+    // The last one stopped waiting while the person was on it (its agent is gone, say): it doesn't close on them.
+    else if (!auto && !quiet && this.idle && this.sel === this.shown?.key) this.peek = true;
     // What the person had selected isn't any more, and they didn't do that.
     if (this.sel !== was) { auto = true; this.reveal(); }
     const item = this.quiet ? null : this.selected;
