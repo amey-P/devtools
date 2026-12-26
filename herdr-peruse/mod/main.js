@@ -50,7 +50,8 @@ import {
   run, openOverlay, closeOverlay, window, writeTextFile,
 } from "herdr";
 import { createGate } from "./visible.js";
-import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
+import { splitBlocks, plain } from "./blocks.js";
+import { HTML, asMarkdown, fileText, requestText, toBlocks } from "./content.js";
 import { toMarkdown, ordered, fileGroups, fileLabel } from "./feedback.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import {
@@ -67,21 +68,11 @@ import { arriveAction } from "./arrival.js";
 import { docRows } from "./rows.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
-const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
-const HTML = /\.x?html?$/i;
 /** The directory part of path `f`. @param {string} f @returns {string} */
 const dirOf = (f) => f.replace(/[\\/][^\\/]*$/, "") || "/";
 /** `~/…` → the home directory; null/undefined pass through. @param {string | null | undefined} f @returns {string | null | undefined} */
 const expand = (f) => (f && f.startsWith("~/") ? home() + f.slice(1) : f);
 
-/** Non-markdown files (code, logs) become fenced chunks, one per blank-line-separated run, so each is annotatable.
- *  @param {string} text @param {string | null} file @returns {string} */
-function asMarkdown(text, file) {
-  if (!file || MARKDOWN.test(file) || HTML.test(file)) return text;
-  const ext = (/\.([\w+-]+)$/.exec(file)?.[1] ?? "").toLowerCase();
-  const chunks = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/).filter((c) => c.trim());
-  return chunks.map((c) => { const ticks = /```/.test(c) ? "````" : "```"; return `${ticks}${ext}\n${c}\n${ticks}`; }).join("\n\n");
-}
 const KINDS = {
   comment: { icon: "comment", label: "Comment", verb: "Comment" },
   delete: { icon: "trash", label: "Delete", verb: "Delete" },
@@ -427,7 +418,7 @@ export default class Review extends View {
     }
     this.lastSent = (await readJson(`${this.dir}/sent.json`)) ?? null;
     if (this.liveFile || this.launch) await this.reloadContent(null, false);
-    else this.setContent(this.req.content ?? this.req.plan ?? "");
+    else this.setContent((await requestText(this.req, readTextFile)).text ?? "");
     this.status = "open";
     await this.refreshStatus();
   }
@@ -446,7 +437,7 @@ export default class Review extends View {
     if (text === this.text) return false;
     /** @type {string | undefined} */
     this.text = text;
-    const blocks = this.mainIsHtml ? splitHtmlBlocks(text) : splitBlocks(asMarkdown(text, this.file));
+    const blocks = toBlocks(text, this.file);
     // Hopped: the shown page stays; Back shows the new main content (and re-anchors the notes then).
     if (this.hopped && this.mainEntry) { this.mainEntry.savedBlocks = blocks; return true; }
     this.blocks = blocks;
@@ -551,9 +542,9 @@ export default class Review extends View {
       }
       if (!manual && this.anns.length && this.text !== undefined && text !== this.text) { this.newer = true; cx?.notify(); return; }
     } else if (this.file) {
-      try { text = await readTextFile(this.file, { on: this.launch?.on ?? null }); } catch { text = null; }
-      if (text === null) { this.error = `Can't read ${this.file}.`; text = this.text ?? ""; }
-      else this.error = null;
+      const read = await fileText(this.file, (p) => readTextFile(p, { on: this.launch?.on ?? null }));
+      this.error = read.error;
+      text = read.text ?? this.text ?? "";
     } else return;
     this.newer = false;
     if (this.setContent(text ?? "") || manual) cx?.notify();
