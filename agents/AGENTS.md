@@ -1,3 +1,5 @@
+- Create and change package manifests (`pyproject.toml`, `Cargo.toml`, `package.json`, etc.) with package manager commands (`uv`, `cargo`, `npm` or whichever the project uses) and let them pick the latest versions; hand-edit only settings that have no command, and never a lockfile.
+
 <!-- BEGIN AWS Agent Toolkit rules -->
 # AWS Guidance
 
