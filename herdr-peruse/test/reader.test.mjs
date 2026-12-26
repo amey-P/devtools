@@ -233,7 +233,10 @@ review("links: a page in place with notes of its own, Back, and a note that lead
   assert.equal(copy.view.reader.anns.at(-1).file, host.at("docs/notes.md"));
   await copy.click("pr-back");
   assert.equal(copy.get("pr-back"), undefined);
-  await r.link("b-0-1", "notes.md");
+  await copy.click("side-n9");
+  await host.advance(100);
+  assert.deepEqual([copy.view.reader.hopFile, copy.view.reader.editing.ann], [host.at("docs/notes.md"), "n9"], "a click's own context is over by the time the page is read");
+  await copy.key("escape");
   await copy.click("side-n1");
   assert.deepEqual([copy.view.reader.hopFile, copy.view.reader.editing.ann], [null, "n1"]);
   await r.link("b-0-1", "none.md");
@@ -261,6 +264,13 @@ review("two agents in the tab: the ▾ changes which one gets the notes", { req:
   assert.equal(copy.view.reader.target, "term1");
   await copy.click("pr-target");
   assert.equal(copy.view.reader.target, "term2");
+});
+
+review("on a reply, the ▾ loads the other agent's", { req: null, agents: [AGENT, { ...AGENT, address: "term2", focused: false }], props: { kind: "reply", pane: "p1", tab: "t1" },
+  before: (h) => { h.write("data/peruse/replies/term1.json", { text: "First agent.", at: 1 }); h.write("data/peruse/replies/term2.json", { text: "Second agent.", at: 1 }); } }, async (_r, copy, host) => {
+  await copy.click("pr-target");
+  await host.advance(20);
+  assert.equal(copy.view.reader.blocks[0].src, "Second agent.");
 });
 
 review("a decision form: Submit needs every answer; a draft saved elsewhere comes in", { req: { kind: "choice", questions: QS } }, async (r, copy, host) => {

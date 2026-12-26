@@ -245,7 +245,7 @@ export class Reader {
     const i = list.findIndex((a) => a.address === this.target);
     this.pickedTarget = list[(i + 1) % list.length].address;
     store.set("target", this.pickedTarget);
-    if (this.kind === "reply") this.reloadContent(cx, true);
+    if (this.kind === "reply") cx.spawn(async (cx) => this.reloadContent(cx, true));
     cx.notify();
   }
 
@@ -615,16 +615,16 @@ export class Reader {
   openNote(a, cx) {
     if (this.status !== "open") return;
     // startEdit scrolls to the editor; a choice answer has no editor, so it reveals its block.
-    const openOn = (/** @type {Annotation} */ n) => { if (n.type === "choice") this.reveal(n.block); else this.startEdit(n.block, n.type, cx, n); cx.notify(); };
+    const openOn = (/** @type {Annotation} */ n, /** @type {Context} */ cx) => { if (n.type === "choice") this.reveal(n.block); else this.startEdit(n.block, n.type, cx, n); cx.notify(); };
     const file = a.file ?? null;
-    if (file === this.hopFile) { openOn(a); return; }
-    if (file === null) { this.hopHome(cx); openOn(this.anns.find((x) => x.id === a.id) ?? a); return; }
+    if (file === this.hopFile) { openOn(a, cx); return; }
+    if (file === null) { this.hopHome(cx); openOn(this.anns.find((x) => x.id === a.id) ?? a, cx); return; }
     cx.spawn(async (cx) => {
       const text = await this.readPage(file);
       if (text === null) return;
       this.hopHome(cx);
       this.hopTo(file, text);
-      openOn(this.anns.find((x) => x.id === a.id) ?? a);
+      openOn(this.anns.find((x) => x.id === a.id) ?? a, cx);
     });
   }
 
