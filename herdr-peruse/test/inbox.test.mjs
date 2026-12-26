@@ -541,6 +541,11 @@ test("moving on after an answer is about that version only", async (t) => {
     await n.host.advance(3000);
     assert.equal(n.sel(), other ? "rv-a2" : "rv-a", other ? "the person has moved to it" : "it is offered, not swapped in");
   }
+  // Another version is on show, by no move of the person's: that one wasn't answered.
+  const o = await acting(t, { fill: three });
+  o.copy.within(() => { o.view.onOutcome(o.key("rv-1"), "answered", "rv-0"); });
+  await o.host.advance(3000);
+  assert.equal(o.sel(), "rv-1");
   // A pick in it counts as moving too.
   const n = await acting(t, { fill: three });
   n.copy.within(() => { n.view.onOutcome(n.key("rv-1"), "answered", "rv-1"); });
@@ -662,6 +667,9 @@ test("a field that was about to get the keyboard doesn't, once the keys went els
   };
   assert.equal(await field(), 1);
   await n.press("0"); // off again
+  assert.equal(await field("shift-tab"), 0); // Decisions: the same item stays selected
+  assert.equal(n.sel(), "rv-1");
+  await n.press("tab", "0");
   assert.equal(await field("down", "up"), 0);
   await n.host.advance(500);
   await n.press("/", "escape");
@@ -901,6 +909,8 @@ test("the inbox and the full review of one decision keep each other's changes", 
   await set(n, full, there, "notes", 0, "a note");
   n.copy.within(() => here().pick(0, 0, n.copy.cx));
   await n.host.settle();
+  await n.host.advance(1000);
+  assert.deepEqual(there().toDraft().picks[0], [0], "shown in the full review before anything changes there");
   await set(n, full, there, "notes", 0, "a note, longer");
   await set(n, n.copy, here, "other", 1, "Redis");
   full.within(() => there().pick(0, 1, full.cx));
@@ -925,7 +935,7 @@ test("a save over a draft it hasn't seen keeps what is there, in both views", as
 });
 
 test("a link in the spool is no review: it is never listed, and Discard follows none", async (t) => {
-  const outside = (h) => { h.write("other/keep.txt", "mine"); h.write("other/request.json", { id: "x" }); };
+  const outside = (h) => { h.write("other/keep.txt", "mine"); h.write("other/request.json", { ...JSON.parse(h.read(`${SPOOL}/rv-1/request.json`)), id: "rv-link", title: "Linked", terminal: "t-web" }); };
   const listed = await acting(t, { fill: (h) => { ask(h, "rv-1", 5); outside(h); symlinkSync(h.at("other"), h.at(`${SPOOL}/rv-link`)); } });
   assert.deepEqual(listed.rows(), ["rv-1"]);
   const n = await discarding(t);
