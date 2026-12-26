@@ -30,7 +30,7 @@ fs.writeFileSync(a.at(-1), "png");
 `;
 
 /** Runs lab.mjs where the only herdr-app and ffmpeg it can find are the stand-ins. */
-async function lab(t, scenario, args = [], env = {}) {
+async function lab(t, scenario, args = [], env = {}, named = ["--name", "peruse"]) {
   const dir = temp(t), bin = join(dir, "bin"), home = join(dir, "home"), out = join(dir, "out");
   mkdirSync(bin);
   for (const [name, code] of [["herdr-app", HERDR], ["ffmpeg", FFMPEG]]) {
@@ -38,7 +38,7 @@ async function lab(t, scenario, args = [], env = {}) {
     chmodSync(join(bin, name), 0o755);
   }
   const r = await new Promise((done) => execFile(process.execPath,
-    [join(root, "scripts/harness/lab.mjs"), join(root, "herdr-peruse/mod"), "--name", "peruse", "--scenario", `${join(root, "herdr-peruse/test", scenario)}`, "--out", out, ...args],
+    [join(root, "scripts/harness/lab.mjs"), join(root, "herdr-peruse/mod"), ...named, "--scenario", `${join(root, "herdr-peruse/test", scenario)}`, "--out", out, ...args],
     { env: { PATH: bin, HERDR_APP_HOME: home, FAKE: dir, TMPDIR: dir, ...env }, timeout: 40_000 },
     (e, stdout, stderr) => done({ code: e ? e.code : 0, stdout, stderr })));
   const built = (f) => readFileSync(join(dir, "built", f), "utf8");
@@ -81,6 +81,14 @@ test("a stage the window can't hold is refused with the sizes, and earlier pictu
   assert.notEqual(r.code, 0);
   assert.match(r.stderr, /the 560x700 stage doesn't fit the 800x600 Herdr window/);
   assert.equal(existsSync(r.out), false);
+  cleaned(r);
+});
+
+test("without the installed name it refuses, before it writes or opens anything", async (t) => {
+  const r = await lab(t, "inbox.scenario.js#wide", ["--still"], {}, []);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /outside .*motion-dev.*--name/);
+  assert.deepEqual([existsSync(join(r.home, "data/peruse")), existsSync(join(r.dir, "seeded"))], [false, false]);
   cleaned(r);
 });
 

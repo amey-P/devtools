@@ -33,7 +33,7 @@ const name = o.name ?? /** @type {string} */ (resolve(dir).split("/").pop());
 const [file, scenario] = /** @type {[string, string]} */ (o.scenario.split("#"));
 const slow = o.still ? 1 : Number(o.slow);
 const out = resolve(o.out ?? join("artifacts", "motion", scenario + (o.reduced ? "-reduced" : "") + (o.still ? "-still" : "")));
-const home = process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app");
+const home = resolve(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app"));
 const mod = join(home, "mods", "motion-dev"), data = join(home, "data", "motion-dev");
 const work = mkdtempSync(join(tmpdir(), "motion-lab-")), copy = join(work, "mod");
 
@@ -120,6 +120,7 @@ try {
   const at = (p) => join(home, p.replace(`data/${name}/`, "data/motion-dev/"));
   play.seed?.({ at, write: (/** @type {string} */ p, /** @type {unknown} */ v) => {
     const to = at(p);
+    if (!resolve(to).startsWith(`${data}/`)) throw new Error(`${scenario} would write ${to}, outside ${data}: is --name (${name}) the mod's installed name?`);
     mkdirSync(join(to, ".."), { recursive: true });
     writeFileSync(to, typeof v === "string" ? v : JSON.stringify(v));
   } });
