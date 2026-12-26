@@ -124,10 +124,10 @@ test("a typed value saves on blur, Enter, ⌘S and a tab change, not on each key
     assert.equal(host.did.notes.length, 0, "no toast");
   }));
 
-test("text typed back to the default is not stored", () =>
-  open({ prompts: { notes: { plan: { heading: "Mine" } } } }, async ({ host, fire, type, file }) => {
-    await type("prompts.notes.plan.heading", DEFAULTS.prompts.notes.plan.heading);
-    await fire("prompts.notes.plan.heading", "blur");
+test("text typed back to the default is not stored, though the default is written as lines", () =>
+  open({ prompts: { deny: "Mine" } }, async ({ host, fire, type, file }) => {
+    await type("prompts.deny", core.text(DEFAULTS.prompts.deny));
+    await fire("prompts.deny", "blur");
     await settle(host);
     assert.equal(file().prompts, undefined);
   }));
