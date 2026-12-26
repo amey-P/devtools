@@ -31,7 +31,7 @@ import { pathToFileURL } from "node:url";
 /** A value that has motion on it and changed from one draw to the next, which is all Herdr animates.
  *  @typedef {{ id: string | null, prop: string, from: any, to: any, at: number, kind: string, policy: any }} Move */
 /** A step of a scenario: when (ms from the start), its name, and what it does. The lab plays the same ones.
- *  @typedef {[ms: number, name: string, act: (view: any, cx: any, files: { write: (path: string, value: unknown) => unknown, remove: (path: string) => unknown }) => unknown]} Step */
+ *  @typedef {[ms: number, name: string, act: (view: any, cx: any, files: { at: (path: string) => string, write: (path: string, value: unknown) => unknown, remove: (path: string) => unknown }) => unknown]} Step */
 
 /** @type {WeakMap<object, Node>} */
 const nodes = new WeakMap();
@@ -376,6 +376,8 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       state.now = end;
       await settle();
     },
+    /** Where a path under Herdr's home is: what a scenario puts in a file that points at another. @param {string} path */
+    at: (path) => join(home, path),
     /** Writes a file under Herdr's home (objects as JSON) and wakes whoever watches it.
      *  @param {string} path @param {unknown} v */
     write(path, v) { const p = join(home, path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v)); changed(p); },

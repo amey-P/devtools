@@ -73,8 +73,8 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
   current one, or a split/tab beside the agent in its workspace. Nothing waits for a workspace switch.
 - **Wait in the inbox** (`inbox`): a toast, and the review waits in the inbox (ctrl-shift-i).
 
-**Go to the review, or open it here.** Left is origin, right is here, and ctrl-shift-r and an inbox row follow the
-same rule as a left click:
+**Go to the review, or open it here.** Left is origin, right is here. ctrl-shift-r, and opening a
+review from the inbox (↵, a double-click or **Open full review**), follow the same rule as a left click:
 
 - **Left (origin)**: select the review's space, then its tab, then its terminal pane, and open the review there. A
   review that is already open is reused, never duplicated: a split or tab review gets focus (its space and tab
@@ -145,6 +145,7 @@ file's folder, or absolute with `~` for home when the review has no file), with 
 Notes on linked pages keep their own block numbers and are never re-anchored if the linked file changes.
 
 **Done reading** (shown while you have no unsent notes) marks a document read: it leaves *Needs you* in the inbox.
+The inbox has the same button, for a document that isn't open in the full review.
 
 **HTML.** An `.html` file opens as a document too. Headings, paragraphs, each list item, `<pre>`, tables, quotes and
 rules are blocks to annotate, drawn natively (structure, links and inline formatting; no CSS, and `<head>`,
@@ -224,17 +225,42 @@ A pick is sent with the rest of your feedback (`Decision: "…"` · `Picked: …
 
 ## Review inbox
 
-`ctrl-shift-i` (or the command palette entry "Peruse inbox") opens the **inbox**, a floating window that lists everything from the last week:
+`ctrl-shift-i` (or the command palette entry "Peruse inbox") opens the **inbox**, a floating window with everything from
+the last week. The list is on the left, and the right side shows the selected item and what it needs from you. In a narrow
+window there is one column, and the selected item opens under its row.
 
-- **Needs you**: plans, asks and decisions an agent is waiting on (oldest first), then documents to read, with unsent notes or
-  nothing sent yet (*To read*).
-- **Resolved**: approved, changes requested, answered, sent, read, dismissed, replaced.
+- **Needs you**: plans, asks and decisions an agent is waiting on (oldest first), then unsent notes and documents to read.
+- **Resolved**: approved, changes requested, answered, sent, read, dismissed, replaced. *Agent gone* means its agent was
+  killed without cleaning up.
 
-Resubmitted versions fold into the newest one (`v3 · 3 versions`). Click a row, or press ↵, to reopen it where you
-left off: the same origin rule as the pill's left click, so a review that is already open is focused instead of
-opened twice. Each row has buttons to go to its agent, dismiss it while the agent waits, or discard it once it's done.
-↑↓ select, tab cycles All · Docs · Plans · Asks · Decisions, and Esc closes the inbox. A review whose agent is gone (killed without
-cleaning up) shows as *Agent gone*. Discard it.
+Versions of one review share a row. Selecting a row only shows it.
+
+| Selected | On the right |
+|---|---|
+| Decision | The questions, to answer there: **Submit**, **Explain first**, **Dismiss** |
+| Plan or ask | The full text: **Open full review** (to approve or annotate), **Dismiss** |
+| Document | The full text, your unsent notes first: **Open full review** or **Continue notes**, and **Done reading** without notes |
+| Resolved | How it ended, then the text: **Open full review**, **Discard** |
+
+After an answer the outcome shows for a moment, then the next item that waits is selected. New items wait behind **N new**,
+so the list doesn't move under you. A newer version of the selected item is offered with **Show it**.
+
+Dismiss and Discard ask first. After Dismiss the agent falls back to its own prompt. Discard deletes the versions it
+names, and refuses while an agent may still be waiting for one of them.
+
+When nothing waits, the list is centred. Click a row to see it beside the list; Esc goes back.
+
+| Keys | |
+|---|---|
+| ↑↓ or j k, Home, End | Move through the list; on the right side of a plan or document, ↑↓ scroll |
+| Tab, Shift-Tab | All · Docs · Plans · Asks · Decisions |
+| `/` | Search by title, agent or place |
+| `n` | Show what's new |
+| 1 to 9, 0 | Pick an option of the selected decision (0 is Other) |
+| ⌘↵ | Submit |
+| → , ← | To the right side and back |
+| ↵ or double-click | Open the full review |
+| Esc | Back one step, then close |
 
 The inbox, the pill and an open document only poll the spool folder when Herdr can't watch it. That fallback poll pauses while Herdr's window isn't visible and reloads once within about 2 seconds of it coming back.
 

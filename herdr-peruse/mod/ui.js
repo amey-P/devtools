@@ -5,7 +5,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import * as fs from "fs/promises";
-import { appHome, layoutOptions, openOverlay, agents, panes, spaces, focused, run } from "herdr";
+import { appHome, layoutOptions, openOverlay, agents, panes, spaces, focused, run, terminals } from "herdr";
 import * as core from "./config-core.js";
 import { roles, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
 export { roles, TYPE, RADIUS, FILL, FILL_HOVER, kindColor } from "./tokens.js";
@@ -187,6 +187,11 @@ export function kbd(text, color) {
   return div().flex_none().text_size(TYPE.xs).text_color(color).opacity(0.7).child(text);
 }
 
+/** The 2px rail down a card's left edge, in the card's colour. It stops where the corners start to curve: Herdr clips to the
+ *  card's box, not to its rounded corners, so a full-height rail would stick out of them. The card is relative.
+ *  @param {Color} color @returns {Element} */
+export const rail = (color) => div().absolute().top(RADIUS.card).bottom(RADIUS.card).left(0).w(2).rounded_full().bg(color);
+
 /** Tactile press: the element dips 1px and dims slightly while held. Pair with `.id()` and a click handler.
  *  @type {<E extends Element>(el: E) => E} */
 export const pressable = (el) => el.relative().active((s) => s.top(1).opacity(0.82));
@@ -296,6 +301,9 @@ export function choiceChip(t, id, label, on, o = {}) {
 export const spool = () => `${appHome()}/data/peruse`;
 /** @param {string} n @returns {boolean} */
 export const isReviewId = (n) => /^(rv|pr)-[\w-]+$/.test(n);
+/** The reviews in the spool: real folders directly in it, never a link. Rejects when it can't be read.
+ *  @returns {Promise<string[]>} */
+export const reviewIds = async () => (await fs.readdir(spool(), { withFileTypes: true })).filter((e) => e.isDirectory() && isReviewId(e.name)).map((e) => e.name);
 export const openInboxAction = { name: "mod.open", args: { name: "peruse-inbox" } };
 
 /** Writes review `id`'s meta.json (where it opened, or what the launcher should do with it). Every writer writes the
@@ -367,6 +375,10 @@ export async function openReviewPlaced(id, req, cfg, { target = "origin", gentle
   return null;
 }
 
+/** Whether an agent may still wait there: its terminal runs, whether or not the program in it reports to Herdr.
+ *  @param {string} terminal @returns {boolean} */
+export const running = (terminal) => agents().some((a) => a.address === terminal) || terminals().some((a) => a.address === terminal);
+
 /** Where review `id` stands, from its spool files (see bin/bridge.mjs):
  *  pending (an agent waits for a decision) · draft (send mode, unsent notes) · open (send mode, nothing unsent)
  *  · approved · changes · answered (a choice) · clarify (a choice sent back: Explain first) · sent · read (Done reading) · dismissed · replaced · interrupted. Null when it has no request.
@@ -381,7 +393,9 @@ export async function readReview(id) {
   const notes = Array.isArray(draft) ? draft.length : 0;
   /** @type {ReviewState} */
   let state;
-  if (decision?.decision === "approve") state = "approved";
+  // The agent looks for `cancelled` first: an answer that came after it stopped waiting never reached it.
+  if (cancelled && req.mode !== "send" && decision?.decision !== "dismissed") state = cancelled === "replaced" ? "replaced" : "interrupted";
+  else if (decision?.decision === "approve") state = "approved";
   else if (decision?.decision === "answer") state = "answered";
   else if (decision?.decision === "clarify") state = "clarify";
   else if (decision?.decision === "read") state = "read";

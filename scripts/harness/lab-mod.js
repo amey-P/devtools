@@ -17,6 +17,7 @@ let queue = Promise.resolve();
 const path = (p) => `${appHome()}/${p.replace(`data/${PLAN.name}/`, `${DATA}/`)}`;
 const inOrder = (work) => (queue = queue.then(work).catch((e) => { stage.errors.push(String(e)); }));
 const files = {
+  at: path,
   write: (p, value) => inOrder(async () => {
     const to = path(p);
     await fs.mkdir(to.slice(0, to.lastIndexOf("/")), { recursive: true });
@@ -34,6 +35,12 @@ export default class Lab extends View {
     if (checking()) return;
     const { width } = window.viewport_size();
     if (!p.lab) { // opened by lab.mjs: put the stage at the right-hand side, then go
+      // The stage goes 16 px from the right and 60 px from the top, whole, or not at all.
+      const room = window.viewport_size();
+      if (PLAN.width + 16 > room.width || PLAN.height + 60 > room.height) {
+        cx.spawn(async () => { try { await fs.writeFile(`${appHome()}/${DATA}/unfit.json`, JSON.stringify(room)); } finally { closeOverlay(p.overlay); } });
+        return;
+      }
       openOverlay({ kind: "window", frame: "none", mod: "motion-dev", key: "motion-dev", props: { ...modProps, lab: true, w: width },
         at: { x: width - PLAN.width - 16, y: 60 }, width: PLAN.width, height: PLAN.height });
       closeOverlay(p.overlay);

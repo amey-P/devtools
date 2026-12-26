@@ -50,12 +50,13 @@ import {
   run, openOverlay, closeOverlay, window, writeTextFile,
 } from "herdr";
 import { createGate } from "./visible.js";
-import { splitBlocks, splitHtmlBlocks, plain } from "./blocks.js";
+import { splitBlocks, plain } from "./blocks.js";
+import { HTML, asMarkdown, fileText, requestText, toBlocks } from "./content.js";
 import { toMarkdown, ordered, fileGroups, fileLabel } from "./feedback.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import {
   AGENT_NAMES, base, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, dot, kindIcon, btn,
-  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, floatIn, motionNow, chevron, SOFT, QUICK,
+  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, floatIn, motionNow, rail, chevron, SOFT, QUICK,
   EXIT, SPRING_SNAPPY, INSTANT, pressable, segmented, choiceChip, roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER,
 } from "./ui.js";
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
@@ -63,25 +64,16 @@ import { Inbox } from "./inbox.js";
 import { Settings } from "./settings.js";
 import { Pill, newestOnPill, notchLive, openDue, openNotch } from "./pill.js";
 import { ChoiceForm } from "./choice.js";
+import { mergeDraft, saveChoice } from "./quick.js";
 import { arriveAction } from "./arrival.js";
 import { docRows } from "./rows.js";
 
 const DOC_LABEL = { plan: "Implementation plan", doc: "For you to read", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
-const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
-const HTML = /\.x?html?$/i;
 /** The directory part of path `f`. @param {string} f @returns {string} */
 const dirOf = (f) => f.replace(/[\\/][^\\/]*$/, "") || "/";
 /** `~/…` → the home directory; null/undefined pass through. @param {string | null | undefined} f @returns {string | null | undefined} */
 const expand = (f) => (f && f.startsWith("~/") ? home() + f.slice(1) : f);
 
-/** Non-markdown files (code, logs) become fenced chunks, one per blank-line-separated run, so each is annotatable.
- *  @param {string} text @param {string | null} file @returns {string} */
-function asMarkdown(text, file) {
-  if (!file || MARKDOWN.test(file) || HTML.test(file)) return text;
-  const ext = (/\.([\w+-]+)$/.exec(file)?.[1] ?? "").toLowerCase();
-  const chunks = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/).filter((c) => c.trim());
-  return chunks.map((c) => { const ticks = /```/.test(c) ? "````" : "```"; return `${ticks}${ext}\n${c}\n${ticks}`; }).join("\n\n");
-}
 const KINDS = {
   comment: { icon: "comment", label: "Comment", verb: "Comment" },
   delete: { icon: "trash", label: "Delete", verb: "Delete" },
@@ -176,6 +168,10 @@ export default class Review extends View {
     this.side = store.get("side"); // "1" | "0" | null (null: open when wide)
     this.sideTab = "notes";    // notes | preview
     this.lastKey = 0;          // dedupes a chord that reaches us twice (key handler + bound command)
+    /** The form as it was when it last met draft.json. @type {import("./choice.js").ChoiceDraft | null} */
+    this.choiceBase = null;
+    this.choiceSaves = 0;      // on their way to disk, in line behind choiceSaving
+    this.choiceSaving = Promise.resolve();
     this.sz = scaler(null);    // text size, scaled by the ui.textSize setting
     this.settings = null;      // the settings screen, while it's shown in place of the document
 
@@ -418,8 +414,8 @@ export default class Review extends View {
     }
     const draft = await readJson(`${this.dir}/draft.json`);
     if (this.kind === "choice") {
-      this.choice = new ChoiceForm(this.req?.questions ?? [], draft?.choice ?? null,
-        { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
+      this.choice = this.newChoice(draft?.choice ?? null);
+      this.choiceBase = this.choice.toDraftCopy();
     } else if (Array.isArray(draft)) {
       this.anns = draft;
       for (const a of draft) { this.appear.mark(`note-${a.id}`); this.appear.mark(`side-${a.id}`); }
@@ -427,7 +423,7 @@ export default class Review extends View {
     }
     this.lastSent = (await readJson(`${this.dir}/sent.json`)) ?? null;
     if (this.liveFile || this.launch) await this.reloadContent(null, false);
-    else this.setContent(this.req.content ?? this.req.plan ?? "");
+    else this.setContent((await requestText(this.req, readTextFile)).text ?? "");
     this.status = "open";
     await this.refreshStatus();
   }
@@ -446,7 +442,7 @@ export default class Review extends View {
     if (text === this.text) return false;
     /** @type {string | undefined} */
     this.text = text;
-    const blocks = this.mainIsHtml ? splitHtmlBlocks(text) : splitBlocks(asMarkdown(text, this.file));
+    const blocks = toBlocks(text, this.file);
     // Hopped: the shown page stays; Back shows the new main content (and re-anchors the notes then).
     if (this.hopped && this.mainEntry) { this.mainEntry.savedBlocks = blocks; return true; }
     this.blocks = blocks;
@@ -551,9 +547,9 @@ export default class Review extends View {
       }
       if (!manual && this.anns.length && this.text !== undefined && text !== this.text) { this.newer = true; cx?.notify(); return; }
     } else if (this.file) {
-      try { text = await readTextFile(this.file, { on: this.launch?.on ?? null }); } catch { text = null; }
-      if (text === null) { this.error = `Can't read ${this.file}.`; text = this.text ?? ""; }
-      else this.error = null;
+      const read = await fileText(this.file, (p) => readTextFile(p, { on: this.launch?.on ?? null }));
+      this.error = read.error;
+      text = read.text ?? this.text ?? "";
     } else return;
     this.newer = false;
     if (this.setContent(text ?? "") || manual) cx?.notify();
@@ -601,6 +597,7 @@ export default class Review extends View {
       for (;;) {
         try { await watchFolder(this.dir); } catch { return; }
         if (await this.refreshStatus()) { cx.notify(); this.closeSoon(cx); }
+        else if (this.choice) await this.takeChoice(cx);
       }
     });
   }
@@ -657,8 +654,44 @@ export default class Review extends View {
   }
 
   saveDraft() {
-    const draft = this.choice ? { choice: this.choice.toDraft() } : this.anns;
-    fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(draft)).catch(() => {});
+    if (this.choice) { this.saveChoice(); return; }
+    fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(this.anns)).catch(() => {});
+  }
+
+  /** @param {import("./choice.js").ChoiceDraft | null} draft */
+  newChoice(draft) {
+    return new ChoiceForm(this.req?.questions ?? [], draft, { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
+  }
+
+  /** The form over what the inbox or the notch saved meanwhile (quick.js saveChoice), one save at a time. */
+  saveChoice() {
+    this.choiceSaves++;
+    this.choiceSaving = this.choiceSaving.then(async () => {
+      const mine = this.choice.toDraftCopy();
+      let took = false; // something of another view's came along
+      try {
+        const there = await saveChoice(`${this.dir}/draft.json`, this.choice.qs, this.choiceBase, mine, { readText: (p) => readTextFile(p), writeText: writeTextFile });
+        this.choiceBase = mine;
+        took = JSON.stringify(there) !== JSON.stringify(mine);
+      } catch {}
+      this.choiceSaves--;
+      if (took && this.appear.acx) await this.takeChoice(this.appear.acx);
+    });
+  }
+
+  /** Takes in a draft that changed on disk, under what was changed here, unless a field has the keyboard.
+   *  @param {import("gpui-kit").AsyncContext} cx */
+  async takeChoice(cx) {
+    const draft = (await readJson(`${this.dir}/draft.json`))?.choice, was = this.choice;
+    if (!draft || this.status !== "open") return;
+    const next = mergeDraft(was.qs, this.choiceBase, was.toDraft(), draft);
+    if (JSON.stringify(next) === JSON.stringify(was.toDraft())) return;
+    if (this.choiceSaves || was.typing) { cx.timer.after(500, (cx) => cx.spawn((cx) => this.takeChoice(cx))); return; }
+    this.choiceBase = mergeDraft(was.qs, null, null, draft);
+    this.choice = this.newChoice(next);
+    Object.assign(this.choice, { fq: was.fq, fo: was.fo, compare: was.compare });
+    was.release();
+    cx.notify();
   }
 
   /** How the feedback is headed for this kind of review. */
@@ -1394,7 +1427,7 @@ export default class Review extends View {
     const r = roles(t);
     return fadeIn(h_flex(), this.appear.is(key), 6, SOFT).gap(12).items_center().pl(16).pr(12).py(12).rounded(RADIUS.card)
       .bg(tint(color, FILL)).overflow_hidden()
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(rail(color))
       .child(div().flex_none().text_color(color).child(icon(ic, 16)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().text_size(this.sz(TYPE.md)).font_semibold().text_color(r.ink).child(title))
@@ -1568,7 +1601,7 @@ export default class Review extends View {
       .rounded(RADIUS.card).bg(r.surface).border_1().border_color(sel ? color : r.line).overflow_hidden()
       .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(r.lineStrong))
         .on_click((_e, cx) => this.openNote(a, cx))))
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(rail(color))
       .child(h_flex().gap(8).items_center().h(22)
         .child(this.pill(a.type, t))
         .child(div().flex_1().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(ago(a.created ?? Date.now())))
@@ -1678,7 +1711,7 @@ export default class Review extends View {
         .on_click((_e, cx) => {
           if (open) this.openNote(a, cx); else { this.reveal(a.block); this.selected = a.id; cx.notify(); }
         }))
-        .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+        .child(rail(color))
         .child(h_flex().gap(8).items_center().h(22)
           .child(this.pill(a.type, t))
           .when(!!a.stale, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).italic().text_color(r.ink3)
