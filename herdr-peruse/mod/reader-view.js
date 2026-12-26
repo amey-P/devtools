@@ -281,6 +281,7 @@ function scrollTo(v, rows) {
 function renderDoc(v, t) {
   const r = roles(t);
   const open = v.status === "open";
+  v.code.frame();
   const general = notesForPage(v.anns, v.hopFile).filter((a) => a.type === "general");
   const editingGeneral = v.editing?.type === "general";
   const narrow = v.width > 0 && v.width < 640;
@@ -388,7 +389,7 @@ function renderBlock(v, b, i, t) {
     .child(tool("comment")).child(tool("delete")).child(tool("replace"));
 
   const answer = b.kind === "choice" && !v.hopped;
-  const text = blockText(`b-${page}-${i}`, b, t, { file: v.hopFile ?? v.file, struck, onPress: (cx) => cx.stop_propagation(),
+  const text = blockText(`b-${page}-${i}`, b, t, { file: v.hopFile ?? v.file, struck, code: v.code, cfg: v.cfg, onPress: (cx) => cx.stop_propagation(),
     onLink: (url, cx) => v.followLink(url, cx), ranges: answer ? [] : quoteTints(v, b, i, notes, t),
     choice: answer ? choiceBlock(`cb-${i}`, b, t, { sz: v.sz, open, picked: v.anns.find((a) => a.type === "choice" && a.block === i)?.picked ?? [],
       onPick: (label, cx) => v.pickOption(i, label, cx) }) : null });

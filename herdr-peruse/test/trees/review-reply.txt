@@ -57,7 +57,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-0 flex_1 min_w(0) px(10) py(6) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-0","# Move search") selectable(true) on_link_click:
+        div font_bold pt(6) text_size(24)
+         TextView.markdown new("b-0-0","Move search") selectable(true) on_link_click:
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-1 w_full on_hover:
@@ -81,7 +82,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-2 flex_1 min_w(0) px(10) py(6) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-2","## Steps") selectable(true) on_link_click:
+        div font_bold pt(6) text_size(20)
+         TextView.markdown new("b-0-2","Steps") selectable(true) on_link_click:
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-3 w_full on_hover:
@@ -128,7 +130,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
       div flex_none w(0)
       div#bw-6 flex_1 min_w(0) px(10) py(3) relative rounded(6)
-       div bg("#b226c6") p(10) rounded(6) on_mouse_down:left
+       div bg("#b226c6") border_1 border_color("#d812f3") p(10) rounded(6) on_mouse_down:left
         TextView.markdown new("b-0-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true) on_link_click:
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
@@ -153,7 +155,14 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-8 flex_1 min_w(0) px(10) py(3) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-8","```js\nconst a = 1;\n```") selectable(true) on_link_click:
+        v_flex#b-0-8-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover:
+         h_flex flex_none gap(6) items_center px(10) h(24)
+          div text_color("#04b321") text_size(11)
+           "js"
+          h_flex#b-0-8-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer hover({"bg":["#dfb595"],"text_color":["#894c8a"]}) items_center justify_center opacity(0) relative rounded(4) w(22) h(20) text_color("#04b321") tooltip("Copy the code") on_click:
+           svg flex_none new("mods/peruse/icons/copy.svg") size(12)
+         div#b-0-8-text px(3) w_full h(21)
+          Editor.new new({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) size_full
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-9 w_full on_hover:

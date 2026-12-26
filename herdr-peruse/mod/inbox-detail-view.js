@@ -139,6 +139,7 @@ function renderBody(d, page, t, narrow) {
   }
   if (page.error) rows.push(div().pb(8).child(renderError(d, page.error, t)));
   if (outcome || page.notes.length) rows.push(caption(isDoc(item.req) ? "The document" : item.req.kind === "ask" ? "The request" : "The plan"));
+  d.code.frame();
   if (!blocks.length) return page.error ? rows : [...rows, quiet("Nothing to read.")];
   const size = d.cfg?.ui?.textSize > 0 ? d.cfg.ui.textSize : TYPE.read;
   // A document that opens with its own title has just been given one, here or by its row.
@@ -164,7 +165,7 @@ function renderBlock(d, b, i, first, page, t) {
     // A ```choice block is answered in the full review.
     .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: d.sz,
       picked: page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [] })
-      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, onPress: (cx) => pressText(d, cx) }));
+      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, code: d.code, cfg: d.cfg, onPress: (cx) => pressText(d, cx) }));
 }
 
 /** @param {Detail} d @param {Annotation} a @param {QueueItem} item @param {Theme} t @returns {Element} */

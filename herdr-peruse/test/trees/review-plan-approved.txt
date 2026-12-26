@@ -53,7 +53,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-0 flex_1 min_w(0) px(10) py(6) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-0","# Move search") selectable(true) on_link_click:
+        div font_bold pt(6) text_size(24)
+         TextView.markdown new("b-0-0","Move search") selectable(true) on_link_click:
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(0.6) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-1 w_full on_hover:

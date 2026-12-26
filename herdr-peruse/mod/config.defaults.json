@@ -14,7 +14,10 @@
     "sidebarWidth": 320,
     "sidebar": "auto",
     "readingTime": true,
-    "wide": false
+    "wide": false,
+    "codeFont": "",
+    "codeSize": 0,
+    "codeTheme": "herdr"
   },
   "plan": {
     "claudeMode": "auto",

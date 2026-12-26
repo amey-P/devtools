@@ -1,11 +1,13 @@
 // How a review's content is drawn, for the review (reader-view.js) and the inbox (inbox-detail-view.js): a block of text, a
 // ```choice block, a note, and how it ended. `readOnly`: the inbox's version, which is only read.
-/** @import { Annotation, Block, SentRecord, ReviewKind, ReviewState, Theme } from "./types"
+/** @import { Annotation, Block, ReviewConfig, SentRecord, ReviewKind, ReviewState, Theme } from "./types"
+ *  @import { CodeBlocks } from "./code.js"
  *  @import { Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { HTML } from "./content.js";
 import { choiceChip, icon, rail, tint } from "./kit.js";
+import { markdownShape } from "./shape.js";
 import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
 import { base, plural } from "./util.js";
 
@@ -27,25 +29,72 @@ export const NOTE_KINDS = {
 
 /** One block's text, code included: everything that shows a document's blocks comes through here.
  *  `file`: the page's, which says whether it is HTML. `struck`: it is to go or be rewritten. `ranges`: tints over its
- *  markdown. `onPress`: text keeps its own presses (selection, ⌘C), so this must stop them.
+ *  markdown. `onPress`: text keeps its own presses (selection, ⌘C), so this must stop them. `code`: the view's code
+ *  blocks (code.js), which draws them highlighted; `cfg`: the settings.
  *  @param {string} id @param {Block} b @param {Theme} t
  *  @param {{ file: string | null, onPress: (cx: Context) => void, onLink?: (url: string, cx: Context) => void, struck?: boolean,
- *    ranges?: { start: number, end: number, color: Color }[], choice?: Element | null }} o  `choice`: drawn in place of the text
+ *    ranges?: { start: number, end: number, color: Color }[], choice?: Element | null, code?: CodeBlocks, cfg?: ReviewConfig | null }} o  `choice`: drawn in place of the text
  *  @returns {Element} */
-export function blockText(id, b, t, { file, onPress, onLink, struck = false, ranges = [], choice = null }) {
+export function blockText(id, b, t, { file, onPress, onLink, struck = false, ranges = [], choice = null, code, cfg = null }) {
   const r = roles(t), html = HTML.test(file ?? "") && !b.markdown;
-  const text = () => {
-    const tv = (html ? TextView.html(id, b.html ?? b.src) : TextView.markdown(id, b.markdown ?? b.src)).selectable(true);
+  /** @param {string} source @param {typeof ranges} tints */
+  const text = (source = b.markdown ?? b.src, tints = ranges) => {
+    const tv = (html ? TextView.html(id, b.html ?? b.src) : TextView.markdown(id, source)).selectable(true);
     if (onLink) tv.on_link_click(onLink);
-    if (!html) for (const x of ranges) tv.highlight_range(x.start, x.end, x.color);
+    if (!html) for (const x of tints) tv.highlight_range(x.start, x.end, x.color);
     return tv;
   };
+  const shape = choice || html ? null : markdownShape(b);
+  // Only TextView can tint part of a text, so partly quoted code gives up its colours.
+  const editor = !choice && b.kind === "code" && !ranges.length ? code : undefined;
+  const size = cfg?.ui?.textSize || TYPE.read;
+  const body = () => {
+    if (choice) return choice;
+    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg);
+    if (!shape) return text();
+    const shown = text(shape.text, ranges.map((x) => ({ ...x, start: shape.map(x.start), end: shape.map(x.end) })).filter((x) => x.end > x.start));
+    if ("callout" in shape) return callout(shape.callout, shown, t, size);
+    if ("checked" in shape) return task(shape, shown, t, size);
+    const [scale, bold] = HEADINGS[Math.min(shape.level, HEADINGS.length) - 1];
+    return div().text_size(Math.round(size * scale)).when(bold, (el) => el.font_bold()).when(!bold, (el) => el.font_semibold())
+      .when(shape.level <= 2, (el) => el.pt(6)).child(shown);
+  };
   return div().when(struck, (el) => el.line_through().opacity(0.5))
-    .when(b.kind === "table", (el) => el.p(10).rounded(RADIUS.control).bg(r.sunken))
+    .when(b.kind === "table", (el) => el.p(10).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken))
     // Quotes keep TextView's own rule (a second one here drew two bars).
-    .when(b.kind === "quote", (el) => el.text_color(r.ink2))
+    .when(b.kind === "quote" && !(shape && "callout" in shape), (el) => el.text_color(r.ink2))
     .on_mouse_down("left", (_e, cx) => onPress(cx))
-    .child(choice ?? text());
+    .child(body());
+}
+
+/** Heading sizes over the text's, by level, and whether bold (else semibold). @type {[number, boolean][]} */
+const HEADINGS = [[1.6, true], [1.35, true], [1.15, false], [1, false]];
+
+const CALLOUTS = { note: ["Note", "help"], tip: ["Tip", "check"], important: ["Important", "comment"], warning: ["Warning", "ask"], caution: ["Caution", "x"] };
+
+/** @param {keyof typeof CALLOUTS} kind @param {Element} words @param {Theme} t @param {number} size @returns {Element} */
+function callout(kind, words, t, size) {
+  const r = roles(t), [title, ic] = CALLOUTS[kind];
+  const color = { note: r.primary, tip: r.ok, important: t.ansi5 ?? r.primary, warning: r.comment, caution: r.remove }[kind];
+  return v_flex().relative().w_full().gap(4).pl(14).pr(12).py(8).rounded(RADIUS.card).bg(tint(color, FILL)).overflow_hidden()
+    .child(rail(color))
+    .child(h_flex().gap(6).items_center().text_size(Math.round(size * 0.87)).font_semibold().text_color(color)
+      .child(icon(ic, 13)).child(title))
+    .child(words);
+}
+
+/** A task list item: a read-only box before its words. @param {{ checked: boolean, number: string }} shape
+ *  @param {Element} words @param {Theme} t @param {number} size @returns {Element} */
+function task({ checked, number }, words, t, size) {
+  const r = roles(t);
+  return h_flex().w_full().gap(8).items_start()
+    .when(!!number, (el) => el.child(div().flex_none().text_color(r.ink2).child(number)))
+    // As tall as a line of text, so the box sits level with the first one.
+    .child(h_flex().flex_none().h(Math.round(size * 1.5)).items_center()
+      .child(h_flex().w(14).h(14).justify_center().items_center().rounded(4).border_1()
+        .border_color(checked ? r.ok : r.lineStrong).bg(checked ? r.ok : r.surface).text_color(r.surface)
+        .when(checked, (el) => el.child(icon("check", 10)))))
+    .child(div().flex_1().min_w(0).child(words));
 }
 
 /** The options of a ```choice block, as chips. @param {string} id @param {Block} b @param {Theme} t

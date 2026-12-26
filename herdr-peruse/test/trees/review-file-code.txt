@@ -57,7 +57,14 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-0 flex_1 min_w(0) px(10) py(3) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-0","```js\nconst a = 1;\n```") selectable(true) on_link_click:
+        v_flex#b-0-0-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover:
+         h_flex flex_none gap(6) items_center px(10) h(24)
+          div text_color("#04b321") text_size(11)
+           "js"
+          h_flex#b-0-0-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer hover({"bg":["#dfb595"],"text_color":["#894c8a"]}) items_center justify_center opacity(0) relative rounded(4) w(22) h(20) text_color("#04b321") tooltip("Copy the code") on_click:
+           svg flex_none new("mods/peruse/icons/copy.svg") size(12)
+         div#b-0-0-text px(3) w_full h(21)
+          Editor.new new({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) size_full
      v_flex pl(32) w_full
    div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
     v_flex#blk-1 w_full on_hover:
@@ -69,7 +76,14 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
       div flex_none w(0)
       div#bw-1 flex_1 min_w(0) px(10) py(3) relative rounded(6)
        div on_mouse_down:left
-        TextView.markdown new("b-0-1","```js\nconst b = 2;\n\n```") selectable(true) on_link_click:
+        v_flex#b-0-1-code bg("#b226c6") min_w(0) overflow_hidden pb(8) rounded(6) w_full on_hover:
+         h_flex flex_none gap(6) items_center px(10) h(24)
+          div text_color("#04b321") text_size(11)
+           "js"
+          h_flex#b-0-1-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer hover({"bg":["#dfb595"],"text_color":["#894c8a"]}) items_center justify_center opacity(0) relative rounded(4) w(22) h(20) text_color("#04b321") tooltip("Copy the code") on_click:
+           svg flex_none new("mods/peruse/icons/copy.svg") size(12)
+         div#b-0-1-text px(3) w_full h(42)
+          Editor.new new({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) size_full
      v_flex pl(32) w_full
    div flex_none h(120)
   div#pr-side-drawer flex_none overflow_hidden h_full w(320) [{"kind":"transition","prop":"width","policy":{"duration":220,"easing":"ease-out"}}]
