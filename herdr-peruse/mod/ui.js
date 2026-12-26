@@ -187,6 +187,11 @@ export function kbd(text, color) {
   return div().flex_none().text_size(TYPE.xs).text_color(color).opacity(0.7).child(text);
 }
 
+/** The 2px rail down a card's left edge, in the card's colour. It stops where the corners start to curve: Herdr clips to the
+ *  card's box, not to its rounded corners, so a full-height rail would stick out of them. The card is relative.
+ *  @param {Color} color @returns {Element} */
+export const rail = (color) => div().absolute().top(RADIUS.card).bottom(RADIUS.card).left(0).w(2).rounded_full().bg(color);
+
 /** Tactile press: the element dips 1px and dims slightly while held. Pair with `.id()` and a click handler.
  *  @type {<E extends Element>(el: E) => E} */
 export const pressable = (el) => el.relative().active((s) => s.top(1).opacity(0.82));

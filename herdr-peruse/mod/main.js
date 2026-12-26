@@ -56,7 +56,7 @@ import { toMarkdown, ordered, fileGroups, fileLabel } from "./feedback.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import {
   AGENT_NAMES, base, green, tint, clip, readJson, plural, ago, readConfig, stopPress, store, icon, dot, kindIcon, btn,
-  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, floatIn, motionNow, chevron, SOFT, QUICK,
+  spool, isReviewId, openReviewWindow, openReviewPlaced, openInboxAction, scaler, withFont, fillText, Appear, fadeIn, floatIn, motionNow, rail, chevron, SOFT, QUICK,
   EXIT, SPRING_SNAPPY, INSTANT, pressable, segmented, choiceChip, roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER,
 } from "./ui.js";
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
@@ -1385,7 +1385,7 @@ export default class Review extends View {
     const r = roles(t);
     return fadeIn(h_flex(), this.appear.is(key), 6, SOFT).gap(12).items_center().pl(16).pr(12).py(12).rounded(RADIUS.card)
       .bg(tint(color, FILL)).overflow_hidden()
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(rail(color))
       .child(div().flex_none().text_color(color).child(icon(ic, 16)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().text_size(this.sz(TYPE.md)).font_semibold().text_color(r.ink).child(title))
@@ -1559,7 +1559,7 @@ export default class Review extends View {
       .rounded(RADIUS.card).bg(r.surface).border_1().border_color(sel ? color : r.line).overflow_hidden()
       .when(open, (el) => el.cursor_pointer().hover((s) => s.border_color(r.lineStrong))
         .on_click((_e, cx) => this.openNote(a, cx))))
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(rail(color))
       .child(h_flex().gap(8).items_center().h(22)
         .child(this.pill(a.type, t))
         .child(div().flex_1().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(ago(a.created ?? Date.now())))
@@ -1669,7 +1669,7 @@ export default class Review extends View {
         .on_click((_e, cx) => {
           if (open) this.openNote(a, cx); else { this.reveal(a.block); this.selected = a.id; cx.notify(); }
         }))
-        .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+        .child(rail(color))
         .child(h_flex().gap(8).items_center().h(22)
           .child(this.pill(a.type, t))
           .when(!!a.stale, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).italic().text_color(r.ink3)

@@ -11,7 +11,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { readTextFile, settings } from "herdr";
 import {
-  AGENT_NAMES, ago, base, btn, choiceChip, clip, icon, kindColor, plural, readJson, roles, stopPress, tint, FILL, RADIUS, TYPE,
+  AGENT_NAMES, ago, base, btn, choiceChip, clip, icon, kindColor, plural, rail, readJson, roles, stopPress, tint, FILL, RADIUS, TYPE,
 } from "./ui.js";
 import { plain } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
@@ -377,7 +377,7 @@ export class Detail {
   renderError(error, t) {
     const r = roles(t);
     return div().id("dt-error").relative().pl(16).pr(12).py(10).rounded(RADIUS.card).bg(tint(r.remove, FILL)).overflow_hidden()
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(r.remove))
+      .child(rail(r.remove))
       .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink).whitespace_normal().child(error));
   }
 
@@ -415,7 +415,7 @@ export class Detail {
     const text = a.type === "choice" ? (a.picked ?? []).join(", ") || a.text : a.text;
     return v_flex().id(`dt-note-${a.id}`).relative().w_full().gap(5).pl(14).pr(12).py(8).rounded(RADIUS.card).bg(r.surface)
       .border_1().border_color(r.line).overflow_hidden()
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(color))
+      .child(rail(color))
       .child(h_flex().w_full().gap(8).items_center().text_size(this.sz(TYPE.xs))
         .child(h_flex().flex_none().gap(5).items_center().text_color(color).font_semibold().child(icon(ic, 12)).child(label))
         .child(div().flex_1().min_w(0).truncate().text_color(r.ink3)
@@ -469,7 +469,7 @@ export class Detail {
     const r = roles(t);
     const part = () => v_flex().w_full().gap(3).pt(10).border_t_1().border_color(r.line);
     return v_flex().id("dt-outcome").relative().w_full().gap(10).pl(16).pr(14).py(12).rounded(RADIUS.card).bg(tint(o.color, FILL)).overflow_hidden()
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(o.color))
+      .child(rail(o.color))
       .child(h_flex().w_full().gap(12).items_center()
         .child(div().flex_none().text_color(o.color).child(icon(o.ic, 16)))
         .child(v_flex().flex_1().min_w(0).gap(2)

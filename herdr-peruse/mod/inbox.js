@@ -17,7 +17,7 @@ import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, plural, ago, readConfig, stopPress, icon, dot, btn, kbd,
   spool, isReviewId, readReview, openReviewPlaced, scaler, withFont,
-  Appear, SOFT, EXIT, floatIn, motionNow, pressable, segmented, roles, tint, TYPE, RADIUS, FILL,
+  Appear, SOFT, EXIT, floatIn, motionNow, pressable, rail, segmented, roles, tint, TYPE, RADIUS, FILL,
 } from "./ui.js";
 import { GUARD_MS } from "./motion.js";
 import { SETTINGS_WINDOW } from "./settings.js";
@@ -557,8 +557,8 @@ export class Inbox {
         this.clicked = item.key;
         this.select(item.key, cx);
       })
-      // Which row the right side belongs to, in the accent while the list has the keys. Short of the round corners.
-      .when(sel, (el) => el.child(div().absolute().top(10).bottom(10).left(0).w(2).rounded_full().bg(this.side === "list" ? r.primary : r.lineStrong)))
+      // Which row the right side belongs to, in the accent while the list has the keys.
+      .when(sel, (el) => el.child(rail(this.side === "list" ? r.primary : r.lineStrong)))
       .child(div().flex_none().text_color(item.needsYou || sel ? r.ink : r.ink2).child(icon(kindOf(item), 16)))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().w_full().gap(12).items_center()

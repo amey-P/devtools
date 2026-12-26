@@ -19,7 +19,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, icon, kbd, stopPress, pressable, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, rail, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
@@ -255,7 +255,7 @@ export class ChoiceForm {
     return v_flex().id(`chq-${qi}`).relative().w_full().gap(10).pl(18).pr(16).py(16).rounded(RADIUS.card).bg(r.surface).border_1()
       .border_color(focused ? r.lineStrong : r.line).overflow_hidden()
       .when(open, (el) => el.on_mouse_down("left", () => { if (this.fq !== qi) { this.fq = qi; this.fo = 0; } }))
-      .child(div().absolute().top(0).bottom(0).left(0).w(2).bg(focused ? r.primary : answer ? r.ok : r.line))
+      .child(rail(focused ? r.primary : answer ? r.ok : r.line))
       .child(h_flex().gap(6).items_center().text_size(sz(TYPE.xs)).text_color(r.ink3)
         .child(div().flex_none().child(`Question ${qi + 1} of ${this.qs.length}`))
         .when(!!q.header, (el) => el.child(div().child("·")).child(div().flex_none().font_medium().text_color(r.ink2).child(q.header)))
