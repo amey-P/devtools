@@ -43,8 +43,8 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
      div flex_none opacity(0.7) text_color("#d93875") text_size(11)
       "⌘↵"
  h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
-  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
-   v_flex gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full
+  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) on_size_change:
+   v_flex#row-head gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full on_size_change:
     v_flex gap(3) pl(32)
      div text_color("#04b321") text_size(11)
       "Decision  ·  2 questions  ·  1–9 pick · tab next · ⌘↵ submit"

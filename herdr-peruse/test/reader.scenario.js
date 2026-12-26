@@ -62,9 +62,9 @@ export const AGENT = { address: "term1", program: { name: "Pi", icon: "pi.svg", 
 
 /** Opens a review. `req`: over a plan's request.json (null: none; `props` says what to show). `files`: beside it, or a
  *  function of the host. `width`: the window's.
- *  It is a split unless `props` make it float. */
-export async function openReader({ req = {}, files = {}, props = {}, agents = [AGENT], width = 1200, wait = 600, herdr = {}, before } = {}) {
-  const host = await load(MOD, { name: "peruse", herdr: { agents: () => agents, ...herdr } });
+ *  It is a split unless `props` make it float. `name`: its window's key; `options`, `mounts`: host.mjs load(). */
+export async function openReader({ req = {}, files = {}, props = {}, agents = [AGENT], width = 1200, wait = 600, herdr = {}, options, mounts, name, before } = {}) {
+  const host = await load(MOD, { name: "peruse", options, mounts, herdr: { agents: () => agents, ...herdr } });
   const dir = "data/peruse/rv-a";
   host.write("docs/notes.md", "# Notes\n\nA linked page.\n");
   host.write("docs/plan.md", PLAN);
@@ -76,7 +76,7 @@ export async function openReader({ req = {}, files = {}, props = {}, agents = [A
       content: PLAN, file: null, cwd: host.at("docs"), session: "s", version: 2, created: ago(32), space: "s1", tab: "t1", parent: { app: "pi", space_name: "studio", tab_name: "export", name: null }, ...more });
   }
   const own = typeof props === "function" ? props(host) : props;
-  const copy = await host.open({ overlay: null, ...(req ? { id: "rv-a" } : {}), ...own });
+  const copy = await host.open({ overlay: null, ...(req ? { id: "rv-a" } : {}), ...own }, name);
   if (width && copy.get("review")?.handlers.some((h) => h.event === "on_size_change")) await copy.send("review", "on_size_change", { width, height: 800 });
   await host.advance(wait);
   return { host, copy, read: (name) => { const s = host.read(`${dir}/${name}`); return s === null ? null : JSON.parse(s); },
