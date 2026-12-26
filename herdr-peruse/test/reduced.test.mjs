@@ -25,7 +25,7 @@ export async function film(props, { options, config, mod = MOD } = {}) {
     if (copy.get("review")) await copy.send("review", "on_size_change", { width: 1200, height: 800 });
     look();
     for (const ms of [20, 500]) { await host.advance(ms); look(); }
-    const view = copy.view.inbox ?? copy.view.settingsWindow ?? copy.view;
+    const view = copy.view.inbox ?? copy.view.settingsWindow ?? copy.view.reader;
     copy.within(() => (copy.view.settingsWindow ? view.close() : view.closeWindow()));
     await host.advance(1);
     if (host.copy) look();

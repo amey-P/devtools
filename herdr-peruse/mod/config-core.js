@@ -1,4 +1,4 @@
-// Review settings: the merge rules, shared by the mod (ui.js) and node (bin/config.mjs, so the bridge, the hooks and
+// Review settings: the merge rules, shared by the mod (config.js) and node (bin/config.mjs, so the bridge, the hooks and
 // the installer). No imports, so both runtimes can load it.
 //
 // Defaults: config.defaults.json (next to this file). The person's settings: <herdr-app home>/data/peruse/config.json,

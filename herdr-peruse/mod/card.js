@@ -9,7 +9,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { HOLD_MS, FATES } from "./quick.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 import { NOTCH_INK } from "./tokens.js";
-import { icon, stopPress, pressable, clip, TYPE } from "./ui.js";
+import { icon, stopPress, pressable } from "./kit.js";
+import { TYPE } from "./tokens.js";
+import { clip } from "./util.js";
 import { ROW_IN } from "./motion.js";
 import { NOTCH } from "./arrival.js";
 

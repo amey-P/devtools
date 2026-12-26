@@ -80,15 +80,13 @@ export function resolveDocLink(url, baseFile, cwd) {
 
 /** The Back stack of a peruse view that followed links. A push at the cap replaces the top entry.
  *  @template T @param {number} [cap]
- *  @returns {{ push: (e: T) => void, pop: () => T | null, top: () => T | null, readonly depth: number, clear: () => void }} */
+ *  @returns {{ push: (e: T) => void, pop: () => T | null, readonly depth: number }} */
 export function hopStack(cap = 20) {
   /** @type {T[]} */
   const a = [];
   return {
     push(e) { if (a.length >= cap) a[a.length - 1] = e; else a.push(e); },
     pop() { return a.length ? /** @type {T} */ (a.pop()) : null; },
-    top() { return a.length ? a[a.length - 1] : null; },
     get depth() { return a.length; },
-    clear() { a.length = 0; },
   };
 }

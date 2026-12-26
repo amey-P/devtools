@@ -4,11 +4,11 @@
 // Each question gets a card: option rows (radio, or checkboxes when multiSelect), an "Other…" row with a text field, and
 // an optional note. An option's `preview` (markdown) shows beside the options while that option is hovered or focused.
 //
-// Keys (Review.onKey hands them here first, unless a text field has the keyboard):
+// Keys (Reader.onKey hands them here first, unless a text field has the keyboard):
 //   1–9   pick that option of the focused question (single choice moves on to the next unanswered question)
 //   0     Other…             ↑↓  move between options      space / ↵  pick the focused option     c  Compare
 //   tab / shift-tab  next / previous question                      ⌘↵ (the review)  submit
-//   ?     Explain first (main.js): send the questions back to the agent to explain, with what's unclear (per question)
+//   ?     Explain first (finish.js): send the questions back to the agent to explain, with what's unclear (per question)
 // The answer to a question is its picked labels in option order, joined with ", ", then the Other text, as Claude's
 // AskUserQuestion reports them. Submitting needs every question answered; Explain first needs nothing.
 //
@@ -19,7 +19,9 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, icon, kbd, stopPress, pressable, rail, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, rail, motionNow } from "./kit.js";
+import { QUICK } from "./motion.js";
+import { roles, TYPE, RADIUS, FILL } from "./tokens.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
@@ -28,7 +30,7 @@ import { isRecommended, shownLabel } from "./review-key.js";
 
 
 /** The per-question render options the review passes down: still taking an answer, the review's text scaler
- *  (ui.js scaler), and previews stacked under the options when the window is narrow. */
+ *  (config.js scaler), and previews stacked under the options when the window is narrow. */
 /** @typedef {{ open: boolean; sz: (n: number) => number; narrow?: boolean }} RenderOpts */
 
 const PLACEHOLDER = { other: "Your answer…", note: "A note for the agent (optional)…",

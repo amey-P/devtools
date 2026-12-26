@@ -1,0 +1,255 @@
+v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus({"focus":"fn","is_focused":"fn","release":"fn"}) on_key_down: on_mouse_down:left on_size_change:
+ h_flex#pr-head bg("#2a7141") border_b_1 border_color("#d812f3") flex_none gap(12) items_center pl(16) pr(10) relative h(52)
+  svg flex_none new("pi.svg") size(18) text_color("#123456")
+  v_flex flex_1 gap(1) min_w(0)
+   h_flex gap(8) items_center min_w(0)
+    div#pr-title font_semibold text_color("#894c8a") text_size(16) truncate
+     "Pi's last reply"
+   h_flex gap(6) items_center min_w(0) text_color("#04b321") text_size(11)
+    div flex_none relative w(6) h(6)
+     div absolute bg("#04b321") left(0) rounded_full w(6) h(6) top(0)
+    div flex_none text_color("#28ddc4")
+     "Annotate, then send"
+    div flex_none text_color("#04b321")
+     "·"
+    h_flex gap(2) items_center min_w(0) on_mouse_down:left
+     h_flex#pr-parent active({"top":[1],"opacity":[0.82]}) cursor_pointer gap(4) hover({"bg":["#b226c6"]}) items_center min_w(0) px(4) relative rounded(4) tooltip("Working on search\nGo to this agent") on_click:
+      h_flex gap(5) items_center min_w(0)
+       div flex_none text_color("#28ddc4")
+        "to Pi"
+       div flex_none
+        "·"
+       div min_w(0) truncate
+        "studio › export"
+     div#pr-target active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(4) relative rounded(4) h(18) text_color("#28ddc4") text_size(9) tooltip("Send to another agent in this tab") on_click:
+      "▾"
+  h_flex flex_none gap(2) items_center relative on_mouse_down:left
+   h_flex#pr-general active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Global comment") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/globe.svg") size(14)
+   h_flex#pr-copy flex_none font_medium gap(6) items_center opacity(0.4) px(7) rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Copy feedback as markdown") [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/copy.svg") size(14)
+   h_flex#pr-refresh active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Load the latest reply") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/refresh.svg") size(14)
+   h_flex#pr-side-toggle active({"top":[1],"opacity":[0.82]}) bg("#b226c6") cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#894c8a") text_size(12) tooltip("Annotations") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/sidebar.svg") size(14)
+   h_flex#pr-settings active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Settings") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/settings.svg") size(14)
+   div bg("#d812f3") flex_none mx(8) w(1) h(18)
+   h_flex flex_none gap(8) items_center
+    h_flex#pr-send bg("#735391") flex_none font_medium gap(6) items_center opacity(0.4) px(10) rounded(6) h(28) text_color("#d93875") text_size(12) [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+     svg flex_none new("mods/peruse/icons/send.svg") size(14)
+     "Send to Pi"
+     div flex_none opacity(0.7) text_color("#d93875") text_size(11)
+      "⌘↵"
+ h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
+  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+   v_flex gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full
+    v_flex gap(3) pl(32)
+     div text_color("#04b321") text_size(11)
+      "Agent reply  ·  2 sections  ·  3 steps  ·  1 min read"
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-0 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(8) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-0 flex_1 min_w(0) px(10) py(6) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-0","# Move search") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-1 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-1 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-1","Keep the old index until the new one is **checked**. See [notes](notes.md).") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-2 mt(16) w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(8) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-2 flex_1 min_w(0) px(10) py(6) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-2","## Steps") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-3 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-3 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-3","1. Build the index") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-4 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(20)
+      div#bw-4 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-4","- One shard at a time") selectable(true) on_link_click:
+     v_flex pl(52) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-5 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-5 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-5","2. Switch the readers") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-6 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-6 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div bg("#b226c6") p(10) rounded(6) on_mouse_down:left
+        TextView.markdown new("b-0-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-7 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-7 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div text_color("#28ddc4") on_mouse_down:left
+        TextView.markdown new("b-0-7","> It must not go down.") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-8 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-8 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-8","```js\nconst a = 1;\n```") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-9 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-9 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        v_flex gap(10) py(4) w_full
+         h_flex gap(8) items_baseline
+          div flex_1 font_semibold min_w(0) whitespace_normal
+           "When do we switch?"
+          div flex_none text_color("#04b321") text_size(11)
+           "Pick one"
+         h_flex flex_wrap gap(6) w_full
+          h_flex#cb-9-0 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer hover({"border_color":["#894c8a38"]}) items_center px(10) relative rounded(6) h(30) text_size(12) tooltip("at once") on_click:
+           div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+            svg flex_none new("mods/peruse/icons/check.svg") size(12)
+           div font_medium text_color("#28ddc4")
+            "Now"
+          h_flex#cb-9-1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer hover({"border_color":["#894c8a38"]}) items_center px(10) relative rounded(6) h(30) text_size(12) on_click:
+           div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+            svg flex_none new("mods/peruse/icons/check.svg") size(12)
+           div font_medium text_color("#28ddc4")
+            "Later"
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-10 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-10 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        v_flex gap(10) py(4) w_full
+         h_flex gap(8) items_baseline
+          div flex_1 font_semibold min_w(0) whitespace_normal
+           "Which checks?"
+          div flex_none text_color("#04b321") text_size(11)
+           "Pick any"
+         h_flex flex_wrap gap(6) w_full
+          h_flex#cb-10-0 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer hover({"border_color":["#894c8a38"]}) items_center px(10) relative rounded(6) h(30) text_size(12) on_click:
+           div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+            svg flex_none new("mods/peruse/icons/check.svg") size(12)
+           div font_medium text_color("#28ddc4")
+            "Errors"
+          h_flex#cb-10-1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer hover({"border_color":["#894c8a38"]}) items_center px(10) relative rounded(6) h(30) text_size(12) on_click:
+           div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+            svg flex_none new("mods/peruse/icons/check.svg") size(12)
+           div font_medium text_color("#28ddc4")
+            "Speed"
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-11 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-11 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-11","---") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+    v_flex#blk-12 w_full on_hover:
+     h_flex items_start w_full
+      h_flex flex_none gap(5) justify_end pr(6) py(5) self_stretch w(32)
+       div font_medium opacity(0) text_color("#04b321") text_size(11)
+        ""
+       div bg("#d812f3") opacity(0) rounded(1) w(2) h_full [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}}]
+      div flex_none w(0)
+      div#bw-12 flex_1 min_w(0) px(10) py(3) relative rounded(6)
+       div on_mouse_down:left
+        TextView.markdown new("b-0-12","Done.") selectable(true) on_link_click:
+     v_flex pl(32) w_full
+   div flex_none h(120)
+  div#pr-side-drawer flex_none overflow_hidden h_full w(320) [{"kind":"transition","prop":"width","policy":{"duration":220,"easing":"ease-out"}}]
+   v_flex#pr-side bg("#2a7141") border_l_1 border_color("#d812f3") flex_none w(320) h_full
+    h_flex border_b_1 border_color("#d812f3") flex_none gap(6) items_center px(10) h(48)
+     h_flex#pr-tabs bg("#b226c6") border_1 border_color("#d812f3") p(2) relative rounded(8) w(300) h(30)
+      div absolute bg("#d93875") border_1 border_color("#d812f3") bottom(2) left(2) rounded(5) shadow_sm w(147) top(2) [{"kind":"transition","prop":"left","policy":{"duration":140,"easing":"ease-out"}}]
+      h_flex#pr-tabs-notes active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_1 font_medium gap(6) hover({"text_color":["#894c8a"]}) items_center justify_center relative h_full text_color("#894c8a") text_size(12) on_click:
+       "Annotations"
+      h_flex#pr-tabs-preview active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_1 font_medium gap(6) hover({"text_color":["#894c8a"]}) items_center justify_center relative h_full text_color("#28ddc4") text_size(12) on_click:
+       "Preview"
+    div#pr-side-list flex_1 min_h(0) overflow_y_scrollbar track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+     v_flex gap(8) items_center px(20) py(32) text_color("#04b321") text_size(12)
+      div text_color("#04b321")
+       svg flex_none new("mods/peruse/icons/comment.svg") size(18)
+      div font_medium text_color("#28ddc4") text_size(13)
+       "No annotations yet"
+      div text_center whitespace_normal
+       "Point at a block and pick Comment, Delete or Replace, then send."

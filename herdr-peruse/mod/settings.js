@@ -9,16 +9,15 @@ import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-ba
 import { theme, fonts, home, notify, settings, closeOverlay } from "herdr";
 import * as core from "./config-core.js";
 import { TABS, FIELDS } from "./settings-spec.js";
-import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./ui.js";
+import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./config.js";
 import { btn, stopPress, pressable, Appear, fadeIn, floatIn, motionNow, field, segmented, optionList, toggle, stepper, select, settingRow, card, section } from "./kit.js";
 import { SOFT, EXIT, SPRING_SNAPPY } from "./motion.js";
 import { roles, TYPE, RADIUS } from "./tokens.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
- *  @import { Field, Section, Tab } from "./settings-spec.js"
+ *  @import { Field, Tab } from "./settings-spec.js"
  *  @import { Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
 
-const BY_PATH = new Map(FIELDS.map((f) => [f.path, f]));
 /** Fields you type in: they save when you leave them, not on each key. @param {Field} f */
 const typed = (f) => f.control === "number" || f.control === "line" || f.control === "text";
 /** Below this width controls go under their labels. */

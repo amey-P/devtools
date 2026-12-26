@@ -1,0 +1,238 @@
+div#around 
+ v_flex#detail bg("#d93875") min_h(0) min_w(0) overflow_hidden size_full text_color("#894c8a") on_size_change:
+  h_flex#dt-header border_b_1 border_color("#d812f3") flex_none gap(10) items_center pl(20) pr(10) w_full h(56)
+   div flex_none text_color("#28ddc4")
+    svg flex_none new("mods/peruse/icons/plan.svg") size(16)
+   v_flex flex_1 gap(1) min_w(0)
+    h_flex gap(6) items_baseline min_w(0) w_full
+     div font_semibold min_w(0) text_size(13) truncate
+      "Implementation plan"
+     div flex_none text_color("#04b321") text_size(11)
+      "v2"
+    div min_w(0) w_full text_color("#04b321") text_size(11) truncate
+     "pi · studio › export · waiting 32m"
+   div flex_none on_mouse_down:left
+    h_flex#dt-go active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(10) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Go to pi") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+     svg flex_none new("mods/peruse/icons/send.svg") size(14)
+     "Go to agent"
+  div#dt-body flex_1 min_h(0) overflow_y_scrollbar w_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+   div h(1)
+   div#dt-row-2-0 min_w(0) px(20) w_full on_size_change:
+    div#dt-title font_semibold pt(16) pb(10) text_size(16) whitespace_normal
+     "Move search"
+   div#dt-row-2-1 min_w(0) px(20) w_full on_size_change:
+    div font_semibold pt(8) pb(4) text_color("#28ddc4") text_size(11)
+     "9 unsent notes"
+   div#dt-row-2-2 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n1 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
+        svg flex_none new("mods/peruse/icons/comment.svg") size(12)
+        "Comment"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "9m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "old index"
+      div text_size(13) whitespace_normal
+       "Which one?"
+   div#dt-row-2-3 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n2 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
+        svg flex_none new("mods/peruse/icons/comment.svg") size(12)
+        "Comment"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "8m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "Keep the old index until the new one is checked. See notes."
+      div text_size(13) whitespace_normal
+       "All of it."
+   div#dt-row-2-4 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n9 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
+        svg flex_none new("mods/peruse/icons/comment.svg") size(12)
+        "Comment"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "/HOME/docs/notes.md · 1m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "A linked page."
+      div text_size(13) whitespace_normal
+       "From there."
+   div#dt-row-2-5 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n3 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#e11c05") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#e11c05")
+        svg flex_none new("mods/peruse/icons/trash.svg") size(12)
+        "Delete"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "7m ago"
+      div border_l_2 border_color("#d812f3") italic line_through pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "Build the index"
+   div#dt-row-2-6 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n4 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
+        svg flex_none new("mods/peruse/icons/pencil.svg") size(12)
+        "Replace"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "6m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "Switch the readers"
+      div bg("#7c91a81a") px(8) py(4) rounded(5) text_size(13) whitespace_normal
+       "2. Switch *half* the readers"
+   div#dt-row-2-7 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n5 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
+        svg flex_none new("mods/peruse/icons/pencil.svg") size(12)
+        "Replace"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "5m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "not go"
+      div bg("#7c91a81a") px(8) py(4) rounded(5) text_size(13) whitespace_normal
+       "never go"
+   div#dt-row-2-8 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n8 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a8") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a8")
+        svg flex_none new("mods/peruse/icons/check.svg") size(12)
+        "Decision"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "2m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "When do we switch?"
+      div text_size(13) whitespace_normal
+       "Later"
+   div#dt-row-2-9 min_w(0) px(20) w_full on_size_change:
+    div pb(6)
+     v_flex#dt-note-n6 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#28ddc4") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#28ddc4")
+        svg flex_none new("mods/peruse/icons/globe.svg") size(12)
+        "On the whole document"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "4m ago"
+      div text_size(13) whitespace_normal
+       "Too fast."
+   div#dt-row-2-10 min_w(0) px(20) w_full on_size_change:
+    div pb(8)
+     v_flex#dt-note-n7 bg("#d93875") border_1 border_color("#d812f3") gap(5) overflow_hidden pl(14) pr(12) py(8) relative rounded(10) w_full
+      div absolute bg("#7c91a9") bottom(10) left(0) rounded_full w(2) top(10)
+      h_flex gap(8) items_center w_full text_size(11)
+       h_flex flex_none font_semibold gap(5) items_center text_color("#7c91a9")
+        svg flex_none new("mods/peruse/icons/comment.svg") size(12)
+        "Comment"
+       div flex_1 min_w(0) text_color("#04b321") truncate
+        "3m ago"
+      div border_l_2 border_color("#d812f3") italic pl(8) text_color("#28ddc4") text_size(12) whitespace_normal
+       "Text that has gone"
+      div text_size(13) whitespace_normal
+       "Still sent."
+   div#dt-row-2-11 min_w(0) px(20) w_full on_size_change:
+    div font_semibold pt(8) pb(4) text_color("#28ddc4") text_size(11)
+     "The plan"
+   div#dt-row-2-12 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-1","Keep the old index until the new one is **checked**. See [notes](notes.md).") selectable(true)
+   div#dt-row-2-13 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(22) pb(6) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-2","## Steps") selectable(true)
+   div#dt-row-2-14 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-3","1. Build the index") selectable(true)
+   div#dt-row-2-15 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(20) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-4","- One shard at a time") selectable(true)
+   div#dt-row-2-16 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-5","2. Switch the readers") selectable(true)
+   div#dt-row-2-17 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div bg("#b226c6") p(10) rounded(6) on_mouse_down:left
+      TextView.markdown new("dt-2-6","| Part | Owner |\n|---|---|\n| Index | data |") selectable(true)
+   div#dt-row-2-18 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div text_color("#28ddc4") on_mouse_down:left
+      TextView.markdown new("dt-2-7","> It must not go down.") selectable(true)
+   div#dt-row-2-19 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-8","```js\nconst a = 1;\n```") selectable(true)
+   div#dt-row-2-20 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     v_flex gap(10) py(4) w_full
+      h_flex gap(8) items_baseline
+       div flex_1 font_semibold min_w(0) whitespace_normal
+        "When do we switch?"
+       div flex_none text_color("#04b321") text_size(11)
+        "Pick one"
+      h_flex flex_wrap gap(6) w_full
+       h_flex#dt-chip-9-0 bg("#d93875") border_1 border_color("#d812f3") items_center px(10) rounded(6) h(30) text_size(12) tooltip("at once")
+        div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+         svg flex_none new("mods/peruse/icons/check.svg") size(12)
+        div font_medium text_color("#28ddc4")
+         "Now"
+       h_flex#dt-chip-9-1 bg("#7c91a81a") border_1 border_color("#7c91a866") items_center px(10) rounded(6) h(30) text_size(12)
+        div flex_none overflow_hidden w(18) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+         svg flex_none new("mods/peruse/icons/check.svg") size(12)
+        div font_medium text_color("#894c8a")
+         "Later"
+   div#dt-row-2-21 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     v_flex gap(10) py(4) w_full
+      h_flex gap(8) items_baseline
+       div flex_1 font_semibold min_w(0) whitespace_normal
+        "Which checks?"
+       div flex_none text_color("#04b321") text_size(11)
+        "Pick any"
+      h_flex flex_wrap gap(6) w_full
+       h_flex#dt-chip-10-0 bg("#d93875") border_1 border_color("#d812f3") items_center px(10) rounded(6) h(30) text_size(12)
+        div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+         svg flex_none new("mods/peruse/icons/check.svg") size(12)
+        div font_medium text_color("#28ddc4")
+         "Errors"
+       h_flex#dt-chip-10-1 bg("#d93875") border_1 border_color("#d812f3") items_center px(10) rounded(6) h(30) text_size(12)
+        div flex_none overflow_hidden w(0) text_color("#7c91a8") [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}}]
+         svg flex_none new("mods/peruse/icons/check.svg") size(12)
+        div font_medium text_color("#28ddc4")
+         "Speed"
+   div#dt-row-2-22 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-11","---") selectable(true)
+   div#dt-row-2-23 min_w(0) px(20) w_full on_size_change:
+    div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
+     div on_mouse_down:left
+      TextView.markdown new("dt-2-12","Done.") selectable(true)
+   div h(24)
+  h_flex#dt-footer border_t_1 border_color("#d812f3") flex_none gap(8) items_center pl(10) pr(20) w_full h(52) on_mouse_down:left
+   h_flex#dt-dismiss active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(10) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("pi falls back to its own prompt") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    "Dismiss…"
+   div flex_1 min_w(0) text_color("#04b321") text_right text_size(11) truncate
+    ""
+   h_flex#dt-open active({"top":[1],"opacity":[0.82]}) bg("#735391") cursor_pointer flex_none font_medium gap(6) hover({"opacity":[0.9]}) items_center opacity(1) px(10) relative rounded(6) h(28) text_color("#d93875") text_size(12) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    "Continue notes"
+    div flex_none opacity(0.7) text_color("#d93875") text_size(11)
+     "↵"

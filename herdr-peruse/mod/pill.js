@@ -1,11 +1,11 @@
 // The arrival notch: reviews that came in while the person was on another workspace wait here instead of opening
-// over their work. The launcher (main.js launch) marks them meta.json {pill: true} and opens this as one frameless
+// over their work. The launcher (launcher.js) marks them meta.json {pill: true} and opens this as one frameless
 // window at the top centre of the Herdr window (props {pill: true}, key "peruse-notch"). The window has a fixed
 // width and no height, so it is as tall as the shape inside: a near-black body flush with the top edge, with a
 // concave shoulder on each side, that springs between sizes (arrival.js notchSize). It is opened once; while it
 // lives it follows the spool by itself (notchLive).
 //
-// Collapsed with one review: click (or ctrl-shift-r, main.js runLauncher) goes to the review: its workspace, tab
+// Collapsed with one review: click (or ctrl-shift-r, launcher.js) goes to the review: its workspace, tab
 // and pane, and the review there (reusing a review that is already open). Right-click opens it here, in the current
 // space/window, without leaving where the person is. ✕: later, they wait in the review inbox.
 // Collapsed with several: it shows the newest plus +N; clicking it or +N opens it into a list, newest first
@@ -33,11 +33,11 @@ import { NOTCH, STALE_MS, cardMax, clickTarget, dueHere, isLive, notchLeft, notc
 import { AnswerCard, HOLD_MS, canQuick, cardFate, draftBlocksQuick, isQuick, notBusy, submit } from "./quick.js";
 import { cardContent, cardHeader, holdHeader, holdProgress, noteHeader } from "./card.js";
 import { createGate } from "./visible.js";
-import { NOTCH_INK } from "./tokens.js";
-import {
-  AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, stopPress, clip, openReviewPlaced,
-  withFont, Appear, NOTCH_GONE, NOISE, kbd, motionNow, pressable, roles, TYPE,
-} from "./ui.js";
+import { NOTCH_INK, TYPE, roles } from "./tokens.js";
+import { readConfig, withFont } from "./config.js";
+import { Appear, dot, icon, kbd, motionNow, pressable, stopPress } from "./kit.js";
+import { isReviewId, openReviewPlaced, readReview, spool } from "./spool.js";
+import { NOISE, NOTCH_GONE, agentNameOf, clip, readJson } from "./util.js";
 import { CLOSE, EXIT, OPEN, ROW_IN, STAGGER } from "./motion.js";
 
 /** Reviews waiting on the pill (meta.json {pill: true}, still needing the person), newest first.
@@ -53,7 +53,7 @@ export async function onPill() {
 }
 
 /** Opens the waiting reviews that are due where the person is now (arrival.js dueHere): quietly, in place. Run on
- *  arrival (main.js runLauncher) and when the person switches workspace (Pill). Idempotent: opening rewrites
+ *  arrival (launcher.js) and when the person switches workspace (Pill). Idempotent: opening rewrites
  *  meta.json without `pill`, so a review opens once. Returns the reviews still waiting.
  *  @param {import("./types").ReviewConfig} cfg @returns {Promise<ReviewRecord[]>} */
 export async function openDue(cfg) {
@@ -657,7 +657,7 @@ export class Pill {
   renderSessionHeader(s) {
     if (s.note) return noteHeader(s.note);
     const req = s.r.req;
-    const who = AGENT_NAMES[req.agent] ?? AGENT_NAMES[req.parent?.app] ?? "An agent";
+    const who = agentNameOf(req) ?? "An agent";
     const close = this.laterButton(true);
     if (s.card.asking) {
       const where = [req.parent?.space_name, req.parent?.tab_name].filter(Boolean).join(" › ");
@@ -676,7 +676,7 @@ export class Pill {
   /** The header: the newest waiting review, how many more there are, and ✕.
    *  @param {ReviewRecord} r @param {Motion} m @returns {Element} */
   renderHeader(r, m) {
-    const who = AGENT_NAMES[r.req.agent] ?? AGENT_NAMES[r.req.parent?.app] ?? "An agent";
+    const who = agentNameOf(r.req) ?? "An agent";
     const what = `${r.req.kind === "plan" ? "Plan" : r.req.kind === "choice" ? "Decision" : "Review"} from ${who}`;
     const where = [r.req.parent?.space_name, r.req.parent?.tab_name].filter(Boolean).join(" › ");
     // Retracting with nothing left: keep drawing what was there.
