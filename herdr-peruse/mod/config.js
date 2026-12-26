@@ -88,7 +88,6 @@ export function configWriter() {
     idle: () => tail,
   };
 }
-export const fillText = core.text;
 /** Text sizes scaled by the `ui.textSize` setting: sizes are designed for 13px text; 0 (the default) leaves them.
  *  @param {ReviewConfig | null} cfg @returns {(n: number) => number} */
 export const scaler = (cfg) => { const r = (cfg?.ui?.textSize || 13) / 13; return (n) => Math.round(n * r * 2) / 2; };

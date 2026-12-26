@@ -1,7 +1,7 @@
 // Hand-written types for the review mod (dev-only: tsc reads it, install.mjs doesn't copy it).
 // The shared fixes to Herdr's own types are in /types/herdr.d.ts.
 
-/** Options for ui.js btn(). */
+/** Options for kit.js btn(). */
 export interface BtnOpts {
   label?: string;
   ic?: string;

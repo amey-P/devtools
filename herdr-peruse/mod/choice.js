@@ -19,7 +19,9 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, icon, kbd, stopPress, pressable, rail, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, rail, motionNow } from "./kit.js";
+import { QUICK } from "./motion.js";
+import { roles, TYPE, RADIUS, FILL } from "./tokens.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and

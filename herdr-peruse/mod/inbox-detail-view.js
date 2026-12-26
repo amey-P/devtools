@@ -162,7 +162,7 @@ function renderBlock(d, b, i, first, page, t) {
   const heading = b.kind === "heading";
   return div().w_full().min_w(0).pl(b.level * 20).pt(!heading ? 3 : first ? 6 : 22).pb(heading ? 6 : 3)
     // A ```choice block is answered in the full review.
-    .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: d.sz, readOnly: true,
+    .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: d.sz,
       picked: page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [] })
       : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, onPress: (cx) => pressText(d, cx) }));
 }

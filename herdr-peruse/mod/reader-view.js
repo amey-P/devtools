@@ -167,7 +167,7 @@ function renderHeader(v, t) {
         tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => v.later() }))));
 }
 
-/** Request changes · Approve, by state (see the top of this file):
+/** Request changes · Approve, by state:
  *    writing a note   both wait (dimmed) until it's saved or cancelled
  *    no notes         Approve leads (solid green); Request changes is quiet (it starts a global comment)
  *    notes            Request changes leads (solid primary, ⌘↵); Approve is "Approve with notes" (tinted green)

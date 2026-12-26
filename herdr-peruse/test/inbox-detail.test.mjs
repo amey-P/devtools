@@ -19,7 +19,7 @@ import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
 import { theme } from "herdr";
 import { Detail } from "./inbox-detail.js";
-import { readReview } from "./ui.js";
+import { readReview } from "./spool.js";
 export default class extends View {
   init(_p, cx) {
     this.calls = []; this.readReview = readReview; this.InputState = InputState; this.o = { narrow: false, focused: false };

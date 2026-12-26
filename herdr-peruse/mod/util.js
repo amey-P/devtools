@@ -3,7 +3,7 @@
 import * as fs from "fs/promises";
 
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
-export const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
+const AGENT_NAMES = { claude: "Claude Code", "claude-code": "Claude Code", pi: "pi", codex: "Codex" };
 /** The name of the agent that asked, when its app is a known one.
  *  @param {Pick<ReviewRequest, "agent" | "parent"> | null | undefined} req @returns {string | undefined} */
 export const agentNameOf = (req) => AGENT_NAMES[req?.agent] ?? AGENT_NAMES[req?.parent?.app];

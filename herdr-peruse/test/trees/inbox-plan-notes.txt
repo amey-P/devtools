@@ -183,7 +183,7 @@ div#around
    div#dt-row-2-20 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      v_flex gap(10) py(4) w_full
-      h_flex gap(8) items_baseline w_full
+      h_flex gap(8) items_baseline
        div flex_1 font_semibold min_w(0) whitespace_normal
         "When do we switch?"
        div flex_none text_color("#04b321") text_size(11)
@@ -202,7 +202,7 @@ div#around
    div#dt-row-2-21 min_w(0) px(20) w_full on_size_change:
     div min_w(0) pl(0) pt(3) pb(3) w_full text_size(15)
      v_flex gap(10) py(4) w_full
-      h_flex gap(8) items_baseline w_full
+      h_flex gap(8) items_baseline
        div flex_1 font_semibold min_w(0) whitespace_normal
         "Which checks?"
        div flex_none text_color("#04b321") text_size(11)

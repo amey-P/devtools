@@ -7,7 +7,7 @@ import { plain } from "./blocks.js";
  *  @param {Annotation[]} notes @returns {number} */
 export const lastId = (notes) => notes.reduce((m, a) => Math.max(m, Number(String(a.id).slice(1)) || 0), notes.length);
 
-/** What was written in the editor, as a note: null when that is nothing (empty, or a replacement that changes nothing).
+/** Whether what was written in the editor makes a note: not when it is empty, or a replacement that changes nothing.
  *  A deletion needs no words.
  *  @param {{ type: Annotation["type"], quote?: string | null }} editing @param {string} text @returns {boolean} */
 export const saysSomething = ({ type, quote }, text) => type === "delete" || (!!text.trim() && !(type === "replace" && text.trim() === (quote ?? "").trim()));
@@ -45,7 +45,7 @@ export const holds = (b, quote) => !!b && (b.src.includes(quote) || plain(b.src)
 export const isPartial = (a, blocks) => !!a.quote && a.block !== null && a.quote !== blocks[a.block]?.src;
 
 /** The notes over new blocks: each stays while its block still holds its quote, else moves to the nearest that does,
- *  else is stale. The same list when nothing changed. Notes on a linked page index that page's blocks, so they stay.
+ *  else is stale. `moved`: whether any lost its place. Notes on a linked page index that page's blocks, so they stay.
  *  @param {Annotation[]} notes @param {Block[]} blocks @returns {{ notes: Annotation[], moved: boolean }} */
 export function reanchor(notes, blocks) {
   let moved = false;

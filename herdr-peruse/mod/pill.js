@@ -33,11 +33,11 @@ import { NOTCH, STALE_MS, cardMax, clickTarget, dueHere, isLive, notchLeft, notc
 import { AnswerCard, HOLD_MS, canQuick, cardFate, draftBlocksQuick, isQuick, notBusy, submit } from "./quick.js";
 import { cardContent, cardHeader, holdHeader, holdProgress, noteHeader } from "./card.js";
 import { createGate } from "./visible.js";
-import { NOTCH_INK } from "./tokens.js";
-import {
-  AGENT_NAMES, readJson, readConfig, readReview, isReviewId, spool, dot, icon, stopPress, clip, openReviewPlaced,
-  withFont, Appear, NOTCH_GONE, NOISE, kbd, motionNow, pressable, roles, TYPE,
-} from "./ui.js";
+import { NOTCH_INK, TYPE, roles } from "./tokens.js";
+import { readConfig, withFont } from "./config.js";
+import { Appear, dot, icon, kbd, motionNow, pressable, stopPress } from "./kit.js";
+import { isReviewId, openReviewPlaced, readReview, spool } from "./spool.js";
+import { NOISE, NOTCH_GONE, agentNameOf, clip, readJson } from "./util.js";
 import { CLOSE, EXIT, OPEN, ROW_IN, STAGGER } from "./motion.js";
 
 /** Reviews waiting on the pill (meta.json {pill: true}, still needing the person), newest first.
@@ -657,7 +657,7 @@ export class Pill {
   renderSessionHeader(s) {
     if (s.note) return noteHeader(s.note);
     const req = s.r.req;
-    const who = AGENT_NAMES[req.agent] ?? AGENT_NAMES[req.parent?.app] ?? "An agent";
+    const who = agentNameOf(req) ?? "An agent";
     const close = this.laterButton(true);
     if (s.card.asking) {
       const where = [req.parent?.space_name, req.parent?.tab_name].filter(Boolean).join(" › ");
@@ -676,7 +676,7 @@ export class Pill {
   /** The header: the newest waiting review, how many more there are, and ✕.
    *  @param {ReviewRecord} r @param {Motion} m @returns {Element} */
   renderHeader(r, m) {
-    const who = AGENT_NAMES[r.req.agent] ?? AGENT_NAMES[r.req.parent?.app] ?? "An agent";
+    const who = agentNameOf(r.req) ?? "An agent";
     const what = `${r.req.kind === "plan" ? "Plan" : r.req.kind === "choice" ? "Decision" : "Review"} from ${who}`;
     const where = [r.req.parent?.space_name, r.req.parent?.tab_name].filter(Boolean).join(" › ");
     // Retracting with nothing left: keep drawing what was there.

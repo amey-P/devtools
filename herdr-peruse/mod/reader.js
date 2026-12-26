@@ -667,8 +667,7 @@ export class Reader {
   pickOption(i, label, cx) {
     const b = this.blocks[i];
     if (this.status !== "open" || this.hopped || b?.kind !== "choice") return;
-    const had = this.anns.some((a) => a.type === "choice" && a.block === i);
-    this.anns = pickOption(this.anns, b, i, label, { id: had ? "" : `n${++this.seq}`, created: Date.now() });
+    this.anns = pickOption(this.anns, b, i, label, { id: `n${++this.seq}`, created: Date.now() });
     this.saveDraft();
     cx.notify();
   }

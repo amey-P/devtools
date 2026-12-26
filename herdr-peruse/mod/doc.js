@@ -1,4 +1,4 @@
-// How a review's content is drawn, for the review (reader-view.js) and the inbox (inbox-detail.js): a block of text, a
+// How a review's content is drawn, for the review (reader-view.js) and the inbox (inbox-detail-view.js): a block of text, a
 // ```choice block, a note, and how it ended. `readOnly`: the inbox's version, which is only read.
 /** @import { Annotation, Block, SentRecord, ReviewKind, ReviewState, Theme } from "./types"
  *  @import { Color, Context, Element } from "gpui-kit" */
@@ -49,11 +49,11 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
 }
 
 /** The options of a ```choice block, as chips. @param {string} id @param {Block} b @param {Theme} t
- *  @param {{ picked: string[], sz: Scale, open?: boolean, onPick?: (label: string, cx: Context) => void, readOnly?: boolean }} o
+ *  @param {{ picked: string[], sz: Scale, open?: boolean, onPick?: (label: string, cx: Context) => void }} o
  *  @returns {Element} */
-export function choiceBlock(id, b, t, { picked, sz, open = false, onPick, readOnly = false }) {
+export function choiceBlock(id, b, t, { picked, sz, open = false, onPick }) {
   return v_flex().w_full().gap(10).py(4)
-    .child(h_flex().when(readOnly, (el) => el.w_full()).gap(8).items_baseline()
+    .child(h_flex().gap(8).items_baseline()
       .child(div().flex_1().min_w(0).font_semibold().whitespace_normal().child(b.question ?? ""))
       .child(div().flex_none().text_size(sz(TYPE.xs)).text_color(roles(t).ink3).child(b.multi ? "Pick any" : "Pick one")))
     .child(h_flex().w_full().flex_wrap().gap(6).children((b.options ?? []).map((o, i) => choiceChip(t, `${id}-${i}`, o.label, picked.includes(o.label),
