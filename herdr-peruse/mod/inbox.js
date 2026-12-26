@@ -17,7 +17,7 @@ import { createGate } from "./visible.js";
 import {
   AGENT_NAMES, plural, ago, readConfig, stopPress, icon, dot, btn, kbd,
   spool, isReviewId, readReview, openReviewPlaced, scaler, withFont,
-  Appear, SOFT, EXIT, floatIn, motionNow, pressable, segmented, roles, TYPE, RADIUS,
+  Appear, SOFT, EXIT, floatIn, motionNow, pressable, segmented, roles, tint, TYPE, RADIUS, FILL,
 } from "./ui.js";
 import { GUARD_MS } from "./motion.js";
 import { SETTINGS_WINDOW } from "./settings.js";
@@ -545,9 +545,10 @@ export class Inbox {
     const sel = item.key === this.sel;
     const version = req.version > 1 ? req.version : item.versions;
     const xs = this.sz(TYPE.xs);
-    // Each row fades in once (opacity only: a list is scanned, not watched).
+    // Each row fades in once (opacity only: a list is scanned, not watched). The selected one is tinted with the ink: in
+    // some themes `sunken` is the surface's own colour.
     const row = motionNow().to(h_flex().id(`inbox-r-${item.id}`).relative().px(14).py(10).gap(12).items_center()
-      .bg(sel ? r.sunken : r.surface).border_1().when(!first, (el) => el.border_t_0()).border_color(r.line)
+      .bg(sel ? tint(r.ink, FILL) : r.surface).border_1().when(!first, (el) => el.border_t_0()).border_color(r.line)
       .when(first, (el) => el.rounded_t(RADIUS.card)).when(last, (el) => el.rounded_b(RADIUS.card))
       .opacity(this.appear.is(`row-${item.key}`) ? 1 : 0), "opacity", SOFT);
     return row.cursor_pointer().when(!sel, (el) => el.hover((s) => s.bg(r.sunken)))

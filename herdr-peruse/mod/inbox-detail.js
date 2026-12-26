@@ -368,8 +368,8 @@ export class Detail {
     if (outcome || page.notes.length) rows.push(caption(isDoc(item.req) ? "The document" : item.req.kind === "ask" ? "The request" : "The plan"));
     if (!blocks.length) return page.error ? rows : [...rows, quiet("Nothing to read.")];
     const size = this.cfg?.ui?.textSize > 0 ? this.cfg.ui.textSize : TYPE.read;
-    // A document that opens with its own title has just been given one.
-    const from = !narrow && blocks[0].kind === "heading" && plain(blocks[0].src).trim() === title.trim() ? 1 : 0;
+    // A document that opens with its own title has just been given one, here or by its row.
+    const from = blocks[0].kind === "heading" && plain(blocks[0].src).trim() === title.trim() ? 1 : 0;
     return [...rows, ...blocks.slice(from, page.limit).map((b, i) => this.renderBlock(b, i + from, i === 0, page, t).text_size(size))];
   }
 
