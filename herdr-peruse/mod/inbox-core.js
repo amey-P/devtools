@@ -126,7 +126,7 @@ export function mergeArrivals(shown, latest, { hold = true, selected = null } = 
     const sel = s.key === selected;
     const now = top?.members.find((m) => m.id === s.id);
     const later = !!top && top.id !== s.id && top.req.created >= s.req.created;
-    const keep = sel ? !now || (hold && top.id !== s.id) : holding && !!now && later && top.needsYou;
+    const keep = sel ? (now ? hold && top.id !== s.id : hold || !later) : holding && !!now && later && top.needsYou;
     if (!keep && !top) continue;
     /** @type {QueueItem} */
     let item = top;
