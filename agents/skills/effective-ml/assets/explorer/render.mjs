@@ -6,14 +6,14 @@
 // titles of types inside open containers (their container headers still read).
 
 const d3 = window.d3;
-const MS = 380;
+const MS = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 300;
 
 export function createRenderer(svgEl, on = {}) {
   const svg = d3.select(svgEl);
   const defs = svg.append("defs");
-  for (const k of ["plain", "cross", "hot"]) {
+  for (const k of ["plain", "hot"]) {
     defs.append("marker").attr("id", `arrow-${k}`).attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5)
-      .attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto-start-reverse")
+      .attr("markerWidth", 7).attr("markerHeight", 7).attr("markerUnits", "userSpaceOnUse").attr("orient", "auto-start-reverse")
       .append("path").attr("d", "M0,0L10,5L0,10z").attr("class", `arrowhead ${k}`);
   }
   const root = svg.append("g").attr("class", "root");
@@ -27,13 +27,20 @@ export function createRenderer(svgEl, on = {}) {
     root.attr("transform", ev.transform);
     const k = ev.transform.k;
     svg.classed("lod-far", k < 0.55).classed("lod-vfar", k < 0.28);
-    on.zoom?.(ev.transform);
   });
   svg.call(zoom).on("dblclick.zoom", null);
   svg.on("click", (ev) => { if (ev.target === svgEl) on.background?.(); });
 
   const at = (b) => `translate(${b.x},${b.y})`;
   const cls = (b) => ["box", b.role, ...b.cls].join(" ");
+  const activate = (ev, box) => {
+    if (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    on.click?.(box, ev);
+  };
+  const interactive = (g, label) => g.attr("role", "button").attr("tabindex", 0)
+    .attr("aria-label", label).on("click", activate).on("keydown", activate);
 
   function draw(next, { animate = true } = {}) {
     scene = next;
@@ -48,8 +55,7 @@ export function createRenderer(svgEl, on = {}) {
         g.append("rect").attr("class", "head").attr("rx", 8).attr("height", 26);
         g.append("text").attr("class", "head-title").attr("x", 10).attr("y", 17);
         g.append("text").attr("class", "head-sub").attr("y", 17);
-        g.append("rect").attr("class", "sev").attr("x", 0).attr("y", 6).attr("width", 3).attr("height", 14);
-        g.on("click", (ev, b) => { ev.stopPropagation(); (ev.target.closest(".head-hit, .head, .head-title") ? on.toggle : on.click)?.(b, ev); });
+        g.append("title");
         return g;
       },
       (update) => update,
@@ -57,6 +63,9 @@ export function createRenderer(svgEl, on = {}) {
     )
       .attr("class", cls).order()
       .call((g) => {
+        interactive(g, (b) => `Collapse ${b.title}`).attr("aria-expanded", true)
+          .on("click", (ev, b) => { if (ev.target.closest(".head")) activate(ev, b); });
+        g.select("title").text((b) => `Collapse ${b.title}`);
         g.select(".head-title").text((b) => b.title);
         g.select(".head-sub").text((b) => b.sub ?? "");
         g.transition(t).style("opacity", 1).attr("transform", at);
@@ -72,9 +81,7 @@ export function createRenderer(svgEl, on = {}) {
         g.append("text").attr("class", "title").attr("x", 12).attr("y", 16);
         g.append("text").attr("class", "sub").attr("x", 12).attr("y", 30);
         g.append("title");
-        g.on("click", (ev, b) => { ev.stopPropagation(); on.click?.(b, ev); })
-          .on("dblclick", (ev, b) => { ev.stopPropagation(); on.dblclick?.(b, ev); })
-          .on("mouseenter", (ev, b) => on.hover?.(b))
+        g.on("mouseenter", (ev, b) => on.hover?.(b))
           .on("mouseleave", () => on.hover?.(null));
         return g;
       },
@@ -83,6 +90,8 @@ export function createRenderer(svgEl, on = {}) {
     )
       .attr("class", cls)
       .call((g) => {
+        interactive(g, (b) => b.target ? `${b.title}, ${b.sub}` : b.kind === "chip" ? `List types (${b.title})` : `Expand ${b.title}`)
+          .attr("aria-expanded", (b) => b.group && b.kind !== "chip" ? false : null);
         g.select(".title").text((b) => b.title);
         g.select(".sub").text((b) => b.sub ?? "");
         g.select("title").text((b) => [b.title, b.sub].filter(Boolean).join("\n"));
@@ -107,19 +116,25 @@ export function createRenderer(svgEl, on = {}) {
         // select (not selectAll) passes the new datum down to the child.
         g.select(".hit").attr("d", (e) => line(e.points));
         g.select(".line").attr("d", (e) => line(e.points));
-        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", (e) => `url(#arrow-${e.cross ? "cross" : "plain"})`);
-        const mid = (e) => e.points[Math.floor(e.points.length / 2)];
-        g.select(".count").attr("x", (e) => mid(e)[0]).attr("y", (e) => mid(e)[1] - 3).text((e) => (e.count > 1 ? `×${e.count}` : ""));
-        g.select("title").text((e) => `${e.count} link${e.count > 1 ? "s" : ""}${e.labels.length ? `: ${e.labels.join(", ")}` : ""}`);
-        g.style("opacity", 0).transition().delay(animate ? MS * 0.7 : 0).duration(animate ? 200 : 0).style("opacity", 1);
+        g.select(".line").attr("stroke-width", (e) => e.width).attr("marker-end", "url(#arrow-plain)");
+        g.each(function () {
+          const path = this.querySelector(".line");
+          const mid = path.getPointAtLength(path.getTotalLength() / 2);
+          d3.select(this).select(".count").attr("x", mid.x).attr("y", mid.y - 4);
+        });
+        g.select("title").text(edgeLabel);
+        g.style("opacity", 0).transition().delay(animate ? MS * 0.7 : 0).duration(animate ? MS / 2 : 0).style("opacity", 1);
       });
   }
+
+  const edgeLabel = (e) => e.labels.join(", ") || `${e.count} ${e.count === 1 ? "link" : "links"}`;
 
   /** Fades all but `ids` (boxes) and the edges between them; `hotEdges` light up. null clears. */
   function highlight(ids, hotEdges = new Set()) {
     gL.selectAll("g.box").classed("faded", (b) => ids != null && !ids.has(b.id));
-    gE.selectAll("g.edge").classed("faded", (e) => ids != null && !hotEdges.has(e.id)).classed("hot", (e) => hotEdges.has(e.id))
-      .select(".line").attr("marker-end", (e) => `url(#arrow-${hotEdges.has(e.id) ? "hot" : e.cross ? "cross" : "plain"})`);
+    const edges = gE.selectAll("g.edge").classed("faded", (e) => ids != null && !hotEdges.has(e.id)).classed("hot", (e) => hotEdges.has(e.id));
+    edges.select(".line").attr("marker-end", (e) => `url(#arrow-${hotEdges.has(e.id) ? "hot" : "plain"})`);
+    edges.select(".count").text((e) => !hotEdges.has(e.id) ? "" : e.count === 1 ? edgeLabel(e) : `${e.count} links`);
     const sel = on.selected?.();
     gC.selectAll("g.box").classed("selected", (b) => b.id === sel);
     gL.selectAll("g.box").classed("selected", (b) => b.id === sel);
@@ -134,12 +149,11 @@ export function createRenderer(svgEl, on = {}) {
   };
   const viewport = () => ({ w: svgEl.clientWidth, h: svgEl.clientHeight });
 
-  /** Zooms to every box, or to the boxes in `ids` (a Set). */
-  function fit({ animate = true, maxK = 1.2, ids = null } = {}) {
-    const b = bounds(ids) ?? bounds();
+  function fit({ animate = true, ids } = {}) {
+    const b = bounds(ids);
     if (!b) return;
     const { w, h } = viewport();
-    const k = Math.min(maxK, (w - 40) / b.w, (h - 40) / b.h);
+    const k = Math.max(0.04, Math.min(1.2, (w - 40) / b.w, (h - 40) / b.h));
     const tr = d3.zoomIdentity.translate(w / 2 - k * (b.x + b.w / 2), h / 2 - k * (b.y + b.h / 2)).scale(k);
     svg.transition().duration(animate ? MS : 0).call(zoom.transform, tr);
   }
@@ -152,12 +166,5 @@ export function createRenderer(svgEl, on = {}) {
     svg.transition().duration(MS).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * (b.x + b.w / 2), h / 2 - k * (b.y + b.h / 2)).scale(k));
   }
 
-  /** Pans so the layout point (x, y) is at the centre of the view. */
-  function panTo(x, y) {
-    const { w, h } = viewport();
-    const k = d3.zoomTransform(svgEl).k;
-    svg.transition().duration(200).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * x, h / 2 - k * y).scale(k));
-  }
-
-  return { draw, highlight, fit, center, panTo, bounds, viewport, scene: () => scene, transform: () => d3.zoomTransform(svgEl) };
+  return { draw, highlight, fit, center, scene: () => scene };
 }

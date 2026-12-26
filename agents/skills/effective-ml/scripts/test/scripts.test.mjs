@@ -1,181 +1,103 @@
-// End-to-end tests for the effective-ml scripts against fixtures/tiny, a crate where each item triggers one
-// detector and `Ticker` triggers none. Needs cargo and rg. Run: node --test scripts/test/
-import { test, before } from "node:test";
+// Run with node --test scripts/test/. Requires Cargo and rustdoc JSON support.
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("fixtures/tiny", import.meta.url));
-let dir, run, model, smells;
-
-const node = (script, args, opts = {}) => {
-  const r = spawnSync("node", [join(SCRIPTS, script), ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: join(run, "target") }, ...opts });
-  return r;
+let tmp, dir, run, data, html;
+const exec = (command, argv, opts = {}) => {
+  const r = spawnSync(command, argv, { cwd: dir, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: join(tmp, "target") }, ...opts });
+  assert.equal(r.status, 0, r.error?.message ?? r.stderr);
+  return r.stdout;
 };
-const ok = (r) => { assert.equal(r.status, 0, r.stderr); return r; };
+const node = (script, ...args) => exec(process.execPath, [join(SCRIPTS, script), ...args]);
+const embedded = (html) => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/s)[1]);
+const type = (name) => data.types.find((t) => t.name === name);
+const edge = (from, to, via, label) => data.edges.find((e) => e.from === type(from).id && e.to === type(to).id && e.via === via && e.label === label);
 
 before(() => {
-  const tmp = mkdtempSync(join(tmpdir(), "effective-ml-"));
-  dir = join(tmp, "tiny");
-  run = join(tmp, "run");
+  tmp = mkdtempSync(join(tmpdir(), "effective-ml-"));
+  dir = join(tmp, "project");
+  run = join(tmp, "map");
   cpSync(FIXTURE, dir, { recursive: true });
-  ok(node("model.mjs", ["--crate", "tiny", "--out", join(run, "model.json")]));
-  model = JSON.parse(readFileSync(join(run, "model.json"), "utf8"));
-  const r = ok(node("smells.mjs", [".", "--model", join(run, "model.json"), "--no-clippy"]));
-  smells = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  exec("cargo", ["generate-lockfile", "--offline"]);
+  const stdout = node("gather.mjs", "--run", run);
+  assert.match(stdout, /^explorer: .*\/graph\/explorer\.html/m);
+  html = readFileSync(join(run, "graph/explorer.html"), "utf8");
+  data = embedded(html);
 });
+after(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); });
 
-const type = (name) => model.types.find((t) => t.name === name);
-const has = (id, subject) => smells.filter((s) => s.id === id && s.what.includes(subject));
-
-test("model: fields, visibility, aliases, constructors, impls", () => {
-  assert.equal(type("Money").kind, "alias");
-  assert.equal(type("Money").target, "f64");
-  assert.deepEqual(type("Order").fields.map((f) => [f.name, f.ty, f.vis]), [["is_limit", "bool", "pub"], ["limit", "Option<Money>", "pub"]]);
-  assert.equal(type("Ticker").fields[0].vis, "private");
-  assert.deepEqual(type("Ohlc").ctors.map((c) => [c.name, c.ret]), [["new", "Self"]]);
-  assert.ok(type("Ticker").impls.includes("FromStr") && type("Ticker").impls.includes("Display"));
-  assert.ok(type("Stats").derives.includes("Default"));
-  assert.deepEqual(type("Side").variants.map((v) => v.name), ["Buy", "Sell"]);
-  assert.ok(type("Ohlc").invariants.length > 0);
-  assert.ok(model.edges.some((e) => e.from === type("Order").id && e.to === type("Money").id));
-});
-
-test("smells: each detector fires on its item", () => {
-  for (const [id, subject] of [
-    ["S4", "pub type Money"], ["S4", "Stats"], ["S1", "Order: bool"], ["S1", "Ohlc: doc states"],
-    ["S6", "Ohlc::new"], ["S6", "Stats: built by Default"], ["I2", "Label"], ["I6", "lookup(ticker"],
-    ["B5", "Side"], ["S3", "_ => false"], ["B1", "unwrap()"], ["R4", "wildcard_enum_match_arm"],
-  ]) assert.equal(has(id, subject).length, 1, `${id} on ${subject}: ${JSON.stringify(smells.filter((s) => s.id === id))}`);
-});
-
-test("smells: the clean type triggers nothing", () => {
-  assert.deepEqual(smells.filter((s) => /\bTicker\b/.test(s.what) && s.id !== "I6"), []);
-});
-
-test("smells: --only filters by principle", () => {
-  const r = ok(node("smells.mjs", [".", "--model", join(run, "model.json"), "--no-clippy", "--only", "S6"]));
-  const ids = new Set(r.stdout.trim().split("\n").map((l) => JSON.parse(l).id));
-  assert.deepEqual([...ids], ["S6"]);
-});
-
-const embedded = (html) => JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/s)[1]);
-
-test("graph: offline explorer with embedded data, and a text fact sheet", () => {
-  writeFileSync(join(run, "smells.jsonl"), smells.map((s) => JSON.stringify(s)).join("\n") + "\n");
-  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "graph"), "--smells", join(run, "smells.jsonl")]));
-  const html = readFileSync(join(run, "graph/explorer.html"), "utf8");
-  assert.doesNotMatch(html, /<script[^>]+src=/, "no external scripts");
-  assert.doesNotMatch(html, /<link[^>]+href=/, "no external styles");
+test("one offline graph, no review artifacts, script-like Rust text stays data", () => {
+  assert.deepEqual(readdirSync(run).sort(), ["app.json", "graph", "tiny.json"]);
+  assert.deepEqual(readdirSync(join(run, "graph")), ["explorer.html"]);
+  assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+href=|id="tabs"|id="findings"/);
   const map = JSON.parse(html.match(/<script type="importmap">(.*?)<\/script>/s)[1]).imports;
-  for (const m of ["em/main", "em/tree", "em/disclose", "em/edges", "em/layout", "em/render", "em/views/types"]) {
+  for (const m of ["em/main", "em/tree", "em/panel", "em/disclose", "em/edges", "em/layout", "em/render"]) {
     assert.match(map[m] ?? "", /^data:text\/javascript;base64,/, m);
   }
-  const main = Buffer.from(map["em/main"].split(",")[1], "base64").toString();
-  assert.doesNotMatch(main, /from "\.\.?\//, "relative imports are rewritten to em/ specifiers");
-  assert.match(html, /import "em\/main"/);
-  const data = embedded(html);
-  const id = (n) => data.types.find((t) => t.name === n).id;
-  assert.deepEqual(data.types.find((t) => t.name === "Side").variants.map((v) => v.name), ["Buy", "Sell"]);
-  assert.ok(data.edges.some((e) => e.from === id("Order") && e.to === id("Money")));
-  assert.ok(data.smells.some((s) => s.owner === id("Ohlc")), "smells are tied to their type");
-  assert.equal(data.prims.find((p) => p.prim === "f64").uses.filter((u) => u.via === id("Money")).length, 3);
-
-  const facts = readFileSync(join(run, "graph/facts.md"), "utf8");
-  assert.match(facts, /\| `Order` \| struct pub \| 2\/2 \|/);
-  assert.match(facts, /`Order` → `Money` \(field: limit\)/);
-  assert.match(facts, /`f64` · 4: .*Ohlc\.low \(via Money\)/);
-  assert.match(facts, /`Side`: Buy · Sell/);
+  assert.doesNotMatch(Buffer.from(map["em/main"].split(",")[1], "base64").toString(), /from "\.\.?\//);
+  assert.ok(data.impls.some((i) => i.source?.includes('"</script>"')));
 });
 
-test("graph: findings and a before-model overlay the explorer", () => {
-  const before = { ...model, types: model.types.filter((t) => t.name !== "Label").map((t) => (t.name === "Order" ? { ...t, fields: t.fields.slice(1) } : t)) };
-  before.types.push({ ...type("Stats"), id: "999", name: "Gone", path: "tiny::Gone" });
-  writeFileSync(join(run, "before.json"), JSON.stringify(before));
-  writeFileSync(join(run, "f.json"), JSON.stringify({ lens: "final", findings: [finding("S-1", "S6", { verdict: "accept", rank: 1 })] }));
-  ok(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "g2"), "--findings", join(run, "f.json"), "--before", join(run, "before.json")]));
-  const data = embedded(readFileSync(join(run, "g2/explorer.html"), "utf8"));
-  const id = (n) => data.types.find((t) => t.name === n).id;
-  assert.equal(data.findings[0].owner, id("Ohlc"));
-  assert.equal(data.diff[id("Label")], "added");
-  assert.equal(data.diff[id("Order")], "changed");
-  assert.equal(data.diff[id("Ticker")], "same");
-  assert.equal(data.diff[id("Gone")], "removed");
-  assert.notEqual(node("graph.mjs", [join(run, "model.json"), "--out", join(run, "x"), "--findings", "nope.json"]).status, 0);
+test("maps fields (including nested generics), variant payloads, aliases and impls across crates", () => {
+  assert.deepEqual(data.crates, ["app", "tiny"]);
+  assert.ok(edge("Order", "Price", "field", "limit"));
+  assert.ok(edge("Message", "Order", "variant", "Place.0"));
+  assert.ok(edge("Message", "Ticker", "variant", "Cancel.ticker"));
+  assert.ok(edge("Price", "Money", "alias", "alias of"));
+  assert.ok(edge("Key", "Ticker", "alias", "alias of").cross);
+  assert.ok(edge("Envelope", "Order", "field", ".0").cross);
+  assert.ok(edge("Ticker", "Label", "impl", "implements"));
+  assert.ok(edge("Envelope", "Label", "impl", "implements").cross);
+  assert.ok(!type("Display"), "external traits do not get nodes");
 });
 
-test("graph: several crate models make one workspace view with cross-crate edges", () => {
-  const other = { crate: "app", types: [{ ...type("Stats"), id: "1", name: "Book", path: "app::Book",
-    fields: [{ name: "price", ty: "Money", vis: "pub", refs: [], ext: ["tiny::Money"], prims: [] }] }], edges: [] };
-  writeFileSync(join(run, "app.json"), JSON.stringify(other));
-  ok(node("graph.mjs", [join(run, "model.json"), join(run, "app.json"), "--out", join(run, "ws")]));
-  const data = embedded(readFileSync(join(run, "ws/explorer.html"), "utf8"));
-  assert.deepEqual(data.crates, ["tiny", "app"]);
-  const id = (n) => data.types.find((t) => t.name === n).id;
-  assert.equal(id("Book"), "app:1");
-  assert.ok(data.edges.some((e) => e.from === id("Book") && e.to === id("Money") && e.cross));
-  assert.match(readFileSync(join(run, "ws/facts.md"), "utf8"), /`app::Book` → `tiny::Money` \(field: price, across crates\)/);
+test("embeds exact definitions and method bodies from separate files", () => {
+  assert.equal(type("Ticker").source, "pub struct Ticker(String);");
+  assert.equal(type("Accent").source, "pub struct Accent;");
+  assert.equal(type("Following").source, "pub struct Following;");
+  assert.match(type("Message").source, /enum Message \{\n    Place\(Order\),\n    Cancel \{ ticker: Ticker \},\n\}/);
+  assert.equal(type("Key").at, "app/src/lib.rs:9");
+  const blocks = data.impls.filter((i) => i.owner === type("Ticker").id);
+  const checked = blocks.filter((i) => !i.derived);
+  assert.equal(checked.length, 3, "synthetic and blanket impls omitted");
+  assert.ok(checked.some((i) => i.at === "src/lib.rs:12" && i.source.includes("Self(name)")));
+  assert.ok(checked.some((i) => i.at === "src/ticker_impl.rs:3" && i.source.includes("{ &self.0 }")));
+  assert.ok(checked.some((i) => i.at === "src/ticker_impl.rs:7" && i.traitName === "Display"));
+  assert.deepEqual(blocks.filter((i) => i.derived).map((i) => i.traitName).sort(), ["Clone", "Debug"]);
 });
 
-test("gather: scope to explorer in one command", () => {
-  const out = join(run, "gathered");
-  const r = ok(node("gather.mjs", ["--path", ".", "--no-clippy", "--run", out]));
-  assert.match(r.stdout, /explorer: .*graph\/explorer\.html/);
-  for (const f of ["scope.json", "model.json", "smells.jsonl", "smells-S.jsonl", "graph/explorer.html", "graph/facts.md"]) {
-    assert.ok(readFileSync(join(out, f)), f);
-  }
+test("missing or unreadable spans fall back to declarations, never an unrelated file", () => {
+  const doc = JSON.parse(readFileSync(join(tmp, "target/doc/tiny.json"), "utf8"));
+  const ticker = Object.values(doc.index).find((x) => x.name === "Ticker" && x.inner.struct);
+  ticker.span.filename = join(dir, "app/src/lib.rs");
+  ticker.span.begin = [1, 1];
+  ticker.span.end = [1, 4];
+  const file = join(tmp, "snapshot.json"), model = join(tmp, "missing.json");
+  writeFileSync(file, JSON.stringify(doc));
+  node("model.mjs", "--rustdoc-json", file, "--out", model, "--source-root", run);
+  const snapshot = JSON.parse(readFileSync(model, "utf8"));
+  const t = snapshot.types.find((t) => t.name === "Ticker");
+  assert.equal(t.source, null, "absolute paths outside the allowed source root aren't read");
+  assert.equal(t.signature, "pub struct Ticker(String);");
+  assert.ok(snapshot.impls.every((i) => !i.source));
+  assert.ok(snapshot.impls.some((i) => /impl .*Label for .*Ticker$/.test(i.label)));
+  ticker.span.begin[0] = 999;
+  writeFileSync(file, JSON.stringify(doc));
+  node("model.mjs", "--rustdoc-json", file, "--out", model);
+  const stale = JSON.parse(readFileSync(model, "utf8"));
+  assert.equal(stale.types.find((t) => t.name === "Ticker").source, null, "a stale line range doesn't embed unrelated text");
 });
 
-const finding = (id, principle, extra = {}) => ({
-  id, principle, severity: "blocking", where: { file: "src/lib.rs", line: 33, type: "Ohlc" },
-  evidence: "pub low, pub high", why: "high < low can be built", fix: { summary: "private fields + checked new" },
-  brake_checked: true, confidence: "medium", ...extra,
-});
-
-test("findings: check rejects bad files, merge joins lenses, report renders", () => {
-  const good = join(run, "lens-S.json");
-  const other = join(run, "lens-B.json");
-  const bad = join(run, "lens-I.json");
-  writeFileSync(good, JSON.stringify({ lens: "S", findings: [finding("S-1", "S6")] }));
-  writeFileSync(other, JSON.stringify({ lens: "B", findings: [finding("B-1", "S6"), finding("B-2", "B5", { severity: "should" })] }));
-  writeFileSync(bad, JSON.stringify({ lens: "I", findings: [finding("S-9", "X1", { severity: "urgent" })] }));
-  ok(node("findings.mjs", ["check", good, other]));
-  const r = node("findings.mjs", ["check", bad]);
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /doesn't match|not in/);
-
-  const merged = JSON.parse(ok(node("findings.mjs", ["merge", good, other])).stdout);
-  assert.equal(merged.findings.length, 2);
-  assert.deepEqual(merged.findings[0].lenses, ["S", "B"]);
-  assert.equal(merged.findings[0].confidence, "high");
-
-  merged.findings[0].verdict = "accept"; merged.findings[0].rank = 1;
-  merged.findings[1].verdict = "veto"; merged.findings[1].verdict_reason = "R2";
-  writeFileSync(join(run, "final.json"), JSON.stringify(merged));
-  const report = ok(node("findings.mjs", ["report", join(run, "final.json")])).stdout;
-  assert.match(report, /1 to act on \(1 blocking\), 0 deferred on a question, 1 vetoed/);
-  assert.match(report, /## Vetoed/);
-});
-
-test("findings diff: closed, new, and blocking still open", () => {
-  const before = join(run, "before.jsonl");
-  const after = join(run, "after.jsonl");
-  const s = (id, what, line = 1) => JSON.stringify({ id, lens: id[0], file: "src/lib.rs", line, what, source: "model" });
-  writeFileSync(before, [s("S6", "Ohlc::new returns Self"), s("I2", "Label: Display")].join("\n") + "\n");
-  writeFileSync(after, [s("I2", "Label: Display", 9)].join("\n") + "\n");
-  const closed = node("findings.mjs", ["diff", before, after]);
-  assert.equal(closed.status, 0, closed.stdout);
-  assert.match(closed.stdout, /closed \(1\)/);
-
-  writeFileSync(join(run, "final2.json"), JSON.stringify({ lens: "final", findings: [finding("S-1", "S6", { smells: ["S6@src/lib.rs:33"], verdict: "accept" })] }));
-  const stillOpen = node("findings.mjs", ["diff", before, before, "--findings", join(run, "final2.json")]);
-  assert.equal(stillOpen.status, 1);
-  assert.match(stillOpen.stdout, /OPEN/);
-
-  writeFileSync(after, [s("I2", "Label: Display"), s("S1", "New: thing")].join("\n") + "\n");
-  assert.equal(node("findings.mjs", ["diff", before, after]).status, 1);
+test("scope: path picks its crate; a flag without its value fails rather than expanding scope", () => {
+  assert.deepEqual(JSON.parse(node("scope.mjs", "--path", "app/src/lib.rs")).crates, [{ name: "app", dir: "app" }]);
+  const r = spawnSync(process.execPath, [join(SCRIPTS, "gather.mjs"), "--crate", "--run", run], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage:/);
 });

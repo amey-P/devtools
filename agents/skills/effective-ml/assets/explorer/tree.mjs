@@ -1,14 +1,4 @@
-// tree.mjs: the hierarchy every tab draws, and the one the composition tab is built on. Pure.
-//
-// A tree is nodes under "root": groups (which open and close) and leaves. The composition tab nests
-// crate ⊃ folder ⊃ file ⊃ type, from each type's source span; the other tabs build their own trees
-// (views/enums.mjs, views/prims.mjs) with `makeTree`. Every group rolls up `size` (leaves under it), `flags`
-// and `worst` (most severe finding), which the disclosure policy and the labels read.
-//
-// Composition ids: "c:<crate>", "d:<crate>/<dir>", "f:<crate>/<file>", and each type's own id. A folder with a
-// single child folds into it ("bus/feed", "bus/event.rs"), as editors show compact folders.
-
-import { SEV } from "./data.mjs";
+// Crate / folder / file / type hierarchy, built from source locations. Single-child folders are compacted.
 
 export const ROOT = "root";
 export const NO_SOURCE = "(no source)";
@@ -23,7 +13,7 @@ export function sourceFile(at) {
 const lineOf = (at) => Number(at?.match(/:(\d+)(?::\d+)?$/)?.[1] ?? 0);
 
 /** A node builder: `add(id, kind, name, parentId, extra)` keeps the first node made for an id. */
-export function nodes() {
+function nodes() {
   const m = new Map([[ROOT, { id: ROOT, kind: "root", name: "", label: "", parent: null, children: [], leaf: false }]]);
   const add = (id, kind, name, parent, extra = {}) => {
     if (m.has(id)) return m.get(id);
@@ -35,8 +25,7 @@ export function nodes() {
   return { m, add };
 }
 
-/** Composition tree for `types` (already filtered). `stats`: `worst(id)`, `flagged(id)` per type. */
-export function buildTree(types, { worst = () => null, flagged = () => false } = {}) {
+export function buildTree(types) {
   const { m, add } = nodes();
   for (const t of types) {
     const crate = add(`c:${t.crate}`, "crate", t.crate, ROOT).id;
@@ -45,7 +34,7 @@ export function buildTree(types, { worst = () => null, flagged = () => false } =
     let at = crate;
     for (let i = 0; i < parts.length - 1; i++) at = add(`d:${t.crate}/${parts.slice(0, i + 1).join("/")}`, "folder", parts[i], at).id;
     const f = add(`f:${t.crate}/${file}`, "file", parts.at(-1), at).id;
-    add(t.id, "type", t.name, f, { leaf: true, line: lineOf(t.at), ownWorst: worst(t.id), ownFlag: flagged(t.id) });
+    add(t.id, "type", t.name, f, { leaf: true, line: lineOf(t.at) });
   }
   compact(m);
   const rank = { crate: 0, folder: 1, file: 2, type: 3 };
@@ -70,19 +59,12 @@ function compact(m) {
 }
 
 /** Sorts children (`order` compares nodes; omitted keeps insertion order), rolls up stats, adds lookups. */
-export function makeTree(m, order) {
+function makeTree(m, order) {
   const visit = (n, depth) => {
     n.depth = depth;
     if (order) n.children.sort((a, b) => order(m.get(a), m.get(b)));
     n.size = n.leaf ? 1 : 0;
-    n.flags = n.ownFlag ? 1 : 0;
-    n.worst = n.ownWorst ?? null;
-    for (const id of n.children) {
-      const c = visit(m.get(id), depth + 1);
-      n.size += c.size;
-      n.flags += c.flags;
-      if (c.worst && (n.worst == null || SEV[c.worst] < SEV[n.worst])) n.worst = c.worst;
-    }
+    for (const id of n.children) n.size += visit(m.get(id), depth + 1).size;
     return n;
   };
   visit(m.get(ROOT), 0);

@@ -1,6 +1,6 @@
-// Shared by the effective-ml scripts: argument parsing, JSON/JSONL I/O, and rendering rustdoc JSON types as
-// Rust source text. Nothing here prints or exits except die().
+// Shared command-line and rustdoc helpers.
 
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -10,15 +10,16 @@ export function die(tool, msg, code = 2) {
   process.exit(code);
 }
 
-/** Parses `--key value`, `--flag` and positionals. Flags named in `bools` take no value. */
-export function parseArgs(argv, bools = []) {
+/** Options in `optional` accept either `--key value` or `--key` (true). */
+export function parseArgs(argv, bools = [], optional = []) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) { out._.push(a); continue; }
     const key = a.slice(2);
-    if (bools.includes(key)) out[key] = true;
-    else out[key] = argv[++i];
+    const hasValue = argv[i + 1] != null && !argv[i + 1].startsWith("--");
+    if (bools.includes(key) || (optional.includes(key) && !hasValue)) out[key] = true;
+    else out[key] = hasValue ? argv[++i] : undefined;
   }
   return out;
 }
@@ -32,16 +33,10 @@ export function writeText(p, text) {
 
 export const writeJson = (p, v) => writeText(p, JSON.stringify(v, null, 2) + "\n");
 
-export const readJsonl = (p) =>
-  readFileSync(p, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-
-export const PRIMITIVES = new Set([
-  "bool", "char", "str", "f32", "f64",
-  "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
-]);
-
-/** Primitive-like types that carry no domain meaning on their own: the input to S4 and I6. */
-export const BARE = new Set([...PRIMITIVES, "String"].filter((t) => t !== "char" && t !== "u8"));
+export const isLib = (target) => target.kind.some((k) => ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"].includes(k));
+export const metadata = (args = []) => JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--format-version", "1", "--no-deps", ...args], {
+  encoding: "utf8", maxBuffer: 1 << 28,
+}));
 
 /** Renders a rustdoc JSON `Type` as Rust source text. */
 export function renderTy(t) {
@@ -51,7 +46,7 @@ export function renderTy(t) {
   switch (kind) {
     case "primitive": return v;
     case "generic": return v;
-    case "resolved_path": return v.path.split("::").pop() + renderArgs(v.args);
+    case "resolved_path": return renderPath(v);
     case "borrowed_ref": return `&${v.lifetime ? v.lifetime + " " : ""}${v.is_mutable ? "mut " : ""}${renderTy(v.type)}`;
     case "raw_pointer": return `*${v.is_mutable ? "mut" : "const"} ${renderTy(v.type)}`;
     case "tuple": return `(${v.map(renderTy).join(", ")})`;
@@ -66,26 +61,20 @@ export function renderTy(t) {
   }
 }
 
+export const renderPath = (p) => p.path + renderArgs(p.args);
+
 function renderArgs(args) {
   if (!args?.angle_bracketed) return "";
   const parts = args.angle_bracketed.args.map((a) => (a.type ? renderTy(a.type) : a.lifetime ?? a.const?.expr ?? "?"));
   return parts.length ? `<${parts.join(", ")}>` : "";
 }
 
-/** Every resolved_path id a type mentions, recursively (for edges between local types). */
-export function pathIds(t, acc = []) {
-  if (t == null || typeof t !== "object") return acc;
-  if (t.resolved_path) acc.push(t.resolved_path.id);
-  for (const v of Object.values(t)) if (v && typeof v === "object") pathIds(v, acc);
-  return acc;
-}
-
-/** Bare primitive names a type mentions, recursively (`Option<f64>` → ["f64"]). */
-export function primitivesIn(t, acc = []) {
-  if (t == null || typeof t !== "object") return acc;
-  if (typeof t.primitive === "string") acc.push(t.primitive);
-  if (t.resolved_path?.path === "String") acc.push("String");
-  for (const v of Object.values(t)) if (v && typeof v === "object") primitivesIn(v, acc);
+/** Every path a rustdoc type mentions, including through generics and trait objects. */
+export function pathIds(t, acc = new Set()) {
+  if (t != null && typeof t === "object") {
+    if (typeof t.path === "string" && t.id != null) acc.add(t.id);
+    for (const v of Object.values(t)) pathIds(v, acc);
+  }
   return acc;
 }
 
@@ -103,9 +92,3 @@ export function renderVis(v, ownModule) {
   }
   return "private";
 }
-
-/** Words in a doc comment that state an invariant (input to `invariants.md` and S1/S6). */
-export const INVARIANT_RE = /\b(must|never|always|invariant|guarantee[sd]?|valid(ates)?|at least|at most|non-negative|positive|finite|not NaN)\b|<=|>=|≤|≥/i;
-
-/** Words in a doc comment that claim a law (input to B5). */
-export const LAW_RE = /\b(round[- ]trip|canonical|associative|commutative|idempotent|identity|inverse)\b/i;

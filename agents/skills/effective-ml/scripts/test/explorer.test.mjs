@@ -5,15 +5,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const A = new URL("../../assets/", import.meta.url);
-const { index } = await import(new URL("explorer/data.mjs", A));
 const { buildTree, sourceFile } = await import(new URL("explorer/tree.mjs", A));
-const { cut, fillBudget, openGroup, reveal, refit, close, CAP } = await import(new URL("explorer/disclose.mjs", A));
+const { cut, fillBudget, openGroup, reveal, shrink, close, CAP } = await import(new URL("explorer/disclose.mjs", A));
+const { createPanel } = await import(new URL("explorer/panel.mjs", A));
 const { lift } = await import(new URL("explorer/edges.mjs", A));
 const { elkGraph, layout, parents, route } = await import(new URL("explorer/layout.mjs", A));
 const ELK = createRequire(import.meta.url)(new URL("vendor/elk.bundled.cjs", A).pathname);
 
-const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", vis: "pub",
-  fields: [], variants: [], invariants: [], derives: [], impls: [], ctors: [], ...extra });
+const type = (crate, id, name, at, extra = {}) => ({ id: `${crate}:${id}`, crate, name, at, kind: "struct", path: `${crate}::${name}`, ...extra });
 
 /** 8 crates · 4 folders · 4 files · 5 types = 640 types; each type holds the next one and a shared `Money`. */
 function workspace() {
@@ -28,7 +27,7 @@ function workspace() {
       edges.push({ from: `${crate}:${n}`, to: "crate0:0", via: "field", label: "price", cross: c !== 0 });
     }
   }
-  return { crate: "ws", crates: [...new Set(types.map((t) => t.crate))], types, edges, prims: [], smells: [], findings: [] };
+  return { types, edges };
 }
 
 test("tree: source paths, nesting, compact folders, rollups", () => {
@@ -41,37 +40,33 @@ test("tree: source paths, nesting, compact folders, rollups", () => {
     type("k", 3, "C", "crates/k/src/x/y.rs:2"),
     type("k", 4, "D", "crates/k/src/x/z.rs:9"),
   ];
-  const D = { types, edges: [], findings: [{ owner: "k:2", severity: "blocking" }], smells: [] };
-  const tree = buildTree(types, index(D));
+  const tree = buildTree(types);
   const crate = tree.get("c:k");
   assert.deepEqual(crate.children.map((c) => tree.get(c).label), ["x", "a/b/c.rs", "lib.rs"], "folders, then files; a/b/c.rs compacted");
   assert.deepEqual(tree.ancestors("k:2"), ["f:k/a/b/c.rs", "c:k"]);
   assert.equal(crate.size, 4);
-  assert.equal(crate.worst, "blocking");
   assert.equal(tree.get("d:k/x").size, 2);
 });
 
 test("disclose: the budget fills breadth-first and is never passed", () => {
   const D = workspace();
-  const X = index(D);
-  const tree = buildTree(D.types, X);
+  const tree = buildTree(D.types);
   for (const budget of [8, 30, 60, 120]) {
-    const open = fillBudget(tree, budget, { rank: X.rank });
-    const c = cut(tree, open, { rank: X.rank });
+    const open = fillBudget(tree, budget);
+    const c = cut(tree, open);
     assert.ok(c.size <= budget, `budget ${budget}: ${c.size}`);
     const depths = [...open].map((g) => tree.get(g).depth);
     if (budget >= 60) assert.ok(tree.get("root").children.every((g) => open.has(g)), "every crate opens before anything deeper");
     assert.ok(Math.max(...depths, 0) - Math.min(...depths, 99) <= 2, "no group runs far ahead of the rest");
   }
-  const small = buildTree(D.types.filter((t) => t.crate === "crate1").slice(0, 6), X);
+  const small = buildTree(D.types.filter((t) => t.crate === "crate1").slice(0, 6));
   const all = fillBudget(small, 60, {});
   assert.equal(cut(small, all, {}).leaves.filter((id) => small.get(id).leaf).length, 6, "a small model opens fully");
 });
 
 test("disclose: opening over budget closes least recently touched, never the path in use", () => {
   const D = workspace();
-  const X = index(D);
-  const tree = buildTree(D.types, X);
+  const tree = buildTree(D.types);
   const budget = 40;
   const lru = new Map([["c:crate3", 5]]);
   let open = fillBudget(tree, budget, {});
@@ -84,21 +79,19 @@ test("disclose: opening over budget closes least recently touched, never the pat
   assert.ok(!open.has("d:crate2/dir3") || c.size <= budget);
 });
 
-test("disclose: reveal, close, refit, chips", () => {
-  const D = workspace();
-  const X = index(D);
-  const tree = buildTree(D.types, X);
+test("disclose: reveal, close, shrink, chips", () => {
+  const tree = buildTree(workspace().types);
   const r = reveal(tree, new Set(), "crate6:42", 30, {});
   const c = cut(tree, r);
   assert.equal(c.rep.get("crate6:42"), "crate6:42", "the type has its own box");
   assert.ok(c.size <= 30);
   const closed = close(tree, r, "c:crate6");
   assert.ok(![...closed].some((g) => g.includes("crate6")), "closing a crate closes what is inside it");
-  const down = refit(tree, fillBudget(tree, 100, {}), 20, {});
+  const down = shrink(tree, fillBudget(tree, 100), 20);
   assert.ok(cut(tree, down, {}).size <= 20);
 
   const big = Array.from({ length: CAP + 6 }, (_, i) => type("b", i, `B${i}`, `src/big.rs:${i + 1}`));
-  const bt = buildTree(big, index({ types: big, edges: [] }));
+  const bt = buildTree(big);
   const bc = cut(bt, new Set(["c:b", "f:b/big.rs"]), {});
   assert.equal(bc.children.get("f:b/big.rs").length, CAP, "cap - 1 types and a chip");
   assert.equal(bc.chips.get("more:f:b/big.rs").hidden, 7);
@@ -108,33 +101,28 @@ test("disclose: reveal, close, refit, chips", () => {
   assert.equal(pinned.children.get("f:b/big.rs").length, CAP, "and the file still shows cap boxes");
 });
 
-test("edges: lifted to boxes, merged with counts, internal counted, hubs stubbed", () => {
+test("edges: lifted to boxes, merged with counts, hubs stubbed", () => {
   const D = workspace();
-  const X = index(D);
-  const tree = buildTree(D.types, X);
-  const c = cut(tree, new Set(), {});
+  const tree = buildTree(D.types);
+  const c = cut(tree, new Set());
   const L = lift(D.edges, c.rep, { canHub: (id) => !!tree.get(id)?.leaf });
-  assert.equal(L.edges.length, 7, "every other crate → crate0, once");
-  assert.ok(L.edges.every((e) => e.to === "c:crate0" && e.count === 80 && e.cross));
-  assert.equal(L.internal.get("c:crate0"), 80 + 79);
-  assert.equal(L.hubs.size, 0, "groups are never hubs");
+  assert.equal(L.length, 7, "every other crate → crate0, once");
+  assert.ok(L.every((e) => e.to === "c:crate0" && e.count === 80 && !e.stub), "groups are never hubs");
 
   const open = new Set([...tree.nodes.values()].filter((n) => tree.isGroup(n.id)).map((n) => n.id));
   const full = cut(tree, open, {});
   const F = lift(D.edges, full.rep, { canHub: (id) => !!tree.get(id)?.leaf });
-  assert.ok(F.hubs.has("crate0:0"));
-  assert.ok(F.edges.filter((e) => e.to === "crate0:0").every((e) => e.stub), "edges into the hub are stubs");
-  assert.ok(F.edges.filter((e) => e.to !== "crate0:0").every((e) => !e.stub));
+  assert.ok(F.some((e) => e.to === "crate0:0" && e.stub), "edges into the hub are stubs");
+  assert.ok(F.every((e) => (e.to === "crate0:0") === e.stub));
 });
 
 test("layout: nested ELK graph, boxes inside their containers, routes end on borders", async () => {
   const D = workspace();
-  const X = index(D);
-  const tree = buildTree(D.types, X);
-  const open = fillBudget(tree, 60, {});
+  const tree = buildTree(D.types);
+  const open = fillBudget(tree, 60);
   const c = cut(tree, open, {});
-  const L = lift(D.edges, c.rep, {});
-  const graph = elkGraph(c, L.edges, { size: () => ({ width: 100, height: 30 }), header: () => 80 });
+  const edges = lift(D.edges, c.rep);
+  const graph = elkGraph(c, edges, { size: () => ({ width: 100, height: 30 }), header: () => 80 });
   const pos = await layout(new ELK(), graph);
   for (const id of [...c.leaves, ...c.containers]) assert.ok(pos.has(id), id);
   const parentOf = parents(c);
@@ -143,8 +131,23 @@ test("layout: nested ELK graph, boxes inside their containers, routes end on bor
     const b = pos.get(id), q = pos.get(p);
     assert.ok(b.x >= q.x && b.y >= q.y && b.x + b.w <= q.x + q.w + 0.5 && b.y + b.h <= q.y + q.h + 0.5, `${id} inside ${p}`);
   }
-  const e = L.edges.find((x) => !x.stub);
+  const e = edges.find((x) => !x.stub);
   const pts = route(parentOf, pos, e.from, e.to);
   const onBorder = (b, [x, y]) => Math.min(Math.abs(x - b.x), Math.abs(x - b.x - b.w), Math.abs(y - b.y), Math.abs(y - b.y - b.h)) < 0.5;
   assert.ok(onBorder(pos.get(e.from), pts[0]) && onBorder(pos.get(e.to), pts.at(-1)));
+});
+
+test("detail panel shows source before collapsed impls, escapes Rust code, and links neighbors", () => {
+  const types = [type("k", 1, "A", "src/lib.rs:1", { source: "struct A(B);" }), type("k", 2, "B", null, { signature: "struct B;" })];
+  const el = {};
+  const panel = createPanel(el, { types, edges: [{ from: "k:1", to: "k:2", via: "field", label: ".0" }], impls: [
+    { owner: "k:1", label: "impl A", at: "src/extra.rs:8", source: "impl A { fn call<T>() {} }" },
+    { owner: "k:2", label: "impl B", source: null },
+  ] }, buildTree(types));
+  panel.show("k:1");
+  assert.match(el.innerHTML, /Definition.*struct A\(B\);.*Implementations.*<details>.*impl A.*src\/extra\.rs:8.*&lt;T&gt;/s);
+  assert.match(el.innerHTML, /data-go="k:2">k::B/);
+  panel.show("k:2");
+  assert.match(el.innerHTML, /Source unavailable.*struct B;.*Source unavailable/s);
+  assert.match(el.innerHTML, /Incoming relationships.*data-go="k:1">k::A/s);
 });

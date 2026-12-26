@@ -1,12 +1,7 @@
 // disclose.mjs: what is on screen. The clutter policy, as pure functions over a tree and a set of open groups.
 //
-// A closed group is one box. An open group is a container around its children. A group holding more than
-// `cap` leaves (a big file, an enum with many variants, a primitive in 300 fields) shows its subgroups, the
-// `cap - 1` leaves that matter most (protected ones first: the selection, pinned neighbours), and a "+k more"
-// chip for the rest. Every box (container or leaf) counts
-// against the budget; opening a group costs the boxes its children add.
-
-import { SEV } from "./data.mjs";
+// A closed group is one box. An open group contains its children. Large files show the first few types
+// (including the selection) and a "+k more" chip for the rest.
 
 export const CAP = 24;
 /** Leaves one group may show at a budget: a quarter of it, 6 to CAP, so one big file can't fill the view. */
@@ -18,9 +13,9 @@ export const isChip = (id) => id.startsWith("more:");
  * The visible cut through the tree. `rep` maps every node to the box that stands for it (itself, its closed
  * ancestor, or its group's chip); `children` lists each open container's visible children, root included.
  */
-export function cut(tree, open, { more = new Set(), cap = CAP, rank = () => 0, protect = [] } = {}) {
+export function cut(tree, open, { cap = CAP, protect = [] } = {}) {
   const pinned = new Set(protect);
-  const order = (a, b) => pinned.has(b) - pinned.has(a) || rank(a, b);
+  const order = (a, b) => Number(pinned.has(b)) - Number(pinned.has(a));
   const leaves = [], containers = [], rep = new Map(), children = new Map(), chips = new Map();
   const walk = (id) => {
     const n = tree.get(id);
@@ -35,7 +30,7 @@ export function cut(tree, open, { more = new Set(), cap = CAP, rank = () => 0, p
     let kids = n.children;
     let chip = null;
     const leafKids = kids.filter((k) => tree.get(k).leaf);
-    if (leafKids.length > cap && !more.has(id)) {
+    if (leafKids.length > cap) {
       const keep = new Set([...kids.filter((k) => !tree.get(k).leaf), ...leafKids.sort(order).slice(0, cap - 1)]);
       chip = chipId(id);
       chips.set(chip, { file: id, hidden: kids.length - keep.size });
@@ -56,23 +51,16 @@ const cost = (tree, id, cap) => {
   const leaves = kids.filter((k) => tree.get(k).leaf).length;
   return kids.length - leaves + Math.min(leaves, cap);
 };
-const weight = (n) => (n.worst ? 3 - SEV[n.worst] : 0) * 1000 + n.flags;
-
-/**
- * Opens groups breadth-first until the next one would pass `budget`: shallower first, then the group with the
- * worst finding and most flags, then the cheapest. A group that doesn't fit is skipped, not a stop. `within`
- * limits it to the groups under one group.
- */
+/** Opens groups breadth-first, skipping groups that would exceed the budget. */
 export function fillBudget(tree, budget, opts = {}) {
   const open = new Set(opts.open ?? []);
   const cap = opts.cap ?? CAP;
-  const inside = (id) => !opts.within || tree.ancestors(id).includes(opts.within);
   for (;;) {
     const c = cut(tree, open, opts);
-    const pick = c.leaves.filter((id) => tree.isGroup(id) && inside(id))
+    const pick = c.leaves.filter(tree.isGroup)
       .map((id) => ({ id, n: tree.get(id), cost: cost(tree, id, cap) }))
       .filter((x) => c.size + x.cost <= budget)
-      .sort((a, b) => a.n.depth - b.n.depth || weight(b.n) - weight(a.n) || a.cost - b.cost)[0];
+      .sort((a, b) => a.n.depth - b.n.depth || a.cost - b.cost)[0];
     if (!pick) return open;
     open.add(pick.id);
   }
@@ -109,11 +97,6 @@ export function shrink(tree, open, budget, { protect = [], lru = new Map(), ...o
     next = close(tree, next, victim);
   }
   return next;
-}
-
-/** After the budget changes: close down to it, or open more up to it. */
-export function refit(tree, open, budget, opts = {}) {
-  return fillBudget(tree, budget, { ...opts, open: shrink(tree, open, budget, opts) });
 }
 
 /**

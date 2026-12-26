@@ -1,160 +1,162 @@
 #!/usr/bin/env node
-// model.mjs: one crate's data model as plain facts, from rustdoc JSON.
-//
-//   node model.mjs --crate <name> [--manifest-path <Cargo.toml>] --out <model.json>
-//   node model.mjs --rustdoc-json <file> --out <model.json>     (reuse an existing rustdoc JSON)
-//
-// Builds rustdoc JSON on stable with RUSTC_BOOTSTRAP=1, private items included. Exit 2 on a build failure or
-// an unsupported rustdoc format_version (set EFFECTIVE_ML_ANY_FORMAT=1 to try anyway).
+// Extract the type map and embed Rust source from local rustdoc spans.
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import {
-  die, parseArgs, readJson, writeJson, renderTy, renderVis, pathIds, primitivesIn, INVARIANT_RE, LAW_RE,
-} from "./lib.mjs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { die, isLib, metadata, parseArgs, pathIds, readJson, renderPath, renderTy, renderVis, writeJson } from "./lib.mjs";
 
 const TOOL = "model";
 const SUPPORTED_FORMATS = new Set([56, 57, 58, 59, 60, 61]);
-// Traits whose impls say something about a type's interface (I2). Others (Borrow, Into, Any…) are noise.
-const MEANINGFUL = new Set([
-  "Debug", "Display", "FromStr", "Clone", "Copy", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default",
-  "From", "TryFrom", "Serialize", "Deserialize", "Error", "AsRef", "Deref", "DerefMut", "Add", "Sub", "Mul",
-  "Div", "Neg", "AddAssign", "SubAssign", "Sum", "Iterator", "IntoIterator", "Send", "Sync",
-]);
-
 const args = parseArgs(process.argv.slice(2));
 if (!args.out || !(args.crate || args["rustdoc-json"])) {
-  die(TOOL, "usage: model.mjs --crate <name> [--manifest-path P] --out <model.json> | --rustdoc-json F --out <model.json>");
+  die(TOOL, "usage: model.mjs --crate NAME [--manifest-path PATH] --out FILE | --rustdoc-json FILE [--source-root DIR] --out FILE");
 }
-
-const doc = readJson(args["rustdoc-json"] ?? build(args.crate, args["manifest-path"]));
+const { doc, root, crateRoot, prefix } = args["rustdoc-json"]
+  ? { doc: readJson(args["rustdoc-json"]), root: resolve(args["source-root"] ?? ".") }
+  : build(args.crate, args["manifest-path"]);
 if (!SUPPORTED_FORMATS.has(doc.format_version) && !process.env.EFFECTIVE_ML_ANY_FORMAT) {
-  die(TOOL, `rustdoc format_version ${doc.format_version} is not in the tested set ` +
-    `{${[...SUPPORTED_FORMATS].join(",")}}; check the extraction, then add it to SUPPORTED_FORMATS`);
+  die(TOOL, `rustdoc format_version ${doc.format_version} has not been tested (expected ${[...SUPPORTED_FORMATS].join(", ")})`);
 }
-writeJson(args.out, extract(doc));
+writeJson(args.out, extract(doc, sourceReader(root, crateRoot, prefix)));
 
 function build(crate, manifest) {
-  const m = manifest ? ["--manifest-path", manifest] : [];
-  const meta = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", ...m], {
-    encoding: "utf8", maxBuffer: 1 << 28,
-  }));
+  const m = manifest ? ["--manifest-path", resolve(manifest)] : [];
+  const meta = metadata(m);
   const pkg = meta.packages.find((p) => p.name === crate);
-  if (!pkg) die(TOOL, `no package '${crate}' in this workspace`);
-  const lib = pkg.targets.find((t) => t.kind.some((k) => k === "lib" || k === "rlib" || k === "cdylib"));
-  if (!lib) die(TOOL, `package '${crate}' has no lib target`);
+  const lib = pkg?.targets.find(isLib);
+  if (!lib) die(TOOL, `no library target for '${crate}'`);
   try {
-    execFileSync("cargo", ["rustdoc", "-p", crate, "--lib", ...m, "--",
+    execFileSync("cargo", ["rustdoc", "--locked", "-p", crate, "--lib", ...m, "--",
       "-Zunstable-options", "--output-format", "json", "--document-private-items"],
     { env: { ...process.env, RUSTC_BOOTSTRAP: "1" }, stdio: ["ignore", "ignore", "pipe"] });
   } catch (e) {
-    die(TOOL, `cargo rustdoc failed:\n${e.stderr?.toString().slice(-4000)}`);
+    die(TOOL, `cargo rustdoc --locked failed:\n${e.stderr?.toString().trim() || e.message}`);
   }
   const out = join(meta.target_directory, "doc", `${lib.name.replace(/-/g, "_")}.json`);
   if (!existsSync(out)) die(TOOL, `rustdoc JSON not found at ${out}`);
-  return out;
+  const doc = readJson(out);
+  const crateRoot = dirname(pkg.manifest_path);
+  const crateSpan = doc.index[doc.root]?.span?.filename;
+  // Rustdoc emits paths relative to its working directory. Match the root module span to Cargo's known source
+  // path to distinguish workspace-relative spans from package-relative spans.
+  const prefix = crateSpan && !isAbsolute(crateSpan) && resolve(crateRoot, crateSpan) === lib.src_path ? crateRoot : meta.workspace_root;
+  return { doc, root: meta.workspace_root, crateRoot, prefix };
 }
 
-function extract(doc) {
+function sourceReader(root, crateRoot, prefix = root) {
+  const roots = [root, crateRoot].filter(Boolean).map((dir) => realpathSync(dir));
+  const cache = new Map();
+  const within = (dir, path) => {
+    const rel = relative(dir, path);
+    return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+  };
+  const linesOf = (path) => {
+    if (!cache.has(path)) {
+      let lines = null;
+      try {
+        const file = realpathSync(path);
+        if (file.endsWith(".rs") && roots.some((dir) => within(dir, file)) && statSync(file).isFile()) {
+          lines = readFileSync(file, "utf8").split(/\r?\n/);
+        }
+      } catch { /* remapped, generated, or no longer on disk */ }
+      cache.set(path, lines);
+    }
+    return cache.get(path);
+  };
+  return (span) => {
+    if (!span?.filename) return { at: null, source: null };
+    const { filename, begin: [start, col], end: [end, endCol] } = span;
+    const path = resolve(prefix, filename);
+    const at = `${within(root, path) ? relative(root, path) : filename}:${start}`;
+    const lines = linesOf(path);
+    if (!lines || ![start, col, end, endCol].every((n) => Number.isInteger(n) && n > 0) || start > end || end > lines.length) return { at, source: null };
+    // rustdoc columns are one-based Unicode character positions, with an exclusive end.
+    const first = Array.from(lines[start - 1]);
+    const last = start === end ? first : Array.from(lines[end - 1]);
+    if (col > first.length + 1 || endCol > last.length + 1 || (end === start && col >= endCol)) return { at, source: null };
+    const source = start === end ? first.slice(col - 1, endCol - 1).join("")
+      : [first.slice(col - 1).join(""), ...lines.slice(start, end - 1), last.slice(0, endCol - 1).join("")].join("\n");
+    // Remove indentation before the item's starting column, but preserve indentation inside its body.
+    const indent = first.slice(0, col - 1).join("");
+    return { at, source: /^\s+$/.test(indent) ? source.split("\n").map((line, i) => i && line.startsWith(indent) ? line.slice(indent.length) : line).join("\n") : source };
+  };
+}
+
+function extract(doc, sourceOf) {
   const { index, paths } = doc;
-  const local = (id) => index[id] && index[id].crate_id === 0;
-  const fullPath = (id) => (paths[id]?.path ?? [index[id]?.name ?? `#${id}`]).join("::");
-  const where = (it) => it.span ? `${it.span.filename}:${it.span.begin[0]}` : null;
-  const invariantLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => INVARIANT_RE.test(l));
-  const lawLines = (docs) => (docs ?? "").split("\n").map((l) => l.trim()).filter((l) => LAW_RE.test(l));
-
-  // Types from other crates, by full path, so a workspace graph can link crates (std and deps never match).
-  const extern = (t) => [...new Set(pathIds(t).filter((id) => !local(id) && paths[id]?.path).map((id) => paths[id].path.join("::")))];
-  const modOf = (id) => "::" + (paths[id]?.path ?? []).slice(1, -1).join("::");
-  const field = (fid, owner) => {
-    const f = index[fid];
-    const t = f.inner.struct_field;
-    return { name: f.name, ty: renderTy(t), vis: renderVis(f.visibility, modOf(owner)), refs: pathIds(t).filter(local).map(String),
-      ext: extern(t), prims: primitivesIn(t), at: where(f) };
+  const crate = index[doc.root].name;
+  const types = [], impls = [];
+  const ref = (id) => index[id]?.crate_id === 0 ? { id: String(id) } : paths[id]?.path ? { path: paths[id].path.join("::") } : null;
+  const modulePaths = new Map();
+  const walk = (id, path) => {
+    const items = index[id]?.inner?.module?.items;
+    if (!items || modulePaths.has(String(id))) return;
+    modulePaths.set(String(id), path);
+    for (const child of items) {
+      const item = index[child];
+      if (!item?.name || item.crate_id !== 0) continue;
+      if (item.inner?.module) walk(child, [...path, item.name]);
+      else modulePaths.set(String(child), [...path, item.name]);
+    }
   };
-  const fieldsOf = (kind, owner) => {
-    if (kind === "unit" || kind === "plain" || kind == null) return [];
-    if (kind.plain) return kind.plain.fields.map((f) => field(f, owner));
-    if (kind.tuple) return kind.tuple.map((fid, i) => (fid == null ? { name: String(i), ty: "<stripped>", vis: "private", refs: [], prims: [] }
-      : { ...field(fid, owner), name: String(i) }));
-    if (kind.struct) return kind.struct.fields.map((f) => field(f, owner));
-    return [];
+  walk(doc.root, [crate]);
+  const fullPath = (id) => (paths[id]?.path ?? modulePaths.get(id) ?? [crate, index[id].name]).join("::");
+  const member = (id, pos) => {
+    const field = index[id];
+    return { name: pos == null ? field?.name : String(pos), ty: field?.inner.struct_field };
   };
-
-  const fn = (id, owner) => {
-    const it = index[id];
-    const { sig } = it.inner.function;
-    const params = sig.inputs.map(([name, t]) => ({ name, ty: renderTy(t), prims: primitivesIn(t),
-      refs: pathIds(t).filter(local).map(String) }));
-    const selfKind = params[0]?.name === "self" ? params[0].ty : null;
-    return { id: String(id), owner: owner ?? null, name: it.name, path: owner ? `${owner}::${it.name}` : fullPath(id), vis: renderVis(it.visibility, owner ? null : modOf(id)),
-      params: selfKind ? params.slice(1) : params, self: selfKind, ret: renderTy(sig.output),
-      laws: lawLines(it.docs), at: where(it) };
+  const fieldsOf = (shape) => {
+    if (shape?.tuple) return shape.tuple.map(member);
+    return (shape?.plain?.fields ?? shape?.struct?.fields ?? []).map((id) => member(id));
   };
-
-  const types = [];
-  const fns = [];
   for (const [id, it] of Object.entries(index)) {
     if (it.crate_id !== 0 || !it.inner) continue;
-    const [kind] = Object.keys(it.inner);
-    if (kind === "function" && paths[id]) fns.push(fn(id)); // free function (methods come from impls)
-    if (!["struct", "enum", "type_alias"].includes(kind)) continue;
-
-    const t = {
-      id, name: it.name, path: fullPath(id), kind: kind === "type_alias" ? "alias" : kind, vis: renderVis(it.visibility, modOf(id)),
-      at: where(it), attrs: (it.attrs ?? []).map(String), doc: (it.docs ?? "").split("\n")[0],
-      invariants: invariantLines(it.docs), laws: lawLines(it.docs),
-      fields: [], variants: [], derives: [], impls: [], ctors: [], methods: [],
+    const [kind, item] = Object.entries(it.inner)[0];
+    if (kind === "impl") {
+      if (item.is_synthetic || item.blanket_impl) continue;
+      const owner = item.for.resolved_path && ref(item.for.resolved_path.id);
+      const trait = item.trait && ref(item.trait.id);
+      if (!owner?.id && !trait?.id) continue;
+      const derived = (it.attrs ?? []).some((a) => JSON.stringify(a).includes("automatically_derived"));
+      const traitName = item.trait && renderPath(item.trait);
+      const subject = renderTy(item.for);
+      const label = `${item.is_unsafe ? "unsafe " : ""}impl ${traitName ? `${item.is_negative ? "!" : ""}${traitName} for ` : ""}${subject}`;
+      impls.push({ owner, trait, traitName, label, derived, negative: item.is_negative, ...(derived ? {} : sourceOf(it.span)) });
+      continue;
+    }
+    if (!["struct", "enum", "union", "type_alias", "trait"].includes(kind)) continue;
+    const path = fullPath(id);
+    const vis = renderVis(it.visibility, "::" + path.split("::").slice(1, -1).join("::"));
+    const decl = `${vis === "private" ? "" : vis + " "}${kind === "type_alias" ? "type" : kind} ${it.name}`;
+    const relations = [];
+    const add = (ty, via, label) => {
+      for (const id of pathIds(ty)) {
+        const to = ref(id);
+        if (to) relations.push({ to, via, label });
+      }
     };
-    if (kind === "type_alias") {
-      t.target = renderTy(it.inner.type_alias.type);
-      t.refs = pathIds(it.inner.type_alias.type).filter(local).map(String);
-      t.ext = extern(it.inner.type_alias.type);
-      t.prims = primitivesIn(it.inner.type_alias.type);
-    }
-    if (kind === "struct") t.fields = fieldsOf(it.inner.struct.kind, id);
-    if (kind === "enum") {
-      t.variants = it.inner.enum.variants.map((vid) => ({
-        name: index[vid].name, fields: fieldsOf(index[vid].inner.variant.kind, id).map((f) => ({ ...f, vis: renderVis(it.visibility) })), at: where(index[vid]),
+    let signature = decl;
+    const tuple = (fields) => `(${fields.map((f) => f.ty ? renderTy(f.ty) : "…").join(", ")})`;
+    const named = (fields) => fields.map((f) => `${f.name}: ${renderTy(f.ty)}`);
+    const block = (items) => ` {\n${items.map((s) => `    ${s},\n`).join("")}}`;
+    if (kind === "struct" || kind === "union") {
+      const fs = kind === "union" ? item.fields.map((id) => member(id)) : fieldsOf(item.kind);
+      for (const f of fs) add(f.ty, "field", item.kind?.tuple ? `.${f.name}` : f.name);
+      signature += item.kind === "unit" ? ";" : item.kind?.tuple ? `${tuple(fs)};` : block(named(fs));
+    } else if (kind === "enum") {
+      signature += block(item.variants.map((vid) => {
+        const v = index[vid];
+        const shape = v.inner.variant.kind;
+        const fs = fieldsOf(shape);
+        for (const f of fs) add(f.ty, "variant", `${v.name}.${f.name}`);
+        return v.name + (shape?.tuple ? tuple(fs) : shape?.struct ? ` { ${named(fs).join(", ")} }` : "");
       }));
+    } else if (kind === "type_alias") {
+      add(item.type, "alias", "alias of");
+      signature += ` = ${renderTy(item.type)};`;
     }
-    for (const iid of it.inner[kind].impls ?? []) {
-      const imp = index[iid]?.inner?.impl;
-      if (!imp || imp.is_synthetic || imp.blanket_impl) continue;
-      if (imp.trait) {
-        const name = imp.trait.path.split("::").pop();
-        const derived = (index[iid].attrs ?? []).some((a) => String(a).includes("automatically_derived"));
-        if (name === "StructuralPartialEq") continue;
-        if (!MEANINGFUL.has(name) && !local(imp.trait.id)) continue;
-        (derived ? t.derives : t.impls).push(name);
-        continue;
-      }
-      for (const mid of imp.items) {
-        if (!index[mid]?.inner?.function) continue;
-        const m = fn(mid, t.path);
-        const constructs = !m.self && /^(Self|Option<Self>|Result<Self(, .*)?>)$/.test(m.ret.replace(it.name, "Self"));
-        (constructs ? t.ctors : t.methods).push(m);
-        fns.push(m);
-      }
-    }
-    types.push(t);
+    types.push({ id, name: it.name, path, kind: kind === "type_alias" ? "alias" : kind, signature, relations, ...sourceOf(it.span) });
   }
-
-  // A method can also appear as a free item in `paths`; keep the copy that knows its owner type.
-  const fnById = new Map();
-  for (const f of fns) if (!fnById.has(f.id) || f.owner) fnById.set(f.id, f);
-  const uniqueFns = [...fnById.values()];
-
-  const byId = new Map(types.map((t) => [t.id, t]));
-  const edges = [];
-  for (const t of types) {
-    const add = (to, via, label) => { if (byId.has(to) && to !== t.id) edges.push({ from: t.id, to, via, label }); };
-    for (const f of t.fields) for (const r of f.refs) add(r, "field", f.name);
-    for (const v of t.variants) for (const f of v.fields) for (const r of f.refs) add(r, "variant", v.name);
-    for (const r of t.refs ?? []) add(r, "alias", "=");
-  }
-  for (const f of uniqueFns) for (const p of f.params) for (const r of p.refs) if (byId.has(r)) edges.push({ from: f.path, to: r, via: "param", label: p.name });
-
-  return { crate: doc.index[doc.root]?.name, format_version: doc.format_version, types, fns: uniqueFns, edges };
+  return { crate, types, impls };
 }

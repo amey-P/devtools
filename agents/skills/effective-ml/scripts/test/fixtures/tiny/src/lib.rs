@@ -1,72 +1,30 @@
-//! Fixture for the effective-ml tests: each item below triggers one detector, except `Ticker`, which is clean.
+//! Types with composition edges and impl blocks in more than one module.
 #![allow(dead_code)]
 
-use std::fmt;
-use std::str::FromStr;
+mod ticker_impl;
 
-/// S4: an alias, not a type. Held by `Order` and `Ohlc`.
 pub type Money = f64;
+pub type Price = Money;
 
-/// Clean: private field, checked parse, Display and FromStr both present.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Ticker(String);
 
-impl FromStr for Ticker {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, String> {
-        if s.is_empty() { Err("empty".into()) } else { Ok(Ticker(s.to_owned())) }
-    }
+impl Ticker {
+    pub fn new(name: String) -> Self { Self(name) }
 }
 
-impl fmt::Display for Ticker {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
+pub trait Label {
+    fn label(&self) -> &str;
 }
 
-/// S1: `limit` is Some only when `is_limit` is set.
 pub struct Order {
-    pub is_limit: bool,
-    pub limit: Option<Money>,
+    pub limit: Option<Price>,
+    pub ticker: Ticker,
 }
 
-/// S1 + S6: the doc states an invariant (`low <= high`) but every field is pub and `new` checks nothing.
-pub struct Ohlc {
-    pub low: Money,
-    pub high: Money,
+pub enum Message {
+    Place(Order),
+    Cancel { ticker: Ticker },
 }
 
-impl Ohlc {
-    pub fn new(low: Money, high: Money) -> Self { Ohlc { low, high } }
-}
-
-/// S6: built by Default + assigning pub fields.
-#[derive(Default)]
-pub struct Stats {
-    pub mean: f64,
-    pub count: u64,
-}
-
-/// I2: Display without FromStr.
-pub struct Label(String);
-
-impl fmt::Display for Label {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
-}
-
-/// B5: the canonical token, claimed to round-trip; no property test exists.
-pub enum Side { Buy, Sell }
-
-impl Side {
-    /// S3: a wildcard arm on a crate-local enum.
-    pub fn is_buy(&self) -> bool {
-        match self {
-            Side::Buy => true,
-            _ => false,
-        }
-    }
-}
-
-/// I6: takes raw text where the crate has `Ticker`.
-pub fn lookup(ticker: &str) -> Option<Ticker> { ticker.parse().ok() }
-
-/// B1: a panic in library code.
-pub fn first(xs: &[i32]) -> i32 { *xs.first().unwrap() }
+mod hé { pub struct Accent; pub struct Following; }
