@@ -1,6 +1,5 @@
 // The one home of Peruse's reusable components: the small widgets, their motion, and the controls built from them.
 // A component is a plain function, (id, t, options); state (what is picked, open or typed) belongs to the caller.
-// ui.js re-exports the older ones, so this file must never import ui.js.
 /** @import { Theme } from "./types"
  *  @import { Motion } from "./motion.js"
  *  @import { AsyncContext, Color, Element, Context, MouseButtonEvent } from "gpui-kit"
@@ -34,7 +33,7 @@ export const icon = (name, size = 14) => svg(`${ICONS}/${name}.svg`).size(size).
 /** An old config.json's `ui.motion: "reduced"`, as last read. It was a setting before the layout had its switch; a mod
  *  can't set that switch, so it is honoured until the person deletes the line. */
 let reduced = false;
-/** readConfig (ui.js) calls this with what it read. @param {boolean} on */
+/** readConfig (config.js) calls this with what it read. @param {boolean} on */
 export const setReducedMotion = (on) => { reduced = on; };
 /** How things move now: the layout's switch, or Peruse's old setting. Ask while rendering, so a change redraws.
  *  @returns {Motion} */

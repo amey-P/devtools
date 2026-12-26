@@ -1,4 +1,4 @@
-// The settings window's saving (mod/settings.js, ui.js configWriter): one setting per write, onto the file as it is.
+// The settings window's saving (mod/settings.js, config.js configWriter): one setting per write, onto the file as it is.
 // The test host's fields hold text but fire no events, so each field state here keeps its handlers for the test.
 //   node --test herdr-peruse/test/settings.test.mjs
 import { test } from "node:test";

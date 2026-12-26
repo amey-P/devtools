@@ -15,10 +15,9 @@ import { SOFT, EXIT, SPRING_SNAPPY } from "./motion.js";
 import { roles, TYPE, RADIUS } from "./tokens.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
- *  @import { Field, Section, Tab } from "./settings-spec.js"
+ *  @import { Field, Tab } from "./settings-spec.js"
  *  @import { Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
 
-const BY_PATH = new Map(FIELDS.map((f) => [f.path, f]));
 /** Fields you type in: they save when you leave them, not on each key. @param {Field} f */
 const typed = (f) => f.control === "number" || f.control === "line" || f.control === "text";
 /** Below this width controls go under their labels. */
