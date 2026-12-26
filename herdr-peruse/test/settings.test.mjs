@@ -14,8 +14,8 @@ const DEFAULTS = JSON.parse(readFileSync(`${MOD}/config.defaults.json`, "utf8"))
 const FILE = "data/peruse/config.json";
 
 /** A settings window over `config` (an object, or the file's text). */
-async function open(config, body, { inReview = false } = {}) {
-  const host = await load(MOD, { name: "peruse" });
+async function open(config, body, { inReview = false, herdr } = {}) {
+  const host = await load(MOD, { name: "peruse", herdr });
   try {
     const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()][0];
     for (const module of ["gpui-base/InputState", "gpui-base/TextareaState"]) {
@@ -23,8 +23,10 @@ async function open(config, body, { inReview = false } = {}) {
       values[module].new = (o) => {
         const s = make(o), on = {};
         let released = false;
-        return new Proxy(s, { get: (t, k) => k === "on" ? (e, fn) => { on[e] = fn; }
-          : k === "handlers" ? on : k === "released" ? released : k === "release" ? () => { released = true; } : t[k] });
+        const wrapped = new Proxy(s, { get: (t, k) => k === "on" ? (e, fn) => { on[e] = fn; }
+          : k === "handlers" ? on : k === "released" ? released : k === "release" ? () => { released = true; }
+          : k === "focus" ? () => { host.state.keyboard = wrapped; } : t[k] });
+        return wrapped;
       };
     }
     if (config !== undefined) host.write(FILE, config);
@@ -115,11 +117,11 @@ test("a typed value saves on blur, Enter, ⌘S and a tab change, not on each key
     await copy.click("st-tabs-prompts");
     await settle(host);
     assert.equal(file().ui.contentWidth, 800);
-    await copy.click("st-text-prompts.feedback.intro");
-    await type("prompts.feedback.intro", "Hello {count}");
-    await fire("prompts.feedback.intro", "submit");
+    await copy.click("st-text-prompts.feedback.plan.heading");
+    await type("prompts.feedback.plan.heading", "Hello");
+    await fire("prompts.feedback.plan.heading", "submit");
     await settle(host);
-    assert.equal(file().prompts.feedback.intro, "Hello {count}");
+    assert.equal(file().prompts.feedback.plan.heading, "Hello");
     assert.ok(copy.text(copy.get("st-footer")).includes("Saved"));
     assert.equal(host.did.notes.length, 0, "no toast");
   }));
@@ -188,17 +190,115 @@ for (const how of ["✕", "Esc", "release"]) test(`closing by ${how} saves what 
     if (how !== "release") assert.deepEqual(host.did.closed, ["o"]);
   }));
 
-test("Esc closes the font list first, then the window", () =>
+/** A key pressed in a field: Herdr hands it up to the window around it. */
+const keyInField = async (host, copy, keystroke) => {
+  const root = copy.get("settings").handlers.find((h) => h.event === "on_key_down");
+  copy.within(root.fn, { key: keystroke, keystroke }, { notify: () => copy.cx.notify(), stop_propagation() {} });
+  await host.settle();
+  copy.draw();
+};
+
+test("the font search takes the keyboard once drawn; Esc closes the list and gives it back, the next closes the window", () =>
   open({}, async ({ host, copy, win }) => {
     await copy.click("st-tabs-ui");
     await copy.click("st-ui.font");
-    host.state.keyboard = win.h;
-    await copy.key("escape");
+    assert.notEqual(host.state.keyboard, win.fontQuery, "not before it is drawn");
+    await host.advance(30);
+    assert.equal(host.state.keyboard, win.fontQuery);
+    await keyInField(host, copy, "escape");
     assert.equal(copy.get("st-ui.font-list"), undefined);
     assert.equal(host.did.closed.length, 0);
-    await copy.key("escape");
+    assert.ok(await copy.key("escape"), "the window has the keyboard");
     await host.advance(500);
     assert.deepEqual(host.did.closed, ["o"]);
+  }));
+
+test("changing tab gives the window the keyboard a field had", () =>
+  open({}, async ({ host, copy, win }) => {
+    win.inputs["window.width"].focus();
+    await copy.click("st-tabs-ui");
+    assert.equal(host.state.keyboard, win.h);
+  }));
+
+test("a change made between a save's read and its write is kept", () =>
+  open({}, async ({ host, copy, file }) => {
+    let once = true;
+    host.state.onFile = (call) => { if (call === "mkdir" && once) { once = false; host.write(FILE, { window: { place: "tab" } }); } };
+    await copy.click("st-window.focus");
+    await settle(host);
+    assert.deepEqual(file().window, { place: "tab", focus: false });
+  }));
+
+test("a file that keeps changing under a save is reported, not overwritten", () =>
+  open({}, async ({ host, copy, file }) => {
+    let n = 0;
+    host.state.onFile = (call) => { if (call === "mkdir") host.write(FILE, { other: ++n }); };
+    await copy.click("st-window.focus");
+    await settle(host);
+    copy.draw();
+    assert.ok(n > 1 && n < 20, `it tried ${n} times`);
+    assert.deepEqual(file(), { other: n });
+    assert.ok(copy.text(copy.get("st-row-window.focus")).includes("Could not save"));
+  }));
+
+test("a save changes its own setting only: a mistyped value elsewhere stays, and old flat keys still count", () =>
+  open({ place: "tab", window: { width: "900" }, ui: { sidebarWidth: 1200 } }, async ({ host, copy, file }) => {
+    await copy.click("st-window.focus");
+    await settle(host);
+    const { $schema, ...got } = file();
+    assert.ok($schema);
+    assert.deepEqual(got, { window: { width: "900", place: "tab", focus: false }, ui: { sidebarWidth: 1200 } });
+  }));
+
+test("the texts that can take a second line are text areas", () =>
+  open({}, async ({ copy }) => {
+    await copy.click("st-tabs-prompts");
+    for (const path of ["prompts.feedback.intro", "prompts.notes.plan.intro", "prompts.notes.other.intro", "prompts.pi.planOff"]) {
+      await copy.click(`st-text-${path}`);
+      assert.ok(walk(copy.get(`st-${path}`)).some((n) => n.node.tag === "Textarea.new"), path);
+    }
+  }));
+
+test("a broken config.json is named by its path, also inside a review", () =>
+  open("{ broken", async ({ host, copy }) => {
+    assert.ok(copy.text(copy.get("st-footer")).includes(host.at(FILE)));
+  }, { inReview: true }));
+
+test("narrowness is worked out in zoomed px", () =>
+  open({}, async ({ copy }) => {
+    await copy.send("settings", "on_size_change", { width: 660, height: 800 });
+    copy.draw();
+    assert.equal(copy.get("st-row-window.width").tag, "v_flex", "660 window px at 1.5 is 440");
+  }, { herdr: { settings: () => ({ zoom: 1.5, font_family: "Mono" }) } }));
+
+test("a segmented row is laid out the same whichever option is picked", () =>
+  open({}, async ({ host, copy }) => {
+    await copy.click("st-tabs-prompts");
+    const layout = () => copy.get("st-row-plan.prompting").tag;
+    const before = layout();
+    await copy.click("st-plan.prompting-full");
+    await settle(host);
+    copy.draw();
+    assert.equal(layout(), before);
+    assert.equal(before, "v_flex", "its longest description doesn't fit beside");
+  }));
+
+test("flush and release are safe in any order and twice, and resolve once the writes are done", () =>
+  open({}, async ({ host, win, copy, type, file }) => {
+    let release = () => {};
+    const held = new Promise((r) => { release = r; });
+    host.state.onFile = (call) => (call === "writeFile" ? held : undefined);
+    await type("window.width", "900");
+    const done = [];
+    copy.within(() => {
+      for (const call of ["flush", "release", "flush", "release"]) win[call]().then(() => done.push(call));
+    });
+    await host.settle();
+    assert.deepEqual(done, [], "the write is still under way");
+    release();
+    await settle(host);
+    assert.equal(done.length, 4);
+    assert.equal(file().window.width, 900);
   }));
 
 test("Reset all asks first", () =>

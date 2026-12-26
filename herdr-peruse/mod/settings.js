@@ -6,7 +6,7 @@
 // the change up (they watch data/peruse).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
-import { theme, fonts, home, notify, closeOverlay } from "herdr";
+import { theme, fonts, home, notify, settings, closeOverlay } from "herdr";
 import * as core from "./config-core.js";
 import { TABS, FIELDS } from "./settings-spec.js";
 import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./ui.js";
@@ -239,6 +239,7 @@ export class Settings {
   /** @param {string} id */
   showTab(id) {
     this.flush();
+    this.h.focus(); // the field or search that had the keyboard is no longer drawn
     this.appear.forget(`tab-${id}`);
     this.tab = id;
     this.fontOpen = false;
@@ -284,7 +285,7 @@ export class Settings {
   onKey(e, cx) {
     const k = e.keystroke.replace(/^ctrl-/, "cmd-");
     if (k === "escape") {
-      if (this.fontOpen) this.fontOpen = false;
+      if (this.fontOpen) { this.fontOpen = false; this.h.focus(); }
       else if (this.confirming) this.confirming = false;
       else this.close();
     } else if (k === "cmd-s") this.flush();
@@ -304,7 +305,10 @@ export class Settings {
   /** @param {Theme} [t] @returns {Element} */
   render(t = theme()) {
     const root = v_flex().id("settings").relative().track_focus(this.h).size_full().bg(t.canvas).text_color(t.foreground)
-      .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 1) { this.width = size.width; cx.notify(); } })
+      .on_size_change((size, cx) => {
+        const width = size.width / (Number(settings().zoom) || 1); // window px, and ours are zoomed
+        if (Math.abs(width - this.width) > 1) { this.width = width; cx.notify(); }
+      })
       .on_key_down((e, cx) => this.onKey(e, cx))
       // Inside a review, the review would take the keyboard back from here.
       .on_mouse_down("left", (_e, cx) => { this.h.focus(); if (this.onClose) cx.stop_propagation(); })
@@ -396,7 +400,7 @@ export class Settings {
     const picked = f.control === "segmented" ? f.options?.find((o) => o.value === core.get(this.draft, f.path)) : undefined;
     const control = this.control(t, f);
     // What takes the row's width, or would squeeze the words beside it, goes under them.
-    const stacked = f.control === "options" || (f.control === "segmented" && (this.narrow || this.natural(f) > 260))
+    const stacked = f.control === "options" || (f.control === "segmented" && (this.narrow || Math.max(this.natural(f), this.described(f)) > 260))
       || (f.control === "font" && (this.fontOpen || this.narrow)) || ((f.control === "number" || f.control === "stepper") && this.narrow);
     return settingRow(`st-row-${f.path}`, t, {
       label: f.label, hint: f.hint, stacked,
@@ -412,6 +416,12 @@ export class Settings {
   natural(f) {
     const options = f.options ?? [];
     return options.length * Math.ceil(Math.max(...options.map((o) => o.label.length)) * TYPE.sm * 0.62 + 16) + 6;
+  }
+
+  /** The width of the longest description under a segmented control: the row is laid out for that one, so picking
+   *  another doesn't move the control. @param {Field} f */
+  described(f) {
+    return Math.max(0, ...(f.options ?? []).map((o) => o.description.length)) * TYPE.xs * 0.62;
   }
 
   /** @param {Theme} t @param {Field} f @returns {Element} */
@@ -438,7 +448,8 @@ export class Settings {
       value: core.get(this.draft, path) || "", open: this.fontOpen, search: this.fontQuery, appear: this.appear,
       onToggle: (open, cx) => {
         this.fontOpen = open;
-        if (open) cx.spawn(async () => this.fontQuery.focus());
+        // A field can take the keyboard only once it has been drawn.
+        if (open) cx.timer.after(30, () => { if (this.fontOpen && !this.released) this.fontQuery.focus(); });
         cx.notify();
       },
       onPick: (name, cx) => { this.fontOpen = false; this.change(path, name); cx.notify(); },

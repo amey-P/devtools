@@ -73,7 +73,7 @@ export const TABS = [
         text("prompts.clarify", "Explain first", "Sent when you press Explain first on a decision: the agent explains the options, then asks again in a document. {tool}: the tool that asked"),
       ] },
       { id: "feedback", title: "Feedback", fields: [
-        line("prompts.feedback.intro", "Intro", "{subject}: what was reviewed · {count}: e.g. “3 pieces”"),
+        text("prompts.feedback.intro", "Intro", "{subject}: what was reviewed · {count}: e.g. “3 pieces”"),
         line("prompts.feedback.plan.heading", "Heading for a plan"),
         line("prompts.feedback.plan.subject", "Subject for a plan", "Fills {subject} in the intro."),
         line("prompts.feedback.reply.heading", "Heading for an agent reply"),
@@ -93,9 +93,9 @@ export const TABS = [
       ] },
       { id: "notes", title: "Approve with notes", fields: [
         line("prompts.notes.plan.heading", "Heading for a plan"),
-        line("prompts.notes.plan.intro", "Intro for a plan"),
+        text("prompts.notes.plan.intro", "Intro for a plan"),
         line("prompts.notes.other.heading", "Heading for anything else"),
-        line("prompts.notes.other.intro", "Intro for anything else"),
+        text("prompts.notes.other.intro", "Intro for anything else"),
       ] },
       { id: "pi", title: "pi plan mode", fields: [
         // pi's plan mode chooses between the light prompt and the full workflow.
@@ -104,7 +104,7 @@ export const TABS = [
           option("full", "Full", "Adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo)."),
         ] },
         text("prompts.pi.planMode", "When plan mode starts", "{tool}: the submit tool (submit_plan)"),
-        line("prompts.pi.planOff", "When plan mode ends"),
+        text("prompts.pi.planOff", "When plan mode ends"),
       ] },
       { id: "claude", title: "Claude plan mode", fields: [
         { path: "plan.claudeMode", label: "Mode after approval", control: "segmented",
