@@ -42,6 +42,8 @@ Being installed is what counts as opted in, so there's no state file. A plugin t
 
 **Skills.** Each `agents/skills/<name>/` with a `SKILL.md` (frontmatter `name` must equal the folder name) is linked to both `~/.agents/skills/<name>` and `~/.claude/skills/<name>`. Adding, renaming or removing one needs `install links` again, which also removes links whose skill folder is gone. Skills from other installers in those folders are left alone.
 
+`strict-setup` sets a Rust or Python repo up with strict lints, type checks and one gate command. It only configures: findings are left for you. Tests: `node --test agents/skills/strict-setup/scripts/test/setup.test.mjs`.
+
 **hc role templates.** Each `agents/herdr-templates/<name>.md` (frontmatter `name` must equal the filename) is linked to `~/.config/herdr-core/templates/<name>.md`, so `hc run <name> "<task>"` uses the repo's copy. Editing one applies at once; adding, renaming or removing one needs `install links` again, which also removes links whose template is gone (`status links` shows them as `dangling`). Your own templates in that folder are left alone. Commands use absolute Homebrew paths (`/opt/homebrew/bin/{pi,claude,codex}`).
 
 | Template | Runs | When to choose it |
