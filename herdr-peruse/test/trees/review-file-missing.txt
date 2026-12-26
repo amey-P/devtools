@@ -1,0 +1,62 @@
+v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus({"focus":"fn","is_focused":"fn","release":"fn"}) on_key_down: on_mouse_down:left on_size_change:
+ h_flex#pr-head bg("#2a7141") border_b_1 border_color("#d812f3") flex_none gap(12) items_center pl(16) pr(10) relative h(52)
+  div bg("#d812f3") flex_none rounded(4) w(16) h(16)
+  v_flex flex_1 gap(1) min_w(0)
+   h_flex gap(8) items_center min_w(0)
+    div#pr-title drag_paths(["/HOME/docs/none.md"],{"on":null}) font_semibold text_color("#894c8a") text_size(16) truncate
+     "none.md"
+   h_flex gap(6) items_center min_w(0) text_color("#04b321") text_size(11)
+    div flex_none relative w(6) h(6)
+     div absolute bg("#04b321") left(0) rounded_full w(6) h(6) top(0)
+    div flex_none text_color("#28ddc4")
+     "Annotate, then save"
+    div flex_none text_color("#04b321")
+     "·"
+    div flex_none
+     "No agent in this tab"
+  h_flex flex_none gap(2) items_center relative on_mouse_down:left
+   h_flex#pr-general active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Global comment") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/globe.svg") size(14)
+   h_flex#pr-copy flex_none font_medium gap(6) items_center opacity(0.4) px(7) rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Copy feedback as markdown") [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/copy.svg") size(14)
+   h_flex#pr-refresh active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Reload the file") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/refresh.svg") size(14)
+   h_flex#pr-side-toggle active({"top":[1],"opacity":[0.82]}) bg("#b226c6") cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#894c8a") text_size(12) tooltip("Annotations") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/sidebar.svg") size(14)
+   h_flex#pr-settings active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Settings") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/settings.svg") size(14)
+   div bg("#d812f3") flex_none mx(8) w(1) h(18)
+   h_flex flex_none gap(8) items_center
+    h_flex#pr-send bg("#735391") flex_none font_medium gap(6) items_center opacity(0.4) px(10) rounded(6) h(28) text_color("#d93875") text_size(12) tooltip("No agent in this tab: add your notes to none.md.notes.md") [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+     svg flex_none new("mods/peruse/icons/check.svg") size(14)
+     "Save notes"
+     div flex_none opacity(0.7) text_color("#d93875") text_size(11)
+      "⌘↵"
+ h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
+  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+   v_flex gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full
+    v_flex gap(3) pl(32)
+     div text_color("#04b321") text_size(11)
+      "File  ·  1 min read"
+     div min_w(0) text_color("#04b321") text_size(11) truncate
+      "~/docs/none.md"
+    div py(30) text_center text_color("#04b321") text_size(13) whitespace_normal
+     "Can't read /HOME/docs/none.md."
+   div flex_none h(120)
+  div#pr-side-drawer flex_none overflow_hidden h_full w(320) [{"kind":"transition","prop":"width","policy":{"duration":220,"easing":"ease-out"}}]
+   v_flex#pr-side bg("#2a7141") border_l_1 border_color("#d812f3") flex_none w(320) h_full
+    h_flex border_b_1 border_color("#d812f3") flex_none gap(6) items_center px(10) h(48)
+     h_flex#pr-tabs bg("#b226c6") border_1 border_color("#d812f3") p(2) relative rounded(8) w(300) h(30)
+      div absolute bg("#d93875") border_1 border_color("#d812f3") bottom(2) left(2) rounded(5) shadow_sm w(147) top(2) [{"kind":"transition","prop":"left","policy":{"duration":140,"easing":"ease-out"}}]
+      h_flex#pr-tabs-notes active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_1 font_medium gap(6) hover({"text_color":["#894c8a"]}) items_center justify_center relative h_full text_color("#894c8a") text_size(12) on_click:
+       "Annotations"
+      h_flex#pr-tabs-preview active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_1 font_medium gap(6) hover({"text_color":["#894c8a"]}) items_center justify_center relative h_full text_color("#28ddc4") text_size(12) on_click:
+       "Preview"
+    div#pr-side-list flex_1 min_h(0) overflow_y_scrollbar track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"})
+     v_flex gap(8) items_center px(20) py(32) text_color("#04b321") text_size(12)
+      div text_color("#04b321")
+       svg flex_none new("mods/peruse/icons/comment.svg") size(18)
+      div font_medium text_color("#28ddc4") text_size(13)
+       "No annotations yet"
+      div text_center whitespace_normal
+       "Point at a block and pick Comment, Delete or Replace, then send."

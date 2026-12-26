@@ -1,0 +1,3 @@
+v_flex#review bg("#c6141f") items_center justify_center relative size_full text_color("#894c8a") track_focus({"focus":"fn","is_focused":"fn","release":"fn"}) on_key_down: on_mouse_down:left on_size_change:
+ div text_color("#28ddc4") text_size(13)
+  "Nothing to review: give props {id}, {kind: \"file\", file} or {kind: \"reply\"}."
