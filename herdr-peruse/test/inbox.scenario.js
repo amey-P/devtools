@@ -14,8 +14,12 @@
 const SPOOL = "data/peruse";
 const MIN = 60_000, HOUR = 60 * MIN;
 
-/** Selects a review: the one place to change if the view names it otherwise. */
-export const select = (/** @type {any} */ view, /** @type {any} */ cx, /** @type {string} */ key) => view.inbox.select(key, cx);
+/** Selects a review by its id. The inbox selects by its items' keys (inbox-core.js), so it looks the key up. */
+export const select = (/** @type {any} */ view, /** @type {any} */ cx, /** @type {string} */ id) => {
+  const item = view.inbox.items.find((/** @type {any} */ x) => x.id === id);
+  if (!item) throw new Error(`the inbox shows no ${id}`);
+  return view.inbox.select(item.key, cx);
+};
 
 /** The reviews the steps go to. */
 export const KEYS = { question: "rv-db", questions: "rv-rollout", plan: "rv-migrate-2", draft: "rv-notes", resolved: "rv-approved" };
