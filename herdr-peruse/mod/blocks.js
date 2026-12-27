@@ -17,11 +17,14 @@ const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+/;
 const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 const TABLE = /^\s*\|/;
 const QUOTE = /^ {0,3}>/;
+/** A line that starts like none of the above, as most do: one test instead of six, since Herdr also stops a load that takes
+ *  too long. */
+const WORDS = /^\s*[^\s\d#>|`~*+_-]/;
 
 /** Splits a markdown plan into annotatable blocks (skipping front matter).
  *  @param {string} text @returns {Block[]} */
 export function splitBlocks(text) {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const lines = (text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text).split("\n");
   /** @type {Block[]} */
   const out = [];
   let i = 0;
@@ -32,12 +35,21 @@ export function splitBlocks(text) {
   }
   /** @param {BlockKind} kind @param {number} from @param {number} to @param {number} [level] */
   const push = (kind, from, to, level = 0) => {
-    const src = lines.slice(from, to).join("\n").replace(/\s+$/, "");
+    const src = lines.slice(from, to).join("\n").trimEnd();
     if (src.trim()) out.push({ kind, src, line: from, level });
+  };
+  /** The paragraph that starts at line `from`: where it ends. @param {number} from */
+  const para = (from) => {
+    let j = from + 1;
+    while (j < lines.length && lines[j].trim() && (WORDS.test(lines[j]) || (!FENCE.test(lines[j]) && !HEADING.test(lines[j]) &&
+      !ITEM.test(lines[j]) && !TABLE.test(lines[j]) && !QUOTE.test(lines[j]) && !RULE.test(lines[j])))) j++;
+    push("para", from, j);
+    return j;
   };
   while (i < lines.length) {
     const l = lines[i];
     if (!l.trim()) { i++; continue; }
+    if (WORDS.test(l)) { i = para(i); continue; }
     const fence = FENCE.exec(l);
     if (fence) {
       const mark = fence[1];
@@ -91,10 +103,7 @@ export function splitBlocks(text) {
       i = j;
       continue;
     }
-    let j = i + 1;
-    while (j < lines.length && lines[j].trim() && !FENCE.test(lines[j]) && !HEADING.test(lines[j]) &&
-      !ITEM.test(lines[j]) && !TABLE.test(lines[j]) && !QUOTE.test(lines[j]) && !RULE.test(lines[j])) j++;
-    push("para", i, j); i = j;
+    i = para(i);
   }
   return out;
 }

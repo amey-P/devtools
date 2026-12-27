@@ -80,7 +80,9 @@ export function pickOption(notes, b, i, label, fresh) {
 }
 
 /** Whether `quote` is in the block, as written or as it reads. @param {Block | undefined} b @param {string} quote */
-export const holds = (b, quote) => !!b && (b.src.includes(quote) || plain(b.src).includes(quote));
+export const holds = (b, quote) => !!b && (b.src.includes(quote) || (MARKED.test(b.src) && plain(b.src).includes(quote)));
+/** A block that may read otherwise than it is written. The others need no second look, which a long document has no time for. */
+const MARKED = /[<[*_#]|^\s*([-+]|\d+[.)])\s/;
 
 /** Whether the note is about part of its block only. `blocks`: its page's.
  *  @param {{ block: number | null, quote?: string | null }} a @param {Block[]} blocks @returns {boolean} */
@@ -94,10 +96,10 @@ export function reanchor(notes, blocks) {
   const next = notes.map((a) => {
     if (a.file || a.type === "general" || !a.quote) return a;
     if (a.block !== null && holds(blocks[a.block], a.quote)) return a.stale ? { ...a, stale: false } : a;
+    // Outwards from where it was: the nearest is the first found, the upper one of two as near.
+    const from = a.block ?? 0;
     let best = -1;
-    blocks.forEach((b, i) => {
-      if (holds(b, a.quote) && (best < 0 || Math.abs(i - (a.block ?? i)) < Math.abs(best - (a.block ?? best)))) best = i;
-    });
+    for (let d = 0; best < 0 && (d <= from || from + d < blocks.length); d++) best = [from - d, from + d].find((i) => holds(blocks[i], a.quote)) ?? -1;
     moved = true;
     return best >= 0 ? { ...a, block: best, stale: false } : { ...a, block: null, stale: true };
   });
