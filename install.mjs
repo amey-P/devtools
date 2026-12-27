@@ -171,11 +171,13 @@ function mirror(src, dst, patterns) {
   const { copy, remove } = plan(src, dst, patterns);
   for (const f of copy) { mkdirSync(dirname(join(dst, f)), { recursive: true }); copyFileSync(join(src, f), join(dst, f)); }
   for (const f of remove) rmSync(join(dst, f), { force: true });
-  // Drop folders the deletes emptied.
+  // Drop folders the deletes emptied: each once, children before parents, so none is read after it is gone.
+  /** @type {Set<string>} */
+  const emptied = new Set();
   for (const f of remove) {
-    let d = dirname(join(dst, f));
-    while (d.startsWith(dst + sep) && readdirSync(d).length === 0) { rmdirSync(d); d = dirname(d); }
+    for (let d = dirname(join(dst, f)); d.startsWith(dst + sep); d = dirname(d)) emptied.add(d);
   }
+  for (const d of [...emptied].sort((a, b) => b.length - a.length)) if (readdirSync(d).length === 0) rmdirSync(d);
   return copy.length + remove.length;
 }
 
@@ -207,7 +209,7 @@ const SPEC = {
     ],
     needsMod: { mod: "beads", target: "beads" }, // a block of the layout, installed by its own target
   },
-  sidebar: { mods: [{ name: "space-tree", src: "herdr-sidebar/space-tree", exclude: ["geo", "test"] }] }, // geo/: generated icons
+  sidebar: { mods: [{ name: "space-tree", src: "herdr-sidebar/space-tree", exclude: ["test"] }] },
   usage: {
     mods: [{ name: "agent-usage", src: "herdr-usage/agent-usage" }, { name: "usage-settings", src: "herdr-usage/usage-settings" }],
     bindings: [{ key: "ctrl-shift-u", cmd: { command: "mod.open", args: { name: "usage-settings" } } }],
