@@ -1,5 +1,6 @@
 // The minimal layout's sidebar, after Herdr's own sheet sidebar, with each open space's tabs directly under it.
 // Below WIDE it is a rail: an avatar per space, the shown space's tabs as program icons under it.
+// A line branches from a space to its tabs, and a split tab has a bar per pane under its icon.
 // The list is one flat run of rows, because Herdr can only scroll to a direct child.
 
 import { View, div, svg, image } from "gpui-kit";
@@ -10,10 +11,21 @@ import { spaces, machines, agents, panes, run, openOverlay, theme, window, setti
 /** @import { SpaceInfo, TabInfo, PaneInfo, Status } from "herdr" */
 /** @import { Color, Element, Context, AsyncContext, MouseButtonEvent } from "gpui-kit" */
 /** What one draw reads once and every row needs.
- *  @typedef {{ t: Theme, wide: boolean, still: boolean, leads: Map<string, PaneInfo>, colors: Record<string, string> }} Frame */
+ *  @typedef {{ all: PaneInfo[], lead: PaneInfo }} TabPanes
+ *  @typedef {{ t: Theme, wide: boolean, still: boolean, panes: Map<string, TabPanes>, colors: Record<string, string> }} Frame */
 
 const WIDE = 160;
 const INITIAL_WIDTH = 248;
+
+// The branch from a space to its tabs, px from a row's left edge: `x` the stem, `end` where an arm stops,
+// `height` a tab's row, `space` the space's, `top` where the space's own stem starts.
+const RAIL_BRANCH = { x: 1, height: 26, space: 26, top: 13, end: { space: 7, tab: 6 } };
+const WIDE_BRANCH = { x: 37, height: 28, space: 30, top: 23, end: { space: 37, tab: 43 } };
+// A split tab's pane bars under its icon; past SHOWN panes, a plus stands for the rest.
+const ICON = 14;
+const BAR = 3;
+const PLUS = 5;
+const SHOWN = 4;
 
 // ---- colours and names, as in Herdr's sheet-side ----
 
@@ -78,16 +90,18 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
-/** The pane that stands for each tab: its first agent, else its first pane.
+/** Each tab's panes in order, and the one that stands for it: its first agent, else its first pane.
  *  @param {PaneInfo[]} list */
-function leadPanes(list) {
-  /** @type {Map<string, PaneInfo>} */
-  const leads = new Map();
+function tabPanes(list) {
+  /** @type {Map<string, TabPanes>} */
+  const tabs = new Map();
   for (const pane of list) {
-    const lead = leads.get(pane.tab);
-    if (!lead || (!lead.program?.agent && pane.program?.agent)) leads.set(pane.tab, pane);
+    const tab = tabs.get(pane.tab);
+    if (!tab) { tabs.set(pane.tab, { all: [pane], lead: pane }); continue; }
+    tab.all.push(pane);
+    if (!tab.lead.program?.agent && pane.program?.agent) tab.lead = pane;
   }
-  return leads;
+  return tabs;
 }
 
 // ---- small elements ----
@@ -121,15 +135,61 @@ function programIcon(lead, ink) {
   const program = lead?.program;
   const glyph = !program?.icon ? svg("mods/workspace-chrome/terminal.svg").size(14).text_color(ink)
     : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14);
-  return div().size(14).flex_none().child(glyph);
+  return div().size(ICON).flex_none().child(glyph);
 }
 
-/** A 32 wide rail cell's fill, and its status in the corner.
- *  @param {Frame} f @param {Element} el @param {boolean} selected @param {Status | null} status */
-function railCell(f, el, selected, status) {
-  return el.relative().w(32).h(26).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-    .when(selected, (e) => e.bg(f.t.selected))
-    .when(!selected, (e) => e.hover((s) => s.bg(f.t.hover)))
+/** One bar per pane, centred under the icon; the focused one (-1: none) is taller.
+ *  @param {Theme} t @param {number} count @param {number} focus */
+function paneBars(t, count, focus) {
+  const bars = Math.min(count, SHOWN), more = count > SHOWN;
+  const gap = more ? 1 : 2;
+  const width = bars * BAR + (bars - 1) * gap + (more ? gap + PLUS : 0);
+  const strip = h_flex().absolute().top(16).left(more ? -3 : (ICON - width) / 2).w(width).h(4).gap(gap).items_center();
+  for (let i = 0; i < bars; i++) {
+    strip.child(div().w(BAR).h(i === focus ? 4 : 2).flex_none().rounded(1).bg(i === focus ? t.foreground : t.muted));
+  }
+  if (more) {
+    strip.child(div().relative().size(PLUS).flex_none()
+      .child(div().absolute().left(0).top(2).w(PLUS).h(1).bg(t.muted))
+      .child(div().absolute().left(2).top(0).w(1).h(PLUS).bg(t.muted)));
+  }
+  return strip;
+}
+
+/** What each pane is, in order, for a tab's tooltip and accessibility label. Focus is only said of the shown tab.
+ *  @param {PaneInfo[]} list @param {boolean} shown */
+const describePanes = (list, shown) => list.map((pane, i) => {
+  const program = pane.program?.name ?? pane.mod ?? "Terminal";
+  const words = [`${i + 1} ${pane.name && pane.name !== program ? `${pane.name} (${program})` : program}`];
+  if (shown && pane.focused) words.push("focused");
+  if (speaks(pane.status)) words.push(pane.status);
+  return words.join(", ");
+});
+
+/** @param {number} n @param {string} noun */
+const counted = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** A row's piece of the branch. The space's row starts it; each tab's takes it in and, but for the last, on.
+ *  @param {Theme} t @param {Element} row @param {typeof RAIL_BRANCH} g @param {"space" | "tab"} kind @param {boolean} [last] */
+function branch(t, row, g, kind, last) {
+  const mid = g.height / 2;
+  const [top, height] = kind === "tab" ? [0, last ? mid + 1 : g.height] : [g.top, g.space - g.top];
+  /** @param {number} x @param {number} y @param {number} w @param {number} h */
+  const line = (x, y, w, h) => div().absolute().left(x).top(y).w(w).h(h).bg(t.dim);
+  row.child(line(g.x, top, 1, height));
+  // The wide space's stem drops from under its mark: it needs no arm.
+  if (g.end[kind] > g.x + 1) row.child(line(g.x + 1, mid, g.end[kind] - g.x - 1, 1));
+}
+
+/** @param {Theme} t @param {Element} el @param {boolean} selected */
+const surface = (t, el, selected) => el
+  .when(selected, (e) => e.bg(t.selected))
+  .when(!selected, (e) => e.hover((s) => s.bg(t.hover)));
+
+/** A 32 wide rail cell, with its status in the corner.
+ *  @param {Frame} f @param {Element} el @param {Status | null} status */
+function railCell(f, el, status) {
+  return el.relative().w(32).h(RAIL_BRANCH.height).flex_none().items_center().cursor_pointer()
     .when(speaks(status), (e) => e.child(h_flex().absolute().top(1).right(0).size(8).items_center().justify_center()
       .child(indicator(f, status, 8))));
 }
@@ -218,22 +278,28 @@ export default class SpaceTree extends View {
     cx.notify();
   }
 
-  /** @param {Frame} f @param {SpaceInfo} s */
-  chevron(f, s) {
-    const open = s.active || Boolean(this.open[s.id]);
+  /** @param {Frame} f @param {SpaceInfo} s @param {boolean} open */
+  chevron(f, s, open) {
     return h_flex().id(`chev-${s.id}`).w(16).h_full().flex_none().items_center().justify_center().text_color(f.t.dim)
-      .when(!s.active, (el) => el.cursor_pointer().hover((h) => h.text_color(f.t.foreground)))
+      .when(!s.active, (el) => el.cursor_pointer().hover((h) => h.text_color(f.t.foreground))
+        .role("button").accessibility_label(`${open ? "Collapse" : "Expand"} ${s.name}`))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); if (!s.active) this.toggle(s.id, cx); })
       .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(12));
   }
 
-  /** @param {Frame} f @param {SpaceInfo} s */
-  spaceRow(f, s) {
+  /** @param {Frame} f @param {SpaceInfo} s @param {boolean} open whether its tabs are listed */
+  spaceRow(f, s, open) {
     const menu = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: s.id } });
-    const el = pressable(h_flex().id(`space-${s.id}`), "space", s.id, menu);
+    const el = pressable(h_flex().id(`space-${s.id}`), "space", s.id, menu).role("button").accessibility_label([
+      `Space ${s.name}`, s.machine ?? "this computer", s.active && "active", open ? "expanded" : "collapsed",
+      counted(s.tabs.length, "tab"), !open && speaks(s.status) && s.status,
+    ].filter(Boolean).join(", "));
     const emoji = EMOJI.exec(s.name)?.[0];
     const color = f.colors[s.id];
+    // The shown tab takes the highlight; the shown space only when it has none.
+    const selected = s.active && !s.tabs.some((tab) => tab.active);
+    const branches = open && s.tabs.length > 0;
 
     if (!f.wide) {
       const fill = STRONG[color ?? PALETTE[0]] || colorFill(f.t, color);
@@ -241,50 +307,75 @@ export default class SpaceTree extends View {
       const avatar = h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center()
         .text_size(10.5).font_bold().text_color(ink)
         .child(emoji ?? [...s.name.trim()][0]?.toUpperCase() ?? "?");
-      return centered(railCell(f, el, s.active, s.active ? null : s.status).tooltip(s.name).child(avatar));
+      const cell = surface(f.t, railCell(f, el, s.active ? null : s.status), selected)
+        .justify_center().rounded(6).tooltip(s.name).child(avatar);
+      if (branches) branch(f.t, cell, RAIL_BRANCH, "space");
+      return centered(cell);
     }
 
-    const folded = !s.active && !this.open[s.id];
-    return el.h(30).flex_none().px(8).gap(6).items_center().rounded(7).text_size(13).cursor_pointer()
+    const row = surface(f.t, el, selected)
+      .relative().h(WIDE_BRANCH.space).flex_none().px(8).gap(6).items_center().rounded(7).text_size(13).cursor_pointer()
       .text_color(s.active ? f.t.foreground : f.t.muted)
-      .when(s.active, (e) => e.bg(f.t.selected))
-      .when(!s.active, (e) => e.hover((h) => h.bg(f.t.hover)))
-      .child(this.chevron(f, s))
+      .when(s.active, (e) => e.font_medium())
+      .child(this.chevron(f, s, open))
       .child(h_flex().w(15).flex_none().items_center().justify_center()
         .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(colorFill(f.t, color))))
       .child(div().id(`space-name-${s.id}`).flex_1().min_w(0).truncate().tooltip(s.name)
         .child(emoji ? s.name.slice(emoji.length).trimStart() : s.name))
       .when(s.active, (e) => e.child(plusButton(f.t, "tab-new", "New tab",
         () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .when(folded && speaks(s.status), (e) => e.child(indicator(f, s.status)));
+      .when(!open && speaks(s.status), (e) => e.child(indicator(f, s.status)));
+    if (branches) branch(f.t, row, WIDE_BRANCH, "space");
+    return row;
   }
 
-  /** @param {Frame} f @param {SpaceInfo} s @param {TabInfo} tab */
-  tabRow(f, s, tab) {
+  /** @param {Frame} f @param {SpaceInfo} s @param {TabInfo} tab @param {boolean} last */
+  tabRow(f, s, tab, last) {
     const menu = () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: s.id } } });
-    const el = pressable(h_flex().id(`tab-${tab.id}`), "tab", tab.id, menu);
-    const lead = f.leads.get(tab.id);
+    const { all = [], lead } = f.panes.get(tab.id) ?? {};
     const name = label(tab, lead);
     const selected = s.active && tab.active;
     const ink = selected ? f.t.foreground : f.t.muted;
 
+    const count = Number.isInteger(tab.panes) && tab.panes >= 0 ? tab.panes : all.length;
+    const split = count > 1;
+    // While the tab and the pane list disagree, neither focus nor the panes themselves can be told.
+    const known = count === all.length;
+    const focused = selected && known ? all.filter((pane) => pane.focused) : [];
+    const details = known ? describePanes(all, selected) : [];
+    const state = speaks(tab.status) && tab.status;
+    const tooltip = split
+      ? [name, state, tab.zoomed && "zoomed", `${count} panes`, ...details.slice(0, SHOWN),
+        details.length > SHOWN && `+${details.length - SHOWN} more`].filter(Boolean).join(" · ")
+      : tab.zoomed && !f.wide ? `${name} · zoomed` : name;
+    const spoken = [[`Space ${s.name}`, `tab ${name}`, selected && "selected", tab.zoomed && "zoomed", state,
+      counted(count, "pane")].filter(Boolean).join(", "), ...details].join("; ");
+
+    const el = pressable(h_flex().id(`tab-${tab.id}`), "tab", tab.id, menu)
+      .role("button").accessibility_label(spoken).tooltip(tooltip);
+    const icon = programIcon(lead, ink).when(split, (i) => i.relative().mb(4)
+      .child(paneBars(f.t, count, focused.length === 1 ? all.indexOf(focused[0]) : -1)));
+
     if (!f.wide) {
-      return centered(railCell(f, el, selected, tab.status)
-        .tooltip(tab.zoomed ? `${name} · zoomed` : name)
-        .child(programIcon(lead, ink)));
+      const cell = railCell(f, el, tab.status)
+        .child(surface(f.t, h_flex(), selected).ml(6).w(26).h(24).pl(4).items_center().rounded(6).child(icon));
+      branch(f.t, cell, RAIL_BRANCH, "tab", last);
+      return centered(cell);
     }
 
     // ml 43 + pl 8 puts the icon under the space's name.
-    return el.h(28).flex_none().ml(43).px(8).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
-      .text_color(ink)
-      .when(selected, (e) => e.bg(f.t.selected).font_medium())
-      .when(!selected, (e) => e.hover((h) => h.bg(f.t.hover)))
-      .tooltip(name)
-      .child(programIcon(lead, ink))
+    const panel = surface(f.t, h_flex(), selected)
+      .ml(43).flex_1().min_w(0).h(WIDE_BRANCH.height).px(8).gap(6).items_center().rounded(7)
+      .when(selected, (e) => e.font_medium())
+      .child(icon)
       .child(div().flex_1().min_w(0).truncate().child(name))
       .when(tab.zoomed || speaks(tab.status), (e) => e.child(h_flex().flex_none().gap(4).items_center()
         .when(tab.zoomed, (marks) => marks.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(f.t.accent)))
         .when(speaks(tab.status), (marks) => marks.child(indicator(f, tab.status)))));
+    const row = el.relative().h(WIDE_BRANCH.height).flex_none().items_center().text_size(12.5).cursor_pointer()
+      .text_color(ink).child(panel);
+    branch(f.t, row, WIDE_BRANCH, "tab", last);
+    return row;
   }
 
   /** The list's direct children, and the place among them of the selected tab (else the active space).
@@ -298,12 +389,13 @@ export default class SpaceTree extends View {
       if (machine !== undefined) rows.push(machineHeading(f, machine));
       for (const s of mine) {
         if (s.active) { at = rows.length; target = `space ${s.id}`; }
-        rows.push(this.spaceRow(f, s));
         // A saved fold waits for the wide list: the rail shows only the active space's tabs.
-        if (!s.active && !(f.wide && this.open[s.id])) continue;
-        for (const tab of s.tabs) {
+        const open = s.active || (f.wide && Boolean(this.open[s.id]));
+        rows.push(this.spaceRow(f, s, open));
+        if (!open) continue;
+        for (const [i, tab] of s.tabs.entries()) {
           if (s.active && tab.active) { at = rows.length; target = `tab ${tab.id}`; }
-          rows.push(this.tabRow(f, s, tab));
+          rows.push(this.tabRow(f, s, tab, i === s.tabs.length - 1));
         }
       }
     }
@@ -327,7 +419,7 @@ export default class SpaceTree extends View {
     const w = window();
     const list = spaces();
     setAgentOrder(agents().map((a) => a.address));
-    const frame = { t, wide, still: layoutOptions().reduce_motion === true, leads: leadPanes(panes()), colors: spaceColors(list) };
+    const frame = { t, wide, still: layoutOptions().reduce_motion === true, panes: tabPanes(panes()), colors: spaceColors(list) };
     const { rows, at, target } = this.rows(frame, list);
     this.reveal(at, target, wide, zoom);
 

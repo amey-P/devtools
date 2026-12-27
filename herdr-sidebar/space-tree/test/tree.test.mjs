@@ -53,6 +53,15 @@ const listed = (copy) => copy.get("tree").kids.map((k) => k.id ?? k.kids[0].id);
 const find = (node, pred) => walk(node).map((n) => n.node).filter(pred);
 const asset = (node) => find(node, (n) => n.tag === "svg" || n.tag === "image").map((n) => n.styles.new[0]);
 const styled = (node, key, value) => find(node, (n) => value === undefined ? key in n.styles : n.styles[key]?.[0] === value);
+/** A wide tab row's panel, and a rail cell's status box; the other absolute elements draw the branch. */
+const panel = (row) => row.kids.find((k) => k.styles.ml);
+const badge = (cell) => styled(cell, "size", 8)[0];
+/** The branch's pieces in a row, as [left, top, width, height]. */
+const lines = (row) => row.kids.filter((k) => k.styles?.absolute && k.styles.bg)
+  .map((k) => ["left", "top", "w", "h"].map((key) => k.styles[key][0]));
+/** A split tab's pane strip, and its bars as [width, height, colour]. */
+const strip = (row) => styled(row, "top", 16)[0];
+const bars = (row) => (strip(row)?.kids ?? []).filter((k) => k.styles.w?.[0] === 3).map((k) => [k.styles.w[0], k.styles.h[0], k.styles.bg[0]]);
 const opened = (host) => host.did.opened.map(({ id, ...spec }) => spec);
 
 test("wide: a pinned heading over one flat run of rows, the shown space always open", async (t) => {
@@ -85,15 +94,15 @@ test("the two plus buttons line up, as do the tab and folded space dots", async 
   const buttonCentre = (id) => copy.get(id).styles.size[0] / 2;
   assert.equal(copy.get("space-heading").styles.mx[0] + inset("space-heading") + buttonCentre("space-new"),
     inset("tree") + inset("space-a") + buttonCentre("tab-new"));
-  assert.equal(inset("tab-a1"), inset("space-b"));
+  assert.equal(panel(copy.get("tab-a1")).styles.px[0], inset("space-b"));
 
   await size(44);
   for (const id of ["tab-a1", "space-b"]) {
-    const [badge] = styled(copy.get(id), "absolute");
-    const [dot] = styled(badge, "size", 6);
-    const margin = (badge.styles.size[0] - dot.styles.size[0]) / 2;
-    assert.ok(badge.styles.top[0] + margin > 0 && badge.styles.right[0] + margin > 0);
-    assert.ok(badge.styles.items_center && badge.styles.justify_center);
+    const box = badge(copy.get(id));
+    const [dot] = styled(box, "size", 6);
+    const margin = (box.styles.size[0] - dot.styles.size[0]) / 2;
+    assert.ok(box.styles.top[0] + margin > 0 && box.styles.right[0] + margin > 0);
+    assert.ok(box.styles.items_center && box.styles.justify_center);
   }
 });
 
@@ -175,6 +184,21 @@ test("presses select, rename and open menus; buttons never act on the row around
   for (const id of ["root", "space-heading", "tree"]) assert.equal(copy.get(id).handlers.filter((h) => h.event.startsWith("on_mouse")).length, 0, id);
 });
 
+test("a press on the icon, the bars or the branch is a press on the tab", async (t) => {
+  for (const width of [248, 44]) {
+    const spaces = three();
+    spaces[0].tabs[0].panes = 2;
+    const { copy, host, size } = await mount(t, { spaces });
+    await size(width);
+    const row = copy.get("tab-a1");
+    const parts = [strip(row), ...styled(row, "size", 14), ...row.kids.filter((k) => k.styles.absolute)];
+    assert.ok(parts.length >= 3);
+    for (const part of parts) assert.deepEqual(part.handlers, []);
+    assert.deepEqual(row.handlers.map((h) => `${h.event} ${h.button}`), ["on_mouse_down left", "on_mouse_down right"]);
+    assert.deepEqual(host.did.run, []);
+  }
+});
+
 test("labels follow Herdr's tab strip, with the lead pane's icon", async (t) => {
   const claude = { name: "Claude Code", key: "claude", agent: true, shell: false, icon: "mods/i/claude.svg", tint: true };
   const tabs = [
@@ -228,10 +252,11 @@ test("labels follow Herdr's tab strip, with the lead pane's icon", async (t) => 
   assert.doesNotMatch(copy.text(), /main|agent|later/, "no git and no per-agent output");
 
   // Only the shown space's shown tab is highlighted, though `b` has a shown tab too.
-  const highlighted = () => [...tabs, { id: "other" }].filter((c) => copy.get(`tab-${c.id}`)?.styles.bg).map((c) => c.id);
+  const highlighted = () => [...tabs, { id: "other" }]
+    .filter((c) => copy.get(`tab-${c.id}`) && styled(copy.get(`tab-${c.id}`), "bg", "theme.selected").length).map((c) => c.id);
   assert.deepEqual(highlighted(), ["custom"]);
-  assert.ok(copy.get("tab-custom").styles.font_medium);
-  assert.equal(copy.get("tab-other").styles.font_medium, undefined);
+  assert.ok(panel(copy.get("tab-custom")).styles.font_medium);
+  assert.equal(panel(copy.get("tab-other")).styles.font_medium, undefined);
   await size(60);
   assert.deepEqual(highlighted(), ["custom"]);
   assert.equal(copy.get("tab-zoomed").styles.tooltip[0], `${tabs.at(-1).name} · zoomed`);
@@ -461,4 +486,156 @@ test("the selection is scrolled to when it or its place or the room changes, and
   assert.deepEqual(draw(), []);
   data.spaces = spaces;
   assert.deepEqual(draw(), [4], "forgotten while empty");
+});
+
+const WIDTHS = [[44, 1], [60, 1], [159, 1], [160, 1], [248, 1], [200, 1.25]];
+
+test("a branch runs unbroken from each open space to its last tab, and no further", async (t) => {
+  const many = ["m1", "m2", "m3"].map((id, i) => tab(id, { active: i === 0 }));
+  const spaces = [
+    space("none"),
+    space("one", [tab("o1", { active: true })]),
+    space("many", many, { active: true }),
+    space("folded", [tab("f1")]),
+    space("far", [tab("r1")], { machine: "box" }),
+  ];
+  const { copy, data, size } = await mount(t, { spaces });
+  await copy.click("chev-one");
+  await copy.click("chev-far");
+  for (const [width, zoom] of WIDTHS) {
+    data.zoom = zoom;
+    await size(width);
+    const wide = width / zoom >= 160;
+    const x = wide ? 37 : 1, height = wide ? 28 : 26;
+    const row = (id) => copy.get("tree").kids.map((k) => (k.id ? k : k.kids[0])).find((k) => k.id === id);
+    for (const [id, tabs] of [["many", ["m1", "m2", "m3"]], ...(wide ? [["one", ["o1"]], ["far", ["r1"]]] : [])]) {
+      const start = wide ? [[37, 23, 1, 7]] : [[1, 13, 1, 13], [2, 13, 5, 1]];
+      assert.deepEqual(lines(row(`space-${id}`)), start, `${id} ${width}`);
+      tabs.forEach((tabId, i) => {
+        const last = i === tabs.length - 1;
+        assert.deepEqual(lines(row(`tab-${tabId}`)),
+          [[x, 0, 1, last ? height / 2 + 1 : height], wide ? [38, 14, 5, 1] : [2, 13, 4, 1]], `${tabId} ${width}`);
+        assert.equal(row(`tab-${tabId}`).styles.h[0], height);
+        assert.ok(row(`tab-${tabId}`).styles.relative);
+      });
+    }
+    for (const id of ["none", "folded", ...(wide ? [] : ["one", "far"])]) assert.deepEqual(lines(row(`space-${id}`)), [], `${id} ${width}`);
+    for (const id of ["machine-local", "machine-remote-box"]) assert.equal(styled(copy.get(id), "absolute").length, 0);
+  }
+});
+
+test("the shown space takes the highlight only when it has no shown tab", async (t) => {
+  const { copy, data, size } = await mount(t);
+  for (const width of [248, 44]) {
+    await size(width);
+    data.spaces = three();
+    copy.draw();
+    assert.equal(copy.get("space-a").styles.bg, undefined, `${width}`);
+    assert.equal(styled(copy.get("tab-a1"), "bg", "theme.selected").length, 1);
+    data.spaces[0].tabs[0].active = false;
+    copy.draw();
+    assert.equal(copy.get("space-a").styles.bg[0], "theme.selected");
+    assert.equal(styled(copy.get("tree"), "bg", "theme.selected").length, 1);
+  }
+});
+
+test("a split tab has a bar per pane, with a plus past four; the focused one is taller", async (t) => {
+  const panes = (n, focus) => Array.from({ length: n }, (_, i) => pane("s", {}, { pane: `p${i}`, focused: i === focus }));
+  const split = (count) => [space("a", [tab("s", { active: true, panes: count })], { active: true })];
+  const { copy, data, size } = await mount(t);
+  const plain = [3, 2, "theme.muted"], tall = [3, 4, "theme.foreground"];
+  for (const width of [248, 44]) {
+    await size(width);
+    for (const [count, left, w] of [[2, 3, 8], [3, 0.5, 13], [4, -2, 18], [5, -3, 21], [12, -3, 21]]) {
+      data.spaces = split(count);
+      data.panes = panes(count, 1);
+      copy.draw();
+      const row = copy.get("tab-s");
+      assert.deepEqual([strip(row).styles.left[0], strip(row).styles.w[0]], [left, w], `${count} ${width}`);
+      assert.deepEqual(bars(row), Array.from({ length: Math.min(count, 4) }, (_, i) => (i === 1 ? tall : plain)));
+      assert.equal(styled(strip(row), "size", 5).length, count > 4 ? 1 : 0);
+      assert.equal(copy.text(copy.get("tab-s")), width < 160 ? "" : "s");
+    }
+    for (const count of [0, 1]) {
+      data.spaces = split(count);
+      data.panes = panes(count, 0);
+      copy.draw();
+      assert.equal(strip(copy.get("tab-s")), undefined, `${count} ${width}`);
+    }
+    // No focus, focus past the fourth, and a tab that isn't shown: all bars alike.
+    for (const [focus, shown] of [[-1, true], [5, true], [1, false]]) {
+      data.spaces = split(6);
+      data.spaces[0].tabs[0].active = shown;
+      data.panes = panes(6, focus);
+      copy.draw();
+      assert.deepEqual(bars(copy.get("tab-s")), [plain, plain, plain, plain], `${focus} ${shown}`);
+    }
+    assert.doesNotMatch(copy.get("tab-s").styles.accessibility_label[0], /focused/);
+  }
+});
+
+test("a split tab's tooltip and label name its panes; the lead and title stay put", async (t) => {
+  const claude = { name: "Claude Code", key: "claude", agent: true, icon: "mods/i/claude.svg" };
+  const spaces = [space("box:a", [tab("box:t", { name: "Order flow", active: true, status: "blocked", panes: 4 })], { name: "👍🏽 Markets", active: true, machine: "box" })];
+  const panes = [
+    pane("box:t", {}, { focused: true }),
+    pane("box:t", claude, { status: "working" }),
+    pane("box:t", claude, { status: "blocked", name: "reviewer" }),
+    { pane: "m", terminal: null, mod: "git", tab: "box:t", title: "git", focused: false },
+  ];
+  const { copy, data, size } = await mount(t, { spaces, panes });
+  const row = () => copy.get("tab-box:t");
+  const said = "1 zsh, focused · 2 Claude Code, working · 3 reviewer (Claude Code), blocked · 4 git";
+  for (const width of [248, 44]) {
+    await size(width);
+    assert.equal(row().styles.tooltip[0], `Order flow · blocked · 4 panes · ${said}`);
+    assert.equal(row().styles.accessibility_label[0],
+      `Space 👍🏽 Markets, tab Order flow, selected, blocked, 4 panes; ${said.replaceAll(" · ", "; ")}`);
+    assert.equal(row().styles.role[0], "button");
+    assert.deepEqual(asset(row()).filter((a) => a.startsWith("mods/i/")), ["mods/i/claude.svg"]);
+    assert.equal(styled(row(), "bg", "theme.blocked").length, 1);
+    assert.equal(bars(row())[0][1], 4);
+  }
+
+  data.spaces[0].tabs[0].zoomed = true;
+  data.spaces[0].tabs[0].panes = 6;
+  data.panes = [...panes, pane("box:t"), pane("box:t", {}, { focused: false })];
+  panes[0].focused = false;
+  data.panes[4].focused = true;
+  copy.draw();
+  assert.match(row().styles.tooltip[0], /^Order flow · blocked · zoomed · 6 panes · .*4 git · \+2 more$/);
+  assert.match(row().styles.accessibility_label[0], /zoomed, blocked, 6 panes;.*5 zsh, focused; 6 zsh$/);
+
+  // The count and the pane list disagree: the count, neutral bars and no pane details.
+  data.spaces[0].tabs[0].panes = 3;
+  copy.draw();
+  assert.equal(row().styles.tooltip[0], "Order flow · blocked · zoomed · 3 panes");
+  assert.equal(row().styles.accessibility_label[0], "Space 👍🏽 Markets, tab Order flow, selected, zoomed, blocked, 3 panes");
+  assert.deepEqual(bars(row()).map((b) => b[1]), [2, 2, 2]);
+
+  // One pane keeps the plain tooltip, and its label still says what runs there.
+  data.spaces[0].tabs[0].panes = 1;
+  data.panes = [panes[1]];
+  copy.draw();
+  assert.equal(row().styles.tooltip[0], "Order flow · zoomed");
+  assert.match(row().styles.accessibility_label[0], /1 pane; 1 Claude Code, working$/);
+});
+
+test("spaces and chevrons say what they are, and pane changes don't scroll", async (t) => {
+  const spaces = three();
+  spaces[2].status = "done";
+  const { copy, data, spy } = await mount(t, { spaces });
+  assert.equal(copy.get("space-a").styles.accessibility_label[0], "Space a, this computer, active, expanded, 2 tabs");
+  assert.equal(copy.get("space-c").styles.accessibility_label[0], "Space c, this computer, collapsed, 1 tab, done");
+  assert.equal(copy.get("chev-b").styles.accessibility_label[0], "Expand b");
+  assert.equal(copy.get("chev-a").styles.accessibility_label, undefined);
+  spy();
+  copy.draw();
+  data.scrolls.splice(0);
+  Object.assign(data.spaces[0].tabs[0], { panes: 2, zoomed: true, status: "working" });
+  data.panes = [pane("a1", {}, { focused: true }), pane("a1")];
+  copy.draw();
+  data.panes.reverse();
+  copy.draw();
+  assert.deepEqual(data.scrolls, []);
 });
