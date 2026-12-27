@@ -75,6 +75,28 @@ test("wide: a pinned heading over one flat run of rows, the shown space always o
   assert.deepEqual(JSON.parse(localStorage.getItem("open")), { b: true });
 });
 
+test("the two plus buttons line up, as do the tab and folded space dots", async (t) => {
+  const spaces = three();
+  spaces[0].tabs[0].status = "blocked";
+  spaces[1].status = "done";
+  const { copy, size } = await mount(t, { spaces });
+  await size(160);
+  const inset = (id) => copy.get(id).styles.px[0];
+  const buttonCentre = (id) => copy.get(id).styles.size[0] / 2;
+  assert.equal(copy.get("space-heading").styles.mx[0] + inset("space-heading") + buttonCentre("space-new"),
+    inset("tree") + inset("space-a") + buttonCentre("tab-new"));
+  assert.equal(inset("tab-a1"), inset("space-b"));
+
+  await size(44);
+  for (const id of ["tab-a1", "space-b"]) {
+    const [badge] = styled(copy.get(id), "absolute");
+    const [dot] = styled(badge, "size", 6);
+    const margin = (badge.styles.size[0] - dot.styles.size[0]) / 2;
+    assert.ok(badge.styles.top[0] + margin > 0 && badge.styles.right[0] + margin > 0);
+    assert.ok(badge.styles.items_center && badge.styles.justify_center);
+  }
+});
+
 test("folds are kept across selection changes and remounts", async (t) => {
   const { copy, host, data } = await mount(t);
   await copy.click("chev-c");

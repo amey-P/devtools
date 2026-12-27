@@ -96,14 +96,14 @@ function leadPanes(list) {
 const stop = (_e, cx) => cx.stop_propagation();
 
 /** A button inside a row or the heading: its press and click go no further.
- *  @param {Theme} t @param {string} id @param {string} name @param {number} box @param {number} glyph @param {() => void} action */
-function plusButton(t, id, name, box, glyph, action) {
-  return h_flex().id(id).size(box).flex_none().items_center().justify_center().rounded(7)
+ *  @param {Theme} t @param {string} id @param {string} name @param {() => void} action */
+function plusButton(t, id, name, action) {
+  return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
     .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
     .tooltip(name).accessibility_label(name)
     .on_mouse_down("left", stop)
     .on_click((_e, cx) => { cx.stop_propagation(); action(); })
-    .child(svg("mods/workspace-chrome/plus.svg").size(glyph));
+    .child(svg("mods/workspace-chrome/plus.svg").size(15));
 }
 
 /** Nothing to say when idle. @param {Status | null} status */
@@ -130,7 +130,8 @@ function railCell(f, el, selected, status) {
   return el.relative().w(32).h(26).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
     .when(selected, (e) => e.bg(f.t.selected))
     .when(!selected, (e) => e.hover((s) => s.bg(f.t.hover)))
-    .when(speaks(status), (e) => e.child(div().absolute().top(0).right(0).child(indicator(f, status, 8))));
+    .when(speaks(status), (e) => e.child(h_flex().absolute().top(1).right(0).size(8).items_center().justify_center()
+      .child(indicator(f, status, 8))));
 }
 
 /** @param {Element} cell */
@@ -253,7 +254,7 @@ export default class SpaceTree extends View {
         .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(colorFill(f.t, color))))
       .child(div().id(`space-name-${s.id}`).flex_1().min_w(0).truncate().tooltip(s.name)
         .child(emoji ? s.name.slice(emoji.length).trimStart() : s.name))
-      .when(s.active, (e) => e.child(plusButton(f.t, "tab-new", "New tab", 22, 14,
+      .when(s.active, (e) => e.child(plusButton(f.t, "tab-new", "New tab",
         () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .when(folded && speaks(s.status), (e) => e.child(indicator(f, s.status)));
   }
@@ -274,7 +275,7 @@ export default class SpaceTree extends View {
     }
 
     // ml 43 + pl 8 puts the icon under the space's name.
-    return el.h(28).flex_none().ml(43).pl(8).pr(6).gap(7).items_center().rounded(7).text_size(12.5).cursor_pointer()
+    return el.h(28).flex_none().ml(43).px(8).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(ink)
       .when(selected, (e) => e.bg(f.t.selected).font_medium())
       .when(!selected, (e) => e.hover((h) => h.bg(f.t.hover)))
@@ -330,7 +331,7 @@ export default class SpaceTree extends View {
     const { rows, at, target } = this.rows(frame, list);
     this.reveal(at, target, wide, zoom);
 
-    const newSpace = plusButton(t, "space-new", "New space", 26, 15, () => run("space.new"));
+    const newSpace = plusButton(t, "space-new", "New space", () => run("space.new"));
     const heading = h_flex().id("space-heading").h(30).flex_none().items_center();
     return v_flex().id("root").size_full().min_h(0).bg(t.chrome)
       // Clear of the window buttons, which don't zoom.
