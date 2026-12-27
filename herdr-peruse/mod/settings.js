@@ -39,15 +39,16 @@ const shownAs = (v) => (typeof v === "number" ? String(v) : core.text(v));
 
 export class Settings {
   /** `overlay`: this floating window's id (closes it), or null when shown inside a review (`onClose` goes back).
-   *  `cx`: the settings view's init context.
-   *  @param {string | null} overlay @param {AsyncContext} cx @param {{ onClose?: (() => void) | null }} [opts] */
-  constructor(overlay, cx, { onClose = null } = {}) {
+   *  `cx`: the settings view's init context. `writer`: the review's, as its writes may outlast this screen.
+   *  @param {string | null} overlay @param {AsyncContext} cx
+   *  @param {{ onClose?: (() => void) | null, writer?: ReturnType<typeof configWriter> }} [opts] */
+  constructor(overlay, cx, { onClose = null, writer = configWriter() } = {}) {
     this.overlay = overlay;
     this.onClose = onClose;
     this.h = cx.focus_handle();
     this.scroll = ScrollHandle.new(); // the page's position: re-renders keep it
     this.appear = new Appear(cx); // the window, the tab, the font list and opened texts fade / grow in
-    this.writer = configWriter();
+    this.writer = writer;
     this.tab = "window";
     this.width = 0;
     this.loaded = false;
@@ -61,7 +62,7 @@ export class Settings {
     /** @type {Record<string, TextareaState>} */
     this.long = {};         // one-line settings that hold several lines need a text area instead
     /** @type {Record<string, string>} */
-    this.shown = {};        // path → the text last put in the field, or saved from it
+    this.shown = {};        // path → the text last put in the field, or saved from it (not when that failed)
     /** @type {Set<string>} */
     this.edited = new Set();  // typed in, not saved
     /** @type {Record<string, string>} */
@@ -70,6 +71,9 @@ export class Settings {
     this.failed = {};       // path → why writing it failed
     /** @type {Record<string, number>} */
     this.pending = {};      // path → writes under way
+    /** @type {Record<string, number>} */
+    this.latest = {};       // path → its last write, the only one whose failure counts
+    this.writes = 0;
     /** @type {string | null} */
     this.broken = null;     // why config.json can't be written over
     this.saves = 0;
@@ -94,13 +98,14 @@ export class Settings {
     cx.spawn(async (cx) => {
       this.acx = cx;
       this.defaults = await configDefaults();
+      await this.writer.idle(); // an earlier visit's saves
       this.saved = await readConfig();
       try { await readConfigForWrite(); } catch (e) { this.broken = e?.message ?? String(e); }
       try { this.allFonts = [...new Set(fonts())].sort((a, b) => a.localeCompare(b)); } catch {}
       if (this.released) return;
       this.draft = clone(this.saved);
       for (const path of Object.keys(this.inputs)) {
-        if (this.long[path] && core.text(core.get(this.draft, path) ?? "").includes("\n")) this.inputs[path] = this.long[path];
+        if (this.long[path] && core.text(core.get(this.draft, path) ?? "").includes("\n")) { this.inputs[path].release(); this.inputs[path] = this.long[path]; }
         this.fill(path);
       }
       this.loaded = true;
@@ -140,9 +145,8 @@ export class Settings {
   input(path) {
     if (this.filling || !this.loaded || this.released) return false;
     delete this.errors[path];
-    // Typed back to what a failed save tried to write: it still needs writing.
+    if (this.failed[path]) { delete this.failed[path]; core.set(this.draft, path, clone(core.get(this.saved, path))); }
     if (this.inputs[path].value() === this.shown[path]) { this.edited.delete(path); return true; }
-    delete this.failed[path];
     this.edited.add(path);
     const why = core.problem(this.defaults, path, this.parse(path));
     if (why) this.errors[path] = why.replace(/^\S+ /, "");
@@ -183,9 +187,10 @@ export class Settings {
     delete this.errors[path];
     delete this.failed[path];
     this.pending[path] = (this.pending[path] ?? 0) + 1;
+    const write = this.latest[path] = ++this.writes;
     this.writer.save(path, value).then(
       (cfg) => { this.pending[path]--; this.wrote(cfg); },
-      (e) => { this.pending[path]--; this.failedToWrite(path, e?.message ?? String(e)); },
+      (e) => { this.pending[path]--; if (this.latest[path] === write) this.failedToWrite(path, e?.message ?? String(e)); },
     );
   }
 
@@ -212,6 +217,11 @@ export class Settings {
     // With the window gone there is nowhere left to show it.
     if (this.released || this.closing) { notify({ title: "Review settings", body: `Not saved: ${why}`, level: "error" }); return; }
     this.failed[path] = why;
+    // What was typed still needs saving, unless it is typed back to what the file has.
+    if (this.inputs[path]) {
+      this.shown[path] = shownAs(core.get(this.saved, path));
+      if (this.inputs[path].value() !== this.shown[path]) this.edited.add(path);
+    }
     this.acx?.notify();
   }
 
@@ -234,6 +244,7 @@ export class Settings {
     this.edited.clear();
     this.errors = {};
     this.failed = {};
+    this.latest = {};
     this.writer.reset().then(
       (cfg) => this.wrote(cfg),
       (e) => {
@@ -268,6 +279,8 @@ export class Settings {
     for (const s of new Set([...Object.values(this.inputs), ...Object.values(this.long)])) s.release?.();
     this.fontQuery.release?.();
     this.code.release();
+    this.scroll.release();
+    this.h.release();
     return done;
   }
 
