@@ -1,12 +1,8 @@
-// node --test herdr-sidebar/space-tree/test/
+// node --test herdr-minimal/space-icons/test/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { geoIcon, FAMILIES } from "../geo.js";
 import { iconFor } from "../glyphs.js";
-
-const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 
 test("same seed, same svg", () => {
   assert.equal(geoIcon("herdr-app").svg, geoIcon("herdr-app").svg);
@@ -28,16 +24,6 @@ test("600 seeds: well-formed, every family used", () => {
 test("forced family", () => {
   for (const f of FAMILIES) assert.equal(geoIcon("x", { family: f }).family, f);
   assert.equal(geoIcon("x", { family: "nope" }).family, geoIcon("x").family);
-});
-
-test("both mods ship identical geo.js, geocache.js, glyphs.js", () => {
-  for (const f of ["geo.js", "geocache.js", "glyphs.js"]) {
-    assert.equal(
-      readFileSync(here(`../${f}`), "utf8"),
-      readFileSync(here(`../../../herdr-minimal/space-icons/${f}`), "utf8"),
-      `${f} differs between space-tree and space-icons`,
-    );
-  }
 });
 
 test("iconFor: geometric by default, no colour of its own", () => {

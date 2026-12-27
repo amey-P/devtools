@@ -81,9 +81,17 @@ The bootstrap clones into `~/.local/share/herdr-devtools`, or pulls there if a c
 | `HERDR_DEVTOOLS_REPO` | `https://github.com/amey-P/devtools.git` | Git URL the bootstrap clones from |
 | `HERDR_DEVTOOLS_DIR` | `~/.local/share/herdr-devtools` | Where the bootstrap clones to |
 
-## Waiting agents in the sidebar
+## Spaces and tabs in the sidebar
 
-A tab row with a blocked or done agent ends with how long it has waited (`now`, `4m`, `2h`, `1d`), after its dots and any `+N`, tinted like that status's dot. With several waiting agents it shows the longest wait, blocked before done. The dot tooltip and the narrow rail's hover card carry the same age (`claude · done · 4m`). It re-renders every 30 s while an agent is blocked or done.
+The minimal layout's sidebar lists tabs under each open space. The active space stays open. Use the chevron to open or fold any other space. Herdr remembers your choice.
+
+Click a space or tab to select it, double-click to rename it, or right-click for its menu. You can change a space's colour from that menu. The `+` beside **Spaces** creates a space. The `+` on the active space's row opens the **New tab** menu.
+
+Each tab shows a program icon and a name. Automatic names follow the agent's live title when available. A spinner means the tab is working, a dot means it's blocked or done, and idle tabs have no mark. A folded space shows the most urgent status across its tabs.
+
+Below 160px, the sidebar shows an avatar for each space and program icons for the active space's tabs. Hover over an avatar or icon to see its name.
+
+Before upgrading, save any custom `overrides.json` or icons from `mods/space-tree`. Running `node install.mjs install sidebar` removes the old overrides, bundled icons and generated icons from that folder. The separate `space-icons` mod keeps its own files.
 
 ## Beads in the sidebar
 
@@ -174,7 +182,7 @@ Settings › Look lists six options for the minimal layout (stored in `settings.
 - **Show usage** (`show_usage`, default on): the agent usage widget. While it is off the widget also stops scanning; switching it back on lets the next due check scan (within about 40 s).
 - **Fade unfocused panes** (`fade_unfocused`: off, subtle, strong; default off): dims panes that don't have focus.
 - **Rounded panes** (`rounded`, default on): rounded or square pane corners.
-- **Reduce motion** (`reduce_motion`, default off): only brief fades, nothing springs, slides or pulses, in the sidebar's spaces, icons, beads and usage and in every Peruse window. Fleet doesn't follow it yet. See [shared](shared/README.md).
+- **Reduce motion** (`reduce_motion`, default off) keeps the working spinner still in the spaces list and limits motion to brief fades in space-icons, Beads, Usage and every Peruse window. Fleet doesn't follow it yet. See [shared](shared/README.md).
 
 Because each switch always writes an explicit `hidden` value for its block, show/hide/toggle commands for the `board`, `git` and `usage` blocks are always rejected. Use these options instead.
 
