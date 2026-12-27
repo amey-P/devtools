@@ -201,13 +201,14 @@ const caret = (name) => (/** @type {any} */ view) => {
   state.set_selected_range({ start: text.length, end: text.length });
 };
 const still = /** @type {Steps} */ ([
-  [0, "wrapped", end("one")],
-  [1100, "wrapped-caret-tall", caret("tall")],
-  [2200, "wrapped-caret-one", caret("one")],
-  [3300, "off", set({ codeWrap: false })],
-  [4400, "off-end", end("one")],
-  [5500, "off-caret-tall", caret("tall")],
-  [6600, "off-caret-one", caret("one")],
+  [0, "open", (view, cx) => { view.reader.side = "0"; cx.notify(); }], // nothing to scroll to until it has loaded
+  [1500, "wrapped", end("one")],
+  [2600, "wrapped-caret-tall", caret("tall")],
+  [3700, "wrapped-caret-one", caret("one")],
+  [4800, "off", set({ codeWrap: false })],
+  [5900, "off-end", end("one")],
+  [7000, "off-caret-tall", caret("tall")],
+  [8100, "off-caret-one", caret("one")],
 ]);
 export const narrowStill = { ...at(440, still), seed: seedLong };
 export const wideStill = { ...at(1000, still), seed: seedLong };
@@ -249,5 +250,6 @@ export const cost = {
     [6100, "off", set({ codeWrap: false })],
     [8600, "off-redraw", time("wrap off, redraw")],
     [10400, "off-wide", time("wrap off, wide", true)],
+    [12200, "done", () => {}], // the last step's still comes after 500 ms, before a timing is in
   ]),
 };
