@@ -2,6 +2,8 @@
 // scripts/harness/lab.mjs (--still) in real frames, at three widths:
 //   node scripts/harness/lab.mjs herdr-peruse/mod --name peruse --still --scenario herdr-peruse/test/code.scenario.js#narrow
 // #narrowWrap and #wideWrap (440, 1000) go through long code: every block's last line ends in END, just above the words "After …".
+// #narrowStill and #wideStill put the caret at the end of blocks, wrapped and not: only the caret may move, never the code.
+// #cost times 60 blocks of 30 lines; each still shows its numbers as the review's title.
 // #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
 // same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
 // No imports: the lab copies this file alone into its dev mod.
@@ -93,14 +95,19 @@ export function seed(files) {
 }
 
 const WORDS = "the quick brown fox jumps over the lazy dog, then (having rested) goes back/again to do-it-all a second time; ";
+/** The editor keeps a quote, a space and a bracket together. In a block 38 to 48 or 76 to 100 columns wide, one of these
+ *  takes a row less if the copy breaks there. Each pair: the letters in its first word and in its last. */
+const RG = [[65, 46], [71, 52], [22, 3], [54, 35], [59, 40], [74, 55], [60, 41], [66, 47]]
+  .map(([a = 0, b = 0]) => `rg -n -g "!${"a".repeat(a)}" -e "bar" (cd /tmp && ls -la) | xargs -n1 sh -c "${"b".repeat(b)}"`).join("\n");
 /** Long code, by name: [language, text]. @type {Record<string, [string, string]>} */
 const LONG = {
-  spaces: ["js", `// ${WORDS.repeat(3)}\nconst short = 1;\n\nconst text = "${WORDS.repeat(2)}"; // END`],
+  spaces: ["js", `${RG}\n// ${WORDS.repeat(3)}\nconst short = 1;\n\nconst text = "${WORDS.repeat(2)}"; // END`],
   unbroken: ["js", `const id = "${"abcdefghij".repeat(30)}";\n${"0123456789".repeat(30)}\nconst after = "END";`],
   indented: ["python", `def deep():\n${[4, 12, 24].map((n) => " ".repeat(n) + `call(${WORDS.repeat(2)})`).join("\n")}\n    return "END"`],
   tabs: ["go", `func main() {\n\tfmt.Println("${WORDS.repeat(2)}")\n\t\t\tif deep {\t// ${WORDS}\n\ta\tb\tc\t${WORDS}\n} // END`],
   emoji: ["js", `const zh = "${"中文字符很宽，需要正确换行。".repeat(8)}";\nconst faces = "${"👩‍💻🎉 ok ".repeat(24)}"; // END`],
   tall: ["js", `${Array.from({ length: 45 }, (_, i) => `const line${i} = "${WORDS.repeat(i % 3)}";`).join("\n")}\nconst last = "END";`],
+  one: ["js", `const one = "END";`],
   diff: ["diff", `--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old ${WORDS.repeat(2)}\n+new ${WORDS.repeat(2)}END`],
   struck: ["js", `const struck = "${WORDS.repeat(2)}"; // END`],
   quoted: ["js", `const quoted = "${WORDS.repeat(2)}"; // END`],
@@ -176,7 +183,7 @@ const end = (name) => (/** @type {any} */ view, /** @type {any} */ cx) => {
 /** @param {Record<string, unknown>} ui */
 const set = (ui) => (/** @type {any} */ _view, /** @type {any} */ _cx, /** @type {any} */ files) => files.write(`${SPOOL}/config.json`, { ui });
 const long = /** @type {Steps} */ ([
-  ...Object.keys(LONG).map((name, i) => /** @type {Steps[number]} */ ([i * 1100, name, end(name)])),
+  ...Object.keys(LONG).filter((name) => name !== "one").map((name, i) => /** @type {Steps[number]} */ ([i * 1100, name, end(name)])),
   [9900, "font-tall", (view, cx, files) => { set({ codeFont: "Courier New", codeSize: 18 })(view, cx, files); }],
   [11000, "font-tall-end", end("tall")],
   [12100, "font-tabs-end", end("tabs")],
@@ -185,3 +192,62 @@ const long = /** @type {Steps} */ ([
 ]);
 export const narrowWrap = { ...at(440, long), seed: seedLong };
 export const wideWrap = { ...at(1000, long), seed: seedLong };
+
+/** Puts the caret at the end of block `name`, which has its editor scroll there if it can. @param {string} name */
+const caret = (name) => (/** @type {any} */ view) => {
+  const text = /** @type {[string, string]} */ (LONG[name])[1];
+  const state = [...view.reader.code.held.values()].find((s) => s?.value() === text);
+  if (!state) throw new Error(`no editor holds block "${name}"`);
+  state.set_selected_range({ start: text.length, end: text.length });
+};
+const still = /** @type {Steps} */ ([
+  [0, "wrapped", end("one")],
+  [1100, "wrapped-caret-tall", caret("tall")],
+  [2200, "wrapped-caret-one", caret("one")],
+  [3300, "off", set({ codeWrap: false })],
+  [4400, "off-end", end("one")],
+  [5500, "off-caret-tall", caret("tall")],
+  [6600, "off-caret-one", caret("one")],
+]);
+export const narrowStill = { ...at(440, still), seed: seedLong };
+export const wideStill = { ...at(1000, still), seed: seedLong };
+
+const COST_DOC = `# Cost\n\n${Array.from({ length: 60 }, (_, b) => block("js", Array.from({ length: 30 }, (_, i) =>
+  `${"  ".repeat(i % 4)}const value${b}_${i} = compute(${i}, "some words", other);`.padEnd(60, "/")).join("\n"))).join("\n\n")}\n`;
+/** Redraws without a pause for 900 ms, then titles the review with what that took. `js`: the mod's own drawing. `frame`:
+ *  from one draw to the next, so layout and painting too, and never less than the screen's own pace.
+ *  @param {string} name @param {boolean} [toggles] goes wide and back meanwhile */
+const time = (name, toggles) => (/** @type {any} */ view, /** @type {any} */ cx) => {
+  const v = view.reader, render = view.render, until = Date.now() + 900;
+  /** @type {[number, number][]} */
+  const drawn = [];
+  view.render = (/** @type {any} */ cx) => {
+    const from = Date.now();
+    try { return render.call(view, cx); } finally { drawn.push([from, Date.now()]); }
+  };
+  const tick = (/** @type {any} */ cx) => {
+    if (Date.now() < until) cx.timer.after(4, tick);
+    else {
+      view.render = render;
+      const js = drawn.reduce((n, [a, b]) => n + b - a, 0) / drawn.length;
+      const frames = drawn.slice(1).map(([a], i) => a - /** @type {[number, number]} */ (drawn[i])[0]).sort((a, b) => a - b);
+      v.req.title = `${name}: js ${js.toFixed(1)} ms, frame ${frames[frames.length >> 1]} ms, worst ${frames.at(-1)} ms, ${drawn.length} draws`;
+    }
+    cx.notify();
+  };
+  tick(cx);
+  if (toggles) for (const ms of [0, 450]) cx.timer.after(ms, (/** @type {any} */ cx) => v.toggleWide(cx));
+};
+export const cost = {
+  size: { width: 1200, height: 800 }, props: { id: "rv-code", gentle: true },
+  seed: (/** @type {{ write: (path: string, value: unknown) => unknown }} */ files) => { files.write(`${SPOOL}/config.json`, {}); return request(files, COST_DOC); },
+  steps: /** @type {Steps} */ ([
+    // As in a pane: a floating window goes wide by opening another, which the lab doesn't allow.
+    [0, "open", (view, cx) => { view.reader.floating = false; view.reader.side = "0"; cx.notify(); }],
+    [2500, "wrap-redraw", time("wrap on, redraw")],
+    [4300, "wrap-wide", time("wrap on, wide", true)],
+    [6100, "off", set({ codeWrap: false })],
+    [8600, "off-redraw", time("wrap off, redraw")],
+    [10400, "off-wide", time("wrap off, wide", true)],
+  ]),
+};
