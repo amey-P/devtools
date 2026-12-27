@@ -12,6 +12,7 @@ import { KIND_LABEL, NOTE_KINDS, blockText, choiceBlock, noteCard, outcomeCard, 
 import { fileLabel } from "./feedback.js";
 import { iconOf, isDoc } from "./inbox-core.js";
 import { btn, icon, rail, stopPress, tint } from "./kit.js";
+import { guess, holdRow, isShort, reveal } from "./near.js";
 import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
 import { ago, agentNameOf, clip, plural } from "./util.js";
 
@@ -50,15 +51,15 @@ export function renderDetail(d, t, { narrow = false, focused = false } = {}) {
   const px = narrow ? 16 : 20;
   const banners = [renderBanner(d, page, t, px), renderUnsaved(d, page, t, px)].filter(Boolean), footer = renderFooter(d, page, t, px);
   const rows = renderBody(d, page, t, narrow);
-  page.heights.length = rows.length;
+  const { near } = page, list = pickRows(d, page, rows);
   return root
     .child(renderHeader(d, page, t, px, narrow, focused))
     .children(banners)
     .child(div().id("dt-body").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(d.scroll)
       // scroll_to_item(0) goes here: revealing a taller first child could stop at its end.
-      .child(div().h(1))
-      .children(rows.map((row, i) => div().id(`dt-row-${page.serial}-${i}`).w_full().min_w(0).px(px)
-        .on_size_change((s) => { page.heights[i] = s.height / (Number(settings().zoom) || 1); }).child(row)))
+      .when(!near.whole, (el) => el.on_scroll_wheel((_e, cx) => d.scrolled(cx)))
+      .children(list((row, i) => div().id(`dt-row-${page.serial}-${i}`).w_full().min_w(0).px(px)
+        .on_size_change((s) => { near.sized(near.keys[i], s.height / (Number(settings().zoom) || 1)); }).child(typeof row === "function" ? row() : row)))
       .child(div().h(24)))
     .when(!!footer, (el) => el.child(footer));
 }
@@ -113,7 +114,36 @@ function renderBanner(d, page, t, px) {
       } }))));
 }
 
-/** The scroll area's rows. @param {Detail} d @param {Page} page @param {Theme} t @param {boolean} narrow @returns {Element[]} */
+/** Which of the scroll area's rows are drawn (near.js), and where it scrolls. @param {Detail} d @param {Page} page
+ *  @param {(Element | (() => Element))[]} rows @returns {(draw: (row: Element | (() => Element), i: number) => Element) => Element[]} its children, without the space at the end */
+function pickRows(d, page, rows) {
+  const { near, blocks } = page, y = d.scroll.offset().y, view = d.scroll.viewport_size().height;
+  const heads = rows.filter((row) => typeof row !== "function").length, from = blocks.length - (rows.length - heads);
+  if (page.laid !== blocks) {
+    page.short = isShort(blocks);
+    if (!page.short) near.replace(blocks.map((b) => b.src), page.laid.map((b) => b.src),
+      blocks.map((b) => guess(b, (d.width || 600) - 40 - b.level * 20, d.cfg?.ui?.textSize || TYPE.read)));
+    page.laid = blocks;
+    page.pressed = -1;
+  }
+  // What is above the blocks (a title, an outcome, notes) is always drawn; a block's key is its number.
+  const keys = rows.map((_row, i) => (i < heads ? `h${i}` : i - heads + from));
+  // As step() asks: child 0 is a 1px line, and row i is child i + 1 of a text that is drawn whole.
+  const goal = page.goal;
+  page.goal = null;
+  const { pieces, hold } = near.pick({ keys, y: y - 1, view, whole: page.short, stamp: `${d.width} ${JSON.stringify(d.cfg?.ui)}`,
+    at: goal === null ? null : keys[Math.min(rows.length - 1, Math.max(0, goal - 1))], keep: [...keys.slice(0, heads), page.pressed] });
+  const drawnAt = (/** @type {number} */ row) => 1 + pieces.findIndex((p) => "row" in p && p.row === row);
+  return (draw) => {
+    // scroll_to_item(0) goes to the line: revealing a taller first child could stop at its end.
+    const list = [div().h(1), ...pieces.map((p) => ("gap" in p ? div().flex_none().h(p.gap) : draw(rows[p.row], p.row)))];
+    if (goal !== null) reveal(d.scroll, goal === 0 ? 0 : goal > rows.length ? list.length : drawnAt(goal - 1));
+    else if (hold) holdRow(d.scroll, near, list, drawnAt(keys.indexOf(hold.row)), hold, view, 24);
+    return list;
+  };
+}
+
+/** The scroll area's rows; a block's is a function, called when it is drawn. @param {Detail} d @param {Page} page @param {Theme} t @param {boolean} narrow @returns {(Element | (() => Element))[]} */
 function renderBody(d, page, t, narrow) {
   const r = roles(t), { item, form, blocks } = page;
   /** @param {string} s */
@@ -144,7 +174,7 @@ function renderBody(d, page, t, narrow) {
   const size = d.cfg?.ui?.textSize > 0 ? d.cfg.ui.textSize : TYPE.read;
   // A document that opens with its own title has just been given one, here or by its row.
   const from = blocks[0].kind === "heading" && plain(blocks[0].src).trim() === title.trim() ? 1 : 0;
-  return [...rows, ...blocks.slice(from, page.limit).map((b, i) => renderBlock(d, b, i + from, i === 0, page, t).text_size(size))];
+  return [...rows, ...blocks.slice(from).map((b, i) => () => renderBlock(d, b, i + from, i === 0, page, t).text_size(size))];
 }
 
 /** @param {Detail} d @param {string} error @param {Theme} t @returns {Element} */
@@ -165,7 +195,7 @@ function renderBlock(d, b, i, first, page, t) {
     // A ```choice block is answered in the full review.
     .child(b.kind === "choice" ? choiceBlock(`dt-chip-${i}`, b, t, { sz: d.sz,
       picked: page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [] })
-      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, code: d.code, cfg: d.cfg, onPress: (cx) => pressText(d, cx) }));
+      : blockText(`dt-${page.serial}-${i}`, b, t, { file: page.item.req.file, code: d.code, cfg: d.cfg, onPress: (cx) => { page.pressed = i; pressText(d, cx); } }));
 }
 
 /** @param {Detail} d @param {Annotation} a @param {QueueItem} item @param {Theme} t @returns {Element} */

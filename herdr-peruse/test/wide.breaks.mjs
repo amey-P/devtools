@@ -3,12 +3,12 @@
 /** [what breaks, part of the name of the test that catches it, ...[file, text, replacement]] */
 export default [
   ["nothing eases", "width eases", ["reader-view.js", '"width", WIDEN)', '"width", { duration: 0, easing: "ease-out" })']],
-  ["the place isn't held", "width eases", ["reader-view.js", "if (v.held) holdPlace(v, rowList);", ""]],
-  ["only the block is kept, not how far into it", "width eases", ["reader-view.js", "Math.round(part * (v.heights[row] ?? 0))", "0"]],
-  ["the place slips in a code block", "middle of a code block", ["reader-view.js", "Math.round(part * (v.heights[row] ?? 0))", "0"]],
-  ["the place slips after code blocks", "text after one", ["reader-view.js", "if (v.held) holdPlace(v, rowList);", ""]],
-  ["the hold goes past the end", "near the end", ["reader-view.js", "Math.min(v.viewHeight, below)", "v.viewHeight"]],
-  ["scrolling is fought", "own scrolling", ["reader-view.js", ".on_scroll_wheel(() => { v.held = null; })", ".on_scroll_wheel(() => {})"]],
+  ["the place isn't held", "width eases", ["reader-view.js", "else if (v.held) holdRow(", "else if (false) holdRow("]],
+  ["only the block is kept, not how far into it", "width eases", ["reader-view.js", "Math.round(v.held.part * (near.heights[v.held.row] ?? 0))", "0"]],
+  ["the place slips in a code block", "middle of a code block", ["reader-view.js", "Math.round(v.held.part * (near.heights[v.held.row] ?? 0))", "0"]],
+  ["the place slips after code blocks", "text after one", ["reader-view.js", "else if (v.held) holdRow(", "else if (false) holdRow("]],
+  ["the hold goes past the end", "near the end", ["near.js", "Math.min(view, below)", "view"]],
+  ["scrolling is fought", "own scrolling", ["reader-view.js", ".on_scroll_wheel((_e, cx) => { v.held = null; v.scrolled(cx); })", ".on_scroll_wheel(() => {})"]],
   ["reduced motion ignored", "reduced motion", ["wide.js", "const time = !m.reduced && ", "const time = "]],
   ["no command", "the command", ["reader.js", 'else if (c === "wide") this.toggleWide(cx);', ""]],
   ["it doesn't wait", "in a pane it waits", ["reader.js", "!this.canWiden || this.wideWaits || this.moving", "!this.canWiden || this.moving"]],

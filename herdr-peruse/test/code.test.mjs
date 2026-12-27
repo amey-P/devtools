@@ -260,12 +260,12 @@ test("but not from a note being written", () => reviewOf(DOC, async (r) => {
   assert.equal(r.host.state.keyboard, "note");
 }));
 
-test("a long code file gets its editors a few at a time", () => reviewOf("", async (r) => {
+test("a file with much code gets its editors a few at a time", () => reviewOf("", async (r) => {
   const sizes = [];
   r.host.refuse = () => sizes.push(r.host.state.now);
-  await r.write("docs/x.md", Array.from({ length: 70 }, (_, i) => "```js\n" + i + "\n```").join("\n\n") + "\n");
+  await r.write("docs/x.md", Array.from({ length: 55 }, (_, i) => "```js\n" + i + "\n```").join("\n\n") + "\n");
   const per = Object.values(sizes.reduce((o, t) => ({ ...o, [t]: (o[t] ?? 0) + 1 }), {}));
-  assert.deepEqual(per, [30, 30, 10]);
+  assert.deepEqual(per, [30, 25]);
 }));
 
 test("+ on the code size starts from the size in effect", () => settingsOf({ ui: { textSize: 18 } }, async ({ copy, host }) => {

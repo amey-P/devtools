@@ -49,7 +49,7 @@ async function layout(copy, /** @type {(id: string) => number} */ tall) {
     tops = Object.fromEntries(boxes.map((b) => [b.id, b.top - h.y]));
   };
   place();
-  for (const { node } of walk(copy.tree)) if (node.id?.startsWith("row-") && copy.view.reader.heights[node.id.slice(4)] !== tall(node.id)) await copy.send(node.id, "on_size_change", { width: 700, height: tall(node.id) });
+  for (const { node } of walk(copy.tree)) if (node.id?.startsWith("row-") && copy.view.reader.near.heights[node.id.slice(4)] !== tall(node.id)) await copy.send(node.id, "on_size_change", { width: 700, height: tall(node.id) });
   place();
   return tops;
 }

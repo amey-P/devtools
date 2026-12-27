@@ -4,6 +4,8 @@
 // #narrowWrap and #wideWrap (440, 1000) go through long code: every block's last line ends in END, just above the words "After …".
 // #narrowStill and #wideStill put the caret at the end of blocks, wrapped and not: only the caret may move, never the code.
 // #cost times 60 blocks of 30 lines; each still shows its numbers as the review's title.
+// #big (170 code blocks of 20 lines) and #bigText (2,000 paragraphs) go through a long document, timed the same way; the
+// block asked for is in view in each still. Herdr stops a draw whose JavaScript takes about 50 ms.
 // #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
 // same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
 // No imports: the lab copies this file alone into its dev mod.
@@ -215,30 +217,35 @@ export const wideStill = { ...at(1000, still), seed: seedLong };
 
 const COST_DOC = `# Cost\n\n${Array.from({ length: 60 }, (_, b) => block("js", Array.from({ length: 30 }, (_, i) =>
   `${"  ".repeat(i % 4)}const value${b}_${i} = compute(${i}, "some words", other);`.padEnd(60, "/")).join("\n"))).join("\n\n")}\n`;
-/** Redraws without a pause for 900 ms, then titles the review with what that took. `js`: the mod's own drawing. `frame`:
- *  from one draw to the next, so layout and painting too, and never less than the screen's own pace.
- *  @param {string} name @param {boolean} [toggles] goes wide and back meanwhile */
-const time = (name, toggles) => (/** @type {any} */ view, /** @type {any} */ cx) => {
-  const v = view.reader, render = view.render, until = Date.now() + 900;
-  /** @type {[number, number][]} */
+/** Redraws without a pause for `ms`, then titles the review with what that took. `js`: the mod's own drawing, on average and
+ *  at worst. `frame`: from one draw to the next, so layout and painting too, and never less than the screen's own pace.
+ *  `stopped`: draws that Herdr broke off.
+ *  @param {string} name @param {((v: any, cx: any) => unknown)[]} [acts] done meanwhile, 450 ms apart @param {number} [ms] */
+const time = (name, acts = [], ms = 900) => (/** @type {any} */ view, /** @type {any} */ cx) => {
+  const v = view.reader, render = view.render, until = Date.now() + ms;
+  /** @type {{ from: number, js: number | null }[]} */
   const drawn = [];
   view.render = (/** @type {any} */ cx) => {
-    const from = Date.now();
-    try { return render.call(view, cx); } finally { drawn.push([from, Date.now()]); }
+    const d = { from: Date.now(), js: /** @type {number | null} */ (null) };
+    drawn.push(d);
+    const el = render.call(view, cx);
+    d.js = Date.now() - d.from;
+    return el;
   };
   const tick = (/** @type {any} */ cx) => {
     if (Date.now() < until) cx.timer.after(4, tick);
     else {
       view.render = render;
-      const js = drawn.reduce((n, [a, b]) => n + b - a, 0) / drawn.length;
-      const frames = drawn.slice(1).map(([a], i) => a - /** @type {[number, number]} */ (drawn[i])[0]).sort((a, b) => a - b);
-      v.req.title = `${name}: js ${js.toFixed(1)} ms, frame ${frames[frames.length >> 1]} ms, worst ${frames.at(-1)} ms, ${drawn.length} draws`;
+      const js = drawn.flatMap((d) => d.js ?? []), frames = drawn.slice(1).map((d, i) => d.from - /** @type {{ from: number }} */ (drawn[i]).from).sort((a, b) => a - b);
+      const says = `${name}: js ${(js.reduce((n, x) => n + x, 0) / js.length).toFixed(1)}, worst ${Math.max(...js)}; frame ${frames[frames.length >> 1]}, worst ${frames.at(-1)} ms; ${drawn.length} draws, ${drawn.length - js.length} stopped`;
+      if (v.req) v.req.title = says;
     }
     cx.notify();
   };
   tick(cx);
-  if (toggles) for (const ms of [0, 450]) cx.timer.after(ms, (/** @type {any} */ cx) => v.toggleWide(cx));
+  acts.forEach((act, i) => cx.timer.after(i * 450, (/** @type {any} */ cx) => act(v, cx)));
 };
+const toggle = (/** @type {any} */ v, /** @type {any} */ cx) => v.toggleWide(cx);
 export const cost = {
   size: { width: 1200, height: 800 }, props: { id: "rv-code", gentle: true },
   seed: (/** @type {{ write: (path: string, value: unknown) => unknown }} */ files) => { files.write(`${SPOOL}/config.json`, {}); return request(files, COST_DOC); },
@@ -246,10 +253,36 @@ export const cost = {
     // As in a pane: a floating window goes wide by opening another, which the lab doesn't allow.
     [0, "open", (view, cx) => { view.reader.floating = false; view.reader.side = "0"; cx.notify(); }],
     [2500, "wrap-redraw", time("wrap on, redraw")],
-    [4300, "wrap-wide", time("wrap on, wide", true)],
+    [4300, "wrap-wide", time("wrap on, wide", [toggle, toggle])],
     [6100, "off", set({ codeWrap: false })],
     [8600, "off-redraw", time("wrap off, redraw")],
-    [10400, "off-wide", time("wrap off, wide", true)],
+    [10400, "off-wide", time("wrap off, wide", [toggle, toggle])],
     [12200, "done", () => {}], // the last step's still comes after 500 ms, before a timing is in
   ]),
 };
+
+/** A long document gone through. A note is on the block three quarters down. @param {string[]} blocks */
+const through = (blocks) => {
+  const noted = Math.floor(blocks.length * 0.75);
+  const show = (/** @type {number} */ i) => (/** @type {any} */ v, /** @type {any} */ cx) => { v.reveal(i); cx.notify(); };
+  return {
+    size: { width: 1200, height: 800 }, props: { id: "rv-code", gentle: true },
+    seed: (/** @type {{ write: (path: string, value: unknown) => unknown }} */ files) => {
+      files.write(`${SPOOL}/config.json`, {});
+      files.write(`${SPOOL}/rv-code/draft.json`, [{ id: "n1", block: noted, type: "comment", quote: blocks[noted], text: "The note jumped to.", created: Date.now() }]);
+      return request(files, `${blocks.join("\n\n")}\n`);
+    },
+    steps: /** @type {Steps} */ ([
+      [0, "open", (view, cx, files) => { view.reader.floating = false; view.reader.side = "0"; time("open", [], 1400)(view, cx, files); }],
+      [2000, "middle", time("middle", [show(blocks.length >> 1)])],
+      [3700, "end", time("end", [show(blocks.length - 1)])],
+      [5400, "up", time("up", [show((blocks.length >> 1) + 5), show(blocks.length >> 2)])],
+      [7100, "wide", time("wide and back", [toggle, toggle])],
+      [8800, "note", time("to a note", [(v, cx) => v.openNote(v.anns[0], cx)])],
+      [10500, "done", () => {}],
+    ]),
+  };
+};
+export const big = through(Array.from({ length: 170 }, (_, b) => block("js", Array.from({ length: 20 }, (_, i) =>
+  `${"  ".repeat(i % 4)}const value${b}_${i} = compute(${i}, "some words", ${i % 7 ? "other" : `"${WORDS}"`});`).join("\n"))));
+export const bigText = through(Array.from({ length: 2000 }, (_, i) => `Paragraph ${i}: ${WORDS.repeat(1 + (i * 7) % 4)}`.trimEnd()));
