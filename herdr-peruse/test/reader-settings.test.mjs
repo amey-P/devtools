@@ -44,6 +44,64 @@ review("the review's own ✕ saves what was typed in its settings, before the wi
   assert.deepEqual(host.did.closed, ["o"]);
 });
 
+/** Holds up the first call of this kind on a path that ends so; returns what lets it go. */
+const hold = (host, call, end) => {
+  let go = () => {}, first = true;
+  host.state.onFile = (k, path) => { if (first && k === call && path.endsWith(end)) { first = false; return new Promise((r) => { go = () => r(undefined); }); } };
+  return () => go();
+};
+const type = async (host, copy, value) => {
+  const win = copy.view.reader.settings;
+  win.inputs[WIDTH].set_value(value);
+  copy.within(win.inputs[WIDTH].handlers.change, {}, copy.cx);
+  await host.settle();
+};
+
+for (const via of ["with the settings open", "back at the document"]) review(`A4: ✕ waits for a save that is slow from its first read (${via})`, FLOAT, async (host, copy) => {
+  await type(host, copy, "937");
+  const go = hold(host, "readFile", "config.defaults.json");
+  if (via !== "with the settings open") { await copy.click("st-back"); await host.advance(20); }
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual(host.did.closed, []);
+  go();
+  await host.advance(1000);
+  assert.deepEqual([saved(host), host.did.closed, copy.gone], [937, ["o"], true]);
+});
+
+review("A4: a slow save from an earlier visit to the settings can't undo a later one", {}, async (host, copy) => {
+  await type(host, copy, "940");
+  const go = hold(host, "writeFile", "config.json");
+  await copy.click("st-back");
+  await copy.click("pr-settings");
+  await host.advance(500);
+  assert.ok(!copy.view.reader.settings.loaded, "it waits to read what is being written");
+  go();
+  await host.advance(500);
+  assert.equal(copy.view.reader.settings.inputs[WIDTH].value(), "940");
+  await type(host, copy, "970");
+  await copy.click("st-back");
+  await host.advance(20);
+  assert.equal(saved(host), 970);
+});
+
+test("A4: a wider window waits for the settings to be written", async () => {
+  const { host, copy } = await openReader({ props: FLOAT, before: events });
+  try {
+    await copy.click("pr-settings");
+    await host.advance(500);
+    await type(host, copy, "940");
+    const go = hold(host, "writeFile", "config.json");
+    await copy.click("st-back");
+    await copy.click("pr-wide");
+    await host.advance(100);
+    assert.equal(host.did.opened.length, 0);
+    go();
+    await host.advance(100);
+    assert.deepEqual([saved(host), host.did.opened.length > 0], [940, true]);
+  } finally { host.close(); }
+});
+
 /** Whether the view's close() is over only once the settings are written. */
 async function waits(host, copy) {
   let write = () => {}, over = false;

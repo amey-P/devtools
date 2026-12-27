@@ -170,7 +170,7 @@ function renderHeader(v, t) {
       .when(primary.length > 0 && !v.settings, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
         .child(h_flex().flex_none().gap(8).items_center().children(primary)))
       .when(v.floating, (el) => el.child(div().w(4)).child(btn("pr-close", t, { ic: "x",
-        tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => v.later() }))));
+        tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: (cx) => v.later(cx) }))));
 }
 
 /** Request changes · Approve, by state:

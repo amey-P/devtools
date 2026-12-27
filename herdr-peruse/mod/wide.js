@@ -3,7 +3,6 @@
 /** @import { Block } from "./types"
  *  @import { AsyncContext, Context } from "gpui-kit"
  *  @import { Reader } from "./reader.js" */
-import * as fs from "fs/promises";
 import { motionNow } from "./kit.js";
 import { fileKey, openReviewWindow, openWindow, replyKey } from "./spool.js";
 
@@ -50,11 +49,9 @@ export function fills(v) { return !v.floating && !v.wide && v.docWidth > 0 && v.
 /** Opens the window that replaces this one. False when the review moved on while its notes were being saved.
  *  @param {Reader} v @returns {Promise<boolean>} */
 export async function reopen(v) {
-  // The next window reads the notes from the draft, so they must be there first.
-  for (let saved = null; saved !== v.anns;) {
-    saved = v.anns;
-    await fs.writeFile(`${v.dir}/draft.json`, JSON.stringify(saved));
-  }
+  // The next window reads the notes and the settings from disk, so they must be there first.
+  const why = await v.saved();
+  if (why) throw new Error(`your notes couldn't be saved first (${why})`);
   if (!v.canWiden || v.wideWaits) return false;
   const from = carried(v), at = { pane: v.pane, tab: v.tab };
   v.replaced = true; // Herdr may close this one before the call returns

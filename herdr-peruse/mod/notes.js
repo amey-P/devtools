@@ -21,6 +21,48 @@ export const editNote = (notes, id, change) => notes.map((a) => (a.id === id ? {
 /** @param {Annotation[]} notes @param {string} id @returns {Annotation[]} */
 export const removeNote = (notes, id) => notes.filter((a) => a.id !== id);
 
+/** What tells one note from another: two windows may both have given out the same id. @param {Annotation} a */
+const keyOf = (a) => (a.type === "choice" ? `choice ${a.block} ${a.question}` : `${a.id} ${a.created}`);
+/** @param {Annotation} a */
+const changedAt = (a) => a.edited ?? a.created ?? 0;
+/** @param {unknown} a @param {unknown} b */
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Two windows' notes on one review, joined note by note: what `mine` changed since `base` (what this window last read or
+ *  wrote), over `theirs` (what is on disk now). Changed in both, the newer edit wins; deleted here, it stays deleted.
+ *  @param {Annotation[] | null} base @param {Annotation[] | null} mine @param {Annotation[] | null} theirs @returns {Annotation[]} */
+export function mergeNotes(base, mine, theirs) {
+  const [was, here, there] = [base, mine, theirs].map((list) => new Map((list ?? []).map((a) => [keyOf(a), a])));
+  /** @type {Annotation[]} */
+  const out = [];
+  for (const [k, t] of there) {
+    const m = here.get(k), b = was.get(k);
+    if (m) out.push(same(m, b) || (!same(t, b) && changedAt(t) > changedAt(m)) ? t : m);
+    else if (!b) out.push(t);
+  }
+  let last = Math.max(lastId([...here.values()]), lastId([...there.values()]));
+  for (const [k, m] of here) {
+    const b = was.get(k);
+    if (there.has(k) || (b && changedAt(m) <= changedAt(b))) continue; // the second: deleted there
+    out.push(out.some((a) => a.id === m.id) ? { ...m, id: `n${++last}` } : m);
+  }
+  return out;
+}
+
+/** The id that note `id` of `notes` has in `next`, the same notes merged. @param {Annotation[]} notes @param {string | null} id @param {Annotation[]} next */
+export function idIn(notes, id, next) {
+  const was = notes.find((a) => a.id === id);
+  if (!was || next.some((a) => keyOf(a) === keyOf(was))) return id;
+  return next.find((a) => a.created === was.created && a.text === was.text)?.id ?? id;
+}
+
+/** The notes left once `sent` have gone: those written, or changed, since. @param {Annotation[]} notes @param {Annotation[]} sent */
+export function unsent(notes, sent) {
+  const said = (/** @type {Annotation} */ { type, quote, text, picked }) => JSON.stringify([type, quote, text, picked]);
+  const gone = new Map(sent.map((a) => [keyOf(a), said(a)]));
+  return notes.filter((a) => gone.get(keyOf(a)) !== said(a));
+}
+
 /** A click on option `label` of the ```choice block `b`, the `i`th: one pick per block (several when it's `choice
  *  multi`), and picking it again takes it back. The picks are one note; with none left it goes.
  *  @param {Annotation[]} notes @param {Block} b @param {number} i @param {string} label
@@ -33,7 +75,7 @@ export function pickOption(notes, b, i, label, fresh) {
   if (again) had.delete(label); else had.add(label);
   const picked = b.options.map((o) => o.label).filter((l) => had.has(l)), text = picked.join(", ");
   if (!picked.length) return notes.filter((a) => a !== prev);
-  if (prev) return notes.map((a) => (a === prev ? { ...a, picked, text, quote: b.src } : a));
+  if (prev) return notes.map((a) => (a === prev ? { ...a, picked, text, quote: b.src, edited: fresh.created } : a));
   return [...notes, { id: fresh.id, block: i, type: "choice", quote: b.src, question: b.question, picked, text, created: fresh.created }];
 }
 

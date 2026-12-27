@@ -1,0 +1,211 @@
+// What a review saves, and when: its draft (mod/draft.js, notes.js mergeNotes) through slow, failing and competing writes,
+// and through its window really going (the test host cancels whatever a closed copy still waits for).
+//   node --test herdr-peruse/test/draft.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { readdirSync } from "node:fs";
+import { mergeNotes, unsent } from "../mod/notes.js";
+import { AGENT, QS, notes, openReader } from "./reader.scenario.js";
+
+const DIR = "data/peruse/rv-a", DRAFT = `${DIR}/draft.json`, KEY = "peruse-term1", FLOAT = { float: true, overlay: "o" };
+const review = (name, o, body) => test(name, async () => {
+  const r = await openReader(o);
+  try { await body(r, r.copy, r.host); } finally { r.host.close(); }
+});
+const draft = (host) => ({ "draft.json": notes(host) });
+const doc = (more = {}) => (h) => ({ kind: "doc", mode: "send", target: "term1", file: h.at("docs/plan.md"), ...more });
+const texts = (r) => r.read("draft.json")?.map((a) => a.text);
+const note = (id, text, created, more = {}) => ({ id, block: null, type: "general", text, created, ...more });
+
+/** Starts a global note. */
+async function begin(copy, text) {
+  await copy.click("pr-general");
+  copy.view.reader.editing.state.set_value(text);
+}
+const write = async (copy, text) => { await begin(copy, text); await copy.click("pr-e-save"); };
+/** Holds up the first call of this kind on a path that ends so; returns what lets it go. */
+function hold(host, call, end) {
+  let go = () => {}, first = true;
+  host.state.onFile = (k, path) => { if (first && k === call && path.endsWith(end)) { first = false; return new Promise((r) => { go = () => r(undefined); }); } };
+  return () => go();
+}
+const failing = (host, end) => { host.state.onFile = (k, path) => { if (k === "writeFile" && path.endsWith(end)) return Promise.reject(new Error("disk full")); }; };
+
+test("two windows' notes: each side's changes stay, the newer edit wins, a deletion stays", () => {
+  const [a, b, c] = [note("n1", "a", 1), note("n2", "b", 2), note("n3", "c", 3)];
+  const at = (n, text, edited) => ({ ...n, text, edited });
+  const got = (...x) => mergeNotes(...x).map((n) => [n.id, n.text]);
+  assert.deepEqual(got([a], [a, b], [a, c]), [["n1", "a"], ["n3", "c"], ["n2", "b"]]);
+  assert.deepEqual(got([a], [at(a, "mine", 10)], [at(a, "theirs", 11)]), [["n1", "theirs"]]);
+  assert.deepEqual(got([a], [at(a, "mine", 12)], [at(a, "theirs", 11)]), [["n1", "mine"]]);
+  assert.deepEqual(got([a, b], [b], [at(a, "theirs", 11), b]), [["n2", "b"]], "deleted here");
+  assert.deepEqual(got([a, b], [a, b], [b]), [["n2", "b"]], "deleted there");
+  assert.deepEqual(got([a, b], [at(a, "mine", 12), b], [b]), [["n2", "b"], ["n1", "mine"]], "changed here since");
+  assert.deepEqual(got([a], [a, note("n2", "mine", 5)], [a, note("n2", "theirs", 6)]), [["n1", "a"], ["n2", "theirs"], ["n3", "mine"]], "one id given out twice");
+  assert.deepEqual(unsent([at(a, "new", 9), { ...b, block: 4 }, c], [a, b]).map((n) => n.text), ["new", "c"], "a note that only moved has gone");
+});
+
+review("A2: going wide from an untouched window leaves what another one saved", { props: FLOAT, name: KEY, mounts: () => true }, async (r, copy, host) => {
+  host.state.deaf = true;
+  host.write(DRAFT, [note("n1", "From the other window", 5)]);
+  await copy.click("pr-wide");
+  await host.advance(50);
+  assert.deepEqual(texts(r), ["From the other window"]);
+  assert.deepEqual(host.copy.view.reader.anns.map((a) => a.text), ["From the other window"]);
+});
+
+review("A2: a change goes over what another window saved, and shows it; one saved later comes in by itself", {}, async (r, copy, host) => {
+  host.state.deaf = true;
+  host.write(DRAFT, [note("n1", "Theirs", 5)]);
+  await write(copy, "Mine");
+  await host.advance(20);
+  assert.deepEqual(texts(r), ["Theirs", "Mine"]);
+  assert.deepEqual(copy.view.reader.anns.map((a) => [a.id, a.text]), [["n1", "Theirs"], ["n2", "Mine"]]);
+  host.state.deaf = false;
+  host.write(DRAFT, [...r.read("draft.json"), note("n3", "Later", 6)]);
+  await host.advance(20);
+  assert.equal(copy.view.reader.anns.length, 3);
+});
+
+for (const [name, bad] of [["isn't JSON", "{ half"], ["isn't a list of notes", '{"choice":{}}']])
+  review(`A2: a draft that ${name} is left alone, and kept in a copy once there is something to save`, { props: FLOAT, files: { "draft.json": bad } }, async (r, copy, host) => {
+    assert.match(host.did.notes[0].body, /can't be read/);
+    await copy.click("pr-wide");
+    await host.advance(20);
+    assert.equal(host.read(DRAFT), bad);
+    copy.view.reader.replaced = copy.view.reader.moving = false; // this host opened nothing in its place
+    copy.draw();
+    await write(copy, "New");
+    await host.advance(20);
+    assert.deepEqual(texts(r), ["New"]);
+    const kept = readdirSync(host.at(DIR)).filter((f) => /^draft-\d+\.json$/.test(f));
+    assert.deepEqual([kept.length, host.read(`${DIR}/${kept[0]}`), host.did.notes.length], [1, bad, 1], "said once");
+  });
+
+let refuse = false;
+const reading = { readTextFile: async (path) => { if (refuse && /draft\.json$|notes\.md$/.test(path)) throw new Error("EIO"); return readFile(path, "utf8").catch(() => null); } };
+review("A2: a draft that can't be read is never written over", { files: draft, herdr: reading }, async (r, copy, host) => {
+  refuse = true;
+  const was = host.read(DRAFT);
+  try { await write(copy, "Mine"); await host.advance(20); } finally { refuse = false; }
+  assert.equal(host.read(DRAFT), was);
+  assert.match(host.did.notes.at(-1).body, /Couldn't save your notes: EIO/);
+  await write(copy, "More");
+  await host.advance(20);
+  assert.deepEqual(texts(r).slice(-2), ["Mine", "More"], "the next change brings it along");
+});
+
+review("A3: a slow save can't land after a newer one: going wide waits for both", { props: FLOAT, name: KEY, mounts: () => true }, async (r, copy, host) => {
+  const go = hold(host, "writeFile", "draft.json");
+  await write(copy, "A");
+  await write(copy, "B");
+  await copy.click("pr-wide");
+  assert.equal(host.did.opened.length, 0);
+  go();
+  await host.advance(50);
+  assert.deepEqual([texts(r), host.copy.view.reader.anns.map((a) => a.text)], [["A", "B"], ["A", "B"]]);
+});
+
+review("A3: when the notes can't be saved, it says so once and doesn't go wide", { props: FLOAT }, async (_r, copy, host) => {
+  failing(host, "draft.json");
+  await write(copy, "A");
+  await write(copy, "B");
+  assert.equal(host.did.notes.length, 1);
+  await copy.click("pr-wide");
+  await host.advance(20);
+  assert.match(host.did.notes.at(-1).body, /couldn't be saved first \(disk full\)/);
+  assert.deepEqual([host.did.opened, copy.view.reader.moving], [[], false]);
+});
+
+review("A5: what is written or changed while notes are being sent stays for the next round", { req: doc(), files: draft, herdr: { exec: () => new Promise((r) => { sent = () => r({ code: 0, stdout: "", stderr: "" }); }) } }, async (r, copy, host) => {
+  await copy.click("pr-send");
+  await write(copy, "Too late");
+  await copy.click("note-n6");
+  copy.view.reader.editing.state.set_value("Much too fast.");
+  await copy.click("pr-e-save");
+  sent();
+  await host.advance(20);
+  assert.equal(r.read("sent.json").count, 9);
+  assert.deepEqual(texts(r), ["Much too fast.", "Too late"]);
+});
+let sent = () => {};
+
+review("A5: the same for notes saved beside the file", { req: doc({ target: null }), agents: [], files: draft }, async (r, copy, host) => {
+  const go = hold(host, "writeFile", ".notes.md");
+  await copy.click("pr-send");
+  await write(copy, "Too late");
+  go();
+  await host.advance(20);
+  assert.deepEqual([r.read("sent.json").count, texts(r)], [9, ["Too late"]]);
+});
+
+const NOTES = "docs/plan.md.notes.md", BESIDE = { req: doc({ target: null }), agents: [], files: draft };
+review("A6: a notes file that can't be read is not taken for an empty one", { ...BESIDE, herdr: reading }, async (r, copy, host) => {
+  host.write(NOTES, "Earlier notes");
+  refuse = true;
+  try { await copy.click("pr-send"); await host.advance(20); } finally { refuse = false; }
+  assert.deepEqual([host.read(NOTES), r.read("draft.json").length], ["Earlier notes", 9]);
+  assert.match(host.did.notes.at(-1).body, /Could not save the notes: EIO/);
+});
+let adds = () => {};
+const adding = { readTextFile: async (path) => { const text = await readFile(path, "utf8").catch(() => null); if (path.endsWith("notes.md")) adds(); return text; } };
+review("A6: what is added to the notes file between reading and writing it stays", { ...BESIDE, herdr: adding }, async (_r, copy, host) => {
+  host.write(NOTES, "Earlier notes");
+  adds = () => { adds = () => {}; host.write(NOTES, "Earlier notes\n\nAdded just now"); };
+  await copy.click("pr-send");
+  await host.advance(20);
+  assert.match(host.read(NOTES), /^Earlier notes\n\nAdded just now\n\n## /);
+});
+
+const CHOICE = { req: { kind: "choice", questions: QS }, props: FLOAT };
+const picks = (r) => r.read("draft.json")?.choice.picks;
+review("A7: ✕ on a form waits for a slow save, and only then says it is saved", CHOICE, async (r, copy, host) => {
+  const go = hold(host, "writeFile", "draft.json");
+  await copy.click("cho-0-0");
+  await copy.click("cho-1-0");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, host.did.notes], [[], []]);
+  go();
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, picks(r), host.did.notes.map((n) => n.title)], [["o"], [[0], [0]], ["Saved for later"]]);
+});
+review("A7: a form that can't be saved stays open, and closes when told again", CHOICE, async (_r, copy, host) => {
+  failing(host, "draft.json");
+  await copy.click("cho-0-0");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, copy.view.reader.choice.answered], [[], 1]);
+  assert.match(host.did.notes.at(-1).body, /couldn't be saved: disk full/);
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, host.did.notes.some((n) => n.title === "Saved for later")], [["o"], false]);
+});
+
+review("Opus 1: ✕ keeps the note being written, new or changed; Esc doesn't", { props: FLOAT, files: draft }, async (r, copy, host) => {
+  await copy.click("note-n6");
+  copy.view.reader.editing.state.set_value("Never mind");
+  await copy.key("escape");
+  assert.equal(copy.view.reader.anns.find((a) => a.id === "n6").text, "Too fast.");
+  await copy.click("note-n6");
+  copy.view.reader.editing.state.set_value("Slower");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, texts(r)[5]], [["o"], "Slower"]);
+});
+for (const how of ["at once", "while an earlier save is on its way"]) review(`Opus 1: a split that Herdr closes keeps the note being written (${how})`, {}, async (r, copy, host) => {
+  // The window goes for good: nothing it waits for comes back.
+  if (how !== "at once") { await write(copy, "First"); copy.view.reader.draft.look(); }
+  await begin(copy, "Half a no");
+  copy.close();
+  await host.settle();
+  assert.equal(texts(r).at(-1), "Half a no");
+});
+review("a window that closes with nothing changed writes nothing", { files: draft }, async (_r, copy, host) => {
+  host.state.deaf = true;
+  host.write(DRAFT, []);
+  copy.close();
+  await host.settle();
+  assert.equal(host.read(DRAFT), "[]");
+});

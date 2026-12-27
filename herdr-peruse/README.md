@@ -92,8 +92,9 @@ The header names the agent that asked for
 the review and where it lives (`from Claude Code · space › tab`). Click that to jump to the agent.
 
 **Later, not now.** ✕ or Esc closes the window but keeps the review: the agent keeps waiting (the Claude hook allows
-4 days) and your notes stay. **Dismiss** (in the Approve ▾ menu) is the old close: the agent stops waiting and falls
-back to its own prompt (Claude's plan dialog, for example).
+4 days) and your notes stay, with ✕ also the one you are writing (Esc in its editor cancels it). **Dismiss** (in the
+Approve ▾ menu) is the old close: the agent stops waiting and falls back to its own prompt (Claude's plan dialog, for
+example).
 
 **Approve follows your notes.** With no annotations, **Approve** is the main button (⌘⇧↵) and *Request changes*
 stays quiet (it starts a global comment). Once you've annotated, *Request changes* leads (⌘↵) and Approve becomes

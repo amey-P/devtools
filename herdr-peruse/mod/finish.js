@@ -4,9 +4,10 @@
  *  @import { AsyncContext, Context } from "gpui-kit"
  *  @import { Reader } from "./reader.js" */
 import * as fs from "fs/promises";
-import { agents, exec, home, notify, writeTextFile } from "herdr";
+import { agents, exec, home, notify, readTextFile, writeTextFile } from "herdr";
 import { toMarkdown } from "./feedback.js";
 import { notesFraming } from "./framing.js";
+import { unsent } from "./notes.js";
 import { base } from "./util.js";
 import { refreshStatus } from "./watch.js";
 
@@ -51,53 +52,52 @@ export function send(v, cx) {
     notify({ title: "Peruse", body: `${v.agentName} is waiting on a prompt. Answer it first, then send.`, level: "warning" });
     return;
   }
-  const md = v.feedback;
-  v.sending = true;
-  cx.notify();
-  cx.spawn(async (cx) => {
-    let r = null, err = null;
-    try { r = await exec("hc", ["send", to, md], { timeout: 120000 }); } catch (e) { err = e?.message ?? String(e); }
-    v.sending = false;
-    if (err || r?.code !== 0) {
-      notify({ title: "Peruse", body: `Could not send: ${err ?? (r?.stderr || r?.stdout || "hc send failed").trim()}`, level: "error" });
-      cx.notify();
-      return;
-    }
-    sentNotes(v, { at: Date.now(), md, to, count: v.anns.length }, cx);
+  round(v, cx, "send", async (md) => {
+    const r = await exec("hc", ["send", to, md], { timeout: 120000 });
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout || "hc send failed").trim());
+    return { to };
   });
 }
 
-/** The notes have gone: a fresh round. The sent card says so, so no toast.
- *  @param {Reader} v @param {SentRecord} sent @param {AsyncContext} cx */
-function sentNotes(v, sent, cx) {
-  v.lastSent = sent;
-  fs.writeFile(`${v.dir}/sent.json`, JSON.stringify(sent)).catch(() => {});
-  v.anns = [];
-  v.selected = null;
-  v.saveDraft();
-  cx.notify();
-}
-
-/** No agent to send to: append the notes to <file>.notes.md beside the file (no file: copy them), then start a
- *  fresh round, as a send does. @param {Reader} v @param {Context} cx */
-function saveNotes(v, cx) {
-  if (!v.anns.length || v.sending) return;
-  if (!v.file) { copyFeedback(v, cx); return; }
-  const md = v.feedback;
-  const to = `${v.file}.notes.md`;
+/** One round of notes goes out (`deliver`); then a fresh one starts, with what was written or changed meanwhile. The sent
+ *  card says so, so no toast. @param {Reader} v @param {Context} cx @param {string} what for "Could not …"
+ *  @param {(md: string) => Promise<{ to: string | null, savedTo?: string }>} deliver */
+function round(v, cx, what, deliver) {
   v.sending = true;
   cx.notify();
   cx.spawn(async (cx) => {
-    let prev = "";
-    try { prev = await fs.readFile(to, "utf8"); } catch {}
+    // First, with what another window wrote. Should it fail, sending is still the best that can happen to the notes.
+    await v.draft.save();
+    const notes = v.anns, md = v.feedback;
+    try {
+      if (!notes.length) return;
+      const where = await deliver(md);
+      v.lastSent = /** @type {SentRecord} */ ({ at: Date.now(), md, count: notes.length, ...where });
+      fs.writeFile(`${v.dir}/sent.json`, JSON.stringify(v.lastSent)).catch(() => {});
+      v.anns = unsent(v.anns, notes);
+      if (!v.anns.some((a) => a.id === v.selected)) v.selected = null;
+      v.draft.save();
+    } catch (e) { notify({ title: "Peruse", body: `Could not ${what}: ${e?.message ?? e}`, level: "error" }); }
+    finally { v.sending = false; cx.notify(); }
+  });
+}
+
+/** How often adding to the notes file starts over because the file changed under it. */
+const TRIES = 5;
+/** No agent to send to: append the notes to <file>.notes.md beside the file (no file: copy them), then start a
+ *  fresh round, as a send does. @param {Reader} v @param {Context} cx */
+function saveNotes(v, cx) {
+  if (!v.file) { copyFeedback(v, cx); return; }
+  const to = `${v.file}.notes.md`;
+  round(v, cx, "save the notes", async (md) => {
     const stamp = new Date().toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     const entry = `## ${stamp}\n\n${md.trim()}\n`;
-    let err = null;
-    try { await fs.writeFile(to, prev ? `${prev.replace(/\s*$/, "")}\n\n${entry}` : `# Notes on ${base(v.file)}\n\n${entry}`); }
-    catch (e) { err = e?.message ?? String(e); }
-    v.sending = false;
-    if (err) { notify({ title: "Peruse", body: `Could not save the notes: ${err}`, level: "error" }); cx.notify(); return; }
-    sentNotes(v, { at: Date.now(), md, to: null, count: v.anns.length, savedTo: to }, cx);
+    for (let tries = 1; ; tries++) {
+      const prev = await readTextFile(to); // null only when there is no such file
+      try { await writeTextFile(to, prev ? `${prev.replace(/\s*$/, "")}\n\n${entry}` : `# Notes on ${base(v.file)}\n\n${entry}`, prev); }
+      catch (e) { if (tries < TRIES) continue; throw e; }
+      return { to: null, savedTo: to };
+    }
   });
 }
 

@@ -29,19 +29,21 @@ import {
 import { splitBlocks } from "./blocks.js";
 import { ChoiceForm } from "./choice.js";
 import { CodeBlocks } from "./code.js";
-import { readConfig, scaler } from "./config.js";
+import { configWriter, readConfig, scaler } from "./config.js";
 import { asMarkdown, fileText, requestText, toBlocks } from "./content.js";
+import { draftWriter } from "./draft.js";
 import { toMarkdown } from "./feedback.js";
 import { framing } from "./framing.js";
 import { Appear, motionNow } from "./kit.js";
 import { safe, fileDraftDir, resolveDocLink, hopStack } from "./links.js";
 import { EXIT } from "./motion.js";
-import { addNote, editNote, holds, isRepeat, lastId, pickOption, reanchor, removeNote, saysSomething } from "./notes.js";
+import { addNote, editNote, holds, idIn, isRepeat, lastId, mergeNotes, pickOption, reanchor, removeNote, saysSomething } from "./notes.js";
 import { approve, clarify, deny, done, send, submitChoice } from "./finish.js";
+import { mergeDraft } from "./quick.js";
 import { Settings } from "./settings.js";
 import { openInboxAction, recordOwnPane, spool, writeMeta } from "./spool.js";
 import { agentNameOf, base, readJson, store } from "./util.js";
-import { refreshStatus, saveForm, watch } from "./watch.js";
+import { refreshStatus, watch } from "./watch.js";
 import { QUIET_MS, fills, reopen, settle, takeUp, widen } from "./wide.js";
 
 /** `~/…` → the home directory; null/undefined pass through. @param {string | null | undefined} f @returns {string | null | undefined} */
@@ -130,10 +132,11 @@ export class Reader {
     this.side = this.from ? this.from.side : store.get("side"); // "1" | "0" | null (null: open when wide)
     this.sideTab = this.from?.sideTab ?? "notes"; // notes | preview
     this.lastKey = 0;          // dedupes a chord that reaches us twice (key handler + bound command)
-    /** The form as it was when it last met draft.json. @type {ChoiceDraft | null} */
-    this.choiceBase = null;
-    this.choiceSaves = 0;      // on their way to disk, in line behind choiceSaving
-    this.choiceSaving = Promise.resolve();
+    /** Writes the notes, or the form (load() makes it). @type {ReturnType<typeof draftWriter<any>> | null} */
+    this.draft = null;
+    this.config = configWriter(); // the settings' writes, which may outlast a visit to them
+    this.leaves = null;        // ✕ was pressed: "saving", then "unsaved" if that failed
+    this.pageAsk = 0;          // the last navigation, or edit: a page that was still being read then isn't shown
     this.sz = scaler(null);    // text size, scaled by the ui.textSize setting
     this.settings = null;      // the settings screen, while it's shown in place of the document
 
@@ -179,18 +182,27 @@ export class Reader {
     if (own) { this.pane = own.pane; this.tab = this.req?.tab ?? own.tab; }
   }
 
-  /** A floating window closes itself (once), after a short fade. */
+  /** A floating window closes itself (once), after a short fade and once its settings are written: what it still waits
+   *  for when it goes is cancelled. */
   closeWindow() {
     if (!this.floating || this.closing) return;
-    this.settings?.flush(); // written during the fade: what the window still waits for when it goes is cancelled
+    const done = this.settings ? this.settings.flush() : this.config.idle();
+    if (this.settings) this.settings.closing = true; // it can't show a failure any more
     this.closing = true;
+    const go = () => { done.then(() => closeOverlay(this.overlay)); };
     const acx = this.appear?.acx;
     try {
       if (!acx) throw 0;
       this.leaving = true;
       acx.notify();
-      acx.timer.after(motionNow().wait(EXIT.duration + 20), () => closeOverlay(this.overlay));
-    } catch { closeOverlay(this.overlay); }
+      acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
+    } catch { go(); }
+  }
+
+  /** Once the notes and the settings are on disk: null, or why the notes aren't. @returns {Promise<string | null>} */
+  async saved() {
+    const [why] = await Promise.all([this.status === "open" ? this.draft.saved() : null, this.config.idle()]);
+    return why;
   }
 
   /** After a decision, a floating window shows the result for a moment, then goes.
@@ -203,13 +215,16 @@ export class Reader {
   async close() {
     this.closing = true; // a reopen still saving its notes stops there
     const settings = this.settings?.release();
-    this.editing?.state.release();
+    // Herdr closed it (a split, a tab): what was being written is kept too.
+    if (this.status === "open" && !this.replaced) this.keepEdit();
+    const notes = this.status === "open" && !this.replaced ? this.draft.last() : null;
+    this.endEdit();
     this.choice?.release();
     this.code.release();
     // Closed without a decision: later. The agent keeps waiting and the review stays in the inbox
     // (Dismiss is the way to let the agent fall back to its own prompt). Replaced by a wider window isn't closed.
     if (!this.replaced && this.status === "open" && this.id) await this.markSeen({ deferred_at: Date.now() });
-    await settings;
+    await Promise.all([notes, settings]);
   }
 
   /** Records when this review was opened / put off (seen.json, read by the inbox).
@@ -220,15 +235,28 @@ export class Reader {
     await fs.writeFile(`${this.dir}/seen.json`, JSON.stringify({ ...prev, ...patch })).catch(() => {});
   }
 
-  /** ✕ / Esc on a floating review: put it off. The first time, say where it went. */
-  later() {
-    if (this.status === "open" && this.id && !store.get("later-told")) {
-      store.set("later-told", "1");
-      const waits = this.mode === "decision" ? `${this.agentName} keeps waiting. ` : "";
-      notify({ title: "Saved for later", body: `${waits}Find it in the review inbox (ctrl-shift-i).`,
-        level: "info", timeout: 5000, action: openInboxAction });
-    }
-    this.closeWindow();
+  /** ✕ / Esc on a floating review: put it off, with the note being written, once all is saved. The first time, say where
+   *  it went. @param {Context} cx */
+  later(cx) {
+    if (this.leaves === "saving" || this.closing) return;
+    if (this.editing) this.saveEdit(cx);
+    const again = this.leaves === "unsaved";
+    this.leaves = "saving";
+    cx.spawn(async () => {
+      const why = await this.saved();
+      this.leaves = why ? "unsaved" : null;
+      if (why && !again) {
+        notify({ title: "Not saved", body: `Your notes couldn't be saved: ${why}. Close the window again to leave without them.`, level: "error" });
+        return;
+      }
+      if (!why && this.status === "open" && this.id && !store.get("later-told")) {
+        store.set("later-told", "1");
+        const waits = this.mode === "decision" ? `${this.agentName} keeps waiting. ` : "";
+        notify({ title: "Saved for later", body: `${waits}Find it in the review inbox (ctrl-shift-i).`,
+          level: "info", timeout: 5000, action: openInboxAction });
+      }
+      this.closeWindow();
+    });
   }
 
   // ---- data ------------------------------------------------------------------
@@ -283,11 +311,10 @@ export class Reader {
     } else {
       await fs.mkdir(this.dir, { recursive: true }).catch(() => {});
     }
-    const draft = await readJson(`${this.dir}/draft.json`);
-    if (this.kind === "choice") {
-      this.choice = this.newChoice(draft?.choice ?? null);
-      this.choiceBase = this.choice.toDraftCopy();
-    } else if (Array.isArray(draft)) {
+    this.draft = this.kind === "choice" ? this.formWriter() : this.notesWriter();
+    const draft = await this.draft.load();
+    if (this.kind === "choice") this.choice = this.newChoice(draft);
+    else {
       this.anns = draft;
       for (const a of draft) { this.appear.mark(`note-${a.id}`); this.appear.mark(`side-${a.id}`); }
       this.seq = lastId(draft);
@@ -335,7 +362,7 @@ export class Reader {
   reanchor() {
     const { notes, moved } = reanchor(this.anns, this.blocks);
     this.anns = notes;
-    if (moved) this.saveDraft();
+    if (moved) this.draft.save();
   }
 
   /** A link clicked in a Markdown block: a markdown file is shown in place (Back returns), anything else opens outside.
@@ -437,7 +464,7 @@ export class Reader {
     else {
       if (this.editing) this.saveEdit(cx);
       this.approveMenu = false;
-      this.settings = new Settings(null, cx, { onClose: () => {
+      this.settings = new Settings(null, cx, { writer: this.config, onClose: () => {
         this.settings?.release(); this.settings = null; this.appear.forget("body"); this.h.focus();
         this.appear.acx?.notify(); // the click that opened them is over, and its cx with it
       } });
@@ -445,14 +472,45 @@ export class Reader {
     cx.notify();
   }
 
-  saveDraft() {
-    if (this.choice) { saveForm(this); return; }
-    fs.writeFile(`${this.dir}/draft.json`, JSON.stringify(this.anns)).catch(() => {});
+  notesWriter() {
+    return draftWriter(this.dir, {
+      value: () => this.anns, format: (notes) => JSON.stringify(notes), merge: mergeNotes,
+      parse: (text) => { const notes = JSON.parse(text); if (!Array.isArray(notes)) throw new Error("not a list of notes"); return notes; },
+      take: (next) => {
+        if (this.editing) this.editing.ann = idIn(this.anns, this.editing.ann, next);
+        this.selected = idIn(this.anns, this.selected, next);
+        this.anns = next;
+        this.seq = Math.max(this.seq, lastId(next));
+        this.appear.acx?.notify();
+        return true;
+      },
+    });
+  }
+
+  /** The form is saved over what the inbox or the notch saved meanwhile, and shows it. */
+  formWriter() {
+    const qs = this.req.questions ?? [];
+    return draftWriter(this.dir, {
+      value: () => this.choice.toDraftCopy(), format: (choice) => JSON.stringify({ choice }),
+      merge: (base, mine, theirs) => mergeDraft(qs, base, mine, theirs),
+      parse: (text) => { const draft = JSON.parse(text); if (!draft || typeof draft !== "object") throw new Error("not a draft"); return draft.choice ?? null; },
+      take: (next) => {
+        const was = this.choice, { acx } = this.appear;
+        if (this.status !== "open") return false;
+        // Not under a field that has the keyboard.
+        if (was.typing) { acx?.timer.after(500, () => { this.draft.look(); }); return false; }
+        this.choice = this.newChoice(next);
+        Object.assign(this.choice, { fq: was.fq, fo: was.fo, compare: was.compare });
+        was.release();
+        acx?.notify();
+        return true;
+      },
+    });
   }
 
   /** @param {ChoiceDraft | null} draft */
   newChoice(draft) {
-    return new ChoiceForm(this.req?.questions ?? [], draft, { onChange: () => this.saveDraft(), refocus: () => this.h.focus() });
+    return new ChoiceForm(this.req?.questions ?? [], draft, { onChange: () => { this.draft.save(); }, refocus: () => this.h.focus() });
   }
 
   /** Where hop-note groups are labelled from: the review's file, else absolute paths with home as `~`. */
@@ -516,19 +574,26 @@ export class Reader {
     });
   }
 
-  /** @param {Context} cx */
-  saveEdit(cx) {
+  /** The note being written becomes one of the notes, if it says something, and the editor goes. */
+  keepEdit() {
     const e = this.editing;
     if (!e) return;
     const text = e.state.value();
-    if (!saysSomething(e, text)) { this.cancelEdit(cx); return; }
-    if (e.ann) this.anns = editNote(this.anns, e.ann, { text, quote: e.quote });
-    else {
+    this.endEdit();
+    if (!saysSomething(e, text)) return;
+    const was = this.anns.find((a) => a.id === e.ann);
+    if (was) { if (text !== was.text || e.quote !== (was.quote ?? null)) this.anns = editNote(this.anns, e.ann, { text, quote: e.quote, edited: Date.now() }); }
+    else { // a new one, or one that was sent or deleted elsewhere while it was being changed
       const id = this.selected = `n${++this.seq}`;
       this.anns = addNote(this.anns, { id, block: e.block, type: e.type, quote: e.quote, text, created: Date.now(), file: e.file });
     }
-    this.endEdit();
-    this.saveDraft();
+  }
+
+  /** @param {Context} cx */
+  saveEdit(cx) {
+    if (!this.editing) return;
+    this.keepEdit();
+    this.draft.save();
     this.h.focus();
     cx.notify();
   }
@@ -564,7 +629,7 @@ export class Reader {
     this.anns = removeNote(this.anns, id);
     if (this.editing?.ann === id) this.cancelEdit(cx);
     if (this.selected === id) this.selected = null;
-    this.saveDraft();
+    this.draft.save();
     cx.notify();
   }
 
@@ -589,7 +654,7 @@ export class Reader {
     const b = this.blocks[i];
     if (this.status !== "open" || this.hopped || b?.kind !== "choice") return;
     this.anns = pickOption(this.anns, b, i, label, { id: `n${++this.seq}`, created: Date.now() });
-    this.saveDraft();
+    this.draft.save();
     cx.notify();
   }
 
@@ -694,7 +759,7 @@ export class Reader {
       if (this.editing) this.cancelEdit(cx);
       else if (this.approveMenu) { this.approveMenu = false; cx.notify(); }
       else if (this.selected) { this.selected = null; cx.notify(); }
-      else if (this.floating) this.later();
+      else if (this.floating) this.later(cx);
       else return;
     } else if (k === "cmd-enter") this.submitKey(cx);
     else if (k === "cmd-shift-enter") this.approveKey(cx);
