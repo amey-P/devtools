@@ -134,9 +134,10 @@ block stays at the top while the text reflows.
   language Herdr can't colour is plain text. Diffs tint added and removed lines. Font, size and colours are on the
   settings window's **Code** tab.
 - A block of more than 500 lines doesn't wrap: its long lines scroll sideways, whatever the setting, as wrapping them
-  would take longer than Herdr gives a view to draw. The same goes for a diff of more than 1,000 lines, where a note on
-  part of it tints the whole lines. The copy button takes all of the text.
-- A code block with a note on only part of it shows the tint without colours. Code nested in a list item isn't
+  would take longer than Herdr gives a view to draw. The same goes for a diff of more than 1,000 lines. In both, a
+  note on part of the block tints the whole lines. A diff whose lines change between added, removed and kept more than
+  3,000 times isn't tinted. The copy button takes all of the text.
+- A shorter code block with a note on only part of it shows the tint without colours. Code nested in a list item isn't
   highlighted.
 - **Callouts** (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) draw as a titled, tinted card, and **task
   list** items (`- [ ]`, `- [x]`) with a read-only checkbox. Notes still quote the markdown as written.

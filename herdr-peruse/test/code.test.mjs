@@ -149,6 +149,29 @@ test("a diff of more than 1,000 lines is an editor over its tints, a strip for e
   });
 });
 
+test("a note on part of long code keeps its editor and its height, and tints the quote's lines", () => {
+  const code = codeOf(501, (i) => `line ${i} ${"word ".repeat(i % 7 ? 0 : 60)}`);
+  return reviewOf(`\`\`\`js\n${code}\n\`\`\`\n`, async (r) => {
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: "line 12 \nline 13", text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const box = r.copy.get("b-0-0-text"), tints = walk(box).map((n) => n.node).filter((n) => n.styles.bg);
+    assert.deepEqual(box.styles.h, [501 * 21]);
+    assert.deepEqual(tints.map((n) => [n.styles.top, n.styles.h]), [[[12 * 21], [2 * 21]]]);
+    assert.deepEqual(r.log.made.map((e) => e.released), [0], "the same editor");
+    assert.equal(walk(box).filter((n) => n.node.tag === "Editor.new").length, 1);
+  });
+});
+
+for (const [runs, tinted] of [[3000, true], [3001, false]]) test(`a diff of ${runs} runs of lines is ${tinted ? "" : "not "}tinted, and a quote in it is`, () =>
+  reviewOf(`\`\`\`diff\n${codeOf(runs, (i) => `${"-+"[i % 2]}line ${i}`)}\n\`\`\`\n`, async (r) => {
+    assert.equal(r.copy.get("b-0-0-text").kids[0].kids.length, tinted ? runs : 0);
+    assert.ok(tinted || walk(r.copy.get("b-0-0-code")).length < 30);
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: "line 12\n", text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const quote = r.copy.get("b-0-0-text").kids[1];
+    assert.deepEqual([quote.styles.top, !!quote.styles.bg], [[12 * 21], true]);
+  }));
+
 test("copying wrapped code gives the text as written", () => {
   const long = `const s = "${"word ".repeat(80)}";\n\tnext`;
   return reviewOf("```js\n" + long + "\n```\n", async (r) => {

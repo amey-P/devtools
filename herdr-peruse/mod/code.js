@@ -30,6 +30,8 @@ export const WRAP_LINES = 500;
 /** A diff of more lines than this is drawn by an editor as well: TextView takes 150 ms a frame for one of 3,400. */
 export const DIFF_LINES = 1000;
 
+/** A diff of more runs of lines than this isn't tinted: each is an element in every draw, and Herdr stops one with too many. */
+export const MAX_RUNS = 3000;
 /** Room the editor keeps beside its text without line numbers, inside its own box (gpui-base's input/base/element.rs). */
 const EDITOR_LEFT = 6, EDITOR_RIGHT = 10;
 /** The editor indents a wrapped line's next rows by its leading spaces, up to this many. */
@@ -142,7 +144,7 @@ export class CodeBlocks {
   }
 
   /** One code block. `src`: the fence, as written. `block`: which of the page's it is. `onPress`: text keeps its own presses, so this must stop them.
-   *  `ranges`: a diff's note quotes, to tint (other code with one is drawn by doc.js).
+   *  `ranges`: note quotes, to tint, in a diff or in code of more than WRAP_LINES lines (doc.js draws other code with one).
    *  @param {string} id @param {string} src @param {Theme} t @param {ReviewConfig | null} cfg
    *  @param {{ onPress?: (cx: Context) => void, ranges?: { start: number, end: number, color: Color }[], block?: Block }} [o]
    *  @returns {Element} */
@@ -161,7 +163,7 @@ export class CodeBlocks {
       body = div().id(`${id}-text`).relative().w_full().px(3).overflow_hidden();
       if (wrap) body.child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()));
       else body.h(lines.length * pitch).when(!state, (el) => el.child(plain(lines, size, pitch, font).px(7).text_color(r.ink)));
-      if (language === "diff") body.children(strips(parsed, pitch, t, ranges));
+      if (language === "diff" || ranges.length) body.children(strips(parsed, pitch, t, ranges, language === "diff"));
       if (state) body.child(div().absolute().top(0).left(3).right(3).h(EDITOR_HEIGHT).min_h(EDITOR_ROWS * pitch).child(Editor.new(state).size_full()));
     }
     const hover = this.hovered === id, done = this.copied === id;
@@ -242,15 +244,15 @@ function parse(src, block) {
   return now;
 }
 
-/** What diffText tints, behind the editor of a diff too long for it: every line is as tall as the next, so this is a strip
- *  for each run of lines of one kind. A quote tints its lines whole.
- *  @param {Parsed} parsed @param {number} pitch @param {Theme} t @param {{ start: number, end: number, color: Color }[]} ranges
+/** The tints behind the editor of code that doesn't wrap: every line is as tall as the next. `diff`: what diffText tints, as
+ *  a strip for each run of lines of one kind. A quote tints its lines whole.
+ *  @param {Parsed} parsed @param {number} pitch @param {Theme} t @param {{ start: number, end: number, color: Color }[]} ranges @param {boolean} diff
  *  @returns {Element[]} */
-function strips(parsed, pitch, t, ranges) {
+function strips(parsed, pitch, t, ranges, diff) {
   const r = roles(t), { src, lines } = parsed;
   if (!parsed.runs) {
     parsed.runs = [];
-    for (const kind of diffKinds(lines)) {
+    for (const kind of diff ? diffKinds(lines) : []) {
       const last = parsed.runs.at(-1);
       if (last?.kind === kind) last.lines++;
       else parsed.runs.push({ kind, lines: 1 });
@@ -260,7 +262,7 @@ function strips(parsed, pitch, t, ranges) {
   const color = { add: tint(r.ok, FILL_HOVER), remove: tint(r.remove, FILL_HOVER) };
   // Line 0 of the source is the fence.
   const lineAt = (/** @type {number} */ x) => Math.min(lines.length, Math.max(1, src.slice(0, x).split("\n").length - 1));
-  return [v_flex().absolute().top(0).left(0).right(0).children(parsed.runs.map((run) => {
+  return [v_flex().absolute().top(0).left(0).right(0).children((parsed.runs.length > MAX_RUNS ? [] : parsed.runs).map((run) => {
     const strip = div().h(run.lines * pitch).flex_none();
     return color[run.kind] ? strip.bg(color[run.kind]) : strip;
   })), ...ranges.map((x) => {
