@@ -24,8 +24,8 @@ const three = () => [
 /** The mod on mutable data; `data.writes` records setShared, `data.scrolls` scroll_to_item once `spy()` ran. */
 async function mount(t, initial = {}, { options = {}, before } = {}) {
   const data = {
-    spaces: three(), panes: [], agents: [], machines: [], shared: {}, writes: [], scrolls: [], order: [],
-    zoom: 1, window: { platform: "macos", fullscreen: false }, checking: false, ...initial,
+    spaces: three(), panes: [], agents: [], machines: [], known: [], hc: [], shared: {}, writes: [], scrolls: [], order: [],
+    zoom: 1, window: { platform: "macos", fullscreen: false, visible: true }, checking: false, ...initial,
   };
   const host = await load(MOD, { name: "space-tree", options, herdr: {
     theme: () => new Proxy({}, { get: (_t, key) => (typeof key === "string" ? `theme.${key}` : undefined) }),
@@ -33,6 +33,12 @@ async function mount(t, initial = {}, { options = {}, before } = {}) {
     panes: () => data.panes,
     agents: () => data.agents,
     machines: () => data.machines,
+    hc: async (args) => {
+      data.hc.push(args);
+      if (data.answer) return data.answer();
+      if (!data.known) return { code: 1, stdout: "", stderr: "no core" };
+      return { code: 0, stdout: JSON.stringify({ machines: data.known }), stderr: "" };
+    },
     shared: (key) => data.shared[key],
     setShared: (key, value) => { data.writes.push([key, value]); data.shared[key] = value; },
     settings: () => ({ zoom: data.zoom }),
@@ -350,33 +356,405 @@ test("marks: colour or emoji wide, avatar in the rail", async (t) => {
   assert.equal(copy.get("space-family").styles.tooltip[0], "👨‍👩‍👧 home");
 });
 
-test("machines are named only when a space is remote: this computer, then by name, in order", async (t) => {
-  const { copy, data, size } = await mount(t, { machines: [{ name: null, layout: "ready" }, { name: "zed", layout: "ready" }] });
-  assert.equal(copy.get("machine-local"), undefined);
+const machine = (name, state = "connected", more = {}) => ({ name, state, why: null, temporary: false, ...more });
+const layout = (name, at = "ready") => ({ name, layout: at });
+const on = (id, machine, more = {}) => space(id, [], { machine, ...more });
+const CORE = 'a different core answers there ("abc")';
+const WHY = "ssh: Could not resolve hostname pifive: nodename nor servname provided, or not known";
+const tip = (copy, id) => copy.get(id).styles.tooltip[0];
+const said = (copy, id) => copy.get(id).styles.accessibility_label[0];
+/** What a part shows: its words, else its icons' names. */
+const shows = (copy, id) => copy.text(copy.get(id)) || asset(copy.get(id)).map((a) => a.split("/").at(-1)).join(" ");
+const PLAIN = ["space-a", "tab-a1", "tab-a2", "space-b", "space-c"];
 
-  const at = (id, machine) => space(id, [], { machine });
-  data.spaces = [at("z1", "zed"), at("l1", null), at("b1", "box"), at("z2", "zed"), at("l2", null)];
-  data.spaces[1].active = true;
+test("machines are named only once there is another: this computer, then by name, in order", async (t) => {
+  const { copy, data, size } = await mount(t, { spaces: [], machines: [layout(null), layout("zed")] });
+  assert.deepEqual(listed(copy), ["machine-local", "machine-remote-zed"], "a layout is enough, and no empty rows");
+
+  data.spaces = [on("z1", "zed"), on("l1", null, { active: true }), on("b1", "box"), on("z2", "zed"), on("l2", null)];
+  data.machines = [layout(null), layout("zed"), layout("box")];
   copy.draw();
   assert.deepEqual(listed(copy), ["machine-local", "space-l1", "space-l2", "machine-remote-box", "space-b1", "machine-remote-zed", "space-z1", "space-z2"]);
-  assert.equal(copy.text(copy.get("machine-local")), "This computer");
-  assert.deepEqual(asset(copy.get("machine-local")), ["mods/workspace-chrome/monitor.svg"]);
-  assert.deepEqual(asset(copy.get("machine-remote-box")), ["mods/workspace-chrome/server.svg"]);
-  assert.equal(copy.get("machine-remote-box").handlers.length, 0);
+  assert.equal(copy.text(copy.get("machine-fold-local")), "This computer");
+  assert.deepEqual(asset(copy.get("machine-fold-local")), ["mods/workspace-chrome/chevron-down.svg", "mods/workspace-chrome/monitor.svg"]);
+  assert.deepEqual(asset(copy.get("machine-fold-remote-box")), ["mods/workspace-chrome/chevron-down.svg", "mods/workspace-chrome/server.svg"]);
+  assert.deepEqual(asset(copy.get("machine-state-local")), ["mods/workspace-chrome/check.svg"]);
+  assert.deepEqual(asset(copy.get("machine-new-local")), ["mods/workspace-chrome/plus.svg"]);
+
+  // No disclosure with only the shown space, or with none.
+  data.spaces = [on("l1", null, { active: true })];
+  copy.draw();
+  for (const m of ["local", "remote-box"]) {
+    assert.ok(!asset(copy.get(`machine-fold-${m}`)).some((a) => a.includes("chevron")), m);
+    assert.deepEqual(copy.get(`machine-fold-${m}`).handlers, []);
+  }
 
   await size(60);
-  assert.equal(copy.get("machine-remote-box").styles.tooltip[0], "box");
-  assert.equal(copy.text(copy.get("machine-remote-box")), "");
+  assert.deepEqual(listed(copy), ["machine-local", "space-l1", "machine-remote-box", "machine-remote-zed"]);
+  assert.equal(copy.text(copy.get("machine-remote-box")), "?", "the rail has the sign, no name");
+});
 
-  data.spaces = [at("z1", "zed")];
+test("the design's two examples, and who is listed", async (t) => {
+  const spaces = [
+    on("data", null, { name: "data-jobs", status: "working" }),
+    space("agentctl", [tab("claude", { active: true })], { active: true }),
+  ];
+  const first = await mount(t, { spaces, known: [machine("pi", "unreachable", { why: WHY })], machines: [layout(null)] });
+  assert.deepEqual(listed(first.copy), ["machine-local", "space-data", "space-agentctl", "tab-claude", "machine-remote-pi"]);
+  assert.equal(shows(first.copy, "machine-state-remote-pi"), "unreachable");
+  assert.equal(tip(first.copy, "machine-state-remote-pi"), `pi · unreachable · ${WHY} · 0 spaces`);
+  assert.equal(said(first.copy, "machine-fold-remote-pi"), `pi, unreachable, ${WHY}, 0 spaces`);
+
+  const second = await mount(t, {
+    spaces: [...spaces, on("bench", "build", { status: "blocked" })],
+    machines: [layout(null), layout("build"), layout("staging"), layout("tmp")],
+    known: [machine("staging"), machine("old", "unreachable", { why: CORE }), machine("lab", "needs_login"), machine("build"),
+      machine("tmp", "connected", { temporary: true })],
+  }, { before: () => localStorage.setItem("machines.folded", '{"build":true}') });
+  const { copy, size } = second;
+  const heads = ["machine-local", "space-data", "space-agentctl", "tab-claude", "machine-remote-build"];
+  const rest = ["machine-remote-lab", "machine-remote-old", "machine-remote-staging"];
+  assert.deepEqual(listed(copy), [...heads, ...rest]);
+  assert.deepEqual(rest.concat("machine-remote-build").map((id) => shows(copy, id.replace("machine-", "machine-state-"))),
+    ["needs login", "rebuilt", "check.svg", "check.svg"]);
+  assert.equal(tip(copy, "machine-fold-remote-build"), "build · connected · 1 space · 1 hidden · hidden agent blocked · Expand hidden spaces");
+  assert.equal(tip(copy, "machine-fold-remote-staging"), "staging · connected · 0 spaces");
+  await size(44);
+  assert.deepEqual(listed(copy), [...heads, "space-bench", ...rest]);
+
+  // Without another machine, and with only a temporary one, the tree is the original one.
+  for (const [known, machines] of [[[], [layout(null)]], [[machine("tmp", "connected", { temporary: true })], [layout(null), layout("tmp")]]]) {
+    const plain = await mount(t, { known, machines });
+    assert.deepEqual(listed(plain.copy), PLAIN);
+    plain.data.spaces = [];
+    plain.copy.draw();
+    assert.equal(plain.copy.text(plain.copy.get("tree-empty")), "No spaces yet");
+  }
+
+  // A temporary machine with a space on it, a machine only a space names, one in every source, and an empty local.
+  const mixed = await mount(t, {
+    spaces: [on("2", "tmp"), on("1", "box"), on("3", "alone"), on("0", "box")],
+    known: [machine("tmp", "connected", { temporary: true }), machine("box")], machines: [layout("box"), layout("tmp")],
+  });
+  assert.deepEqual(listed(mixed.copy), ["machine-local", "machine-remote-alone", "space-3",
+    "machine-remote-box", "space-1", "space-0", "machine-remote-tmp", "space-2"]);
+});
+
+test("every state has its word, its compact sign and its action", async (t) => {
+  const login = "Open Settings > Machines";
+  // name, what hc says, its layout, the words, the compact sign, the tooltip's state, whether it leads to Settings.
+  const table = [
+    ["rebuilt", machine("rebuilt", "unreachable", { why: CORE }), "ready", "rebuilt", "!", `rebuilt · ${CORE}`, true],
+    ["login", machine("login", "needs_login"), "ready", "needs login", "!", "needs login", true],
+    ["gone", machine("gone", "unreachable", { why: WHY }), "ready", "unreachable", "minus.svg", `unreachable · ${WHY}`],
+    ["near", machine("near", "unreachable", { why: `${CORE} today` }), "ready", "unreachable", "minus.svg", `unreachable · ${CORE} today`],
+    ["short", machine("short", "unreachable", { why: "a different core answers there" }), "ready", "unreachable", "minus.svg", "unreachable · a different core answers there"],
+    ["new", machine("new", "waiting_for_the_operator"), "ready", "waiting for the operator", "?", "waiting for the operator"],
+    ["slow", machine("slow"), "loading", "loading", "clock.svg", "connected · loading"],
+    ["early", machine("early"), null, "loading", "clock.svg", "connected · loading"],
+    ["nolayout", machine("nolayout"), "unavailable", "layout unavailable", "minus.svg", "connected · layout unavailable"],
+    ["ready", machine("ready"), "ready", "check.svg", "check.svg", "connected"],
+    ["mute", machine("mute", undefined, { state: 7, why: 7 }), "ready", "unknown", "?", "unknown"],
+  ];
+  const { copy, size } = await mount(t, {
+    spaces: [on("kept", "gone")],
+    known: table.map((row) => row[1]),
+    machines: [layout(null), ...table.filter((row) => row[2]).map((row) => layout(row[0], row[2]))],
+  });
+  assert.ok(copy.get("space-kept"), "an offline machine keeps what spaces() says");
+  for (const width of [248, 200, 44]) {
+    await size(width);
+    for (const [name, , , word, sign, state, act] of table) {
+      const id = width < 160 ? `machine-remote-${name}` : `machine-state-remote-${name}`;
+      const node = copy.get(id);
+      const at = `${name} ${width}`;
+      if (width === 248) assert.equal(shows(copy, id), word, at);
+      if (width === 200) assert.equal(shows(copy, id), sign, at);
+      if (width === 44) assert.equal(shows(copy, id), ["server.svg", sign].join(" ").replace(/server\.svg ([!?])/, "$1"), at);
+      const count = name === "gone" ? "1 space" : "0 spaces";
+      assert.equal(tip(copy, id), [name, state, count, act && login].filter(Boolean).join(" · "), at);
+      assert.equal(node.styles.role[0], act ? "button" : "label", at);
+      assert.equal(node.handlers.length, act ? 2 : 0, at);
+      const inks = find(node, (n) => n.styles.text_color && n.styles.new?.[0] !== "mods/workspace-chrome/server.svg").map((n) => n.styles.text_color[0]);
+      assert.ok(inks.includes(name === "ready" ? "theme.ansi2" : act ? "theme.accent" : "theme.muted"), at);
+      assert.equal(Boolean(copy.get(`machine-new-remote-${name}`)), width >= 160 && name === "ready", at);
+    }
+    assert.equal(styled(copy.get("tree"), "size", 6).length, 0, "no machine dots");
+    assert.deepEqual(find(copy.get("tree"), (n) => n.moving.length), []);
+  }
+  // This computer goes by its layout alone.
+  for (const [machines, word] of [[[], "unknown"], [[layout(null, "loading")], "loading"], [[layout(null, "unavailable")], "layout unavailable"]]) {
+    const local = await mount(t, { machines, known: [machine("box")] });
+    assert.equal(shows(local.copy, "machine-state-local"), word);
+    assert.equal(local.copy.get("machine-new-local"), undefined);
+  }
+});
+
+test("machine clicks fold, open Settings or make a space, and nothing else", async (t) => {
+  const known = [machine("vps", "needs_login"), machine("old", "unreachable", { why: CORE }), machine("box")];
+  const { copy, host, data, size } = await mount(t, { known, machines: [layout(null), layout("box")] });
+  const settings = ["app.settings", { section: "machines" }];
+  for (const id of ["machine-state-remote-vps", "machine-state-remote-old", "machine-new-local", "machine-new-remote-box"]) {
+    await copy.click(id, { button: "right", inert: true });
+    await copy.click(id);
+  }
+  await copy.click("machine-fold-local", { button: "right", inert: true });
+  await copy.click("machine-fold-local");
+  await copy.click("machine-new-local");
+  await size(44);
+  for (const id of ["machine-remote-vps", "machine-remote-old"]) {
+    await copy.click(id, { button: "right", inert: true });
+    await copy.click(id);
+  }
+  await copy.click("machine-local", { inert: true });
+  assert.deepEqual(host.did.run, [settings, settings, ["space.new", { machine: "" }], ["space.new", { machine: "box" }],
+    ["space.new", { machine: "" }], settings, settings]);
+  assert.ok(data.hc.every((args) => args.join(" ") === "machine ls --json"), "never a login, remove or add");
+  assert.deepEqual(JSON.parse(localStorage.getItem("machines.folded")), { "": true });
+  assert.equal(localStorage.getItem("open"), null);
+});
+
+test("a folded machine keeps the shown space and speaks for the rest, and the fold is kept", async (t) => {
+  const known = [machine("pi", "unreachable")];
+  const { copy, host, data, size } = await mount(t, { known, machines: [layout(null)] },
+    { before: () => localStorage.setItem("machines.folded", '{"gone":true}') });
+  data.spaces[1].status = "working";
+  data.spaces[2].status = "blocked";
+  await copy.click("machine-fold-local");
+  const folded = ["machine-local", "space-a", "tab-a1", "tab-a2", "machine-remote-pi"];
+  assert.deepEqual(listed(copy), folded);
+  assert.equal(tip(copy, "machine-fold-local"), "This computer · connected · 3 spaces · 2 hidden · hidden agent blocked · Expand hidden spaces");
+  assert.deepEqual(asset(copy.get("machine-fold-local")).slice(0, 1), ["mods/workspace-chrome/chevron-right.svg"]);
+  assert.deepEqual(listed(await host.open()), folded);
+  assert.deepEqual(JSON.parse(localStorage.getItem("machines.folded")), { gone: true, "": true });
+
+  // Another space comes to be shown: the one shown before goes behind the fold.
+  for (const sp of data.spaces) sp.active = sp.id === "b";
   copy.draw();
-  assert.deepEqual(listed(copy), ["machine-remote-zed", "space-z1"]);
+  assert.deepEqual(listed(copy), ["machine-local", "space-b", "tab-b1", "tab-b2", "machine-remote-pi"]);
+  await size(44);
+  assert.deepEqual(listed(copy), ["machine-local", "space-a", "space-b", "tab-b1", "tab-b2", "space-c", "machine-remote-pi"]);
+  await size(248);
+  assert.equal(listed(copy).length, 5);
+
+  // With nothing to hide the saved fold lies dormant.
+  const all = data.spaces;
+  data.spaces = [all[1]];
+  copy.draw();
+  assert.equal(tip(copy, "machine-fold-local"), "This computer · connected · 1 space");
+  data.spaces = all;
+  copy.draw();
+  assert.equal(listed(copy).length, 5);
+  await copy.click("machine-fold-local");
+  assert.equal(said(copy, "machine-fold-local"), "This computer, connected, 3 spaces, Collapse inactive spaces");
+  assert.deepEqual(host.did.run, []);
+});
+
+test("a fold speaks with its most urgent hidden agent", async (t) => {
+  const { copy, data, host } = await mount(t, { known: [machine("pi")], machines: [layout(null)] },
+    { options: { reduce_motion: true }, before: () => localStorage.setItem("machines.folded", '{"":true}') });
+  for (const [b, c, top] of [["done", "blocked", "blocked"], ["working", "done", "done"], ["idle", "working", "working"], ["idle", null, null]]) {
+    data.spaces[1].status = b;
+    data.spaces[2].status = c;
+    copy.draw();
+    const head = copy.get("machine-fold-local");
+    assert.deepEqual(styled(head, "size", 6).map((n) => n.styles.bg[0]), top && top !== "working" ? [`theme.${top}`] : [], `${b} ${c}`);
+    assert.equal(asset(head).includes(SPINNER), top === "working");
+    assert.equal(tip(copy, "machine-fold-local").includes(`hidden agent ${top}`), Boolean(top));
+    assert.deepEqual(host.moving(), []);
+  }
+});
+
+test("saved machine folds that aren't choices are ignored, whatever a machine is called", async (t) => {
+  const spaces = () => [on("1", "constructor"), on("2", "__proto__")];
+  for (const saved of ["{", "null", "[true]", '"x"', '{"constructor":"yes"}']) {
+    const { copy } = await mount(t, { spaces: spaces() }, { before: () => localStorage.setItem("machines.folded", saved) });
+    assert.ok(copy.get("space-1") && copy.get("space-2"), saved);
+    await copy.click("machine-fold-remote-__proto__");
+    await copy.click("machine-fold-remote-constructor");
+    assert.deepEqual([copy.get("space-1"), copy.get("space-2")], [undefined, undefined], saved);
+  }
+  const { copy } = await mount(t, { spaces: spaces() }, { before: () => {
+    localStorage.getItem = () => { throw new Error("no storage"); };
+    localStorage.setItem = () => { throw new Error("no storage"); };
+  } });
+  await copy.click("machine-fold-remote-constructor");
+  assert.equal(copy.get("space-1"), undefined);
+});
+
+test("machine rows fit their width: only the name gives way, and the plus buttons stay in line", async (t) => {
+  const name = "a-machine-with-a-very-long-name";
+  const { copy, data, size } = await mount(t, { known: [machine(name), machine("new", "waiting_for_the_operator")], machines: [layout(null), layout(name)] });
+  for (const [width, zoom] of [[44, 1], [159, 1], [160, 1], [219, 1], [220, 1], [248, 1], [420, 1], [200, 1.25]]) {
+    data.zoom = zoom;
+    await size(width);
+    const W = width / zoom, at = `${width}/${zoom}`;
+    assert.equal(copy.get("machine-local").styles.h[0], 26);
+    assert.ok(copy.get("machine-local").styles.flex_none);
+    if (W < 160) {
+      const cell = copy.get(`machine-remote-${name}`);
+      assert.deepEqual([cell.styles.w[0], cell.styles.h[0], cell.styles.gap[0], cell.styles.rounded[0]], [32, 26, 3, 6], at);
+      assert.equal(said(copy, `machine-remote-${name}`), `${name}, connected, 0 spaces`);
+      assert.equal(copy.get(`machine-new-remote-${name}`), undefined);
+      continue;
+    }
+    const fold = copy.get(`machine-fold-remote-${name}`);
+    assert.ok(fold.styles.flex_1 && fold.styles.min_w[0] === 0, at);
+    const [label] = styled(fold, "truncate");
+    assert.ok(label.styles.flex_1 && label.styles.min_w[0] === 0, at);
+    const state = copy.get("machine-state-remote-new");
+    assert.ok(state.styles.flex_none, at);
+    if (W < 220) assert.deepEqual([state.styles.size, state.styles.w?.[0], state.styles.h[0]], [undefined, 26, 26], at);
+    else {
+      assert.deepEqual([state.styles.min_w[0], state.styles.max_w[0], state.styles.text_size[0]], [26, 80, 11], at);
+      assert.equal(styled(state, "truncate").length, 1);
+    }
+    const plus = copy.get(`machine-new-remote-${name}`);
+    assert.deepEqual([plus.styles.role[0], said(copy, `machine-new-remote-${name}`)], ["button", `New space on ${name}`]);
+    assert.equal(said(copy, "machine-new-local"), "New space on this computer");
+    const centre = copy.get("tree").styles.px[0] + copy.get(`machine-remote-${name}`).styles.px[0] + plus.styles.size[0] / 2;
+    assert.equal(centre, 29, at);
+    assert.equal(copy.get("space-heading").styles.mx[0] + copy.get("space-heading").styles.px[0] + 13, 29);
+  }
+});
+
+test("headings, folds and the rail scroll to the selection once each", async (t) => {
+  const { copy, data, size, spy } = await mount(t, { spaces: three().reverse() });
+  await size(248, 300);
+  spy();
+  const scrolled = () => data.scrolls.splice(0);
+  const draw = () => { copy.draw(); return scrolled(); };
+  draw();
+  data.machines = [layout(null), layout("box")];
+  assert.deepEqual(draw(), [4], "headings came");
+  assert.deepEqual(draw(), []);
+  await copy.click("machine-fold-local");
+  assert.deepEqual(scrolled(), [2], "rows above folded away");
+  await size(44, 300);
+  assert.deepEqual(scrolled(), [4]);
+  assert.deepEqual(draw(), []);
+  for (const sp of data.spaces) sp.active = false;
+  assert.deepEqual(draw(), []);
+});
+
+/** hc answers only when told to: `answer(known)` for a good one, `reply(result)` for anything else. */
+function held(t, initial) {
+  const gates = [];
+  const data = { answer: () => new Promise((resolve, reject) => gates.push({ resolve, reject })), ...initial };
+  return mount(t, data).then((m) => {
+    const reply = async (result) => { gates.shift().resolve(result); await m.host.settle(); };
+    const answer = (known) => reply({ code: 0, stdout: JSON.stringify({ machines: known }) });
+    const reject = async () => { gates.shift().reject(new Error("gone")); await m.host.settle(); };
+    let draws = 0;
+    const { draw } = m.copy;
+    m.copy.draw = () => { draws++; return draw(); };
+    return { ...m, reply, answer, reject, draws: () => draws };
+  });
+}
+
+test("machines are looked up only while the window shows, one lookup at a time", async (t) => {
+  const { copy, host, data, answer, draws } = await held(t);
+  const show = (visible) => { data.window = { ...data.window, visible }; };
+  assert.equal(data.hc.length, 1, "at once");
+  await host.advance(45000);
+  assert.equal(data.hc.length, 1, "none over an unanswered one");
+  await answer([machine("pi", "unreachable")]);
+  assert.ok(copy.get("machine-remote-pi"));
+  await host.advance(15000);
+  assert.equal(data.hc.length, 2);
+
+  // Hidden with a lookup out: it is kept, without a redraw, and the next draw has it and asks again.
+  show(false);
+  copy.draw();
+  const drawn = draws();
+  await answer([machine("vps")]);
+  assert.equal(draws(), drawn);
+  await host.advance(60000);
+  assert.equal(data.hc.length, 2);
+  show(true);
+  copy.draw();
+  assert.ok(copy.get("machine-remote-vps"));
+  assert.equal(data.hc.length, 3);
+  await answer([machine("vps")]);
+
+  // A tick that finds the window hidden stops the timer until a draw finds it showing.
+  show(false);
+  await host.advance(15000);
+  show(true);
+  await host.advance(60000);
+  assert.equal(data.hc.length, 3);
+  copy.draw();
+  copy.draw();
+  assert.equal(data.hc.length, 4);
+  await answer([machine("vps")]);
+  await host.advance(15000);
+  assert.equal(data.hc.length, 5, "one timer");
+
+  const hidden = await mount(t, { window: { platform: "macos", fullscreen: false, visible: false } });
+  await hidden.host.advance(60000);
+  assert.deepEqual(hidden.data.hc, []);
+  hidden.data.window.visible = true;
+  hidden.copy.draw();
+  assert.equal(hidden.data.hc.length, 1);
+  const checked = await mount(t, { checking: true });
+  await checked.host.advance(60000);
+  assert.deepEqual(checked.data.hc, []);
+});
+
+test("a failed lookup keeps the machines and says so; a good one replaces them", async (t) => {
+  const known = [machine("pi", "unreachable", { why: "no route" }), machine("box"), machine("tmp", "connected", { temporary: true })];
+  const { copy, host, data, reply, answer, reject, draws } = await held(t, { machines: [layout(null), layout("box")] });
+  await answer(known);
+  const ask = () => host.advance(15000);
+  let drawn = draws();
+  await ask();
+  await answer([...known].reverse().map((m) => ({ ...m, seen: 1 })));
+  assert.equal(draws(), drawn, "nothing that shows has changed");
+
+  const out = (stdout, code = 0) => () => reply({ code, stdout });
+  const failures = [reject, out("", 1), out("{"), out("{}"), out('{"machines":{}}'), out('{"machines":[null]}'),
+    out('{"machines":[{"state":"connected"}]}'), out('{"machines":[{"name":""}]}')];
+  for (const [i, fail] of failures.entries()) {
+    await ask();
+    await fail();
+    assert.equal(shows(copy, "machine-state-remote-pi"), "status unavailable", `${i}`);
+    assert.equal(tip(copy, "machine-state-remote-pi"), "pi · status unavailable · last known · unreachable · no route · 0 spaces");
+    assert.equal(said(copy, "machine-state-remote-box"), "box, status unavailable, last known, connected, 0 spaces");
+    assert.equal(copy.get("machine-new-remote-box"), undefined);
+    assert.ok(copy.get("machine-new-local"));
+    await ask();
+    await answer(known);
+    assert.equal(shows(copy, "machine-state-remote-pi"), "unreachable");
+    assert.ok(copy.get("machine-new-remote-box"));
+  }
+
+  // A failure takes the way to Settings with it, not the folds.
+  await ask();
+  await answer([machine("pi", "needs_login")]);
+  data.spaces = [on("p1", "pi")];
+  await ask();
+  await reply({ code: 1, stdout: "" });
+  assert.equal(tip(copy, "machine-state-remote-pi"), "pi · status unavailable · last known · needs login · 1 space");
+  assert.deepEqual(copy.get("machine-state-remote-pi").handlers, []);
+  await copy.click("machine-fold-remote-pi");
+  assert.equal(copy.get("space-p1"), undefined);
+
+  data.spaces = three();
+  data.machines = [layout(null)];
+  await ask();
+  await answer([]);
+  assert.deepEqual(listed(copy), PLAIN);
+
+  // A first failure has only what is live.
+  const first = await mount(t, { known: null, spaces: [on("1", "box")] });
+  assert.deepEqual(listed(first.copy), ["machine-local", "machine-remote-box", "space-1"]);
+  assert.equal(tip(first.copy, "machine-state-remote-box"), "box · status unavailable · 1 space");
 });
 
 test("empty says whether it is still loading, and loading never hides a space", async (t) => {
   const { copy, data, size } = await mount(t, { spaces: [] });
   assert.equal(copy.text(copy.get("tree-empty")), "No spaces yet");
-  data.machines = [{ name: null, layout: "ready" }, { name: "box", layout: "loading" }];
+  data.machines = [layout(null, "loading")];
   copy.draw();
   assert.equal(copy.text(copy.get("tree-empty")), "Loading…");
   await size(60);
@@ -385,6 +763,12 @@ test("empty says whether it is still loading, and loading never hides a space", 
   copy.draw();
   assert.equal(copy.get("tree-empty"), undefined);
   assert.ok(copy.get("space-a"));
+
+  data.spaces = [];
+  data.machines = [layout(null), layout("box", "loading")];
+  copy.draw();
+  assert.deepEqual(listed(copy), ["machine-local", "machine-remote-box"], "a remote says it in its heading");
+  assert.equal(tip(copy, "machine-remote-box"), "box · loading · 0 spaces");
 });
 
 test("narrower than 160 it is a rail; folds wait for the wide list", async (t) => {
@@ -462,7 +846,7 @@ test("the selection is scrolled to when it or its place or the room changes, and
   assert.deepEqual(draw(), [2], "no selected tab: the space");
 
   for (const s of spaces) s.machine = s.id === "c" ? "box" : null;
-  assert.deepEqual(draw(), [], "this computer, b, a: the shown space is still third");
+  assert.deepEqual(draw(), [2], "this computer, b, a: still third, but 56 px down, not 60");
   for (const s of spaces) s.machine = s.id === "b" ? "box" : null;
   assert.deepEqual(draw(), [], "this computer, c, a: still third");
   for (const s of spaces) s.machine = s.id === "a" ? "box" : null;

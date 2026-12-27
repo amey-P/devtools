@@ -1,21 +1,30 @@
 // The minimal layout's sidebar, after Herdr's own sheet sidebar, with each open space's tabs directly under it.
 // Below WIDE it is a rail: an avatar per space, the shown space's tabs as program icons under it.
 // A line branches from a space to its tabs, and a split tab has a bar per pane under its icon.
+// Once Herdr knows another machine, spaces sit under a heading per machine, which says how it is.
 // The list is one flat run of rows, because Herdr can only scroll to a direct child.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, agents, panes, run, openOverlay, theme, window, settings, shared, setShared, checking, setAgentOrder, layoutOptions } from "herdr";
+import { spaces, machines, agents, panes, run, hc, openOverlay, theme, window, settings, shared, setShared, checking, setAgentOrder, layoutOptions } from "herdr";
 
 /** @import { Theme } from "./types" */
 /** @import { SpaceInfo, TabInfo, PaneInfo, Status } from "herdr" */
-/** @import { Color, Element, Context, AsyncContext, MouseButtonEvent } from "gpui-kit" */
+/** @import { Color, Element, Context, AsyncContext, MouseButtonEvent, Task } from "gpui-kit" */
 /** What one draw reads once and every row needs.
  *  @typedef {{ all: PaneInfo[], lead: PaneInfo }} TabPanes
- *  @typedef {{ t: Theme, wide: boolean, still: boolean, panes: Map<string, TabPanes>, colors: Record<string, string> }} Frame */
+ *  @typedef {{ name: string, state: string, why: string, temporary: boolean }} Machine one from `hc machine ls`, "" where it says nothing
+ *  @typedef {"loading" | "ready" | "unavailable" | undefined} Layout a machine's layout document, if it has one yet
+ *  @typedef {{ word: string, sign: string, act?: boolean }} Condition how a machine is: in words, as a compact sign, and whether the person must act
+ *  @typedef {{ t: Theme, width: number, wide: boolean, still: boolean, panes: Map<string, TabPanes>, colors: Record<string, string> }} Frame */
 
 const WIDE = 160;
+// Wide, but too narrow to spell a machine's state.
+const WORDS = 220;
 const INITIAL_WIDTH = 248;
+const MACHINES_EVERY = 15000;
+const MACHINE_ROW = 26;
+const NOTE_ROW = 28;
 
 // The branch from a space to its tabs, px from a row's left edge: `x` the stem, `end` where an arm stops,
 // `height` a tab's row, `space` the space's, `top` where the space's own stem starts.
@@ -211,39 +220,108 @@ function pressable(el, kind, id, menu) {
     });
 }
 
-/** @param {Frame} f @param {string | null} machine */
-function machineHeading(f, machine) {
-  const name = machine ?? "This computer";
-  const head = h_flex().id(machine === null ? "machine-local" : `machine-remote-${machine}`).h(26).flex_none()
-    .items_center().text_size(11).text_color(f.t.dim);
-  const icon = svg(`mods/workspace-chrome/${machine === null ? "monitor" : "server"}.svg`).size(13).flex_none();
-  if (!f.wide) return centered(head.w(32).justify_center().tooltip(name).child(icon));
-  return head.px(8).gap(7).child(icon).child(div().flex_1().min_w(0).truncate().child(name));
-}
-
-/** @param {Frame} f */
-function emptyRow(f) {
-  const text = machines().some((m) => m.layout === "loading") ? "Loading…" : "No spaces yet";
-  const row = h_flex().id("tree-empty").h(28).flex_none().items_center().text_size(12).text_color(f.t.dim);
+/** @param {Frame} f @param {Layout[]} layouts */
+function emptyRow(f, layouts) {
+  const text = layouts.includes("loading") ? "Loading…" : "No spaces yet";
+  const row = h_flex().id("tree-empty").h(NOTE_ROW).flex_none().items_center().text_size(12).text_color(f.t.dim);
   if (!f.wide) return centered(row.w(32).justify_center().tooltip(text).child("…"));
   return row.px(8).child(div().min_w(0).truncate().child(text));
 }
 
-/** Spaces under a heading per machine, but only once one is remote: this computer, then the others by name.
- *  @param {SpaceInfo[]} list @returns {[string | null | undefined, SpaceInfo[]][]} */
-function byMachine(list) {
-  const remote = [...new Set(list.map((s) => s.machine).filter(Boolean))].sort();
-  if (!remote.length) return [[undefined, list]];
-  return [null, ...remote]
-    .map((m) => /** @type {[string | null, SpaceInfo[]]} */ ([m, list.filter((s) => (s.machine ?? null) === m)]))
-    .filter(([, mine]) => mine.length);
+// ---- machines ----
+
+/** The machines added to Herdr, or null if it couldn't say. @returns {Promise<Machine[] | null>} */
+async function knownMachines() {
+  try {
+    const { code, stdout } = await hc(["machine", "ls", "--json"]);
+    const list = code === 0 ? JSON.parse(stdout).machines : null;
+    if (!Array.isArray(list) || !list.every((m) => typeof m?.name === "string" && m.name)) return null;
+    return list.map(({ name, state, why, temporary }) => ({
+      name, state: typeof state === "string" ? state : "", why: typeof why === "string" ? why : "", temporary: Boolean(temporary),
+    }));
+  } catch {
+    return null;
+  }
 }
 
-/** The folded or open choice saved for each space, ignoring anything that isn't one.
- *  @returns {Record<string, boolean>} */
-function savedOpen() {
+/** What of a lookup can change a draw. Temporary machines only by name: it keeps them out of the headings.
+ *  @param {Machine[]} list */
+const summary = (list) => JSON.stringify([
+  list.filter((m) => !m.temporary).map((m) => [m.name, m.state, m.why]).sort(),
+  list.filter((m) => m.temporary).map((m) => m.name).sort(),
+]);
+
+// As in Herdr's sheet-side.
+/** @param {Machine} machine */
+const rebuilt = (machine) => machine.state === "unreachable" && /^a different core answers there \("[^"]+"\)$/.test(machine.why);
+
+/** What `hc` says of a machine that isn't connected, or null. @param {Machine | undefined} machine
+ *  @returns {Condition | null} */
+function trouble(machine) {
+  if (!machine?.state || machine.state === "connected") return null;
+  if (rebuilt(machine)) return { word: "rebuilt", sign: "!", act: true };
+  if (machine.state === "needs_login") return { word: "needs login", sign: "!", act: true };
+  if (machine.state === "unreachable") return { word: "unreachable", sign: "minus" };
+  return { word: machine.state.replace(/_/g, " "), sign: "?" };
+}
+
+/** The first that applies of what `hc` says and how the layout is. Only a connected machine can be ready.
+ *  @param {string | null} name @param {Machine | undefined} machine @param {Layout} layout @param {boolean} failed
+ *  @returns {Condition} */
+function condition(name, machine, layout, failed) {
+  if (name !== null) {
+    if (failed) return { word: "status unavailable", sign: "?" };
+    const wrong = trouble(machine);
+    if (wrong) return wrong;
+  }
+  const connected = name === null || machine?.state === "connected";
+  if (layout === "loading" || (name !== null && connected && !layout)) return { word: "loading", sign: "clock" };
+  if (layout === "unavailable") return { word: "layout unavailable", sign: "minus" };
+  return connected && layout === "ready" ? { word: "connected", sign: "check" } : { word: "unknown", sign: "?" };
+}
+
+/** The 12 px compact sign: an icon, or ! or ?. @param {string} sign @param {Color} color */
+function stateSign(sign, color) {
+  const box = h_flex().size(12).flex_none().items_center().justify_center().text_color(color);
+  return sign === "!" || sign === "?"
+    ? box.child(div().text_size(12).font_semibold().child(sign))
+    : box.child(svg(`mods/workspace-chrome/${sign}.svg`).size(12).text_color(color));
+}
+
+/** A part of a heading, explained on hover and aloud. With an action it is a button, and keeps its press and click.
+ *  @param {Theme} t @param {Element} el @param {string[]} about
+ *  @param {{ says: string, run: (cx: Context) => void }} [action] */
+function explained(t, el, about, action) {
+  const parts = action ? [...about, action.says] : about;
+  const part = el.tooltip(parts.join(" · ")).accessibility_label(parts.join(", ")).role(action ? "button" : "label");
+  if (!action) return part;
+  return part.cursor_pointer().hover((s) => s.bg(t.hover))
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); action.run(cx); });
+}
+
+const URGENCY = ["working", "done", "blocked"];
+/** The most urgent status among spaces, or null. @param {SpaceInfo[]} list */
+const mostUrgent = (list) => list.reduce((/** @type {Status | null} */ top, s) =>
+  URGENCY.indexOf(s.status ?? "") > URGENCY.indexOf(top ?? "") ? s.status : top, null);
+
+/** Spaces under a heading per machine, once there is another: this computer, then the others by name, with or
+ *  without spaces. A temporary machine is there only for a space on it, as in Herdr.
+ *  @param {SpaceInfo[]} list @param {Machine[]} known @param {{ name: string | null }[]} layouts
+ *  @returns {[string | null | undefined, SpaceInfo[]][]} */
+function byMachine(list, known, layouts) {
+  const temporary = new Set(known.filter((m) => m.temporary).map((m) => m.name));
+  const added = [...known, ...layouts].map((m) => m.name).filter((name) => !temporary.has(name));
+  const remote = [...new Set([...added, ...list.map((s) => s.machine)].filter((name) => typeof name === "string"))].sort();
+  if (!remote.length) return [[undefined, list]];
+  return [null, ...remote].map((m) => [m, list.filter((s) => (s.machine ?? null) === m)]);
+}
+
+/** The choices saved under a key (`open`: spaces, `machines.folded`: machines), ignoring anything that isn't one.
+ *  @param {string} key @returns {Record<string, boolean>} */
+function savedChoices(key) {
   try {
-    const saved = JSON.parse(localStorage.getItem("open") ?? "{}");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
     return Object.fromEntries(Object.entries(saved).filter(([, v]) => typeof v === "boolean"));
   } catch {
@@ -252,15 +330,58 @@ function savedOpen() {
 }
 
 export default class SpaceTree extends View {
-  /** @param {unknown} _props @param {AsyncContext} _cx */
-  init(_props, _cx) {
-    this.open = savedOpen();
+  /** @param {unknown} _props @param {AsyncContext} cx */
+  init(_props, cx) {
+    this.open = savedChoices("open");
+    this.foldedMachines = savedChoices("machines.folded");
+    /** The last successful lookup, and whether the latest one failed. @type {Machine[]} */
+    this.known = [];
+    this.failed = false;
+    /** The repeating lookup, while the window shows. @type {Task | null} */
+    this.timer = null;
     this.scroll = ScrollHandle.new();
     /** The root's and the scroll area's last measured sizes, window px. */
     this.size = { width: 0, height: 0 };
     this.viewport = { width: 0, height: 0 };
     /** What was last scrolled into view, and where and at what size. @type {string | null} */
     this.revealed = null;
+    this.watchMachines(cx);
+  }
+
+  /** Looks now and then every while, only as long as the window shows. @param {Context} cx */
+  watchMachines(cx) {
+    if (checking()) return;
+    if (window()?.visible !== true) { this.unwatchMachines(); return; }
+    if (this.timer) return;
+    this.timer = cx.timer.every(MACHINES_EVERY, (/** @type {AsyncContext} */ own) => {
+      if (window()?.visible === true) this.refreshMachines(own);
+      else this.unwatchMachines();
+    });
+    this.refreshMachines(cx);
+  }
+
+  unwatchMachines() {
+    this.timer?.cancel();
+    this.timer = null;
+  }
+
+  /** Asks how the machines are, unless still asking. A failure keeps the last answer. @param {Context} cx */
+  refreshMachines(cx) {
+    if (this.asking) return;
+    this.asking = true;
+    cx.spawn(async (/** @type {AsyncContext} */ own) => {
+      try {
+        const found = await knownMachines();
+        const known = found ?? this.known;
+        const changed = !found !== this.failed || summary(known) !== summary(this.known);
+        this.known = known;
+        this.failed = !found;
+        // Hidden, the next draw finds it here.
+        if (changed && window()?.visible === true) own.notify();
+      } finally {
+        this.asking = false;
+      }
+    });
   }
 
   /** @param {"size" | "viewport"} which @param {{ width: number, height: number }} next @param {Context} cx */
@@ -276,6 +397,81 @@ export default class SpaceTree extends View {
     this.open[id] = !this.open[id];
     try { localStorage.setItem("open", JSON.stringify(this.open)); } catch {}
     cx.notify();
+  }
+
+  /** @param {string} key a machine's name, "" for this computer */
+  isFolded(key) {
+    return Object.hasOwn(this.foldedMachines, key) && this.foldedMachines[key];
+  }
+
+  /** @param {string} key @param {Context} cx */
+  toggleMachine(key, cx) {
+    // A computed key in a literal is always an own one, whatever the machine is called.
+    this.foldedMachines = { ...this.foldedMachines, [key]: !this.isFolded(key) };
+    try { localStorage.setItem("machines.folded", JSON.stringify(this.foldedMachines)); } catch {}
+    cx.notify();
+  }
+
+  /** @param {Frame} f @param {string | null} name null: this computer @param {SpaceInfo[]} mine
+   *  @param {Layout} layout @param {boolean} folded */
+  machineHeading(f, name, mine, layout, folded) {
+    const { t } = f;
+    const suffix = name === null ? "local" : `remote-${name}`;
+    const title = name ?? "This computer";
+    const machine = this.known.find((m) => m.name === name);
+    const { word, sign, act } = condition(name, machine, layout, this.failed);
+    const ready = sign === "check";
+    const hidden = folded ? mine.filter((s) => !s.active) : [];
+    const status = mostUrgent(hidden);
+    const last = this.failed && machine?.state ? trouble(machine)?.word ?? machine.state : "";
+    const about = [
+      title,
+      !this.failed && !ready && machine?.state === "connected" ? "connected" : "",
+      word,
+      ...(last ? ["last known", last] : []),
+      name === null ? "" : machine?.why ?? "",
+      counted(mine.length, "space"),
+      folded ? `${hidden.length} hidden` : "",
+      speaks(status) ? `hidden agent ${status}` : "",
+    ].filter(Boolean);
+    const device = svg(`mods/workspace-chrome/${name === null ? "monitor" : "server"}.svg`).size(13).flex_none().text_color(t.muted);
+    const color = ready ? t.ansi2 : act ? t.accent : t.muted;
+    const settingsPage = act ? { says: "Open Settings > Machines", run: () => run("app.settings", { section: "machines" }) } : undefined;
+
+    if (!f.wide) {
+      const cell = h_flex().id(`machine-${suffix}`).w(32).h(MACHINE_ROW).flex_none().items_center().justify_center()
+        .gap(3).rounded(6).child(device).child(stateSign(sign, color));
+      return centered(explained(t, cell, about, settingsPage));
+    }
+
+    const foldable = mine.some((s) => !s.active);
+    const target = h_flex().id(`machine-fold-${suffix}`).flex_1().min_w(0).h_full().items_center().gap(6).rounded(7)
+      .child(h_flex().w(16).flex_none().items_center().justify_center().text_color(t.dim)
+        .when(foldable, (el) => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12))))
+      .child(h_flex().w(15).flex_none().items_center().justify_center().child(device))
+      .child(h_flex().flex_1().min_w(0).gap(4).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.muted).child(title))
+        .when(speaks(status), (el) => el.child(h_flex().w(12).flex_none().justify_center()
+          .child(indicator(f, /** @type {Status} */ (status))))));
+    const fold = foldable ? {
+      says: folded ? "Expand hidden spaces" : "Collapse inactive spaces",
+      run: (/** @type {Context} */ cx) => this.toggleMachine(name ?? "", cx),
+    } : undefined;
+
+    const area = h_flex().id(`machine-state-${suffix}`).ml(6).h(MACHINE_ROW).flex_none().items_center().rounded(7);
+    let state;
+    if (ready) state = area.w(12).justify_center().child(stateSign(sign, color));
+    else if (f.width < WORDS) state = area.w(26).justify_center().child(stateSign(sign, color));
+    else {
+      state = area.min_w(26).max_w(80).justify_end().text_size(11).text_color(color)
+        .child(div().min_w(0).truncate().child(word));
+    }
+
+    return h_flex().id(`machine-${suffix}`).h(MACHINE_ROW).flex_none().px(8).items_center()
+      .child(explained(t, target, about, fold))
+      .child(explained(t, state, about, settingsPage))
+      .when(ready, (el) => el.child(plusButton(t, `machine-new-${suffix}`, `New space on ${name ?? "this computer"}`,
+        () => run("space.new", { machine: name ?? "" })).role("button")));
   }
 
   /** @param {Frame} f @param {SpaceInfo} s @param {boolean} open */
@@ -378,50 +574,66 @@ export default class SpaceTree extends View {
     return row;
   }
 
-  /** The list's direct children, and the place among them of the selected tab (else the active space).
+  /** The list's direct children, the place among them of the selected tab (else the active space), and the height
+   *  of the rows above it.
    *  @param {Frame} f @param {SpaceInfo[]} list */
   rows(f, list) {
     /** @type {Element[]} */
     const rows = [];
-    let at = -1, target = "";
-    if (!list.length) rows.push(emptyRow(f));
-    else for (const [machine, mine] of byMachine(list)) {
-      if (machine !== undefined) rows.push(machineHeading(f, machine));
-      for (const s of mine) {
-        if (s.active) { at = rows.length; target = `space ${s.id}`; }
+    let at = -1, above = 0, height = 0, target = "";
+    /** @param {Element} row @param {number} h */
+    const push = (row, h) => { rows.push(row); height += h; };
+    /** @param {string} what the next row */
+    const select = (what) => { at = rows.length; above = height; target = what; };
+    const g = f.wide ? WIDE_BRANCH : RAIL_BRANCH;
+    const layouts = machines();
+    const groups = byMachine(list, this.known, layouts);
+    if (groups[0][0] === undefined && !list.length) push(emptyRow(f, layouts.map((m) => m.layout)), NOTE_ROW);
+    for (const [machine, mine] of groups) {
+      // As with a space's tabs, a saved fold waits for the wide list, and never hides the shown space.
+      const folded = f.wide && machine !== undefined && this.isFolded(machine ?? "") && mine.some((s) => !s.active);
+      if (machine !== undefined) {
+        const layout = layouts.find((m) => m.name === machine)?.layout;
+        push(this.machineHeading(f, machine, mine, layout, folded), MACHINE_ROW);
+      }
+      for (const s of folded ? mine.filter((s) => s.active) : mine) {
+        if (s.active) select(`space ${s.id}`);
         // A saved fold waits for the wide list: the rail shows only the active space's tabs.
         const open = s.active || (f.wide && Boolean(this.open[s.id]));
-        rows.push(this.spaceRow(f, s, open));
+        push(this.spaceRow(f, s, open), g.space);
         if (!open) continue;
         for (const [i, tab] of s.tabs.entries()) {
-          if (s.active && tab.active) { at = rows.length; target = `tab ${tab.id}`; }
-          rows.push(this.tabRow(f, s, tab, i === s.tabs.length - 1));
+          if (s.active && tab.active) select(`tab ${tab.id}`);
+          push(this.tabRow(f, s, tab, i === s.tabs.length - 1), g.height);
         }
       }
     }
-    return { rows, at, target };
+    return { rows, at, above, target };
   }
 
   /** Scrolls to the selection when it, its place or the room for it changes, and never otherwise.
-   *  @param {number} at @param {string} target @param {boolean} wide @param {number} zoom */
-  reveal(at, target, wide, zoom) {
+   *  @param {number} at @param {number} above @param {string} target @param {boolean} wide @param {number} zoom */
+  reveal(at, above, target, wide, zoom) {
     if (at < 0) { this.revealed = null; return; }
-    const next = JSON.stringify([target, at, wide, zoom, this.size, this.viewport]);
+    const next = JSON.stringify([target, at, above, wide, zoom, this.size, this.viewport]);
     if (next === this.revealed) return;
     this.revealed = next;
     this.scroll.scroll_to_item(at);
   }
 
-  render() {
+  /** @param {Context} cx */
+  render(cx) {
+    this.watchMachines(cx);
     const t = /** @type {Theme} */ (theme());
     const zoom = Number(settings().zoom) || 1;
-    const wide = (this.size.width ? this.size.width / zoom : INITIAL_WIDTH) >= WIDE;
+    const width = this.size.width ? this.size.width / zoom : INITIAL_WIDTH;
+    const wide = width >= WIDE;
     const w = window();
     const list = spaces();
     setAgentOrder(agents().map((a) => a.address));
-    const frame = { t, wide, still: layoutOptions().reduce_motion === true, panes: tabPanes(panes()), colors: spaceColors(list) };
-    const { rows, at, target } = this.rows(frame, list);
-    this.reveal(at, target, wide, zoom);
+    const frame = { t, width, wide, still: layoutOptions().reduce_motion === true, panes: tabPanes(panes()), colors: spaceColors(list) };
+    const { rows, at, above, target } = this.rows(frame, list);
+    this.reveal(at, above, target, wide, zoom);
 
     const newSpace = plusButton(t, "space-new", "New space", () => run("space.new"));
     const heading = h_flex().id("space-heading").h(30).flex_none().items_center();
