@@ -1,434 +1,347 @@
-// One sidebar: spaces as an accordion, each space's tabs as single rows
-// ending in one dot per agent. The shown space is always
-// expanded; others fold to one line with a status dot and open with the chevron.
-// Narrower than NARROW it draws as a "constellation" rail: only the shown
-// space keeps a tile, its tabs below as small pills of agent dots; every other
-// space is a bare glyph with a status badge. Names, branches and tab lists
-// live in hover cards. Same clicks and menus as the tree.
-// Motion is native only: expand/collapse, the sliding active bar, springy
-// tile/bar growth on the rail, and pulses on working (slow) / blocked (fast).
-// Reduced motion (motion.js) jumps instead, with a brief fade, and nothing pulses.
+// The minimal layout's sidebar, after Herdr's own sheet sidebar, with each open space's tabs directly under it.
+// Below WIDE it is a rail: an avatar per space, the shown space's tabs as program icons under it.
+// The list is one flat run of rows, because Herdr can only scroll to a direct child.
 
-import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, HoverCard } from "gpui-base";
-import { spaces, agents, panes, run, openOverlay, theme, window, appHome, readTextFile, setAgentOrder, layoutOptions } from "herdr";
-import { iconFor, alpha } from "./glyphs.js";
-import { GeoCache } from "./geocache.js";
-import { ageLabel, tabWait } from "./age.js";
-import { motion } from "./motion.js";
+import { View, div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { spaces, machines, agents, panes, run, openOverlay, theme, window, settings, shared, setShared, checking, setAgentOrder, layoutOptions } from "herdr";
 
-/** @import { Theme, Overrides } from "./types" */
-/** @import { SpaceInfo, TabInfo, AgentInfo, PaneInfo, Status } from "herdr" */
+/** @import { Theme } from "./types" */
+/** @import { SpaceInfo, TabInfo, PaneInfo, Status } from "herdr" */
+/** @import { Color, Element, Context, AsyncContext, MouseButtonEvent } from "gpui-kit" */
+/** What one draw reads once and every row needs.
+ *  @typedef {{ t: Theme, wide: boolean, still: boolean, leads: Map<string, PaneInfo>, colors: Record<string, string> }} Frame */
 
-const ROW = 26;          // tab row height
-const SPACE = 30;        // space row height
-const MAX_DOTS = 6;
-const NARROW = 160;
-// Rail ("constellation")
-const TILE = 32;         // shown space's tile
-const GLYPH = 16;        // other spaces' bare glyph
-const GLYPH_BOX = 20;    // their (invisible) tile, so the active one grows from it
-const RAIL_ROW = 26;     // an inactive space's row
-const PILL = 14;         // a tab's dot cluster
-const PILL_GAP = 3;
-const PILL_DOTS = 4;
-/** @type {import("gpui-shell").TransitionPolicy} */
-const EXPAND = { duration: 140, easing: "ease-out" };
-/** @type {import("gpui-shell").TransitionPolicy} */
-const SLIDE = { duration: 160, easing: "ease-out" };
-/** @type {import("gpui-shell").SpringPolicy} */
-const SPRING = { response: 260, damping: 0.75 };
+const WIDE = 160;
+const INITIAL_WIDTH = 248;
 
-/** @param {import("gpui-kit").MouseButtonEvent} _e @param {import("gpui-kit").Context} cx @returns {void} */
+// ---- colours and names, as in Herdr's sheet-side ----
+
+const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
+/** One strong color per hue for letters: theme colors can be too pale under one.
+ *  @type {Record<string, Color>} */
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+// The whole leading emoji. Newer pictographs may be drawn as emoji without VS16; a trailing selector,
+// modifier or joiner would mean only part of a glyph was matched.
+const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
+
+/** @param {string} hex */
+const isHex = (hex) => /^#[0-9a-f]{6}$/i.test(hex);
+
+/** @param {Theme} t @param {string | undefined} color @returns {Color} */
+const colorFill = (t, color) => typeof color === "string" && isHex(color)
+  ? /** @type {Color} */ (color) : t[color ?? PALETTE[0]] ?? t[PALETTE[0]];
+
+/** @param {string} hex */
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The saved colours plus one for each space that has none: the least used, ties in PALETTE order.
+ *  Entries for spaces not here stay (their machine may be away).
+ *  @param {SpaceInfo[]} list @returns {Record<string, string>} */
+function spaceColors(list) {
+  const colors = { .../** @type {Record<string, string> | undefined} */ (shared("space.colors")) };
+  const counts = new Map(PALETTE.map((token) => [token, 0]));
+  for (const color of Object.values(colors)) if (counts.has(color)) counts.set(color, counts.get(color) + 1);
+  let added = false;
+  for (const s of list) {
+    if (colors[s.id] || s.name === "~") continue;
+    let color = PALETTE[0];
+    for (const [token, count] of counts) if (count < counts.get(color)) color = token;
+    colors[s.id] = color;
+    counts.set(color, counts.get(color) + 1);
+    added = true;
+  }
+  if (added && !checking()) setShared("space.colors", colors);
+  return colors;
+}
+
+// ---- tab labels, as in Herdr's sheet-tabs ----
+
+// Drops a status glyph, keeps a leading bracket or quote.
+/** @param {string | undefined} s */
+const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+
+/** A tab Herdr named (unnamed, or after its program) follows its agent's live title; a name the person gave stays.
+ *  @param {TabInfo} tab @param {PaneInfo | undefined} lead @returns {string} */
+function label(tab, lead) {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : prog ?? "Terminal";
+  if (!lead?.program?.agent) return base;
+  const live = clean(lead.title);
+  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
+  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+/** The pane that stands for each tab: its first agent, else its first pane.
+ *  @param {PaneInfo[]} list */
+function leadPanes(list) {
+  /** @type {Map<string, PaneInfo>} */
+  const leads = new Map();
+  for (const pane of list) {
+    const lead = leads.get(pane.tab);
+    if (!lead || (!lead.program?.agent && pane.program?.agent)) leads.set(pane.tab, pane);
+  }
+  return leads;
+}
+
+// ---- small elements ----
+
+/** @param {unknown} _e @param {Context} cx */
 const stop = (_e, cx) => cx.stop_propagation();
 
+/** A button inside a row or the heading: its press and click go no further.
+ *  @param {Theme} t @param {string} id @param {string} name @param {number} box @param {number} glyph @param {() => void} action */
+function plusButton(t, id, name, box, glyph, action) {
+  return h_flex().id(id).size(box).flex_none().items_center().justify_center().rounded(7)
+    .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+    .tooltip(name).accessibility_label(name)
+    .on_mouse_down("left", stop)
+    .on_click((_e, cx) => { cx.stop_propagation(); action(); })
+    .child(svg("mods/workspace-chrome/plus.svg").size(glyph));
+}
+
+/** Nothing to say when idle. @param {Status | null} status */
+const speaks = (status) => status === "working" || status === "blocked" || status === "done";
+
+/** @param {Frame} f @param {Status} status @param {number} [spinner] */
+function indicator(f, status, spinner = 12) {
+  if (status !== "working") return div().size(6).rounded(3).flex_none().bg(f.t[status]);
+  return svg("mods/workspace-chrome/spinner.svg").size(spinner).flex_none().text_color(f.t.working)
+    .when(!f.still, (el) => el.spin(900));
+}
+
+/** @param {PaneInfo | undefined} lead @param {Color} ink */
+function programIcon(lead, ink) {
+  const program = lead?.program;
+  const glyph = !program?.icon ? svg("mods/workspace-chrome/terminal.svg").size(14).text_color(ink)
+    : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14);
+  return div().size(14).flex_none().child(glyph);
+}
+
+/** A 32 wide rail cell's fill, and its status in the corner.
+ *  @param {Frame} f @param {Element} el @param {boolean} selected @param {Status | null} status */
+function railCell(f, el, selected, status) {
+  return el.relative().w(32).h(26).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+    .when(selected, (e) => e.bg(f.t.selected))
+    .when(!selected, (e) => e.hover((s) => s.bg(f.t.hover)))
+    .when(speaks(status), (e) => e.child(div().absolute().top(0).right(0).child(indicator(f, status, 8))));
+}
+
+/** @param {Element} cell */
+const centered = (cell) => h_flex().w_full().flex_none().justify_center().child(cell);
+
+/** Select on press, rename on the second, menu on the right button.
+ *  @param {Element} el @param {"space" | "tab"} kind @param {string} id @param {() => void} menu */
+function pressable(el, kind, id, menu) {
+  return el
+    .on_mouse_down("left", (/** @type {MouseButtonEvent} */ e, /** @type {Context} */ cx) => {
+      cx.stop_propagation();
+      run(e.click_count === 2 ? `${kind}.rename` : `${kind}.select`, { id });
+    })
+    .on_mouse_down("right", (/** @type {MouseButtonEvent} */ _e, /** @type {Context} */ cx) => {
+      cx.stop_propagation();
+      menu();
+    });
+}
+
+/** @param {Frame} f @param {string | null} machine */
+function machineHeading(f, machine) {
+  const name = machine ?? "This computer";
+  const head = h_flex().id(machine === null ? "machine-local" : `machine-remote-${machine}`).h(26).flex_none()
+    .items_center().text_size(11).text_color(f.t.dim);
+  const icon = svg(`mods/workspace-chrome/${machine === null ? "monitor" : "server"}.svg`).size(13).flex_none();
+  if (!f.wide) return centered(head.w(32).justify_center().tooltip(name).child(icon));
+  return head.px(8).gap(7).child(icon).child(div().flex_1().min_w(0).truncate().child(name));
+}
+
+/** @param {Frame} f */
+function emptyRow(f) {
+  const text = machines().some((m) => m.layout === "loading") ? "Loading…" : "No spaces yet";
+  const row = h_flex().id("tree-empty").h(28).flex_none().items_center().text_size(12).text_color(f.t.dim);
+  if (!f.wide) return centered(row.w(32).justify_center().tooltip(text).child("…"));
+  return row.px(8).child(div().min_w(0).truncate().child(text));
+}
+
+/** Spaces under a heading per machine, but only once one is remote: this computer, then the others by name.
+ *  @param {SpaceInfo[]} list @returns {[string | null | undefined, SpaceInfo[]][]} */
+function byMachine(list) {
+  const remote = [...new Set(list.map((s) => s.machine).filter(Boolean))].sort();
+  if (!remote.length) return [[undefined, list]];
+  return [null, ...remote]
+    .map((m) => /** @type {[string | null, SpaceInfo[]]} */ ([m, list.filter((s) => (s.machine ?? null) === m)]))
+    .filter(([, mine]) => mine.length);
+}
+
+/** The folded or open choice saved for each space, ignoring anything that isn't one.
+ *  @returns {Record<string, boolean>} */
+function savedOpen() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("open") ?? "{}");
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(Object.entries(saved).filter(([, v]) => typeof v === "boolean"));
+  } catch {
+    return {};
+  }
+}
+
 export default class SpaceTree extends View {
-  /** @param {import("gpui-shell").Props | undefined} _props @param {import("gpui-kit").AsyncContext} cx @returns {void} */
-  init(_props, cx) {
-    /** @type {number} */
-    this.width = 248;
-    /** @type {Overrides} */
-    this.overrides = {};
-    this.geo = new GeoCache("space-tree");
-    this.geo.start(cx);
-    // Ages tick over without any herdr event: re-render every 30 s, only while
-    // an agent waits. Not gated on visibility (Decision 13).
-    cx.timer.every(30_000, (cx) => {
-      if (agents().some((a) => a.status === "blocked" || a.status === "done")) cx.notify();
-    });
-    /** @type {Record<string, boolean>} */
-    this.open = {};
-    try { this.open = JSON.parse(localStorage.getItem("open") ?? "{}") ?? {}; } catch { this.open = {}; }
-    cx.spawn(async (cx) => {
-      try {
-        const text = await readTextFile(`${appHome()}/mods/space-tree/overrides.json`);
-        if (text) {
-          const raw = JSON.parse(text);
-          this.overrides = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.trim().toLowerCase(), v]));
-        }
-      } catch (e) {
-        console.log(`space-tree: overrides.json: ${e}`);
-      }
-      await this.geo.load();
-      cx.notify();
-    });
+  /** @param {unknown} _props @param {AsyncContext} _cx */
+  init(_props, _cx) {
+    this.open = savedOpen();
+    this.scroll = ScrollHandle.new();
+    /** The root's and the scroll area's last measured sizes, window px. */
+    this.size = { width: 0, height: 0 };
+    this.viewport = { width: 0, height: 0 };
+    /** What was last scrolled into view, and where and at what size. @type {string | null} */
+    this.revealed = null;
   }
 
-  /** @param {string} id @param {import("gpui-kit").Context} cx @returns {void} */
+  /** @param {"size" | "viewport"} which @param {{ width: number, height: number }} next @param {Context} cx */
+  measured(which, next, cx) {
+    const last = this[which];
+    if (next.width === last.width && next.height === last.height) return;
+    this[which] = { width: next.width, height: next.height };
+    cx.notify();
+  }
+
+  /** @param {string} id @param {Context} cx */
   toggle(id, cx) {
     this.open[id] = !this.open[id];
     try { localStorage.setItem("open", JSON.stringify(this.open)); } catch {}
     cx.notify();
   }
 
-  // A space's glyph: a pinned Lucide icon, else its geometric icon once it's on
-  // disk (an empty box of the same size until then, so nothing shifts).
-  /** @param {import("./types").Icon} ic @param {number} size @returns {import("gpui-kit").Element} */
-  glyphEl(ic, size) {
-    const path = ic.glyph ? `mods/space-tree/icons/${ic.glyph}.svg` : this.geo.path(ic.seed, ic.family);
-    return path ? svg(path).size(size) : div().size(size);
-  }
-
-  /** @param {SpaceInfo} s @param {Theme} t @param {number} size @returns {import("gpui-kit").Element} */
-  icon(s, t, size) {
-    const ic = iconFor(s.name, this.overrides);
-    return h_flex().flex_none().size(size).rounded(Math.round(size * 0.3)).justify_center().items_center()
-      .text_color(s.active ? t.foreground : t.muted).bg(s.active ? t.selected : t.surface)
-      .child(this.glyphEl(ic, Math.round(size * 0.6)));
-  }
-
-  /** @param {AgentInfo} a @param {Theme} t @param {number} [size] @param {string} [key] @returns {import("gpui-kit").Element} */
-  dot(a, t, size = 7, key = "dot") {
-    const color = t[a.status] ?? t.unknown;
-    const idle = a.status === "idle";
-    const age = ageLabel(a.status, a.since, Date.now());
-    return div()
-      .id(`${key}-${a.address}`)
-      .flex_none()
-      .size(size)
-      .rounded(Math.ceil(size / 2))
-      .cursor_pointer()
-      .when(idle, (d) => d.border_1().border_color(color))
-      .when(!idle, (d) => d.bg(color))
-      .when(a.status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
-      .tooltip(`${a.program?.name ?? a.app ?? "agent"} · ${a.status}${age ? ` · ${age}` : ""}${a.title ? ` · ${a.title}` : ""}`)
-      .on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); run("agent.focus", { terminal: a.address }); });
-  }
-
-  // A folded space's rollup dot.
-  /** @param {Status} status @param {Theme} t @param {number} [size] @returns {import("gpui-kit").Element} */
-  statusDot(status, t, size = 7) {
-    return div().flex_none().size(size).rounded(Math.ceil(size / 2)).bg(t[status] ?? t.unknown)
-      .when(status === "working", (d) => this.m.pulse(d, { from: 0.35, to: 1, period: 1400 }))
-      .when(status === "blocked", (d) => this.m.pulse(d, { from: 0.3, to: 1, period: 700 }));
-  }
-
-  /** @param {import("gpui-kit").Element} el @param {SpaceInfo} s @returns {import("gpui-kit").Element} */
-  spaceMouse(el, s) {
-    return el
-      .on_mouse_down("left", (e, cx) => {
-        cx.stop_propagation();
-        if (e.click_count === 2) run("space.rename", { id: s.id });
-        else run("space.select", { id: s.id });
-      })
-      .on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
-        openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: s.id } } });
-      });
-  }
-
-  /** @param {import("gpui-kit").Element} el @param {SpaceInfo} s @param {TabInfo} c @returns {import("gpui-kit").Element} */
-  tabMouse(el, s, c) {
-    return el
-      .on_mouse_down("left", (e, cx) => {
-        cx.stop_propagation();
-        if (e.click_count === 2) run("tab.rename", { id: c.id });
-        else run("tab.select", { id: c.id });
-      })
-      .on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
-        openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: s.id } } });
-      });
-  }
-
-  /** @param {SpaceInfo} s @param {Theme} t @param {boolean} expanded @param {number} size @returns {import("gpui-kit").Element} */
-  chevron(s, t, expanded, size) {
-    return h_flex().id(`chev-${s.id}`).flex_none().justify_center().items_center().text_color(t.dim)
-      .when(!s.active, (el) => el.hover((st) => st.text_color(t.foreground)))
+  /** @param {Frame} f @param {SpaceInfo} s */
+  chevron(f, s) {
+    const open = s.active || Boolean(this.open[s.id]);
+    return h_flex().id(`chev-${s.id}`).w(16).h_full().flex_none().items_center().justify_center().text_color(f.t.dim)
+      .when(!s.active, (el) => el.cursor_pointer().hover((h) => h.text_color(f.t.foreground)))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); if (!s.active) this.toggle(s.id, cx); })
-      .child(svg(`mods/workspace-chrome/${expanded ? "chevron-down" : "chevron-right"}.svg`).size(size));
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(12));
   }
 
-  /** Eases a list's height and opacity. @param {import("gpui-kit").Element} el @returns {import("gpui-kit").Element} */
-  fold(el) { return this.m.to(this.m.to(el, "height", EXPAND), "opacity", EXPAND); }
+  /** @param {Frame} f @param {SpaceInfo} s */
+  spaceRow(f, s) {
+    const menu = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: s.id } });
+    const el = pressable(h_flex().id(`space-${s.id}`), "space", s.id, menu);
+    const emoji = EMOJI.exec(s.name)?.[0];
+    const color = f.colors[s.id];
 
-  // A space's tabs: folds open/closed, with the active tab's bar sliding between rows.
-  /** @param {SpaceInfo} s @param {Theme} t @param {number} rowH @param {number} barLeft @param {import("gpui-kit").Element[]} rows @returns {import("gpui-kit").Element} */
-  tabsBody(s, t, rowH, barLeft, rows) {
-    const expanded = s.active || Boolean(this.open[s.id]);
-    const height = expanded ? rows.length * rowH + 4 : 0;
-    const activeIdx = Math.max(0, s.tabs.findIndex((c) => c.active));
-    const inset = Math.round(rowH * 0.2);
-    const body = v_flex()
-      .id(`tabs-${s.id}`)
-      .relative()
-      .flex_none()
-      .overflow_hidden()
-      .h(height)
-      .opacity(expanded ? 1 : 0);
-    return this.fold(body)
-      .pt(2)
-      .child(this.m.to(div().id(`bar-${s.id}`).absolute().left(barLeft).w(2).h(rowH - 2 * inset).rounded(1)
-        .top(2 + activeIdx * rowH + inset), "top", SLIDE)
-        .bg(s.active ? t.accent : t.border))
-      .children(rows);
+    if (!f.wide) {
+      const fill = STRONG[color ?? PALETTE[0]] || colorFill(f.t, color);
+      const ink = isHex(fill) && !Object.values(STRONG).includes(fill) && luminance(fill) > 0.18 ? "#1b1b1b" : "#ffffff";
+      const avatar = h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center()
+        .text_size(10.5).font_bold().text_color(ink)
+        .child(emoji ?? [...s.name.trim()][0]?.toUpperCase() ?? "?");
+      return centered(railCell(f, el, s.active, s.active ? null : s.status).tooltip(s.name).child(avatar));
+    }
+
+    const folded = !s.active && !this.open[s.id];
+    return el.h(30).flex_none().px(8).gap(6).items_center().rounded(7).text_size(13).cursor_pointer()
+      .text_color(s.active ? f.t.foreground : f.t.muted)
+      .when(s.active, (e) => e.bg(f.t.selected))
+      .when(!s.active, (e) => e.hover((h) => h.bg(f.t.hover)))
+      .child(this.chevron(f, s))
+      .child(h_flex().w(15).flex_none().items_center().justify_center()
+        .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(colorFill(f.t, color))))
+      .child(div().id(`space-name-${s.id}`).flex_1().min_w(0).truncate().tooltip(s.name)
+        .child(emoji ? s.name.slice(emoji.length).trimStart() : s.name))
+      .when(s.active, (e) => e.child(plusButton(f.t, "tab-new", "New tab", 22, 14,
+        () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+      .when(folded && speaks(s.status), (e) => e.child(indicator(f, s.status)));
   }
 
-  /** @param {TabInfo} c @param {PaneInfo[]} allPanes @returns {string} */
-  tabLabel(c, allPanes) {
-    if (c.named) return c.name;
-    const inTab = allPanes.filter((p) => p.tab === c.id);
-    const program = inTab.find((p) => p.program?.agent)?.program ?? inTab[0]?.program;
-    return program?.name ?? `Tab ${c.index}`;
+  /** @param {Frame} f @param {SpaceInfo} s @param {TabInfo} tab */
+  tabRow(f, s, tab) {
+    const menu = () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: s.id } } });
+    const el = pressable(h_flex().id(`tab-${tab.id}`), "tab", tab.id, menu);
+    const lead = f.leads.get(tab.id);
+    const name = label(tab, lead);
+    const selected = s.active && tab.active;
+    const ink = selected ? f.t.foreground : f.t.muted;
+
+    if (!f.wide) {
+      return centered(railCell(f, el, selected, tab.status)
+        .tooltip(tab.zoomed ? `${name} · zoomed` : name)
+        .child(programIcon(lead, ink)));
+    }
+
+    // ml 43 + pl 8 puts the icon under the space's name.
+    return el.h(28).flex_none().ml(43).pl(8).pr(6).gap(7).items_center().rounded(7).text_size(12.5).cursor_pointer()
+      .text_color(ink)
+      .when(selected, (e) => e.bg(f.t.selected).font_medium())
+      .when(!selected, (e) => e.hover((h) => h.bg(f.t.hover)))
+      .tooltip(name)
+      .child(programIcon(lead, ink))
+      .child(div().flex_1().min_w(0).truncate().child(name))
+      .when(tab.zoomed || speaks(tab.status), (e) => e.child(h_flex().flex_none().gap(4).items_center()
+        .when(tab.zoomed, (marks) => marks.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(f.t.accent)))
+        .when(speaks(tab.status), (marks) => marks.child(indicator(f, tab.status)))));
   }
 
-  /** @param {SpaceInfo} s @param {TabInfo} c @param {AgentInfo[]} list @param {Theme} t @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  tabRow(s, c, list, t, allPanes) {
-    const selected = c.active && s.active;
-    const shown = list.slice(0, MAX_DOTS);
-    const extra = list.length - shown.length;
-    const wait = tabWait(list, Date.now());
-    return this.tabMouse(h_flex()
-      .id(`tab-${c.id}`)
-      .h(ROW)
-      .flex_none()
-      .mx(6)
-      .pl(56)
-      .pr(8)
-      .gap(8)
-      .items_center()
-      .rounded(6)
-      .text_size(12.5)
-      .cursor_pointer()
-      .text_color(selected ? t.foreground : c.active ? t.muted : t.dim)
-      .when(selected, (el) => el.bg(t.selected))
-      .when(!selected, (el) => el.hover((st) => st.bg(t.hover))), s, c)
-      .child(div().flex_1().min_w(0).truncate().child(c.zoomed ? `${this.tabLabel(c, allPanes)} · zoomed` : this.tabLabel(c, allPanes)))
-      .child(h_flex().flex_none().gap(4).items_center()
-        .children(shown.map((a) => this.dot(a, t)))
-        .when(extra > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`+${extra}`))))
-      .when(wait != null, (el) => el.child(div().flex_none().text_size(10.5).text_color(t[wait.status] ?? t.unknown).child(wait.label)));
+  /** The list's direct children, and the place among them of the selected tab (else the active space).
+   *  @param {Frame} f @param {SpaceInfo[]} list */
+  rows(f, list) {
+    /** @type {Element[]} */
+    const rows = [];
+    let at = -1, target = "";
+    if (!list.length) rows.push(emptyRow(f));
+    else for (const [machine, mine] of byMachine(list)) {
+      if (machine !== undefined) rows.push(machineHeading(f, machine));
+      for (const s of mine) {
+        if (s.active) { at = rows.length; target = `space ${s.id}`; }
+        rows.push(this.spaceRow(f, s));
+        // A saved fold waits for the wide list: the rail shows only the active space's tabs.
+        if (!s.active && !(f.wide && this.open[s.id])) continue;
+        for (const tab of s.tabs) {
+          if (s.active && tab.active) { at = rows.length; target = `tab ${tab.id}`; }
+          rows.push(this.tabRow(f, s, tab));
+        }
+      }
+    }
+    return { rows, at, target };
   }
 
-  /** @param {SpaceInfo} s @param {Theme} t @param {Map<string, AgentInfo[]>} byTab @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  space(s, t, byTab, allPanes) {
-    const expanded = s.active || Boolean(this.open[s.id]);
-    const header = this.spaceMouse(h_flex()
-      .id(`space-${s.id}`)
-      .h(SPACE)
-      .flex_none()
-      .mx(6)
-      .px(6)
-      .gap(8)
-      .items_center()
-      .rounded(6)
-      .cursor_pointer()
-      .text_size(13)
-      .text_color(s.active ? t.foreground : t.muted)
-      .hover((st) => st.bg(t.hover)), s)
-      .child(this.chevron(s, t, expanded, 12).size(14))
-      .child(this.icon(s, t, 20))
-      .child(div().flex_1().min_w(0).truncate().when(s.active, (el) => el.font_medium()).child(s.name))
-      .when(Boolean(s.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(11).flex_none().text_color(t.dim)))
-      .when(Boolean(s.branch) && s.active, (el) => el.child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(s.branch)))
-      .when(!expanded && Boolean(s.status) && s.status !== "idle", (el) => el.child(this.statusDot(s.status, t)));
-
-    const rows = s.tabs.map((c) => this.tabRow(s, c, byTab.get(c.id) ?? [], t, allPanes));
-    return v_flex().flex_none().child(header).child(this.tabsBody(s, t, ROW, 46, rows));
-  }
-
-  // Rail: one tab as a pill of its agents' dots (a hollow ring when it has none).
-  /** @param {SpaceInfo} s @param {TabInfo} c @param {AgentInfo[]} list @param {Theme} t @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  tabCluster(s, c, list, t, allPanes) {
-    const selected = c.active;
-    const shown = list.slice(0, PILL_DOTS);
-    const extra = list.length - shown.length;
-    const pill = this.tabMouse(h_flex()
-        .id(`tab-${c.id}`)
-        .h(PILL)
-        .min_w(PILL + 6)
-        .px(4)
-        .gap(3)
-        .justify_center()
-        .items_center()
-        .rounded(PILL / 2)
-        .cursor_pointer()
-        .when(selected, (el) => el.bg(t.selected))
-        .when(!selected, (el) => el.hover((st) => st.bg(t.hover))), s, c)
-        .when(list.length === 0, (el) => el.child(div().flex_none().size(6).rounded(3).border_1()
-          .border_color(selected ? t.muted : t.dim)))
-        .children(shown.map((a) => this.dot(a, t, 6)))
-        .when(extra > 0, (el) => el.child(div().text_size(8).line_height(8).text_color(t.dim).child(`+${extra}`)));
-    return h_flex().w_full().h(PILL).flex_none().justify_center().items_center().child(
-      HoverCard.new(`card-${c.id}`).anchor("left_center").open_delay(250).close_delay(200)
-        .trigger(pill)
-        .content(this.tabCard(s, c, list, t, allPanes)));
-  }
-
-  // Rail hover on a space: its name and where it lives, then every tab (clickable).
-  /** @param {SpaceInfo} s @param {Theme} t @param {Map<string, AgentInfo[]>} byTab @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  spaceCard(s, t, byTab, allPanes) {
-    const where = [s.branch, s.machine].filter(Boolean).join(" · ");
-    return v_flex().w(220).p(8).gap(6).rounded(10).bg(t.popover).border_1().border_color(t.border)
-      .shadow_lg().text_size(12.5)
-      .child(this.spaceMouse(h_flex().id(`scard-${s.id}`).gap(8).items_center().min_w(0).cursor_pointer(), s)
-        .child(this.icon(s, t, 18))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().font_medium().text_color(t.foreground).child(s.name))
-          .when(Boolean(where), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(where)))))
-      .when(s.tabs.length > 0, (el) => el.child(div().h(1).w_full().bg(t.border)))
-      .children(s.tabs.map((c) => {
-        const list = byTab.get(c.id) ?? [];
-        const label = this.tabLabel(c, allPanes);
-        const on = c.active && s.active;
-        return this.tabMouse(h_flex().id(`scard-tab-${c.id}`).h(22).px(4).gap(8).items_center().rounded(5)
-          .cursor_pointer().text_color(on ? t.foreground : t.muted)
-          .when(on, (r) => r.bg(t.selected))
-          .when(!on, (r) => r.hover((st) => st.bg(t.hover).text_color(t.foreground))), s, c)
-          .child(c.status
-            ? this.statusDot(c.status, t, 6)
-            : div().flex_none().size(6).rounded(3).border_1().border_color(t.dim))
-          .child(div().flex_1().min_w(0).truncate().child(c.zoomed ? `${label} · zoomed` : label))
-          .when(list.length > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.dim).child(String(list.length))));
-      }));
-  }
-
-  // "<status>", plus " · <age>" for a blocked or done agent.
-  /** @param {AgentInfo} a @returns {string} */
-  statusText(a) {
-    const age = ageLabel(a.status, a.since, Date.now());
-    return age ? `${a.status} · ${age}` : a.status;
-  }
-
-  // Rail hover: the tab's agents, then its name. Clicks work as in the tree.
-  /** @param {SpaceInfo} s @param {TabInfo} c @param {AgentInfo[]} list @param {Theme} t @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  tabCard(s, c, list, t, allPanes) {
-    const label = this.tabLabel(c, allPanes);
-    return v_flex().w(220).p(8).gap(6).rounded(8).bg(t.popover).border_1().border_color(t.border).text_size(12.5)
-      .children(list.map((a) => h_flex().gap(8).items_center().min_w(0)
-        .child(this.dot(a, t, 8, "card-dot"))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.program?.name ?? a.app ?? "agent"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(this.statusText(a)))))
-      .child(this.tabMouse(div().id(`card-tab-${c.id}`).truncate().cursor_pointer()
-        .text_size(list.length ? 11.5 : 12.5).text_color(list.length ? t.muted : t.foreground)
-        .hover((st) => st.text_color(t.foreground))
-        .child(c.zoomed ? `${label} · zoomed` : label), s, c));
-  }
-
-  // Rail: the shown space is a tile over its constellation of tab pills; the rest
-  // are bare glyphs with a status badge. Ids stay put across states so the tile,
-  // row and accent bar spring between them.
-  /** @param {SpaceInfo} s @param {Theme} t @param {Map<string, AgentInfo[]>} byTab @param {PaneInfo[]} allPanes @returns {import("gpui-kit").Element} */
-  rail(s, t, byTab, allPanes) {
-    const { m } = this;
-    const on = s.active;
-    const ic = iconFor(s.name, this.overrides);
-    const rowH = on ? TILE + 8 : RAIL_ROW;
-    const box = on ? TILE : GLYPH_BOX;
-    const badge = !on && Boolean(s.status) && s.status !== "idle";
-
-    const tile = this.spaceMouse(m.to(m.to(h_flex()
-      .id(`rail-tile-${s.id}`)
-      .relative()
-      .flex_none()
-      .w(box).h(box), "width", SPRING), "height", SPRING)
-      .rounded(on ? 10 : 6)
-      .justify_center().items_center()
-      .cursor_pointer()
-      .text_color(on ? t.foreground : t.muted)
-      .when(on, (el) => el.bg(t.selected).border_1().border_color(t.border).shadow_sm())
-      .when(!on, (el) => el.hover((st) => st.text_color(t.foreground).bg(t.hover))), s)
-      .child(this.glyphEl(ic, on ? 19 : GLYPH))
-      .when(badge, (el) => el.child(div().absolute().top(-1).right(-2).p(1).rounded(4).bg(t.chrome)
-        .child(this.statusDot(s.status, t, 5))));
-
-    const bar = div().id(`rail-bar-${s.id}`).absolute().left(0).w(2).rounded(1).bg(t.accent)
-      .h(on ? TILE - 8 : 0).top(on ? 8 : rowH / 2).opacity(on ? 1 : 0);
-    const header = m.to(h_flex().id(`rail-${s.id}`).relative().w_full().flex_none().h(rowH), "height", SPRING)
-      .justify_center().items_center()
-      .child(m.to(m.to(m.to(bar, "height", SPRING), "top", SPRING), "opacity", EXPAND))
-      .child(HoverCard.new(`rail-card-${s.id}`).anchor("left_center").open_delay(250).close_delay(200)
-        .trigger(tile)
-        .content(this.spaceCard(s, t, byTab, allPanes)));
-
-    const n = s.tabs.length;
-    const stars = this.fold(v_flex()
-      .id(`stars-${s.id}`)
-      .flex_none()
-      .overflow_hidden()
-      .items_center()
-      .gap(PILL_GAP)
-      .pt(2)
-      .h(on && n ? n * (PILL + PILL_GAP) + 4 : 0)
-      .opacity(on ? 1 : 0))
-      .children(s.tabs.map((c) => this.tabCluster(s, c, byTab.get(c.id) ?? [], t, allPanes)));
-
-    return v_flex().flex_none().child(header).child(stars);
+  /** Scrolls to the selection when it, its place or the room for it changes, and never otherwise.
+   *  @param {number} at @param {string} target @param {boolean} wide @param {number} zoom */
+  reveal(at, target, wide, zoom) {
+    if (at < 0) { this.revealed = null; return; }
+    const next = JSON.stringify([target, at, wide, zoom, this.size, this.viewport]);
+    if (next === this.revealed) return;
+    this.revealed = next;
+    this.scroll.scroll_to_item(at);
   }
 
   render() {
-    this.m = motion(layoutOptions());
-    const t = theme();
+    const t = /** @type {Theme} */ (theme());
+    const zoom = Number(settings().zoom) || 1;
+    const wide = (this.size.width ? this.size.width / zoom : INITIAL_WIDTH) >= WIDE;
     const w = window();
-    const lights = w?.platform === "macos" && !w?.fullscreen;
-    const all = spaces();
-    const allAgents = agents();
-    const allPanes = panes();
+    const list = spaces();
+    setAgentOrder(agents().map((a) => a.address));
+    const frame = { t, wide, still: layoutOptions().reduce_motion === true, leads: leadPanes(panes()), colors: spaceColors(list) };
+    const { rows, at, target } = this.rows(frame, list);
+    this.reveal(at, target, wide, zoom);
 
-    /** @type {Map<string, AgentInfo[]>} */
-    const byTab = new Map();
-    for (const a of allAgents) {
-      if (!byTab.has(a.tab)) byTab.set(a.tab, []);
-      byTab.get(a.tab).push(a);
-    }
-    // agent.next / agent.prev follow the tree.
-    setAgentOrder(all.flatMap((s) => s.tabs.flatMap((c) => (byTab.get(c.id) ?? []).map((a) => a.address))));
-
-    const narrow = this.width < NARROW;
-    return v_flex()
-      .id("root")
-      .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
-      .size_full()
-      .min_h(0)
-      .bg(t.chrome)
-      .pt(lights ? 40 : 10)
-      .pb(8)
-      .child(
-        v_flex().id("tree").flex_1().min_h(0).gap(2).overflow_y_scrollbar()
-          .on_mouse_down("left", stop)
-          .children(all.map((s) => (narrow ? this.rail(s, t, byTab, allPanes) : this.space(s, t, byTab, allPanes)))),
-      )
-      // The rail keeps only a ghosted plus.
-      .when(narrow, (root) => root.child(
-        h_flex().id("space-new").flex_none().h(SPACE).mt(4).w_full().justify_center().items_center()
-          .text_color(alpha(t.dim, 0.5)).cursor_pointer()
-          .hover((st) => st.text_color(t.foreground))
-          .tooltip("New space")
-          .on_mouse_down("left", stop)
-          .on_click(() => run("space.new"))
-          .child(svg("mods/workspace-chrome/plus.svg").size(13)),
-      ))
-      .when(!narrow, (root) => root.child(
-        h_flex().id("space-new").flex_none().h(SPACE).mx(6).mt(4).px(6).gap(8)
-          .items_center().rounded(6).text_size(12.5).text_color(t.dim).cursor_pointer()
-          .hover((st) => st.bg(t.hover).text_color(t.foreground))
-          .tooltip("New space")
-          .on_mouse_down("left", stop)
-          .on_click(() => run("space.new"))
-          .child(svg("mods/workspace-chrome/plus.svg").size(13))
-          .child("space"),
-      ));
+    const newSpace = plusButton(t, "space-new", "New space", 26, 15, () => run("space.new"));
+    const heading = h_flex().id("space-heading").h(30).flex_none().items_center();
+    return v_flex().id("root").size_full().min_h(0).bg(t.chrome)
+      // Clear of the window buttons, which don't zoom.
+      .pt(w?.platform === "macos" && !w.fullscreen ? 46 / zoom : 8)
+      .on_size_change((size, cx) => this.measured("size", size, cx))
+      .child(wide
+        ? heading.mx(8).px(8).justify_between().text_size(11.5).font_medium().text_color(t.dim).child("Spaces").child(newSpace)
+        : heading.justify_center().child(newSpace))
+      .child(v_flex().id("tree").flex_1().min_h(0).px(wide ? 8 : 0)
+        .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
+        .on_size_change((size, cx) => this.measured("viewport", size, cx))
+        .children(rows));
   }
 }
