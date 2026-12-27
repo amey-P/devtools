@@ -24,19 +24,15 @@ export const LOOK_MS = 50;
 export function isShort(blocks) {
   if (blocks.length > WHOLE.blocks) return false;
   let lines = 0;
-  for (const b of blocks) if (b.kind === "code") for (let i = b.src.indexOf("\n"); i >= 0; i = b.src.indexOf("\n", i + 1)) lines++;
-  return lines <= WHOLE.lines;
+  for (const b of blocks) if (b.kind === "code") for (let i = b.src.indexOf("\n"); i >= 0; i = b.src.indexOf("\n", i + 1)) if (++lines > WHOLE.lines) return false;
+  return true;
 }
 
 /** Roughly how tall a block will be, `width` px wide with text of `size` px. @param {{ kind: string, src: string }} b @param {number} width @param {number} size */
 export function guess({ kind, src }, width, size) {
   const code = kind === "code", per = Math.max(10, width / (size * (code ? 0.53 : 0.48)));
-  let rows = 0;
-  for (let from = 0; from <= src.length;) {
-    const end = src.indexOf("\n", from), to = end < 0 ? src.length : end;
-    rows += Math.max(1, Math.ceil((to - from) / per));
-    from = to + 1;
-  }
+  // By its length and its lines, not line by line: every block is guessed in the first draw.
+  const lines = src.split("\n").length, rows = Math.max(lines, Math.ceil(src.length / per));
   // Without its two fences, with its label and the space around it.
   return Math.round(code ? Math.max(1, rows - 2) * size * 1.4 + 38 : rows * size * 1.6 + (kind === "heading" ? 34 : 6));
 }
