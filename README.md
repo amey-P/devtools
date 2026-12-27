@@ -89,6 +89,8 @@ Click a space or tab to select it, double-click to rename it, or right-click for
 
 Each tab shows a program icon and a name. Automatic names follow the agent's live title when available. A spinner means the tab is working, a dot means it's blocked or done, and idle tabs have no mark. A folded space shows the most urgent status across its tabs.
 
+When you add another machine, the sidebar groups spaces by machine, including machines with no open spaces. A check means the machine is ready. Hover over a heading or rail icon for details. Click a machine’s name to hide or show its inactive spaces. Use its `+` to open a space there. The active space stays visible, and the rail always shows every space. Click **needs login** or **rebuilt** (an `!` in the rail) to open **Settings > Machines**. The sidebar checks connections every 15 seconds while the window is visible.
+
 Below 160px, the sidebar shows an avatar for each space and program icons for the active space's tabs. Hover over an avatar or icon to see its name.
 
 Before upgrading, save any custom `overrides.json` or icons from `mods/space-tree`. Running `node install.mjs install sidebar` removes the old overrides, bundled icons and generated icons from that folder. The separate `space-icons` mod keeps its own files.
