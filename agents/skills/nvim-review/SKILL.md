@@ -6,7 +6,8 @@ description: Leave and answer review notes on a diff in the user's Neovim (diffv
 # nvim-review
 
 The user reads a diff in Neovim (diffview.nvim). You and they leave notes on its lines, shown under the code as threads.
-Notes live in that Neovim and are gone when it closes.
+Notes live in that Neovim and are gone when it closes. The Neovim side (`lua/nvim_review.lua`) is part of the user's
+Neovim config, from their dotfiles repo; this skill has only the command.
 
 ```sh
 NR=~/.claude/skills/nvim-review/bin/nvim-review    # or ~/.agents/skills/...
@@ -50,7 +51,8 @@ Exit codes: `2` bad input (the message says what), `3` Neovim is waiting for a k
 
 ## When no diff is open (exit 5)
 
-Ask the user to run `review` in the repo. If they asked you to open it and `$HC_TERMINAL_ID` is set:
+Ask the user to run `review` in the repo. If a diff is already open there, their Neovim config lacks
+`lua/nvim_review.lua`: say so. If they asked you to open it and `$HC_TERMINAL_ID` is set:
 
 ```sh
 herdr-app do terminal.open --place right --name review --folder "$PWD" --argv '["nvim","-c","DiffviewOpen main...HEAD --imply-local"]'

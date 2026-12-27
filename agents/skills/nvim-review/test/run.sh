@@ -2,8 +2,12 @@
 # Headless tests against a real Neovim and your installed diffview.
 #   run.sh           every group, in parallel
 #   run.sh GROUP     one of: keys draw send fail
+# NVIM_CONFIG is the Neovim config to test, by default the live one. To test a change before applying it:
+#   NVIM_CONFIG=~/dotfiles/home/dot_config/nvim run.sh
+export NVIM_CONFIG=${NVIM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/nvim}
+[ -f "$NVIM_CONFIG/lua/nvim_review.lua" ] || { echo "no lua/nvim_review.lua in $NVIM_CONFIG"; exit 1; }
 export HERE; HERE=$(cd "$(dirname "$0")" && pwd -P)
-export SKILL; SKILL=$(dirname "$HERE")
+SKILL=$(dirname "$HERE")
 if [ -z "$1" ]; then
   out=$(mktemp -d); for g in keys draw send fail; do "$0" $g > "$out/$g" 2>&1 & done; wait
   cat "$out"/*; echo; echo "$(cat "$out"/* | grep -c '^ok') ok, $(cat "$out"/* | grep -c '^FAIL') failed"

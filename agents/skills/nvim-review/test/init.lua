@@ -1,6 +1,6 @@
--- The Neovim under test: this skill plus your installed diffview.
+-- The Neovim under test: nvim_review.lua from your Neovim config, plus your installed diffview.
 local lazy = vim.env.NVIM_LAZY or vim.fn.stdpath('data') .. '/lazy'
-for _, dir in ipairs({ vim.env.SKILL, lazy .. '/diffview.nvim', lazy .. '/nvim-web-devicons' }) do vim.opt.rtp:append(dir) end
+for _, dir in ipairs({ vim.env.NVIM_CONFIG, lazy .. '/diffview.nvim', lazy .. '/nvim-web-devicons' }) do vim.opt.rtp:append(dir) end
 vim.o.columns, vim.o.lines, vim.o.swapfile, vim.o.shada, vim.g.mapleader = 170, 55, false, '', ' '
 require('diffview').setup({})
 require('nvim_review').setup()
