@@ -98,7 +98,9 @@ export class Reader {
     this.dir = this.id ? `${spool()}/${this.id}`
       : (this.launch?.kind === "file" && this.launch.file) ? fileDraftDir(appHome(), this.launch.file)
       : this.launch ? `${spool()}/pane-${safe(this.pane ?? `${this.launch.kind}-${base(this.launch.file)}`)}` : null;
-    this.pickedTarget = this.from?.target ?? store.get("target");
+    this.pickedTarget = this.from ? this.from.target : store.get("target");
+    /** Whose reply is shown: notes on it go to that agent. @type {string | null} */
+    this.replyTo = this.from?.replyTo ?? null;
     this.lastSent = null;      // {at, md, to} after a send-mode send
     this.newer = false;        // reply: a newer reply arrived while annotating
     this.sending = false;
@@ -286,6 +288,12 @@ export class Reader {
   get target() {
     if (this.req?.target) return this.req.target;
     if (this.req?.terminal && !this.openToTab) return this.req.terminal;
+    // A reply's notes never go to another agent than the one that wrote it, unless the person picks one.
+    if (this.replyTo) return this.tabAgents.some((a) => a.address === this.replyTo) ? this.replyTo : null;
+    return this.likelyTarget;
+  }
+  /** The agent in this tab that the person picked, else the one they are in, else the last to work. */
+  get likelyTarget() {
     const list = this.tabAgents;
     if (this.pickedTarget && list.some((a) => a.address === this.pickedTarget)) return this.pickedTarget;
     return list.find((a) => a.focused)?.address ?? list.sort((a, b) => b.seq - a.seq)[0]?.address ?? null;
@@ -293,11 +301,11 @@ export class Reader {
 
   cycleTarget(/** @type {Context} */ cx) {
     const list = this.tabAgents;
-    if (list.length < 2) return;
+    if (!list.some((a) => a.address !== this.target)) return;
     const i = list.findIndex((a) => a.address === this.target);
     this.pickedTarget = list[(i + 1) % list.length].address;
     store.set("target", this.pickedTarget);
-    if (this.kind === "reply") cx.spawn(async (cx) => this.reloadContent(cx, true));
+    if (this.kind === "reply" && !this.id) { this.replyTo = this.pickedTarget; cx.spawn(async (cx) => this.reloadContent(cx, true)); }
     cx.notify();
   }
 
@@ -429,7 +437,7 @@ export class Reader {
   async reloadContent(cx, manual) {
     let text = null;
     if (this.kind === "reply" && !this.id) {
-      const t = this.target;
+      const t = (this.anns.length && this.text !== undefined ? this.target : null) ?? this.likelyTarget;
       if (!t) { text = ""; this.error = "No agent in this tab."; }
       else {
         const r = await readJson(`${spool()}/replies/${safe(t)}.json`);
@@ -445,6 +453,7 @@ export class Reader {
         this.error = text ? null : "No reply yet.";
       }
       if (!manual && this.anns.length && this.text !== undefined && text !== this.text) { this.newer = true; cx?.notify(); return; }
+      this.replyTo = t;
     } else if (this.file) {
       const read = await fileText(this.file, (p) => readTextFile(p, { on: this.launch?.on ?? null }));
       this.error = read.error;

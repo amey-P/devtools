@@ -209,3 +209,32 @@ review("a window that closes with nothing changed writes nothing", { files: draf
   await host.settle();
   assert.equal(host.read(DRAFT), "[]");
 });
+
+const TWO = [AGENT, { ...AGENT, address: "term2", focused: false, program: { ...AGENT.program, name: "Codex" } }];
+let agents = TWO;
+const reply = { req: null, agents: /** @type {any} */ (null), herdr: { agents: () => agents, hc: async (a) => ({ stdout: `screen of ${a[1]}` }) }, props: { kind: "reply", pane: "p1", tab: "t1", ...FLOAT }, name: "peruse-reply-t1", mounts: () => true };
+review("A1: a widened reply still sends to the agent that wrote it, whatever was picked elsewhere", reply, async (_r, copy, host) => {
+  agents = TWO;
+  await write(copy, "Hm");
+  localStorage.setItem("target", "term2");
+  await copy.click("pr-wide");
+  await host.advance(100);
+  assert.match(host.copy.view.reader.text, /screen of term1/);
+  await host.copy.click("pr-send");
+  assert.equal(host.did.exec.at(-1)[1][1], "term1");
+});
+review("A1: when that agent has gone the notes go to nobody until another is picked", reply, async (_r, copy, host) => {
+  agents = TWO;
+  await write(copy, "Hm");
+  await copy.click("pr-wide");
+  agents = [{ ...TWO[1], focused: true }];
+  await host.advance(100);
+  const wide = host.copy;
+  wide.draw();
+  assert.equal(wide.view.reader.target, null);
+  assert.match(wide.text(), /Its agent has gone/);
+  await wide.click("pr-target");
+  await host.advance(20);
+  assert.equal(wide.view.reader.target, "term2");
+  assert.match(wide.view.reader.text, /screen of term2/);
+});

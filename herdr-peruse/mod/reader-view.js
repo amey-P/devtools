@@ -238,10 +238,11 @@ function renderApproveMenu(v, t, okLabel) {
 function renderParent(v, t, sendMode, tabAgents, compact) {
   const r = roles(t);
   const par = v.parent;
-  if (sendMode && !par.terminal) return div().flex_none().child("No agent in this tab");
+  const others = tabAgents.some((a) => a.address !== par.terminal);
+  if (sendMode && !par.terminal && !others) return div().flex_none().child("No agent in this tab");
   const where = [par.space, par.tab].filter(Boolean).join(" › ");
   const tip = [par.title, par.ended ? "This agent is no longer running." : "Go to this agent"].filter(Boolean).join("\n");
-  const label = h_flex().gap(5).items_center().min_w(0)
+  const label = sendMode && !par.terminal ? div().child("Its agent has gone: pick another") : h_flex().gap(5).items_center().min_w(0)
     .child(div().flex_none().text_color(par.ended ? r.ink3 : r.ink2).child(`${(v.id && !v.openToTab) || !sendMode ? "from" : "to"} ${v.agentName}`))
     .when(!!where && !compact, (el) => el.child(div().flex_none().child("·"))
       .child(div().min_w(0).truncate().child(where)))
@@ -251,7 +252,7 @@ function renderParent(v, t, sendMode, tabAgents, compact) {
       .on_click(() => run("agent.focus", { terminal: par.terminal }))));
   return h_flex().min_w(0).gap(2).items_center().on_mouse_down("left", stopPress)
     .child(go)
-    .when(tabAgents.length > 1, (el) => el.child(pressable(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
+    .when(others, (el) => el.child(pressable(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
       .cursor_pointer().text_size(9).text_color(r.ink2).hover((s) => s.bg(r.sunken).text_color(r.ink))
       .tooltip("Send to another agent in this tab").on_click((_e, cx) => v.cycleTarget(cx))).child("▾")));
 }

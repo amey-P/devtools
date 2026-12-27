@@ -10,7 +10,7 @@ import { fileKey, openReviewWindow, openWindow, replyKey } from "./spool.js";
  *  @typedef {{ row: "head" | number, part: number, src?: string }} Spot */
 /** What a floating review hands to the window that replaces it, wide or back to normal: whatever isn't on disk.
  *  `page`: the linked page shown, with the pages Back goes to (the first is the review's own, without its blocks).
- *  @typedef {{ wide: boolean, spot: Spot | null, side: string | null, sideTab: string, selected: string | null, target: string | null,
+ *  @typedef {{ wide: boolean, spot: Spot | null, side: string | null, sideTab: string, selected: string | null, target: string | null, replyTo: string | null,
  *    seq: number, lastSent: any, text: string | null, replyAt: number | null, replySource: string | null,
  *    page: { file: string, serial: number, blocks: Block[], back: { file: string | null, savedBlocks: Block[] }[] } | null }} Carried */
 
@@ -66,7 +66,7 @@ export function carried(v) {
   const back = [];
   while (v.hops.depth) back.unshift(v.hops.pop());
   for (const e of back) v.hops.push(e);
-  return { wide: !v.wide, spot: spot(v), side: v.side, sideTab: v.sideTab, selected: v.selected, target: v.pickedTarget,
+  return { wide: !v.wide, spot: spot(v), side: v.side, sideTab: v.sideTab, selected: v.selected, target: v.target, replyTo: v.replyTo,
     seq: v.seq, lastSent: v.lastSent, text: v.liveFile || v.launch ? v.text ?? null : null,
     replyAt: v.replyAt ?? null, replySource: v.replySource ?? null,
     page: back.length ? { file: v.hopFile, serial: v.pageSerial, blocks: v.blocks, back: back.map((e, i) => (i ? e : { ...e, savedBlocks: [] })) } : null };

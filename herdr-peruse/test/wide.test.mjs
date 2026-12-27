@@ -210,7 +210,7 @@ review("a floating window is replaced by a larger one, and back, with everything
   await r.link("b-0-1", "notes.md");
   const v = copy.view.reader;
   assert.equal(v.hopFile, host.at("docs/notes.md"));
-  v.side = "0"; v.sideTab = "preview"; v.selected = "n1"; v.pickedTarget = "term9"; v.seq = 20;
+  v.side = "0"; v.sideTab = "preview"; v.selected = "n1"; v.seq = 20;
   const was = JSON.stringify(v.anns);
   await layout(copy, () => 900);
   v.docScroll.y = 900 + 450; // half way into the page's first block
@@ -224,7 +224,7 @@ review("a floating window is replaced by a larger one, and back, with everything
   assert.deepEqual([a.hidden, a.shown], [0, 1], "nothing is seen before it is in place");
   assert.equal(a.tops["row-0"], -300);
   const state = (/** @type {any} */ x) => [x.wide, x.hopFile, x.pageSerial, x.side, x.sideTab, x.selected, x.pickedTarget, x.seq, JSON.stringify(x.anns)];
-  assert.deepEqual(state(a.v), [true, host.at("docs/notes.md"), 1, "0", "preview", "n1", "term9", 20, was]);
+  assert.deepEqual(state(a.v), [true, host.at("docs/notes.md"), 1, "0", "preview", "n1", "term1", 20, was]);
   assert.equal(widthOf(a.copy), "full");
   assert.equal(a.v.mainBlocks[0].src, "# Move search");
   await a.copy.click("pr-back");
