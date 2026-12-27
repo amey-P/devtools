@@ -905,7 +905,7 @@ const set = async (n, copy, form, field, i, v) => { copy.within(() => { form()[f
 
 test("the inbox and the full review of one decision keep each other's changes", async (t) => {
   const n = await acting(t, { fill: (h) => { ask(h, "rv-1", 50, { questions: TWO }); } });
-  const full = await beside(n, "rv-1"), here = () => n.view.detail.page.form, there = () => full.view.choice;
+  const full = await beside(n, "rv-1"), here = () => n.view.detail.page.form, there = () => full.view.reader.choice;
   await set(n, full, there, "notes", 0, "a note");
   n.copy.within(() => here().pick(0, 0, n.copy.cx));
   await n.host.settle();
@@ -926,7 +926,7 @@ test("a save over a draft it hasn't seen keeps what is there, in both views", as
     const full = await beside(n, "rv-1");
     n.host.state.deaf = true; // neither has heard
     n.host.write(`${SPOOL}/rv-1/draft.json`, { choice: { notes: ["theirs"] } });
-    const copy = which === "inbox" ? n.copy : full, form = () => (which === "inbox" ? n.view.detail.page.form : full.view.choice);
+    const copy = which === "inbox" ? n.copy : full, form = () => (which === "inbox" ? n.view.detail.page.form : full.view.reader.choice);
     copy.within(() => form().pick(0, 0, copy.cx));
     await n.host.advance(1000);
     const { picks, notes } = file(n, "rv-1", "draft").choice;
@@ -1164,4 +1164,18 @@ test("the acts scenario plays through", async (t) => {
   assert.match(seen.next, /Move search to the new index/);
   assert.match(seen["asked, settled"], /Dismiss this plan/);
   assert.match(seen.dismissed, /Dismissed/);
+});
+
+test("A13: a filter that leaves nothing releases the editors of the document that was on show", async (t) => {
+  const made = [];
+  const n = await acting(t, { fill: (host) => review(host, "rv-code", { content: "```js\n1\n```" }), before: () => {
+    const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()].at(-1), make = values["gpui-base/EditorState"].new;
+    values["gpui-base/EditorState"].new = (o) => { const e = { released: false }, s = make(o); made.push(e); return new Proxy(s, { get: (x, k) => (k === "release" ? () => { e.released = true; } : x[k]) }); };
+  } });
+  await n.host.advance(600);
+  assert.deepEqual(made.map((e) => e.released), [false]);
+  n.copy.within(() => n.view.setQuery("nothing like it", n.copy.cx));
+  await n.host.advance(600);
+  assert.ok(n.copy.text().includes("No matches"));
+  assert.deepEqual(made.map((e) => e.released), [true]);
 });

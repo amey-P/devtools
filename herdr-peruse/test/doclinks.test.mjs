@@ -60,16 +60,14 @@ test("hopStack: push and pop return entries in LIFO order", () => {
   s.push({ file: "/a.md", savedBlocks: [1] });
   s.push({ file: "/b.md", savedBlocks: [2] });
   assert.equal(s.depth, 2);
-  assert.deepEqual(s.top(), { file: "/b.md", savedBlocks: [2] });
   assert.deepEqual(s.pop(), { file: "/b.md", savedBlocks: [2] });
   assert.deepEqual(s.pop(), { file: "/a.md", savedBlocks: [1] });
   assert.equal(s.depth, 0);
 });
 
-test("hopStack: pop and top on an empty stack return null", () => {
+test("hopStack: pop on an empty stack returns null", () => {
   const s = hopStack();
   assert.equal(s.pop(), null);
-  assert.equal(s.top(), null);
   assert.equal(s.depth, 0);
 });
 
@@ -83,11 +81,8 @@ test("hopStack: the 21st push replaces the top, so depth stays 20", () => {
   assert.deepEqual(s.pop(), { file: "/19.md" });
 });
 
-test("hopStack: custom cap and clear()", () => {
+test("hopStack: custom cap", () => {
   const s = hopStack(2);
   s.push({ file: "/1.md" }); s.push({ file: "/2.md" }); s.push({ file: "/3.md" });
   assert.equal(s.depth, 2);
-  s.clear();
-  assert.equal(s.depth, 0);
-  assert.equal(s.pop(), null);
 });

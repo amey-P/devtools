@@ -61,7 +61,7 @@
             "open",
             "inbox"
           ],
-          "description": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
+          "description": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window, and opens the same quiet way once you switch to that workspace (unless you are answering it in the pill) · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. With pill, open and inbox, switching workspaces never opens a waiting review.",
           "default": "auto"
         }
       },
@@ -73,7 +73,7 @@
       "properties": {
         "font": {
           "type": "string",
-          "description": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
+          "description": "Font family for the review and inbox (\"\" = the theme's). Code blocks have their own, ui.codeFont.",
           "default": ""
         },
         "textSize": {
@@ -117,6 +117,47 @@
         "readingTime": {
           "type": "boolean",
           "description": "Show \"N min read\" above the document.",
+          "default": true
+        },
+        "wide": {
+          "type": "boolean",
+          "description": "Reviews open in wide mode: the text fills the window.",
+          "default": false
+        },
+        "codeFont": {
+          "type": "string",
+          "description": "Font family for code blocks (\"\" = Herdr's code font).",
+          "default": ""
+        },
+        "codeSize": {
+          "type": "number",
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "minimum": 9,
+              "maximum": 24
+            }
+          ],
+          "description": "Code block text size in px (0 = follows ui.textSize).",
+          "default": 0
+        },
+        "codeTheme": {
+          "type": "string",
+          "enum": [
+            "herdr",
+            "github",
+            "one",
+            "catppuccin",
+            "grey"
+          ],
+          "description": "Code colours: herdr (from Herdr's theme), github, one, catppuccin or grey. Each follows light and dark.",
+          "default": "herdr"
+        },
+        "codeWrap": {
+          "type": "boolean",
+          "description": "Wrap long lines in code blocks. false: they scroll sideways.",
           "default": true
         },
         "motion": {
@@ -164,7 +205,7 @@
           "default": true
         },
         "port": {
-          "type": "number",
+          "type": "integer",
           "minimum": 1024,
           "maximum": 65535,
           "description": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",

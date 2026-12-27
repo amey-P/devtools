@@ -36,14 +36,19 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
+  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window, and opens the same quiet way once you switch to that workspace (unless you are answering it in the pill) · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. With pill, open and inbox, switching workspaces never opens a waiting review.",
   ui: "How the review and the inbox look.",
-  "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks keep the theme's code font.",
+  "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks have their own, ui.codeFont.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",
   "ui.contentWidth": "The widest the document column gets, in px.",
   "ui.sidebarWidth": "Width of the annotations sidebar, in px.",
   "ui.sidebar": "Whether the sidebar shows, until toggled (the toggle is remembered): auto opens it when the window is wide.",
   "ui.readingTime": "Show \"N min read\" above the document.",
+  "ui.wide": "Reviews open in wide mode: the text fills the window.",
+  "ui.codeFont": "Font family for code blocks (\"\" = Herdr's code font).",
+  "ui.codeSize": "Code block text size in px (0 = follows ui.textSize).",
+  "ui.codeTheme": "Code colours: herdr (from Herdr's theme), github, one, catppuccin or grey. Each follows light and dark.",
+  "ui.codeWrap": "Wrap long lines in code blocks. false: they scroll sideways.",
   plan: "Plan mode.",
   "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
   "plan.prompting": "How much guidance pi gets in plan mode: minimal (default) = the read-only gate plus write the plan file and call submit_plan · full = adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
@@ -68,9 +73,9 @@ const DESC = {
   "prompts.pi.planOff": "Told to pi when plan mode ends.",
 };
 /** @type {Record<string, string[]>} */
-const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "plan.claudeMode": core.CLAUDE_MODES, "plan.prompting": core.PLAN_PROMPTINGS };
+const ENUMS = { "window.place": core.PLACES, "window.arrive": core.ARRIVALS, "ui.sidebar": core.SIDEBARS, "ui.codeTheme": core.CODE_THEMES, "plan.claudeMode": core.CLAUDE_MODES, "plan.prompting": core.PLAN_PROMPTINGS };
 /** @type {Record<string, Schema>} */
-const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 }, "web.port": { minimum: 1024, maximum: 65535 } };
+const RANGES = { "ui.textSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.codeSize": { anyOf: [{ const: 0 }, { minimum: 9, maximum: 24 }] }, "ui.contentWidth": { minimum: 400, maximum: 4000 }, "ui.sidebarWidth": { minimum: 200, maximum: 800 }, "web.port": { minimum: 1024, maximum: 65535 } };
 /** Builds the schema subtree for a defaults value: headings recurse, leaves get their type, enum, range and
  *  description.
  *  @param {string | string[] | number | boolean | RawTree} v
@@ -85,7 +90,7 @@ function node(v, path) {
   } else if (typeof v === "string" && (ENUMS[path] || path.startsWith("ui."))) s = { type: "string" };
   else if (typeof v === "string" || Array.isArray(v)) s = { ...text };
   else if (path === "window.width" || path === "window.height") s = { ...size };
-  else s = { type: typeof v, ...(RANGES[path] ?? {}) };
+  else s = { type: path === "web.port" ? "integer" : typeof v, ...(RANGES[path] ?? {}) };
   if (ENUMS[path]) s.enum = ENUMS[path];
   if (DESC[path]) s.description = DESC[path];
   if (!(v && typeof v === "object" && !Array.isArray(v))) s.default = /** @type {Text | number | boolean} */ (v);

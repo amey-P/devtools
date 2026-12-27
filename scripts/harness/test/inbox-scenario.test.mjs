@@ -16,7 +16,7 @@ const READER = mkdtempSync(join(tmpdir(), "inbox-reader-"));
 after(() => rmSync(READER, { recursive: true, force: true }));
 cpSync(MOD, READER, { recursive: true });
 writeFileSync(join(READER, "main.js"), `import { View, div } from "gpui-kit";
-import { readReview } from "./ui.js";
+import { readReview } from "./spool.js";
 export default class Reader extends View { init() { this.read = readReview; } render() { return div(); } }
 `);
 

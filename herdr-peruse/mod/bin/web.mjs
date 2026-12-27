@@ -1,6 +1,6 @@
 // Peruse in the browser: what the web server (serve.mjs) does with the spool, kept apart from HTTP so it's testable.
 //
-// The server is a second client of the spool (see the top of bridge.mjs), beside the review view (main.js):
+// The server is a second client of the spool (see the top of bridge.mjs), beside the review view (reader.js):
 //   - it reads request.json / decision.json / sent.json / draft.json / cancelled to list reviews and their state,
 //   - it writes decision.json exactly as the view does (first writer wins: whoever decides first, pane or page),
 //     and the waiting bridge picks it up and closes the pane,
@@ -34,7 +34,7 @@ export const isReviewId = (id) => /^(rv|pr)-[a-z0-9]+-[a-z0-9]+$/.test(id);
 /** @typedef {{ id: string; dir: string; req: ReviewRequest; state: State; decision: Decision | null; sent: RawTree | null;
  *    draft: any; at: number; needsYou: boolean }} Review */
 
-/** Where review `id` stands: the rules of ui.js readReview, for Node. Null when there's no such review.
+/** Where review `id` stands: the rules of spool.js readReview, for Node. Null when there's no such review.
  *  @param {string} id @returns {Review | null} */
 export function readReview(id) {
   if (!isReviewId(id)) return null;
@@ -80,7 +80,7 @@ export const summary = (r) => ({
 const MARKDOWN = /\.(md|mdx|markdown|txt|text)$/i;
 const HTML = /\.x?html?$/i;
 
-/** Non-markdown files become fenced chunks, as main.js asMarkdown does. @param {string} text @param {string | null} file */
+/** Non-markdown files become fenced chunks, as content.js asMarkdown does. @param {string} text @param {string | null} file */
 function asMarkdown(text, file) {
   if (!file || MARKDOWN.test(file) || HTML.test(file)) return text;
   const ext = (/\.([\w+-]+)$/.exec(file)?.[1] ?? "").toLowerCase();
@@ -243,8 +243,8 @@ export function terminalsOf(ls) {
   return out;
 }
 
-/** Send mode: types the notes into the agent (main.js send), or, with no agent and a file, appends them to
- *  <file>.notes.md (main.js saveNotes). Writes sent.json. @param {Review} r @param {unknown} annotations
+/** Send mode: types the notes into the agent (finish.js send), or, with no agent and a file, appends them to
+ *  <file>.notes.md (finish.js saveNotes). Writes sent.json. @param {Review} r @param {unknown} annotations
  *  @param {ReviewConfig["prompts"]} prompts */
 export async function sendNotes(r, annotations, prompts) {
   const { req } = r;
@@ -254,7 +254,7 @@ export async function sendNotes(r, annotations, prompts) {
   if (!anns.length) throw new Refused(400, "No notes to send.");
   const md = toMarkdown(anns, framing(req, prompts, homedir()));
   const all = terminalsOf(await herdrLs());
-  // The view's target (main.js get target): request.target; null means the person opened it, so the agent in the
+  // The view's target (reader.js get target): request.target; null means the person opened it, so the agent in the
   // review's tab, if any. Older requests without a target go to the terminal that asked.
   const to = req.target === null ? all.filter((t) => t.tab === req.tab && t.app).pop()?.terminal ?? null : req.target ?? req.terminal ?? null;
   if (to) {

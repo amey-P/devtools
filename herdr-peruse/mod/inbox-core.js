@@ -1,7 +1,7 @@
 // The inbox's rules as pure functions (no herdr, gpui or fs): what's in the queue, its order, filters, counts, where
 // the selection goes, and how what's on disk now joins what's on screen. inbox.js only draws the result.
 //
-// Records in: ui.js readReview()'s, with `live` set by the caller, plus `who` (agent name) and `where`
+// Records in: spool.js readReview()'s, with `live` set by the caller, plus `who` (agent name) and `where`
 // ("space › tab") for search, and `silent`: its terminal runs, but no agent in it reports to Herdr.
 //
 // Items out (QueueItem): the newest record of a version group, plus
@@ -36,8 +36,11 @@ export const FILTERS = [["all", "All"], ["docs", "Docs"], ["plan", "Plans"], ["a
 const DECIDED = ["approved", "changes", "answered", "clarify", "sent", "read", "dismissed"];
 
 /** Documents to read: what agents published (doc), files the person opened, and send-mode asks.
- *  @param {ReviewRequest} req @returns {boolean} */
+ *  @param {Pick<ReviewRequest, "kind" | "mode">} req @returns {boolean} */
 export const isDoc = (req) => req.kind === "doc" || req.kind === "file" || (req.kind === "ask" && req.mode === "send");
+
+/** The icon for what a review is. @param {Pick<ReviewRequest, "kind" | "mode">} req */
+export const iconOf = (req) => (isDoc(req) ? "doc" : req.kind === "choice" ? "decision" : (req.kind ?? "plan") === "plan" ? "plan" : "ask");
 
 /** Pending oldest first, then drafts and unread oldest first, then resolved newest first.
  *  @param {InboxRecord} r @returns {Slot} */

@@ -1,9 +1,12 @@
 // Review settings for node (the bridge, the agent hooks, the installer). The rules live in ../config-core.js and the
-// defaults in ../config.defaults.json; the mod reads the same files (ui.js readConfig).
+// defaults in ../config.defaults.json; the mod reads the same files (config.js readConfig).
 //
 // File: <herdr-app home>/data/peruse/config.json, nested like the defaults, holding only what differs from them:
 //   window   place "float" | "right" | "down" | "tab" · width / height (px, or a share of the window up to 1) · focus · arrive "auto" | "pill" | "open" | "inbox"
-//   ui       font · textSize · contentWidth · sidebarWidth · sidebar "auto" | "open" | "closed" · readingTime
+//   ui       font · textSize · contentWidth · sidebarWidth · sidebar "auto" | "open" | "closed" · readingTime · wide
+//            codeFont · codeSize · codeTheme "herdr" | "github" | "one" | "catppuccin" | "grey" · codeWrap
+//   plan     claudeMode · prompting "minimal" | "full"
+//   web      enabled · port
 //   prompts  what the agent is told: deny, approvedWithNotes, feedback.*, notes.*, pi.*
 // Precedence for window.place: defaults < config.json < $HERDR_PERUSE_PLACE < a per-call `place`.
 /** @import { Place, RawTree, ReviewConfig, Text } from "../types.js" */

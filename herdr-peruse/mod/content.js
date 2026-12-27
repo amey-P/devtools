@@ -1,4 +1,4 @@
-// What a review's text is and how it becomes blocks: shared by the review (main.js) and the inbox. The reader is passed
+// What a review's text is and how it becomes blocks: shared by the review (reader.js) and the inbox. The reader is passed
 // in, so this has no herdr or gpui imports and Node tests it. What to redraw, and when, is the caller's.
 /** @import { Block, ReviewRequest } from "./types.js" */
 

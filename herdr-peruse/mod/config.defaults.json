@@ -13,7 +13,12 @@
     "contentWidth": 720,
     "sidebarWidth": 320,
     "sidebar": "auto",
-    "readingTime": true
+    "readingTime": true,
+    "wide": false,
+    "codeFont": "",
+    "codeSize": 0,
+    "codeTheme": "herdr",
+    "codeWrap": true
   },
   "plan": {
     "claudeMode": "auto",

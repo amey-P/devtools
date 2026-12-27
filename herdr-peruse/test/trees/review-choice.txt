@@ -1,0 +1,179 @@
+v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus({"focus":"fn","is_focused":"fn","release":"fn"}) on_key_down: on_mouse_down:left on_size_change:
+ h_flex#pr-head bg("#2a7141") border_b_1 border_color("#d812f3") flex_none gap(12) items_center pl(16) pr(10) relative h(52)
+  svg flex_none new("pi.svg") size(18) text_color("#123456")
+  v_flex flex_1 gap(1) min_w(0)
+   h_flex gap(8) items_center min_w(0)
+    div#pr-title font_semibold text_color("#894c8a") text_size(16) truncate
+     "Move search"
+    div flex_none text_color("#04b321") text_size(11)
+     "v2"
+   h_flex gap(6) items_center min_w(0) text_color("#04b321") text_size(11)
+    div flex_none relative w(6) h(6)
+     div absolute bg("#735391") left(0) rounded_full w(6) h(6) top(0)
+    div flex_none text_color("#28ddc4")
+     "Waiting 32m"
+    div flex_none text_color("#04b321")
+     "·"
+    h_flex gap(2) items_center min_w(0) on_mouse_down:left
+     h_flex#pr-parent active({"top":[1],"opacity":[0.82]}) cursor_pointer gap(4) hover({"bg":["#b226c6"]}) items_center min_w(0) px(4) relative rounded(4) tooltip("Working on search\nGo to this agent") on_click:
+      h_flex gap(5) items_center min_w(0)
+       div flex_none text_color("#28ddc4")
+        "from Pi"
+       div flex_none
+        "·"
+       div min_w(0) truncate
+        "studio › export"
+    div flex_none text_color("#04b321")
+     "·"
+    div flex_none
+     "1 of 2 questions answered"
+  h_flex flex_none gap(2) items_center relative on_mouse_down:left
+   h_flex#pr-settings active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(7) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Settings") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+    svg flex_none new("mods/peruse/icons/settings.svg") size(14)
+   div bg("#d812f3") flex_none mx(8) w(1) h(18)
+   h_flex flex_none gap(8) items_center
+    h_flex#pr-clarify active({"top":[1],"opacity":[0.82]}) cursor_pointer flex_none font_medium gap(6) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center opacity(1) px(10) relative rounded(6) h(28) text_color("#28ddc4") text_size(12) tooltip("Not sure? Send it back: Pi explains the options and trade-offs in a document, then you pick there") on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+     svg flex_none new("mods/peruse/icons/help.svg") size(14)
+     "Explain first"
+     div flex_none opacity(0.7) text_color("#28ddc4") text_size(11)
+      "?"
+    h_flex#pr-submit bg("#735391") flex_none font_medium gap(6) items_center opacity(0.4) px(10) rounded(6) h(28) text_color("#d93875") text_size(12) tooltip("Answer every question first") [{"kind":"transition","prop":"opacity","policy":{"duration":140,"easing":"ease-out"}}]
+     svg flex_none new("mods/peruse/icons/send.svg") size(14)
+     "Submit answer"
+     div flex_none opacity(0.7) text_color("#d93875") text_size(11)
+      "⌘↵"
+ h_flex flex_1 min_h(0) opacity(1) relative top(0) [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out","delay":40}},{"kind":"spring","prop":"top","policy":{"response":220,"damping":1}}]
+  v_flex#pr-doc bg("#c6141f") flex_1 min_w(0) overflow_y_scrollbar relative h_full track_scroll({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) on_size_change:
+   v_flex#row-head gap(14) max_w(720) mx_auto pl(12) pr(36) pt(28) pb(12) w_full on_size_change:
+    v_flex gap(3) pl(32)
+     div text_color("#04b321") text_size(11)
+      "Decision  ·  2 questions  ·  1–9 pick · tab next · ⌘↵ submit"
+    div opacity(1) w_full [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
+     v_flex gap(14) w_full
+      v_flex#chq-0 bg("#d93875") border_1 border_color("#894c8a38") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full on_mouse_down:left
+       div absolute bg("#735391") bottom(10) left(0) rounded_full w(2) top(10)
+       h_flex gap(6) items_center text_color("#04b321") text_size(11)
+        div flex_none
+         "Question 1 of 2"
+        div 
+         "·"
+        div flex_none font_medium text_color("#28ddc4")
+         "DB"
+        div 
+         "·"
+        div 
+         "Pick one"
+        div flex_1
+        h_flex flex_none gap(4) items_center text_color("#7c91a8")
+         svg flex_none new("mods/peruse/icons/check.svg") size(11)
+         "Answered"
+       div font_semibold text_color("#894c8a") text_size(15) whitespace_normal
+        "Which database?"
+       h_flex gap(12) items_start w_full
+        v_flex flex_1 gap(6) min_w(0)
+         h_flex#cho-0-0 active({"top":[1],"opacity":[0.82]}) bg("#b226c6") border_1 border_color("#894c8a38") cursor_pointer gap(10) hover({"border_color":["#894c8a38"]}) items_start px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+          div pt(2)
+           div border_1 border_color("#894c8a38") flex flex_none items_center justify_center rounded_full w(16) h(16)
+            div bg("#7c91a8") rounded_full w(0) h(0) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+          v_flex flex_1 gap(2) min_w(0)
+           h_flex flex_wrap gap(6) items_center
+            div font_medium text_color("#894c8a") text_size(13) whitespace_normal
+             "Postgres"
+           div text_color("#28ddc4") text_size(12) whitespace_normal
+            "Run already."
+          div pt(1)
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "1"
+         h_flex#cho-0-1 active({"top":[1],"opacity":[0.82]}) bg("#7c91a81a") border_1 border_color("#7c91a877") cursor_pointer gap(10) hover({"border_color":["#7c91a8"]}) items_start px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+          div pt(2)
+           div border_1 border_color("#7c91a8") flex flex_none items_center justify_center rounded_full w(16) h(16)
+            div bg("#7c91a8") rounded_full w(8) h(8) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+          v_flex flex_1 gap(2) min_w(0)
+           h_flex flex_wrap gap(6) items_center
+            div font_medium text_color("#894c8a") text_size(13) whitespace_normal
+             "SQLite"
+          div pt(1)
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "2"
+         v_flex gap(6) w_full
+          h_flex#cho-0-other active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(10) hover({"border_color":["#894c8a38"]}) items_center px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+           div border_1 border_color("#894c8a38") flex flex_none items_center justify_center rounded_full w(16) h(16)
+            div bg("#7c91a8") rounded_full w(0) h(0) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+           div flex_1 text_color("#28ddc4") text_size(13)
+            "Other…"
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "0"
+        div bg("#b226c6") flex_1 min_w(0) p(12) rounded(10) text_size(12)
+         TextView.markdown new("chp-0","**One** thing") selectable(true)
+       h_flex flex_wrap gap(4) items_center w_full
+        div#chu-0 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none gap(5) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(6) relative rounded(6) h(24) text_color("#04b321") text_size(11) on_click:
+         svg flex_none new("mods/peruse/icons/help.svg") size(11)
+         "What's unclear?"
+        div#chc-0 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none gap(5) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(6) relative rounded(6) h(24) text_color("#04b321") text_size(11) on_click:
+         svg flex_none new("mods/peruse/icons/columns.svg") size(11)
+         "Compare options"
+       h_flex gap(6) items_center w_full
+        div flex_none text_color("#7c91a9")
+         svg flex_none new("mods/peruse/icons/comment.svg") size(12)
+        div#chn-0-text bg("#b226c6") border_1 border_color("#d812f3") cursor_text flex_1 min_h(30) px(10) py(6) rounded(6) text_color("#894c8a") text_size(12) whitespace_normal on_click:
+         "a note"
+        div#chn-0-rm active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none hover({"bg":["#e11c051a"],"text_color":["#e11c05"]}) items_center justify_center relative rounded(5) w(22) h(22) text_color("#04b321") tooltip("Remove the note") on_click:
+         svg flex_none new("mods/peruse/icons/trash.svg") size(13)
+      v_flex#chq-1 bg("#d93875") border_1 border_color("#d812f3") gap(10) min_w(0) overflow_hidden px(12) pl(18) py(16) pr(16) relative rounded(10) w_full on_mouse_down:left
+       div absolute bg("#d812f3") bottom(10) left(0) rounded_full w(2) top(10)
+       h_flex gap(6) items_center text_color("#04b321") text_size(11)
+        div flex_none
+         "Question 2 of 2"
+        div 
+         "·"
+        div 
+         "Pick any"
+        div flex_1
+       div font_semibold text_color("#894c8a") text_size(15) whitespace_normal
+        "Which checks?"
+       v_flex gap(10) w_full
+        v_flex flex_1 gap(6) min_w(0)
+         h_flex#cho-1-0 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(10) hover({"border_color":["#894c8a38"]}) items_start px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+          div pt(2)
+           div border_1 border_color("#894c8a38") flex flex_none items_center justify_center rounded(4) w(16) h(16)
+            div flex items_center justify_center overflow_hidden w(0) h(0) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+             svg flex_none new("mods/peruse/icons/check.svg") size(11)
+          v_flex flex_1 gap(2) min_w(0)
+           h_flex flex_wrap gap(6) items_center
+            div font_medium text_color("#894c8a") text_size(13) whitespace_normal
+             "Errors"
+          div pt(1)
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "1"
+         h_flex#cho-1-1 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(10) hover({"border_color":["#894c8a38"]}) items_start px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+          div pt(2)
+           div border_1 border_color("#894c8a38") flex flex_none items_center justify_center rounded(4) w(16) h(16)
+            div flex items_center justify_center overflow_hidden w(0) h(0) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+             svg flex_none new("mods/peruse/icons/check.svg") size(11)
+          v_flex flex_1 gap(2) min_w(0)
+           h_flex flex_wrap gap(6) items_center
+            div font_medium text_color("#894c8a") text_size(13) whitespace_normal
+             "Speed"
+          div pt(1)
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "2"
+         v_flex gap(6) w_full
+          h_flex#cho-1-other active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(10) hover({"border_color":["#894c8a38"]}) items_center px(12) py(9) relative rounded(8) w_full on_click: on_hover:
+           div border_1 border_color("#894c8a38") flex flex_none items_center justify_center rounded(4) w(16) h(16)
+            div flex items_center justify_center overflow_hidden w(0) h(0) [{"kind":"transition","prop":"width","policy":{"duration":140,"easing":"ease-out"}},{"kind":"transition","prop":"height","policy":{"duration":140,"easing":"ease-out"}}]
+             svg flex_none new("mods/peruse/icons/check.svg") size(11)
+           div flex_1 text_color("#28ddc4") text_size(13)
+            "Other…"
+           div flex_none opacity(0.7) text_color("#04b321") text_size(11)
+            "0"
+       h_flex flex_wrap gap(4) items_center w_full
+        div#chn-1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none gap(5) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(6) relative rounded(6) h(24) text_color("#04b321") text_size(11) on_click:
+         svg flex_none new("mods/peruse/icons/comment.svg") size(11)
+         "Add a note"
+        div#chu-1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none gap(5) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(6) relative rounded(6) h(24) text_color("#04b321") text_size(11) on_click:
+         svg flex_none new("mods/peruse/icons/help.svg") size(11)
+         "What's unclear?"
+        div#chc-1 active({"top":[1],"opacity":[0.82]}) cursor_pointer flex flex_none gap(5) hover({"bg":["#b226c6"],"text_color":["#894c8a"]}) items_center px(6) relative rounded(6) h(24) text_color("#04b321") text_size(11) on_click:
+         svg flex_none new("mods/peruse/icons/columns.svg") size(11)
+         "Compare options"
+   div flex_none h(120)

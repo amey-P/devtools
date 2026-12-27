@@ -1,5 +1,6 @@
-// The inbox's right side: the selected item, all of it. A decision is the real question form (choice.js); a plan, an
-// ask or a document is its full text; anything resolved is its outcome first, then what was asked.
+// The inbox's right side: the selected item, all of it (drawn by inbox-detail-view.js). A decision is the real question
+// form (choice.js); a plan, an ask or a document is its full text; anything resolved is its outcome first, then what was
+// asked.
 //
 // Two items are in play. `item` is the selected one; `page` is what is drawn, with everything it needs loaded. They
 // differ only while a new selection loads: the last page stays up, whole (its header, text and buttons agree with each
@@ -10,26 +11,25 @@
 // first, Done reading and Dismiss are its decision.json (quick.js writeDecision: the first writer wins); Discard deletes.
 // Each takes its review from the page it was drawn on, never from the selection, and writes for one review go one at a
 // time, in order (inLine). An item decided here stays decided here (`mine`), however late the list hears of it.
-import { div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
+import { CodeBlocks } from "./code.js";
+import { ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
-import { agents, notify, panes, readTextFile, settings, watchFolder, writeTextFile } from "herdr";
-import {
-  AGENT_NAMES, ago, base, btn, choiceChip, clip, icon, isReviewId, kindColor, plural, rail, readJson, readReview, reviewIds, roles, running, spool, stopPress, tint, FILL, RADIUS, TYPE,
-} from "./ui.js";
-import { plain } from "./blocks.js";
+import { notify, readTextFile, watchFolder, writeTextFile } from "herdr";
 import { ChoiceForm } from "./choice.js";
-import { HTML, requestText, toBlocks } from "./content.js";
-import { fileLabel, ordered } from "./feedback.js";
-import { isDoc } from "./inbox-core.js";
+import { requestText, toBlocks } from "./content.js";
+import { ordered } from "./feedback.js";
+import { isOpen, renderDetail, twins, whoOf } from "./inbox-detail-view.js";
 import { GUARD_MS } from "./motion.js";
-import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
+import { LOOK_MS, Near } from "./near.js";
+import { answerDraft, mergeDraft, sameAnswer, saveChoice, writeDecision } from "./quick.js";
+import { STATE_OF, isReviewId, openElsewhere, readDraft, readReview, removeReview, reviewIds, running, spool } from "./spool.js";
+import { dirOf, readJson } from "./util.js";
 
 /** @import { Annotation, Block, Decision, Question, ReviewConfig, ReviewState, Theme } from "./types"
  *  @import { QueueItem } from "./inbox-core.js"
  *  @import { ChoiceDraft } from "./choice.js"
  *  @import { WithoutAt } from "./quick.js"
- *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
+ *  @import { AsyncContext, Context, Element } from "gpui-kit" */
 
 /** @typedef {(n: number) => number} Scale */
 /** @typedef {{ sz: Scale, cfg: ReviewConfig | null, refocusList: () => void, onOutcome: (key: string, outcome: string, id: string) => void,
@@ -45,23 +45,17 @@ import { mergeDraft, saveChoice, writeDecision } from "./quick.js";
 /** A review's draft, as JSON of a ChoiceDraft. `base`: the form as it was when it last met draft.json; `want`: the form
  *  now, while that isn't on disk; `failed`: it couldn't be written; `stamp` changes with each.
  *  @typedef {{ item: QueueItem | null, base: string | null, want: string | null, failed: boolean, stamp: number }} Draft */
-/** What is drawn. `serial`: unique, for TextView ids. `loading`: "quiet" draws no text yet, "slow" says so. `limit`: how
- *  many blocks are drawn (see REST_MS). `kept`: the form holds picks that were never sent, though the item is over. `why`: what kept the
+/** What is drawn. `serial`: unique, for TextView ids. `loading`: "quiet" draws no text yet, "slow" says so. `near`: which
+ *  rows are drawn, of the blocks `laid`; `short`: all of them; `pressed`: the block pressed last, which stays drawn; `goal`: the child to scroll to. `kept`: the form holds picks that were never sent, though the item is over. `why`: what kept the
  *  last press from doing anything.
  *  @typedef {{ serial: number, item: QueueItem, loading: "quiet" | "slow" | null, form: ChoiceForm | null, kept: boolean,
- *    text: string | null, error: string | null, blocks: Block[], notes: Annotation[], limit: number, why: string,
- *    act: Act | null, ask: Ask | null, heights: number[], stepped: { to: number, from: number } | null }} Page */
-/** @typedef {{ color: Color, ic: string, title: string, body: string, when: string, rows: { label: string, text: string, note?: string }[],
- *    md: string }} Outcome */
+ *    text: string | null, error: string | null, blocks: Block[], notes: Annotation[], near: Near, laid: Block[], short: boolean, pressed: number, goal: number | null, why: string,
+ *    act: Act | null, ask: Ask | null, stepped: { to: number, from: number } | null }} Page */
 
 /** Holding ↑↓ passes over items faster than this; their text is never read. */
-export const LOAD_MS = 80;
+const LOAD_MS = 80;
 /** After this long the panel stops showing the last item and says it is loading. */
-export const SLOW_MS = 400;
-/** A page comes in with its first BLOCKS blocks and gets the others once it has been up this long: every redraw builds
- *  every block again, and a long document would make each ↑↓ pay for that. */
-export const REST_MS = 200;
-export const BLOCKS = 60;
+const SLOW_MS = 400;
 
 /** How long an outcome stays up before the inbox moves on. */
 export const OUTCOME_MS = 1500;
@@ -72,120 +66,10 @@ const TYPING_MS = 500;
 /** How often a file is read again where its folder can't be watched. */
 const FOLLOW_MS = 3000;
 
-const DONE = { answer: "Answered", clarify: "Sent back", read: "Read", dismissed: "Dismissed", discard: "Discarded" };
-/** @type {Record<"answer" | "clarify" | "read" | "dismissed", ReviewState>} */
-const STATE_OF = { answer: "answered", clarify: "clarify", read: "read", dismissed: "dismissed" };
-
-const KIND = { plan: "Implementation plan", doc: "Document", file: "File", reply: "Agent reply", ask: "Review request", choice: "Decision" };
-/** @type {Record<Annotation["type"], [icon: string, label: string]>} */
-const NOTE = { comment: ["comment", "Comment"], delete: ["trash", "Delete"], replace: ["pencil", "Replace"], general: ["globe", "On the whole document"], choice: ["check", "Decision"] };
-
-/** @param {number} ms @returns {string} */
-const since = (ms) => { const a = ago(ms); return a === "just now" ? a : `${a} ago`; };
-/** @param {QueueItem} item @returns {string} */
-const whoOf = (item) => item.who ?? AGENT_NAMES[item.req.agent] ?? AGENT_NAMES[item.req.parent?.app] ?? "Agent";
-/** @param {QueueItem} item @returns {string} */
-const whereOf = (item) => item.where ?? [item.req.parent?.space_name, item.req.parent?.tab_name].filter(Boolean).join(" › ");
-/** Whether it still takes an answer (or a "read"). @param {QueueItem} item @returns {boolean} */
-const isOpen = (item) => item.needsYou && !item.removed;
-
-/** Two questions with the same text: decision.json names its answers by it, so it can hold only one of the two.
- *  @param {QueueItem} item @returns {boolean} */
-const twins = ({ req: { questions: qs = [] } }) => new Set(qs.map((q) => q.question)).size < qs.length;
-
 /** @param {import("./types").ReviewRecord} r @returns {Member} */
 const memberOf = ({ id, state, at, req }) => ({ id, state, at, created: req.created, terminal: req.terminal, session: req.session ?? null });
 
 const LOST = "Can't read the notes saved with it.";
-/** draft.json as it is now. `lost`: it is there and can't be read, which is not the same as no notes.
- *  @param {string} dir @returns {Promise<{ draft: any, lost: boolean }>} */
-async function readDraft(dir) {
-  const path = `${dir}/draft.json`;
-  try { return { draft: JSON.parse(await fs.readFile(path, "utf8")), lost: false }; }
-  catch { return { draft: null, lost: await fs.exists(path) }; }
-}
-
-/** Whether the full review has it open: in the pane it recorded (meta.json) while that is there; or in a window, of
- *  which Herdr lists none, but the review notes when it was opened and when it was closed undecided (seen.json).
- *  @param {string} dir @returns {Promise<boolean>} */
-async function openElsewhere(dir) {
-  const [meta, seen] = await Promise.all([readJson(`${dir}/meta.json`), readJson(`${dir}/seen.json`)]);
-  if (meta?.pane) return panes().some((p) => p.pane === meta.pane);
-  return !!(meta?.overlay || meta?.opening) && (seen?.opened_at ?? 0) > (seen?.deferred_at ?? 0);
-}
-
-/** Whether what a form would send is what the decision says. @param {ChoiceForm} f @param {Decision | null} d @returns {boolean} */
-function sameAnswer(f, d) {
-  /** @param {Record<string, string>} [a] @param {Record<string, string>} [b] */
-  const same = (a = {}, b = {}) => f.qs.every((q) => (a[q.question] ?? "") === (b[q.question] ?? ""));
-  if (d?.decision === "answer") { const r = f.result(); return same(r.answers, d.answers) && same(r.notes, d.notes); }
-  if (d?.decision === "clarify") { const r = f.clarifyResult(); return same(r.asks, d.asks) && same(r.picks, d.picks); }
-  return false;
-}
-
-/** A sent answer as a form's draft: which options its labels are, and what is left as the Other text (the reverse of
- *  ChoiceForm.answerOf). @param {Question[]} questions @param {{ answers?: Record<string, string>, notes?: Record<string, string> }} decision
- *  @returns {ChoiceDraft} */
-export function answerDraft(questions, { answers = {}, notes = {} }) {
-  /** @type {Required<Pick<ChoiceDraft, "picks" | "other" | "otherOn" | "notes">>} */
-  const out = { picks: [], other: [], otherOn: [], notes: [] };
-  for (const q of questions) {
-    let left = answers[q.question] ?? "";
-    /** @type {number[]} */
-    let picks = [];
-    const whole = q.options.findIndex((o) => o.label === left);
-    if (whole >= 0) { picks = [whole]; left = ""; }
-    else if (q.multiSelect) for (;;) {
-      // The longest label that fits: "Errors, late" may be one option and "Errors" another.
-      const next = q.options.map((o, i) => ({ i, n: o.label.length, fits: left === o.label || left.startsWith(`${o.label}, `) }))
-        .filter((o) => o.fits && o.n && !picks.includes(o.i)).sort((x, y) => y.n - x.n)[0];
-      if (!next) break;
-      picks.push(next.i);
-      left = left.slice(next.n + 2);
-    }
-    out.picks.push(picks);
-    out.other.push(left);
-    out.otherOn.push(!!left);
-    out.notes.push(notes[q.question] ?? "");
-  }
-  return out;
-}
-
-/** What says where a review stands: these go last, and come back if one of them won't. */
-const STANDING = ["sent.json", "decision.json", "cancelled", "request.json"];
-/** Deletes a review's folder, and only a real folder directly in the spool. A link inside it goes, not what it points
- *  at. When something can't be deleted the review is still whole enough to be listed, as over, and tried again.
- *  @param {string} id */
-async function removeReview(id) {
-  const dir = `${spool()}/${id}`;
-  if (!(await fs.exists(dir))) return;
-  if (!(await reviewIds()).includes(id)) throw new Error(`${id} is not a review`);
-  /** @param {string} d @param {string[]} [but] */
-  const empty = async (d, but = []) => {
-    for (const e of await fs.readdir(d, { withFileTypes: true })) {
-      if (but.includes(e.name)) continue;
-      if (e.isDirectory()) { await empty(`${d}/${e.name}`); await fs.rmdir(`${d}/${e.name}`); }
-      else await fs.unlink(`${d}/${e.name}`);
-    }
-  };
-  await empty(dir, STANDING);
-  /** @type {[path: string, text: string][]} */
-  const gone = [];
-  try {
-    for (const name of STANDING) {
-      const path = `${dir}/${name}`;
-      if (!(await fs.exists(path))) continue;
-      const text = await fs.readFile(path, "utf8");
-      await fs.unlink(path);
-      gone.push([path, text]);
-    }
-  } catch (e) {
-    for (const [path, text] of gone) await fs.writeFile(path, text).catch(() => {});
-    throw e;
-  }
-  await fs.rmdir(dir);
-}
-
 /** The form, which takes no change while `blocked`. */
 class Form extends ChoiceForm {
   /** @param {Question[]} questions @param {ChoiceDraft | null} saved @param {{ onChange: () => void, refocus: () => void, blocked: () => boolean }} opts */
@@ -236,6 +120,10 @@ export class Detail {
     /** @type {AsyncContext | null} */
     this.acx = null;
     cx.spawn(async (acx) => { this.acx = acx; });
+    cx.timer.every(LOOK_MS, (cx) => this.scrolled(cx));
+    const back = () => { if (!this.typing) this.opts.refocusList(); };
+    // An editor keeps the arrows and Enter, which step through the inbox: a plain click gives them back.
+    this.code = new CodeBlocks(cx, { refocus: back, clicked: back });
   }
 
   /** The settings changed. @param {{ sz: Scale, cfg: ReviewConfig | null }} o */
@@ -262,6 +150,7 @@ export class Detail {
     this.reads++;
     this.page?.form?.release();
     this.page = null;
+    this.code.release();
     this.scroll.release();
   }
 
@@ -289,10 +178,9 @@ export class Detail {
     this.away();
     this.watch?.cancel();
     this.watch = null;
-    if (!item) { this.swap(null); cx.notify(); return; }
+    // Nothing may be drawn in its place, which would have released its editors.
+    if (!item) { this.swap(null); this.code.frame(); cx.notify(); return; }
     if (!this.page) this.swap(this.blank(item, "quiet"));
-    // A redraw now is one more item gone past: don't build the last one's long tail for it (unless they are down there).
-    else if (!(this.scroll.offset().y > 0)) this.page.limit = Math.min(this.page.limit, BLOCKS);
     cx.notify();
     cx.spawn(async (cx) => {
       cx.timer.after(SLOW_MS, (cx) => { if (run === this.run && !this.settled) { this.swap(this.blank(this.item, "slow")); cx.notify(); } });
@@ -305,12 +193,6 @@ export class Detail {
       if (run !== this.run) return;
       this.swap(this.build(this.item, read, stamp)); // this.item: it may have been updated meanwhile
       cx.notify();
-      const page = this.page;
-      cx.timer.after(REST_MS, (cx) => {
-        if (run !== this.run || page !== this.page) return;
-        page.limit = Infinity; // for good: it may still grow
-        if (page.blocks.length > BLOCKS) cx.notify();
-      });
       await this.follow(run, cx);
     });
   }
@@ -361,7 +243,7 @@ export class Detail {
     const { file, mode } = this.item.req;
     if (!file || mode !== "send") return;
     for (;;) {
-      const watch = this.watch = watchFolder(file.replace(/[\\/][^\\/]*$/, "") || "/");
+      const watch = this.watch = watchFolder(dirOf(file));
       let polls = false;
       watch.catch(() => { polls = true; });
       if (this.settled && !this.item.removed) await this.reread(cx); // what changed before the watch began
@@ -395,8 +277,8 @@ export class Detail {
 
   /** @param {QueueItem} item @param {Page["loading"]} loading @returns {Page} */
   blank(item, loading) {
-    return { serial: ++this.serial, item, loading, form: null, kept: false, text: null, error: null, blocks: [], notes: [], limit: BLOCKS, why: "",
-      act: this.acts.get(item.id) ?? null, ask: null, heights: [], stepped: null };
+    return { serial: ++this.serial, item, loading, form: null, kept: false, text: null, error: null, blocks: [], notes: [], why: "",
+      act: this.acts.get(item.id) ?? null, ask: null, near: new Near(), laid: [], short: true, pressed: -1, goal: null, stepped: null };
   }
 
   /** `stamp`: the draft's, from before it was read.
@@ -448,7 +330,7 @@ export class Detail {
     if (form?.typing) this.opts.refocusList();
     form?.release();
     this.page = page;
-    if (page) this.scroll.scroll_to_item(0);
+    if (page) page.goal = 0;
     if (page && this.auto === this.run) this.until = Date.now() + GUARD_MS;
   }
 
@@ -482,7 +364,7 @@ export class Detail {
     this.acx?.notify();
   }
 
-  /** The form as draft.json (main.js writes the same). One that can't be written is kept, and the page says so.
+  /** The form as draft.json (reader.js writes the same). One that can't be written is kept, and the page says so.
    *  @param {QueueItem} item @param {ChoiceForm} form */
   save(item, form) {
     const d = this.draftOf(item.id), want = JSON.stringify(form.toDraft());
@@ -767,7 +649,7 @@ export class Detail {
     this.endAsk(page);
     if (k === "enter" && this.justAsked) return true;
     if (!f || !isOpen(page.item)) {
-      if (k !== "enter" || !this.entersFull(page)) return this.step(page, k);
+      if (k !== "enter" || !this.entersFull(page)) return this.step(page, k, cx);
       this.openFull(page);
       return true;
     }
@@ -793,15 +675,15 @@ export class Detail {
 
   /** ↑↓ through a text, a block at a time: down reveals the first one that isn't wholly above the panel's end, up the
    *  last one that starts above its top. A block taller than the panel goes from one of its ends to the other: Herdr
-   *  can only be asked to reveal a whole child. @param {Page} page @param {string} k @returns {boolean} */
-  step(page, k) {
+   *  can only be asked to reveal a whole child. @param {Page} page @param {string} k @param {Context} cx @returns {boolean} */
+  step(page, k, cx) {
     const down = k === "down" || k === "j";
     if (!down && k !== "up" && k !== "k") return false;
-    const from = this.scroll.offset().y, end = from + this.scroll.viewport_size().height, n = page.heights.length;
+    const from = this.scroll.offset().y, end = from + this.scroll.viewport_size().height, { near } = page, n = near.keys.length;
     // The scroll area's children: a 1px line, the rows, and the space at the end.
     let to = down ? n + 1 : 0, top = 1;
     for (let i = 0; i < n; i++) {
-      const bottom = top + (page.heights[i] ?? 0);
+      const bottom = top + near.tall(near.keys[i]);
       if (down && bottom > end + 1) { to = i + 1; break; }
       if (!down && top < from - 1) to = i + 1;
       top = bottom;
@@ -809,8 +691,15 @@ export class Detail {
     // Nothing moved last time (it was in view after all): one further.
     if (page.stepped?.to === to && page.stepped.from === from) to = down ? Math.min(n + 1, to + 1) : Math.max(0, to - 1);
     page.stepped = { to, from };
-    this.scroll.scroll_to_item(to);
+    if (near.whole) this.scroll.scroll_to_item(to);
+    else { page.goal = to; cx.notify(); }
     return true;
+  }
+
+  /** The text may have been scrolled: redraws when rows are needed that aren't drawn. @param {Context | AsyncContext} cx */
+  scrolled(cx) {
+    const near = this.page?.near;
+    if (near && !near.whole && near.moved(this.scroll.offset().y - 1, this.scroll.viewport_size().height)) cx.notify();
   }
 
   /** Whether the footer's button to the full review wears the ↵. @param {Page} page @returns {boolean} */
@@ -818,290 +707,7 @@ export class Detail {
     return !loading && !item.removed && (!isOpen(item) || (!form && (item.req.mode !== "send" || notes.length > 0)));
   }
 
-  // ---- view ---------------------------------------------------------------------
-
   /** Fills its container. `narrow`: it is under its own row, which already names it. `focused`: it has the keys.
    *  @param {Theme} t @param {{ narrow?: boolean, focused?: boolean }} [o] @returns {Element} */
-  render(t, { narrow = false, focused = false } = {}) {
-    // Under a row there is no title of its own: never the last page under the next one's.
-    const r = roles(t), page = narrow && this.item && this.page?.item.id !== this.item.id ? this.blank(this.item, "quiet") : this.page;
-    const root = v_flex().id("detail").size_full().min_w(0).min_h(0).overflow_hidden().bg(r.surface).text_color(r.ink)
-      .on_size_change((s, cx) => {
-        const was = this.width >= 640;
-        this.width = s.width / (Number(settings().zoom) || 1);
-        if (was !== this.width >= 640) cx.notify();
-      });
-    if (!page) return root;
-    const px = narrow ? 16 : 20;
-    const banners = [this.renderBanner(page, t, px), this.renderUnsaved(page, t, px)].filter(Boolean), footer = this.renderFooter(page, t, px);
-    const rows = this.renderBody(page, t, narrow);
-    page.heights.length = rows.length;
-    return root
-      .child(this.renderHeader(page, t, px, narrow, focused))
-      .children(banners)
-      .child(div().id("dt-body").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll)
-        // scroll_to_item(0) goes here: revealing a taller first child could stop at its end.
-        .child(div().h(1))
-        .children(rows.map((row, i) => div().id(`dt-row-${page.serial}-${i}`).w_full().min_w(0).px(px)
-          .on_size_change((s) => { page.heights[i] = s.height / (Number(settings().zoom) || 1); }).child(row)))
-        .child(div().h(24)))
-      .when(!!footer, (el) => el.child(footer));
-  }
-
-  /** @param {Page} page @param {Theme} t @param {number} px @param {boolean} narrow @param {boolean} focused @returns {Element} */
-  renderHeader(page, t, px, narrow, focused) {
-    const { item } = page, r = roles(t), req = item.req, who = whoOf(item);
-    const version = item.versions > 1 || (req.version ?? 1) > 1 ? `v${req.version ?? item.versions}` : null;
-    const age = isOpen(item) && item.state === "pending" ? `waiting ${ago(req.created)}` : since(isOpen(item) ? req.created : item.at);
-    const ic = isDoc(req) ? "doc" : req.kind === "choice" ? "decision" : req.kind === "ask" ? "ask" : "plan";
-    return h_flex().id("dt-header").flex_none().w_full().h(narrow ? 40 : 56).pl(px).pr(px - 10).gap(10).items_center()
-      .border_b_1().border_color(focused ? r.lineStrong : r.line)
-      .child(div().flex_none().text_color(r.ink2).child(icon(ic, 16)))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(h_flex().w_full().min_w(0).gap(6).items_baseline()
-          .child(div().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(KIND[req.kind ?? "plan"] ?? "Review"))
-          .when(!!version, (el) => el.child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(version))))
-        .when(!narrow, (el) => el.child(div().w_full().min_w(0).truncate().text_size(this.sz(TYPE.xs)).text_color(r.ink3)
-          .child([who, whereOf(item), age].filter(Boolean).join(" · ")))))
-      .when(!!item.live && !item.silent && !item.removed, (el) => el.child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
-        .child(btn("dt-go", t, { label: "Go to agent", ic: "send", tooltip: `Go to ${who}`, onClick: () => this.opts.goToAgent(item) }))));
-  }
-
-  /** One line above the text. @param {string} id @param {string} says @param {Color} ink @param {Theme} t @param {number} px @returns {Element} */
-  bar(id, says, ink, t, px) {
-    const r = roles(t);
-    return h_flex().id(id).flex_none().w_full().min_h(36).py(4).pl(px).pr(px - 10).gap(8).items_center().bg(r.sunken).border_b_1().border_color(r.line)
-      .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.sm)).font_medium().text_color(ink).child(says));
-  }
-
-  /** The picks on screen that couldn't be written. @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
-  renderUnsaved({ item, form }, t, px) {
-    if (!form || !isOpen(item) || !this.drafts.get(item.id)?.failed || this.settledHere(item.id)) return null;
-    return this.bar("dt-unsaved", "Your picks could not be saved. They are only here.", roles(t).remove, t, px)
-      .child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
-        .child(btn("dt-save", t, { label: "Retry", ic: "refresh", onClick: () => this.writeDraft(item) })));
-  }
-
-  /** What happened to the item since it was selected. @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
-  renderBanner(page, t, px) {
-    const { item } = page, r = roles(t), newer = item.newer;
-    const says = item.removed ? `${this.mine.get(item.id)?.removed ? "Discarded" : "No longer available"}${newer ? ". A newer version is there" : ""}`
-      : newer ? (newer.needsYou ? "A newer version is waiting" : "There is a newer version")
-      : item.fate !== "answered" || this.mine.has(item.id) ? null
-      : item.state === "dismissed" ? "Dismissed elsewhere" : item.state === "read" ? "Marked as read elsewhere" : "Answered elsewhere";
-    if (!says) return null;
-    return this.bar("dt-banner", says, r.ink2, t, px)
-      .when(!!newer, (el) => el.child(div().flex_none().on_mouse_down("left", (_e, cx) => this.pressed(cx))
-        .child(btn("dt-newer", t, { label: "Show it", onClick: (cx) => {
-          if (page !== this.page || !this.settled) return;
-          this.show(newer, cx);
-          this.opts.onShowNewer?.(item.key, cx);
-        } }))));
-  }
-
-  /** The scroll area's rows. @param {Page} page @param {Theme} t @param {boolean} narrow @returns {Element[]} */
-  renderBody(page, t, narrow) {
-    const r = roles(t), { item, form, blocks } = page;
-    /** @param {string} s */
-    const caption = (s) => div().pt(8).pb(4).text_size(this.sz(TYPE.xs)).font_semibold().text_color(r.ink2).child(s);
-    /** @param {string} s */
-    const quiet = (s) => div().py(8).text_size(this.sz(TYPE.md)).text_color(r.ink3).whitespace_normal().child(s);
-    const title = item.req.title ?? "Review";
-    const rows = [narrow ? div().h(8) : div().id("dt-title").pt(16).pb(10).text_size(this.sz(TYPE.title)).font_semibold().whitespace_normal().child(title)];
-    if (page.loading) return page.loading === "slow" ? [...rows, quiet("Loading…")] : rows;
-
-    const outcome = this.outcomeOf(item, t);
-    if (outcome) rows.push(div().pb(8).child(this.renderOutcome(outcome, page, t)));
-    // Notes that went with a send or an approval are in the outcome.
-    if (page.notes.length && (!item.decision || item.decision.decision === "read")) {
-      rows.push(caption(plural(page.notes.length, "unsent note")),
-        ...page.notes.map((a, i) => div().pb(i === page.notes.length - 1 ? 8 : 6).child(this.renderNote(a, item, t))));
-    }
-    if (form) {
-      if (page.kept) rows.push(caption("What you had here, not sent"));
-      else if (outcome) rows.push(caption(form.qs.length > 1 ? "The questions" : "The question"));
-      return [...rows, form.qs.length
-        ? form.render(t, { open: isOpen(item), sz: this.sz, narrow: this.width < 640 })
-        : quiet("No questions to answer.")];
-    }
-    if (page.error) rows.push(div().pb(8).child(this.renderError(page.error, t)));
-    if (outcome || page.notes.length) rows.push(caption(isDoc(item.req) ? "The document" : item.req.kind === "ask" ? "The request" : "The plan"));
-    if (!blocks.length) return page.error ? rows : [...rows, quiet("Nothing to read.")];
-    const size = this.cfg?.ui?.textSize > 0 ? this.cfg.ui.textSize : TYPE.read;
-    // A document that opens with its own title has just been given one, here or by its row.
-    const from = blocks[0].kind === "heading" && plain(blocks[0].src).trim() === title.trim() ? 1 : 0;
-    return [...rows, ...blocks.slice(from, page.limit).map((b, i) => this.renderBlock(b, i + from, i === 0, page, t).text_size(size))];
-  }
-
-  /** @param {string} error @param {Theme} t @returns {Element} */
-  renderError(error, t) {
-    const r = roles(t);
-    return div().id("dt-error").relative().pl(16).pr(12).py(10).rounded(RADIUS.card).bg(tint(r.remove, FILL)).overflow_hidden()
-      .child(rail(r.remove))
-      .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink).whitespace_normal().child(error));
-  }
-
-  /** Text keeps its own presses (selection, ⌘C), but the keys come to this side. @param {Context} cx */
-  pressText(cx) { this.opts.onPress?.(cx); cx.stop_propagation(); }
-
-  /** One block of the text (main.js renderBlock without its notes and toolbar).
-   *  @param {Block} b @param {number} i @param {boolean} first @param {Page} page @param {Theme} t @returns {Element} */
-  renderBlock(b, i, first, page, t) {
-    const r = roles(t), id = `dt-${page.serial}-${i}`, heading = b.kind === "heading";
-    const html = HTML.test(page.item.req.file ?? "") && !b.markdown;
-    return div().w_full().min_w(0).pl(b.level * 20).pt(!heading ? 3 : first ? 6 : 22).pb(heading ? 6 : 3)
-      .child(b.kind === "choice" ? this.renderChoice(b, i, page, t)
-        : div().when(b.kind === "table", (el) => el.p(10).rounded(RADIUS.control).bg(r.sunken))
-          .when(b.kind === "quote", (el) => el.text_color(r.ink2))
-          .on_mouse_down("left", (_e, cx) => this.pressText(cx))
-          .child((html ? TextView.html(id, b.html ?? b.src) : TextView.markdown(id, b.markdown ?? b.src)).selectable(true)));
-  }
-
-  /** A ```choice block to read; it is answered in the full review. @param {Block} b @param {number} i @param {Page} page
-   *  @param {Theme} t @returns {Element} */
-  renderChoice(b, i, page, t) {
-    const r = roles(t);
-    const picked = page.notes.find((a) => a.type === "choice" && a.block === i && !a.file)?.picked ?? [];
-    return v_flex().w_full().gap(10).py(4)
-      .child(h_flex().w_full().gap(8).items_baseline()
-        .child(div().flex_1().min_w(0).font_semibold().whitespace_normal().child(b.question ?? ""))
-        .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(b.multi ? "Pick any" : "Pick one")))
-      .child(h_flex().w_full().flex_wrap().gap(6).children((b.options ?? []).map((o, oi) =>
-        choiceChip(t, `dt-chip-${i}-${oi}`, o.label, picked.includes(o.label), { open: false, sz: this.sz, tooltip: o.description }))));
-  }
-
-  /** @param {Annotation} a @param {QueueItem} item @param {Theme} t @returns {Element} */
-  renderNote(a, item, t) {
-    const r = roles(t), color = kindColor(a.type, t), [ic, label] = NOTE[a.type] ?? NOTE.comment;
-    const quote = a.type === "choice" ? a.question : a.quote;
-    const text = a.type === "choice" ? (a.picked ?? []).join(", ") || a.text : a.text;
-    return v_flex().id(`dt-note-${a.id}`).relative().w_full().gap(5).pl(14).pr(12).py(8).rounded(RADIUS.card).bg(r.surface)
-      .border_1().border_color(r.line).overflow_hidden()
-      .child(rail(color))
-      .child(h_flex().w_full().gap(8).items_center().text_size(this.sz(TYPE.xs))
-        .child(h_flex().flex_none().gap(5).items_center().text_color(color).font_semibold().child(icon(ic, 12)).child(label))
-        .child(div().flex_1().min_w(0).truncate().text_color(r.ink3)
-          .child([a.file && fileLabel(a.file, item.req.file, undefined), since(a.created ?? Date.now())].filter(Boolean).join(" · "))))
-      .when(!!quote, (el) => el.child(div().pl(8).border_l_2().border_color(r.line).text_size(this.sz(TYPE.sm)).italic()
-        .text_color(r.ink2).whitespace_normal().when(a.type === "delete", (q) => q.line_through()).child(clip(plain(quote), 200))))
-      .when(!!text?.trim(), (el) => el.child(div().text_size(this.sz(TYPE.md)).whitespace_normal()
-        .when(a.type === "replace", (e) => e.px(8).py(4).rounded(RADIUS.control - 1).bg(tint(color, FILL))).child(text.trim())));
-  }
-
-  /** How it ended; null while it hasn't, or when nobody knows (removed first). Wording as in main.js renderResult.
-   *  @param {QueueItem} item @param {Theme} t @returns {Outcome | null} */
-  outcomeOf(item, t) {
-    if (item.needsYou) return null;
-    const r = roles(t), who = whoOf(item), plan = (item.req.kind ?? "plan") === "plan", d = item.decision, s = item.sent;
-    // These leave no time of their own: `at` is when it was asked.
-    const asked = `Asked ${since(item.req.created)}`, when = since(item.at);
-    const late = d && d.decision !== "dismissed" ? " Your answer came after that, and didn't reach it." : "";
-    /** @param {Color} color @param {string} ic @param {string} title @param {string} body @param {Partial<Outcome>} [more] @returns {Outcome} */
-    const out = (color, ic, title, body, more = {}) => ({ color, ic, title, body, when, rows: [], md: "", ...more });
-    switch (item.state) {
-      case "answered": {
-        const { answers = {}, notes = {} } = d?.decision === "answer" ? d : {};
-        return out(r.ok, "check", "Answered", `${who} has your answer.`,
-          { rows: Object.entries(answers).map(([label, text]) => ({ label, text, note: notes[label] })) });
-      }
-      case "clarify": {
-        const { asks = {}, picks = {} } = d?.decision === "clarify" ? d : {};
-        return out(r.comment, "help", "Sent back to explain", `${who} will explain the options in a document, and you pick there.`,
-          { rows: [...new Set([...Object.keys(asks), ...Object.keys(picks)])].map((q) => ({ label: q, text: asks[q] ?? "", note: picks[q] && `Leaning towards: ${picks[q]}` })) });
-      }
-      case "approved": {
-        const notes = d?.decision === "approve" ? d.notes ?? "" : "";
-        return out(r.ok, "check", `${plan ? "Plan approved" : "Approved"}${notes ? " with notes" : ""}`,
-          notes ? `${who} has your notes.` : plan ? `${who} can start.` : `${who} can continue.`, { md: notes });
-      }
-      case "changes": return out(r.comment, "send", plan ? "Changes requested" : "Feedback sent",
-        plan ? `${who} will revise the plan.` : `${who} has your feedback.`, { md: d?.decision === "deny" ? d.feedback ?? "" : "" });
-      case "sent": return out(r.ok, "send", s?.savedTo ? `Saved ${plural(s.count ?? 1, "note")} to ${base(s.savedTo)}` : s?.count ? `Sent ${plural(s.count, "note")}` : "Feedback sent",
-        s?.savedTo ? "No agent was there to send them to." : `${who} has your feedback.`, { md: (d?.decision === "deny" ? d.feedback : null) ?? s?.md ?? "" });
-      case "read": return out(r.ok, "check", "Read", "You marked it as read.");
-      case "dismissed": return out(r.ink3, "x", "Dismissed", "Closed without a decision.");
-      case "replaced": return out(r.ink3, "pencil", "Replaced", `A newer ${plan ? "version of this plan" : item.req.kind === "choice" ? "question" : "version"} took its place.${late}`, { when: asked });
-      case "interrupted": return out(r.ink3, "x", "No longer waiting", `${who} stopped waiting for this.${late}`, { when: asked });
-      case "orphaned": return out(r.ink3, "x", "Agent gone", `${who} is no longer running, so an answer would reach nobody.`, { when: asked });
-      default: return null;
-    }
-  }
-
-  /** @param {Outcome} o @param {Page} page @param {Theme} t @returns {Element} */
-  renderOutcome(o, page, t) {
-    const r = roles(t);
-    const part = () => v_flex().w_full().gap(3).pt(10).border_t_1().border_color(r.line);
-    return v_flex().id("dt-outcome").relative().w_full().gap(10).pl(16).pr(14).py(12).rounded(RADIUS.card).bg(tint(o.color, FILL)).overflow_hidden()
-      .child(rail(o.color))
-      .child(h_flex().w_full().gap(12).items_center()
-        .child(div().flex_none().text_color(o.color).child(icon(o.ic, 16)))
-        .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(h_flex().w_full().gap(8).items_baseline()
-            .child(div().flex_1().min_w(0).truncate().text_size(this.sz(TYPE.md)).font_semibold().child(o.title))
-            .child(div().flex_none().text_size(this.sz(TYPE.xs)).text_color(r.ink3).child(o.when)))
-          .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(o.body))))
-      .children(o.rows.map((row) => part()
-        .child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.label))
-        .when(!!row.text, (el) => el.child(div().text_size(this.sz(TYPE.md)).font_medium().whitespace_normal().child(row.text)))
-        .when(!!row.note, (el) => el.child(div().text_size(this.sz(TYPE.sm)).text_color(r.ink2).whitespace_normal().child(row.note)))))
-      .when(!!o.md.trim(), (el) => el.child(part().text_size(this.sz(TYPE.sm)).on_mouse_down("left", (_e, cx) => this.pressText(cx))
-        .child(TextView.markdown(`dt-${page.serial}-out`, o.md).selectable(true))));
-  }
-
-  /** What can be done about it: the ways out on the left, the one main action last on the right. None once it's removed.
-   *  @param {Page} page @param {Theme} t @param {number} px @returns {Element | null} */
-  renderFooter(page, t, px) {
-    const r = roles(t), { item, form, act, ask } = page;
-    if (item.removed && !act) return null;
-    const bar = () => h_flex().id("dt-footer").flex_none().w_full().h(52).pl(px - 10).pr(px).gap(8).items_center().border_t_1().border_color(r.line)
-      .on_mouse_down("left", stopPress);
-    if (act?.state === "done") return bar().child(div().flex_1()).child(btn("dt-outcome-btn", t, { label: DONE[act.kind], ic: "check", variant: "tinted", color: r.ok, disabled: true }));
-    if (ask && !form?.typing) return this.renderAsk(bar(), page, ask, t);
-    const open = isOpen(item), busy = act?.state === "sending" || act?.state === "gone";
-    /** @type {Element[]} */
-    let right;
-    let says = act?.state === "failed" ? `Not sent.${form ? " Your picks are kept." : ""}` : act?.state === "gone" ? act.says ?? "Not sent: it was settled elsewhere" : page.why;
-    /** The button that did it says how it goes. @param {Act["kind"]} kind @param {string} label */
-    const label = (kind, label) => (act?.kind !== kind ? label : act.state === "sending" ? "Sending…" : act.state === "failed" ? "Retry" : label);
-    const full = (/** @type {string} */ label, /** @type {"solid" | "tinted" | "ghost"} */ variant) =>
-      btn("dt-open", t, { label, variant, kbd: this.entersFull(page) ? "↵" : null, onClick: () => this.openFull(page) });
-    if (page.loading) right = [];
-    else if (open && form && twins(item)) {
-      says ||= "Two questions here read the same: answer them there";
-      right = [full("Open full review", "solid")];
-    } else if (open && form) {
-      if (!says && !form.complete && form.qs.length) says = `${form.answered} of ${form.qs.length} answered`;
-      right = [
-        btn("dt-explain", t, { label: label("clarify", "Explain first"), ic: "help", disabled: busy, tooltip: "Ask for an explanation before you pick", onClick: (cx) => this.explain(cx, page) }),
-        btn("dt-submit", t, { label: label("answer", "Submit"), variant: "solid", kbd: "⌘↵", disabled: busy || !form.complete,
-          tooltip: form.complete ? null : "Answer every question first", onClick: (cx) => this.submit(cx, page) }),
-      ];
-    } else if (open && page.notes.length) right = [full("Continue notes", "solid")];
-    else if (open && item.req.mode === "send") right = [full("Open full review", "ghost"), btn("dt-done", t, { label: label("read", "Done reading"), ic: "check", variant: "solid", disabled: busy, onClick: (cx) => this.done(cx, page) })];
-    else right = [full("Open full review", open ? "solid" : "tinted")]; // tinted: nothing is waiting for it
-    const dismiss = open && item.state === "pending", discard = !open && !item.newer;
-    return bar()
-      .when(dismiss, (el) => el.child(btn("dt-dismiss", t, { label: label("dismissed", "Dismiss…"), disabled: busy, tooltip: `${whoOf(item)} falls back to its own prompt`, onClick: (cx) => this.askDismiss(cx, page) })))
-      .when(discard, (el) => el.child(btn("dt-discard", t, { label: act?.kind === "discard" && busy ? "Discarding…" : item.versions > 1 ? `Discard ${item.versions} versions…` : "Discard…", disabled: busy, onClick: (cx) => this.askDiscard(cx, page) })))
-      .child(div().flex_1().min_w(0).truncate().text_right().text_size(this.sz(TYPE.xs)).text_color(act?.state === "failed" || page.why ? r.remove : r.ink3).child(says))
-      .children(right);
-  }
-
-  /** The question, what follows from it, and the two answers; the one Enter would take has the ring.
-   *  @param {Element} bar @param {Page} page @param {Ask} ask @param {Theme} t @returns {Element} */
-  renderAsk(bar, page, ask, t) {
-    const { item } = page, r = roles(t), busy = this.acts.has(item.id), n = ask.members.length, dismiss = ask.kind === "dismissed";
-    const what = item.req.kind === "choice" ? "question" : (item.req.kind ?? "plan") === "plan" ? "plan" : "request";
-    const title = ask.refused ? "Not discarded" : dismiss ? `Dismiss this ${what}?` : n > 1 ? `Discard ${n} versions?` : "Discard this review?";
-    const says = ask.error || (dismiss ? `${whoOf(item)} falls back to its own prompt` : "Deleted for good, with any notes on it");
-    /** @param {Element} el @param {boolean} on */
-    const ring = (el, on) => el.border_1().border_color(on ? r.ink : r.line);
-    return bar
-      .child(v_flex().flex_1().min_w(0).pl(10).gap(1)
-        .child(div().truncate().text_size(this.sz(TYPE.sm)).font_medium().child(title))
-        .child(div().id("dt-ask-says").truncate().text_size(this.sz(TYPE.xs)).text_color(ask.error ? r.remove : r.ink2).child(says)))
-      .child(ring(btn("dt-cancel", t, { label: ask.refused ? "Close" : "Cancel", disabled: busy, onClick: (cx) => this.cancelAsk(cx) }), !ask.onConfirm))
-      .when(!ask.refused, (el) => el.child(ring(btn("dt-confirm", t, { variant: "solid", color: r.remove, disabled: busy,
-        label: busy ? (dismiss ? "Sending…" : "Discarding…") : ask.error ? "Retry" : dismiss ? "Dismiss" : "Discard", onClick: (cx) => this.confirm(cx, page) }), ask.onConfirm)));
-  }
+  render(t, o) { return renderDetail(this, t, o); }
 }

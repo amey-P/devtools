@@ -16,14 +16,14 @@ import { v_flex, h_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import * as fs from "fs/promises";
 import { theme, agents, spaces, run, notify, settings, watchFolder, openOverlay, closeOverlay, window } from "herdr";
 import { createGate } from "./visible.js";
-import {
-  AGENT_NAMES, plural, ago, readConfig, stopPress, icon, dot, btn, kbd,
-  spool, readReview, reviewIds, running, openReviewPlaced, scaler, withFont,
-  Appear, SOFT, EXIT, floatIn, motionNow, pressable, rail, segmented, roles, tint, TYPE, RADIUS, FILL,
-} from "./ui.js";
-import { GUARD_MS } from "./motion.js";
+import { readConfig, scaler, withFont } from "./config.js";
+import { Appear, btn, dot, floatIn, icon, kbd, motionNow, pressable, rail, segmented, stopPress, tint } from "./kit.js";
+import { EXIT, GUARD_MS, SOFT } from "./motion.js";
+import { openReviewPlaced, readReview, reviewIds, running, spool } from "./spool.js";
+import { FILL, RADIUS, TYPE, roles } from "./tokens.js";
+import { ago, agentNameOf, plural } from "./util.js";
 import { SETTINGS_WINDOW } from "./settings.js";
-import { FILTERS, buildQueue, counts, isDoc, matches, mergeArrivals, nextWaiting, resolveSelection } from "./inbox-core.js";
+import { FILTERS, buildQueue, counts, matches, mergeArrivals, nextWaiting, resolveSelection, iconOf } from "./inbox-core.js";
 import { Detail, OUTCOME_MS } from "./inbox-detail.js";
 
 /** @import { ReviewConfig, ReviewState, Theme } from "./types"
@@ -71,11 +71,6 @@ const DISCARDED = { label: "Discarded", color: (r) => r.ink3, ink: (r) => r.ink2
 /** @type {typeof STATE.open} */
 const REMOVED = { label: "No longer available", color: (r) => r.ink3, ink: (r) => r.ink2 };
 
-/** @param {QueueItem} item @returns {string} */
-const kindOf = (item) => {
-  const kind = item.req.kind ?? "plan";
-  return isDoc(item.req) ? "doc" : kind === "choice" ? "decision" : kind === "plan" ? "plan" : "ask";
-};
 /** @param {QueueItem} x @returns {boolean} */
 const isDecision = (x) => x.req.kind === "choice" && x.state === "pending" && x.needsYou;
 
@@ -120,7 +115,7 @@ export class Inbox {
     this.closing = false;
     this.leaving = false;          // a floating inbox fading out before it closes
     this.released = false;
-    this.appear = new Appear(cx);  // the window and its rows come in (ui.js)
+    this.appear = new Appear(cx);  // the window and its rows come in (kit.js)
     /** @type {ReviewConfig | null} */
     this.cfg = null;
     this.sz = scaler(null);
@@ -205,9 +200,9 @@ export class Inbox {
     if (!error) {
       const live = new Map(agents().map((a) => [a.address, a]));
       this.latest = buildQueue(records.map((r) => {
-        const { agent, parent, terminal } = r.req, a = live.get(terminal);
+        const { parent, terminal } = r.req, a = live.get(terminal);
         /** @type {InboxRecord} */
-        const record = { ...r, live: running(terminal), silent: !a, who: a?.program?.name ?? AGENT_NAMES[agent] ?? AGENT_NAMES[parent?.app] ?? "Agent",
+        const record = { ...r, live: running(terminal), silent: !a, who: a?.program?.name ?? agentNameOf(r.req) ?? "Agent",
           where: [a?.space_name ?? parent?.space_name, a?.tab_name ?? parent?.tab_name].filter(Boolean).join(" › ") };
         return record;
       }), Date.now());
@@ -364,7 +359,7 @@ export class Inbox {
     // Enter in the search field can arrive twice: as a key and as its submit.
     if (this.opening || item.removed) return;
     this.opening = true;
-    // The pill's left click rule (ui.js openReviewPlaced, target "origin"): go to the review; if it is already
+    // The pill's left click rule (spool.js openReviewPlaced, target "origin"): go to the review; if it is already
     // open (a split/tab pane, or a floating window) reuse that instead of opening a duplicate.
     try { await openReviewPlaced(item.id, item.req, this.cfg ?? (await readConfig()), { target: "origin" }); }
     catch (e) { notify({ title: "Review inbox", body: `Could not open: ${e?.message ?? e}`, level: "error" }); }
@@ -655,7 +650,7 @@ export class Inbox {
       })
       // Which row the right side belongs to, in the accent while the list has the keys.
       .when(sel, (el) => el.child(rail(this.side === "list" ? r.primary : r.lineStrong)))
-      .child(div().flex_none().text_color(item.needsYou || sel ? r.ink : r.ink2).child(icon(kindOf(item), 16)))
+      .child(div().flex_none().text_color(item.needsYou || sel ? r.ink : r.ink2).child(icon(iconOf(item.req), 16)))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().w_full().gap(12).items_center()
           .child(h_flex().flex_1().min_w(0).gap(6).items_center()

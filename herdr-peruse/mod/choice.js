@@ -4,11 +4,11 @@
 // Each question gets a card: option rows (radio, or checkboxes when multiSelect), an "Other…" row with a text field, and
 // an optional note. An option's `preview` (markdown) shows beside the options while that option is hovered or focused.
 //
-// Keys (Review.onKey hands them here first, unless a text field has the keyboard):
+// Keys (Reader.onKey hands them here first, unless a text field has the keyboard):
 //   1–9   pick that option of the focused question (single choice moves on to the next unanswered question)
 //   0     Other…             ↑↓  move between options      space / ↵  pick the focused option     c  Compare
 //   tab / shift-tab  next / previous question                      ⌘↵ (the review)  submit
-//   ?     Explain first (main.js): send the questions back to the agent to explain, with what's unclear (per question)
+//   ?     Explain first (finish.js): send the questions back to the agent to explain, with what's unclear (per question)
 // The answer to a question is its picked labels in option order, joined with ", ", then the Other text, as Claude's
 // AskUserQuestion reports them. Submitting needs every question answered; Explain first needs nothing.
 //
@@ -19,7 +19,9 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, Input, InputState } from "gpui-base";
 /** @import { Question, Theme } from "./types"
  *  @import { Context, Element } from "gpui-kit" */
-import { tint, icon, kbd, stopPress, pressable, rail, roles, TYPE, RADIUS, FILL, QUICK, motionNow } from "./ui.js";
+import { tint, icon, kbd, stopPress, pressable, card, motionNow, trashBtn } from "./kit.js";
+import { QUICK } from "./motion.js";
+import { roles, TYPE, RADIUS, FILL } from "./tokens.js";
 import { isRecommended, shownLabel } from "./review-key.js";
 
 /** A saved draft of this form (toDraft()): the picked option indexes per question, the Other/note texts, and
@@ -28,7 +30,7 @@ import { isRecommended, shownLabel } from "./review-key.js";
 
 
 /** The per-question render options the review passes down: still taking an answer, the review's text scaler
- *  (ui.js scaler), and previews stacked under the options when the window is narrow. */
+ *  (config.js scaler), and previews stacked under the options when the window is narrow. */
 /** @typedef {{ open: boolean; sz: (n: number) => number; narrow?: boolean }} RenderOpts */
 
 const PLACEHOLDER = { other: "Your answer…", note: "A note for the agent (optional)…",
@@ -261,10 +263,9 @@ export class ChoiceForm {
       .text_size(sz(TYPE.sm)).child(TextView.markdown(`chp-${qi}`, shownPreview).selectable(true));
 
     // The question in focus gets the primary rail; an answered one, a quiet check.
-    return v_flex().id(`chq-${qi}`).relative().w_full().gap(10).pl(18).pr(16).py(16).rounded(RADIUS.card).bg(r.surface).border_1()
-      .border_color(focused ? r.lineStrong : r.line).overflow_hidden()
+    return card(`chq-${qi}`, t, { rail: focused ? r.primary : answer ? r.ok : r.line }).gap(10).pl(18).pr(16).py(16)
+      .border_color(focused ? r.lineStrong : r.line)
       .when(open, (el) => el.on_mouse_down("left", () => { if (this.fq !== qi) { this.fq = qi; this.fo = 0; } }))
-      .child(rail(focused ? r.primary : answer ? r.ok : r.line))
       .child(h_flex().gap(6).items_center().text_size(sz(TYPE.xs)).text_color(r.ink3)
         .child(div().flex_none().child(`Question ${qi + 1} of ${this.qs.length}`))
         .when(!!q.header, (el) => el.child(div().child("·")).child(div().flex_none().font_medium().text_color(r.ink2).child(q.header)))
@@ -284,8 +285,8 @@ export class ChoiceForm {
         .when(!this.unclearOn[qi], (el) => el.child(this.toolLink(`chu-${qi}`, "What's unclear?", "help", t, sz, (cx) => { this.toggleUnclear(qi, cx); cx.notify(); })))
         .when(q.options.length > 1, (el) => el.child(this.toolLink(`chc-${qi}`, comparing ? "Hide comparison" : "Compare options",
           "columns", t, sz, (cx) => { this.toggleCompare(qi); cx.notify(); }, comparing)))))
-      .when(this.noteOn[qi], (el) => el.child(this.renderNote(qi, t, { open, sz })))
-      .when(this.unclearOn[qi], (el) => el.child(this.renderUnclear(qi, t, { open, sz })));
+      .when(this.noteOn[qi], (el) => el.child(this.renderExtra("note", qi, t, { open, sz })))
+      .when(this.unclearOn[qi], (el) => el.child(this.renderExtra("unclear", qi, t, { open, sz })));
   }
 
   /** @param {Question} q @param {number} qi @param {Question["options"][number]} o @param {number} oi
@@ -331,29 +332,8 @@ export class ChoiceForm {
       : div().id(`cho-${qi}-other-text`).ml(26).h(32).px(10).flex().items_center().rounded(RADIUS.control).border_1().border_color(r.line)
         .bg(r.sunken).text_size(sz(TYPE.md)).text_color(this.other[qi] ? r.ink : r.ink3)
         .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("other", qi, cx); cx.notify(); }))
-        .child(this.other[qi] || "Your answer…"));
+        .child(this.other[qi] || PLACEHOLDER.other));
     return v_flex().w_full().gap(6).child(row).when(!!field, (el) => el.child(field));
-  }
-
-  /** @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
-  renderNote(qi, t, { open, sz }) {
-    const r = roles(t);
-    const on = this.noteOn[qi];
-    const s = this.noteState[qi];
-    if (!on) return div();  // its link is in renderQuestion's row
-    const box = open && s
-      ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(RADIUS.control).border_1()
-        .border_color(r.line).bg(r.sunken).text_size(sz(TYPE.sm)))
-      : div().id(`chn-${qi}-text`).flex_1().min_h(30).px(10).py(6).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken)
-        .text_size(sz(TYPE.sm)).whitespace_normal().text_color(this.notes[qi] ? r.ink : r.ink3)
-        .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("note", qi, cx); cx.notify(); }))
-        .child(this.notes[qi] || "A note for the agent (optional)…");
-    return h_flex().w_full().gap(6).items_center()
-      .child(div().flex_none().text_color(r.comment).child(icon("comment", 12)))
-      .child(box)
-      .when(open, (el) => el.child(pressable(div().id(`chn-${qi}-rm`).flex_none().w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
-        .text_color(r.ink3).cursor_pointer().tooltip("Remove the note").hover((st) => st.bg(tint(r.remove, FILL)).text_color(r.remove))
-        .on_click((_e, cx) => { this.toggleNote(qi, cx); cx.notify(); })).child(icon("trash", 12))));
   }
 
   /** A quiet text link under a question (Add a note, What's unclear?, Compare options).
@@ -367,24 +347,26 @@ export class ChoiceForm {
       .child(icon(ic, 11)).child(label);
   }
 
-  /** "What's unclear?": a link, then a field whose text goes to the agent with Explain first (never with an answer).
-   *  @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
-  renderUnclear(qi, t, { open, sz }) {
-    const r = roles(t);
-    const s = this.unclearState[qi];
+  /** The field under a question for its note, or for what's unclear about it (that one goes with Explain first, never
+   *  with an answer). Live once its state exists; until then its text, which a click makes live.
+   *  @param {"note" | "unclear"} which @param {number} qi @param {Theme} t @param {RenderOpts} opts @returns {Element} */
+  renderExtra(which, qi, t, { open, sz }) {
+    const r = roles(t), note = which === "note";
+    const id = `${note ? "chn" : "chu"}-${qi}`;
+    const s = (note ? this.noteState : this.unclearState)[qi];
+    const value = (note ? this.notes : this.unclear)[qi];
     const box = open && s
       ? div().flex_1().on_mouse_down("left", stopPress).child(Input.new(s).w_full().h(30).px(10).items_center().rounded(RADIUS.control).border_1()
         .border_color(r.line).bg(r.sunken).text_size(sz(TYPE.sm)))
-      : div().id(`chu-${qi}-text`).flex_1().min_h(30).px(10).py(6).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken)
-        .text_size(sz(TYPE.sm)).whitespace_normal().text_color(this.unclear[qi] ? r.ink : r.ink3)
-        .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField("unclear", qi, cx); cx.notify(); }))
-        .child(this.unclear[qi] || PLACEHOLDER.unclear);
+      : div().id(`${id}-text`).flex_1().min_h(30).px(10).py(6).rounded(RADIUS.control).border_1().border_color(r.line).bg(r.sunken)
+        .text_size(sz(TYPE.sm)).whitespace_normal().text_color(value ? r.ink : r.ink3)
+        .when(open, (el) => el.cursor_text().on_click((_e, cx) => { this.focusField(which, qi, cx); cx.notify(); }))
+        .child(value || PLACEHOLDER[which]);
     return h_flex().w_full().gap(6).items_center()
-      .child(div().flex_none().text_color(r.primary).child(icon("help", 12)))
+      .child(div().flex_none().text_color(note ? r.comment : r.primary).child(icon(note ? "comment" : "help", 12)))
       .child(box)
-      .when(open, (el) => el.child(pressable(div().id(`chu-${qi}-rm`).flex_none().w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
-        .text_color(r.ink3).cursor_pointer().tooltip("Remove the question").hover((st) => st.bg(tint(r.remove, FILL)).text_color(r.remove))
-        .on_click((_e, cx) => { this.toggleUnclear(qi, cx); cx.notify(); })).child(icon("trash", 12))));
+      .when(open, (el) => el.child(trashBtn(`${id}-rm`, t, note ? "Remove the note" : "Remove the question",
+        (cx) => { if (note) this.toggleNote(qi, cx); else this.toggleUnclear(qi, cx); cx.notify(); })));
   }
 
   /** Compare: every option with its description and full preview, stacked under headings (nothing is picked here).

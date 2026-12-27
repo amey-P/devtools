@@ -1,11 +1,8 @@
-// How feedback is headed, for code outside the review view (the web server, bin/web.mjs).
-// The same wording as main.js `framing` and `approve()`: main.js keeps its own copy, so a change here goes there too.
-// Pure: imports only config-core.js, so both Node and QuickJS can load it.
+// How feedback is headed: for the review (reader.js) and the web server (bin/web.mjs).
+// Pure: both Node and QuickJS can load it.
 /** @import { MarkdownOpts, Prompts, ReviewKind } from "./types.js" */
 import { text } from "./config-core.js";
-
-/** The last path segment. @param {string | null | undefined} f @returns {string} */
-const base = (f) => /** @type {string} */ ((f ?? "").split(/[\\/]/).pop());
+import { base } from "./util.js";
 
 /** The fields of a review that decide its framing.
  *  @typedef {{ kind: ReviewKind; file?: string | null; title?: string | null }} Framed */

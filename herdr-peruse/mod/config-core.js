@@ -1,4 +1,4 @@
-// Review settings: the merge rules, shared by the mod (ui.js) and node (bin/config.mjs, so the bridge, the hooks and
+// Review settings: the merge rules, shared by the mod (config.js) and node (bin/config.mjs, so the bridge, the hooks and
 // the installer). No imports, so both runtimes can load it.
 //
 // Defaults: config.defaults.json (next to this file). The person's settings: <herdr-app home>/data/peruse/config.json,
@@ -12,6 +12,7 @@
 export const PLACES = ["float", "right", "down", "tab"];
 export const ARRIVALS = ["auto", "pill", "open", "inbox"];
 export const SIDEBARS = ["auto", "open", "closed"];
+export const CODE_THEMES = ["herdr", "github", "one", "catppuccin", "grey"];
 export const PLAN_PROMPTINGS = ["minimal", "full"];
 /** The permission modes Claude Code can leave plan mode into once a plan is approved (setMode). */
 export const CLAUDE_MODES = ["auto", "acceptEdits", "default", "bypassPermissions"];
@@ -26,14 +27,18 @@ const between = (lo, hi) => (n) => n >= lo && n <= hi;
 const oneOf = (list) => (v) => list.includes(v);
 /** Extra rules beyond "same type as the default", with what to say when one fails.
  *  @type {Record<string, Rule>} */
-export const RULES = {
+const RULES = {
   "window.place": [oneOf(PLACES), `one of ${PLACES.join(", ")}`],
   "window.arrive": [oneOf(ARRIVALS), `one of ${ARRIVALS.join(", ")}`],
   "window.width": [size, "px (200 or more) or a share of the window (0 to 1)"],
   "window.height": [size, "px (200 or more) or a share of the window (0 to 1)"],
+  "ui.font": [(v) => typeof v === "string", "the name of one font"],
+  "ui.codeFont": [(v) => typeof v === "string", "the name of one font"],
   "ui.textSize": [(n) => n === 0 || (n >= 9 && n <= 24), "0 (the theme's size) or between 9 and 24"],
   "ui.contentWidth": [between(400, 4000), "between 400 and 4000"],
   "ui.sidebarWidth": [between(200, 800), "between 200 and 800"],
+  "ui.codeSize": [(n) => n === 0 || (n >= 9 && n <= 24), "0 (follows the text size) or between 9 and 24"],
+  "ui.codeTheme": [oneOf(CODE_THEMES), `one of ${CODE_THEMES.join(", ")}`],
   "ui.sidebar": [oneOf(SIDEBARS), `one of ${SIDEBARS.join(", ")}`],
   "plan.claudeMode": [oneOf(CLAUDE_MODES), `one of ${CLAUDE_MODES.join(", ")}`],
   "plan.prompting": [oneOf(PLAN_PROMPTINGS), `one of ${PLAN_PROMPTINGS.join(", ")}`],

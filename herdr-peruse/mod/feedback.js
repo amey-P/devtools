@@ -25,7 +25,7 @@ export function ordered(anns) {
 }
 
 /** The wording, as in config.defaults.json `prompts.feedback` (the review passes the person's settings). */
-export const LABELS = {
+const LABELS = {
   intro: "I've reviewed {subject} and have {count} of feedback:",
   sections: { remove: "Remove this", change: "Change this", on: "Feedback on: \"{quote}\"", decision: "Decision: \"{quote}\"", general: "General feedback", generalOnly: "Feedback" },
 };
@@ -38,7 +38,7 @@ const fill = (v, vars) => (Array.isArray(v) ? v.join("\n") : String(v)).replace(
  */
 /** `file` relative to the folder of `mainFile` (POSIX, absolute paths); `../` for files outside it.
  *  @param {string} mainFile @param {string} file @returns {string} */
-export function relativeTo(mainFile, file) {
+function relativeTo(mainFile, file) {
   const dir = mainFile.split("/").slice(0, -1).filter(Boolean);
   const to = file.split("/").filter(Boolean);
   let i = 0;

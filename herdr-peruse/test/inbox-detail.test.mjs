@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { load, walk } from "../../scripts/harness/host.mjs";
 import { buildQueue } from "../mod/inbox-core.js";
 
-const MOD = fileURLToPath(new URL("../mod", import.meta.url));
+const MOD = process.env.HARNESS_MOD ?? fileURLToPath(new URL("../mod", import.meta.url));
 const MIN = 60_000, HOUR = 60 * MIN;
 const SPOOL = "data/peruse";
 
@@ -19,7 +19,7 @@ import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
 import { theme } from "herdr";
 import { Detail } from "./inbox-detail.js";
-import { readReview } from "./ui.js";
+import { readReview } from "./spool.js";
 export default class extends View {
   init(_p, cx) {
     this.calls = []; this.readReview = readReview; this.InputState = InputState; this.o = { narrow: false, focused: false };
@@ -98,7 +98,7 @@ test("a pending plan: its header, all of its text as selectable blocks, and one 
   d.put("rv-a", { version: 2, content: "# Title of rv-a\n\nFirst.\n\n## Steps\n\n1. One\n\n```choice\nWhen?\n- Now: at once\n- Later\n```\n" });
   const text = await d.see(await d.item("rv-a"));
   for (const s of ["Implementation plan", "v2", "pi · studio › export · waiting 32m", "When?", "Pick one", "Now", "Later"]) assert.ok(text.includes(s), s);
-  assert.deepEqual(d.textViews().map(srcOf), ["First.", "## Steps", "1. One"], "the title isn't said twice");
+  assert.deepEqual(d.textViews().map(srcOf), ["First.", "Steps", "1. One"], "the title isn't said twice");
   assert.ok(d.textViews().every((n) => n.styles.selectable?.[0] === true));
   const chip = walk(d.copy.tree).find(({ node }) => /^dt-chip-\d+-0$/.test(node.id)).node;
   assert.equal(chip.handlers.length, 0, "a choice block is read here, not answered");
@@ -295,18 +295,66 @@ test("a load that hangs says it is loading, about the new item", async (t) => {
   assert.equal(d.textViews().length, 0);
 });
 
-test("a long document comes in two steps, and the tail is dropped when moving on", async (t) => {
+test("a long document draws what is near the view: all of it can be reached with ↑↓, and nothing on screen is missing", async (t) => {
   const d = await open(t);
   d.put("rv-long", { content: Array.from({ length: 500 }, (_, i) => `Paragraph ${i}`).join("\n\n") });
-  d.put("rv-b", { content: "Short" });
-  const long = await d.item("rv-long"), b = await d.item("rv-b");
-  await d.show(long);
-  await d.host.advance(100);
-  assert.equal(d.textViews().length, 60);
-  await d.host.advance(300);
-  assert.equal(d.textViews().length, 500);
-  await d.show(b);
-  assert.equal(d.textViews().length, 60);
+  let y = 0, ask = null;
+  const VIEW = 600, seen = new Set();
+  for (const [k, v] of Object.entries({ offset: () => ({ x: 0, y }), viewport_size: () => ({ width: 400, height: VIEW }), scroll_to_item: (i) => { ask = i; } })) Object.defineProperty(d.detail.scroll, k, { value: v });
+  /** Lays a draw out as Herdr would, each row twice as tall as guessed. */
+  const layout = () => {
+    let top = 0;
+    const boxes = d.copy.get("dt-body").kids.map((k) => {
+      const at = top + (k.styles.mt?.[0] ?? 0), h = /^dt-row/.test(k.id) ? 60 : k.styles.h[0];
+      top = at + h + (k.styles.mb?.[0] ?? 0);
+      if (/^dt-row/.test(k.id)) d.copy.within(k.handlers.find((x) => x.event === "on_size_change").fn, { width: 400, height: 60 }, d.copy.cx);
+      return { k, top: at, bottom: at + h };
+    });
+    const b = boxes[ask];
+    if (b) y = b.top < y ? b.top : b.bottom > y + VIEW ? b.bottom - VIEW : y;
+    ask = null;
+    return boxes.filter((b) => b.bottom > y && b.top < y + VIEW).map((b) => (b.k.id ? d.copy.text(b.k) : b.k.styles.h[0] > 24 ? "gap" : ""));
+  };
+  await d.see(await d.item("rv-long"));
+  assert.ok(d.textViews().length < 100, `${d.textViews().length}`);
+  layout();
+  const press = async (k) => { d.copy.within(() => d.detail.onKey(k, d.copy.cx)); await d.host.settle(); const on = layout(); assert.ok(!on.includes("gap"), `${k} at ${y}`); await d.host.advance(60); layout(); };
+  const texts = () => { for (const n of d.textViews()) seen.add(srcOf(n)); };
+  for (let i = 0; i < 510; i++) { await press("down"); texts(); }
+  assert.equal(seen.size, 500);
+  assert.ok(d.textViews().some((n) => srcOf(n) === "Paragraph 499") && !d.textViews().some((n) => srcOf(n) === "Paragraph 0"));
+  for (let i = 0; i < 510; i++) await press("up");
+  assert.equal(y, 0);
+  // The wheel, which only the look at the place notices here.
+  for (let i = 0; i < 20; i++) { y += 500; await d.host.advance(60); assert.ok(!layout().includes("gap"), `at ${y}`); }
+});
+
+test("a long document opens at its top, however far the one before it was scrolled", async (t) => {
+  const d = await open(t);
+  for (const [id, n] of [["rv-a", 500], ["rv-b", 500], ["rv-c", 70], ["rv-d", 5]]) d.put(id, { content: Array.from({ length: n }, (_, i) => `${id} ${i}`).join("\n\n") });
+  let y = 0, ask = null;
+  for (const [k, v] of Object.entries({ offset: () => ({ x: 0, y }), viewport_size: () => ({ width: 400, height: 600 }), scroll_to_item: (i) => { ask = i; } })) Object.defineProperty(d.detail.scroll, k, { value: v });
+  const draw = d.copy.draw;
+  d.copy.draw = () => {
+    const tree = draw();
+    let top = 0;
+    const boxes = (d.copy.get("dt-body")?.kids ?? []).map((k) => {
+      const at = top + (k.styles.mt?.[0] ?? 0), h = /^dt-row/.test(k.id) ? 60 : k.styles.h[0];
+      top = at + h + (k.styles.mb?.[0] ?? 0);
+      return { top: at, bottom: at + h };
+    }), b = boxes[ask];
+    if (b) y = b.top < y ? b.top : b.bottom > y + 600 ? b.bottom - 600 : y;
+    ask = null;
+    y = Math.max(0, Math.min(y, top - 600));
+    return tree;
+  };
+  await d.see(await d.item("rv-a"));
+  for (const id of ["rv-b", "rv-c", "rv-d", "rv-a"]) {
+    for (let i = 0; i < 5; i++) { y += 400; await d.host.advance(60); }
+    await d.see(await d.item(id));
+    assert.equal(y, 0, id);
+    assert.ok(d.textViews().some((n) => srcOf(n) === `${id} 0`), id);
+  }
 });
 
 test("the same item again, or updated, keeps the form and what was picked", async (t) => {
@@ -373,7 +421,7 @@ test("answered elsewhere with what was picked here: nothing is left unsent", asy
   assert.doesNotMatch(d.body(), /not sent/);
 });
 
-test("a document on a file follows the file while it is shown, and is drawn whole however it grows", async (t) => {
+test("a document on a file follows the file while it is shown, and more of it as it grows", async (t) => {
   const d = await open(t);
   const path = d.host.at("docs/a.md"), long = (n) => Array.from({ length: n }, (_, i) => `Paragraph ${i}`).join("\n\n");
   d.host.write("docs/a.md", "Short");
@@ -382,7 +430,7 @@ test("a document on a file follows the file while it is shown, and is drawn whol
   await d.see(await d.item("rv-d"));
   d.host.write("docs/a.md", long(143));
   await d.host.settle();
-  assert.equal(d.textViews().length, 143);
+  assert.ok(d.textViews().length > 20 && d.textViews().length < 143);
   await d.see(await d.item("rv-b"));
   const reads = [];
   d.host.state.onFile = (_c, p) => { reads.push(p); };

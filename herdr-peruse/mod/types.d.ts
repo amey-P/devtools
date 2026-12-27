@@ -1,7 +1,7 @@
-// Hand-written types for the review mod (dev-only: tsc reads it, install.mjs doesn't copy it).
+// Hand-written types for the peruse mod (dev-only: tsc reads it, install.mjs doesn't copy it).
 // The shared fixes to Herdr's own types are in /types/herdr.d.ts.
 
-/** Options for ui.js btn(). */
+/** Options for kit.js btn(). */
 export interface BtnOpts {
   label?: string;
   ic?: string;
@@ -38,6 +38,8 @@ export interface Annotation {
   text: string;
   stale?: boolean;
   created?: number;
+  /** When it was last changed, if it was. */
+  edited?: number;
   /** Absolute path of the linked page this note was made on (a hop); absent on the main page. Its block index is into that page. */
   file?: string;
   /** choice only */
@@ -48,7 +50,7 @@ export interface Annotation {
 /** theme(): color name → hex color. */
 export type Theme = Record<string, import("gpui-kit").Color>;
 
-// ---- settings (config-core.js, ui.js readConfig) -----------------------------------------------------------
+// ---- settings (config-core.js, config.js readConfig) -----------------------------------------------------------
 
 /** A text setting: one string, or an array of lines (config-core text() joins them). */
 export type Text = string | string[];
@@ -65,6 +67,7 @@ export type Rule = [test: (value: any) => boolean, says: string];
 export type Place = "float" | "right" | "down" | "tab";
 export type Arrival = "auto" | "pill" | "open" | "inbox";
 export type SidebarMode = "auto" | "open" | "closed";
+export type CodeTheme = "herdr" | "github" | "one" | "catppuccin" | "grey";
 export type Prompting = "minimal" | "full";
 
 /** A heading + subject pair (prompts.feedback.plan / reply / file). */
@@ -87,14 +90,20 @@ export interface Prompts {
   pi: { planMode: Text; planOff: Text };
 }
 
-/** The settings in effect (ui.js readConfig(): config-core merge() of the defaults and config.json). */
+/** The settings in effect (config.js readConfig(): config-core merge() of the defaults and config.json). */
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
-  ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean };
+  ui: {
+    font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean;
+    /** Reviews open with the text filling the window, past contentWidth. */
+    wide?: boolean;
+    /** Code blocks. "": Herdr's code font; size 0: follows textSize, a little smaller. Wrap: long lines wrap, else scroll. */
+    codeFont: string; codeSize: number; codeTheme: CodeTheme; codeWrap: boolean;
+  };
   plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
   web?: { enabled: boolean; port: number };
-  /** null only when config.defaults.json can't be read (ui.js FALLBACK). */
+  /** null only when config.defaults.json can't be read (config.js FALLBACK). */
   prompts: Prompts | null;
 }
 
@@ -111,7 +120,7 @@ export interface Question {
   multiSelect?: boolean;
   /** What the decision is about, in a sentence or two (pi's ask_user; shown under the question). */
   context?: string;
-  /** `recommended`: the asking agent's pick (pi's ask_user; Claude's "(Recommended)" label suffix is read in choice.js). */
+  /** `recommended`: the asking agent's pick (pi's ask_user; Claude's "(Recommended)" label suffix is read by review-key.js). */
   options: { label: string; description?: string; preview?: string; recommended?: boolean }[];
 }
 
@@ -164,7 +173,7 @@ export interface SentRecord { at: number; md: string; to: string | null; count?:
 export type ReviewState =
   | "pending" | "orphaned" | "draft" | "open" | "approved" | "changes" | "answered" | "clarify" | "sent" | "read" | "dismissed" | "replaced" | "interrupted";
 
-/** One review as ui.js readReview() returns it. The inbox adds `live` and `versions` afterwards. */
+/** One review as spool.js readReview() returns it. The inbox adds `live` and `versions` afterwards. */
 export interface ReviewRecord {
   id: string;
   dir: string;

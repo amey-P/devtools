@@ -1,472 +1,543 @@
-// Review settings screen: edits <herdr-app home>/data/peruse/config.json (see config-core.js for the rules).
-// Opened by the ⚙ button in a review (in place of the document) or in the review inbox (its own floating window),
-// by the peruse.settings command, or by `mod.open {"name": "peruse-settings"}` (the mod-settings folder; bindable).
-// Edits are a draft until Save; Save writes only what differs from the defaults, and every open review and inbox
-// picks the change up (they watch data/peruse).
+// Review settings screen: draws settings-spec.js and edits <herdr-app home>/data/peruse/config.json (rules in
+// config-core.js). Opened by the ⚙ button in a review (in place of the document) or in the review inbox (its own
+// floating window), by the peruse.settings command, or by `mod.open {"name": "peruse-settings"}` (the mod-settings
+// folder; bindable). There is no Save button: a pick saves at once, a text field when you leave it (also on Enter for
+// one line, ⌘S, a tab change and closing). Each save writes that one setting, and every open review and inbox picks
+// the change up (they watch data/peruse).
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState, Textarea, TextareaState, Scrollbar, ScrollHandle } from "gpui-base";
-import { theme, fonts, notify, closeOverlay } from "herdr";
+import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
+import { theme, fonts, home, notify, settings, closeOverlay } from "herdr";
+import { CodeBlocks, codeSize } from "./code.js";
 import * as core from "./config-core.js";
-import { configDefaults, configPath, readConfig, writeConfig, tint, btn, icon, stopPress, scaler, withFont, Appear, fadeIn, floatIn, motionNow, SOFT, QUICK, EXIT, SPRING_SNAPPY, pressable, segmented, roles, TYPE, RADIUS } from "./ui.js";
+import { TABS, FIELDS } from "./settings-spec.js";
+import { configDefaults, configPath, configWriter, readConfig, readConfigForWrite, scaler, withFont } from "./config.js";
+import { btn, stopPress, pressable, Appear, fadeIn, floatIn, motionNow, field, segmented, optionList, toggle, stepper, select, settingRow, card, section } from "./kit.js";
+import { SOFT, EXIT, SPRING_SNAPPY } from "./motion.js";
+import { roles, TYPE, RADIUS } from "./tokens.js";
+import { LATE, soon } from "./util.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
- *  @import { Color, Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
+ *  @import { Field, Tab } from "./settings-spec.js"
+ *  @import { Element, Context, AsyncContext, KeyEvent } from "gpui-kit" */
 
-const TABS = [["window", "Window"], ["ui", "Appearance"], ["prompts", "Agent text"]];
-const PLACE_LABELS = { float: "Floating", right: "Split right", down: "Split down", tab: "Tab" };
-const ARRIVE_LABELS = { auto: "Open here, pill elsewhere", pill: "Show a pill", open: "Open at once", inbox: "Wait in the inbox" };
-const SIDEBAR_LABELS = { auto: "When wide", open: "Open", closed: "Closed" };
-const CLAUDE_MODE_LABELS = { auto: "Auto", acceptEdits: "Accept edits", default: "Ask", bypassPermissions: "Bypass" };
-const PLAN_PROMPTING_LABELS = { minimal: "Minimal", full: "Full" };
-
-// The Agent text tab: [section, [path, label, what it's for / its placeholders]].
-/** @type {[string, [string, string, string][]][]} */
-const PROMPTS = [
-  ["Plan decisions", [
-    ["prompts.deny", "Plan sent back", "Goes before your feedback when you request changes on a plan."],
-    ["prompts.approvedWithNotes", "Plan approved, with notes", "Goes before your notes when you approve a plan that has notes."],
-  ]],
-  ["Decisions", [
-    ["prompts.clarify", "Explain first", "Sent when you press Explain first on a decision: the agent explains the options, then asks again in a document. {tool}: the tool that asked"],
-  ]],
-  ["Feedback", [
-    ["prompts.feedback.intro", "Intro", "{subject}: what was reviewed · {count}: e.g. “3 pieces”"],
-    ["prompts.feedback.plan.heading", "Heading for a plan", ""],
-    ["prompts.feedback.plan.subject", "Subject for a plan", "Fills {subject} in the intro."],
-    ["prompts.feedback.reply.heading", "Heading for an agent reply", ""],
-    ["prompts.feedback.reply.subject", "Subject for an agent reply", ""],
-    ["prompts.feedback.file.heading", "Heading for a file or request", "{name}: the file name, or the review's title"],
-    ["prompts.feedback.file.subject", "Subject for a file or request", "{path}: the file path, or the title in quotes · {name}"],
-    ["prompts.feedback.doc.heading", "Heading for an agent's document", "A long answer or write-up the agent sent you to read. {name}: the file name, or its title"],
-    ["prompts.feedback.doc.subject", "Subject for an agent's document", "{path}: the file path, or the title in quotes · {name}"],
-  ]],
-  ["Feedback sections", [
-    ["prompts.feedback.sections.on", "A comment", "{quote}: the start of the annotated text"],
-    ["prompts.feedback.sections.decision", "A pick in a choice block", "{quote}: the question"],
-    ["prompts.feedback.sections.remove", "A deletion", ""],
-    ["prompts.feedback.sections.change", "A replacement", ""],
-    ["prompts.feedback.sections.general", "Global comments, after the others", ""],
-    ["prompts.feedback.sections.generalOnly", "Global comments, alone", ""],
-  ]],
-  ["Approve with notes", [
-    ["prompts.notes.plan.heading", "Heading for a plan", ""],
-    ["prompts.notes.plan.intro", "Intro for a plan", ""],
-    ["prompts.notes.other.heading", "Heading for anything else", ""],
-    ["prompts.notes.other.intro", "Intro for anything else", ""],
-  ]],
-  ["pi plan mode", [
-    ["prompts.pi.planMode", "When plan mode starts", "{tool}: the submit tool (submit_plan)"],
-    ["prompts.pi.planOff", "When plan mode ends", ""],
-  ]],
-  ["Claude plan mode", []],
+/** Fields you type in: they save when you leave them, not on each key. @param {Field} f */
+const typed = (f) => f.control === "number" || f.control === "line" || f.control === "text";
+/** Below this width controls go under their labels. */
+const NARROW = 560;
+/** A text area grows this far before it scrolls by itself: far enough that the longest prompt is read on the page. */
+const TEXT_ROWS = 1000;
+const SAVED_FOR = 2000;
+const MONO = /mono|code|consol|courier|menlo|monaco|hack|iosevka|inconsolata|terminal|pragmata/i;
+const SAMPLES = [
+  '```js\n// Each word has a kind of its own\nexport function total(items) {\n  return items.filter((x) => !x.returned).reduce((n, x) => n + x.price * (x.count ?? 1), 0);\n}\n```',
+  '```python\nclass Basket:\n    def add(self, name: str, price: float = 0.5) -> None:\n        self.items[name] = price  # one of each\n```',
 ];
 
-// The font list: row height (28 + 1 gap), how tall it gets, and how many fonts it draws before "keep typing".
-const FONT_ROW = 29;
-const FONT_LIST_H = 240;
-const FONT_CAP = 200;
-
-const NUMBER_FIELDS = ["window.width", "window.height", "ui.contentWidth", "ui.sidebarWidth"];
-/** Deep-copies a settings value (raw config JSON: nested objects, text arrays, scalars).
- *  @param {any} v @returns {any} */
+/** @param {any} v @returns {any} */
 const clone = (v) => JSON.parse(JSON.stringify(v));
-/** Two text settings render the same (core.text joins arrays and fills placeholders).
- *  @param {import("./types").Text} a @param {import("./types").Text} b @returns {boolean} */
-const sameText = (a, b) => core.text(a) === core.text(b);
+/** A setting's value as its field shows it. @param {any} v @returns {string} */
+const shownAs = (v) => (typeof v === "number" ? String(v) : core.text(v));
 
 export class Settings {
   /** `overlay`: this floating window's id (closes it), or null when shown inside a review (`onClose` goes back).
-   *  `cx`: the settings view's init context.
-   *  @param {string | null} overlay @param {AsyncContext} cx @param {{ onClose?: (() => void) | null }} [opts] */
-  constructor(overlay, cx, { onClose = null } = {}) {
+   *  `cx`: the settings view's init context. `writer`: the review's, as its writes may outlast this screen.
+   *  @param {string | null} overlay @param {AsyncContext} cx
+   *  @param {{ onClose?: (() => void) | null, writer?: ReturnType<typeof configWriter> }} [opts] */
+  constructor(overlay, cx, { onClose = null, writer = configWriter() } = {}) {
     this.overlay = overlay;
     this.onClose = onClose;
     this.h = cx.focus_handle();
-    this.scroll = ScrollHandle.new(); // the page's position: re-renders (every edit) keep it
-    this.appear = new Appear(cx); // the tab body and the font list fade / grow in
+    this.scroll = ScrollHandle.new(); // the page's position: re-renders keep it
+    this.appear = new Appear(cx); // the window, the tab, the font list and opened texts fade / grow in
+    this.writer = writer;
     this.tab = "window";
+    this.width = 0;
     this.loaded = false;
-    /** @type {Record<string, InputState | TextareaState>} */
-    this.inputs = {};       // path → InputState | TextareaState
-    /** @type {Record<string, string>} */
-    this.errors = {};       // path → what's wrong with the typed value
-    this.fontOpen = false;
-    /** @type {InputState | null} */
-    this.fontQuery = null;  // InputState of the font search
+    this.released = false;
     this.closing = false;
+    this.late = false;    // closing gave up on a save that still goes on: closing again doesn't wait
     this.leaving = false; // a floating settings window fading out before it closes
+    /** @type {AsyncContext | null} */
+    this.acx = null;
+    /** @type {Record<string, InputState | TextareaState>} */
+    this.inputs = {};       // path → the field's state
+    /** @type {Record<string, TextareaState>} */
+    this.long = {};         // one-line settings that hold several lines need a text area instead
+    /** @type {Record<string, string>} */
+    this.shown = {};        // path → the text last put in the field, or saved from it (not when that failed)
+    /** @type {Set<string>} */
+    this.edited = new Set();  // typed in, not saved
+    /** @type {Record<string, string>} */
+    this.errors = {};       // path → why the typed value can't be saved
+    /** @type {Record<string, string>} */
+    this.failed = {};       // path → why writing it failed
+    /** @type {Record<string, number>} */
+    this.pending = {};      // path → writes under way
+    /** @type {Record<string, number>} */
+    this.latest = {};       // path → its last write, the only one whose failure counts
+    this.writes = 0;
+    /** @type {string | null} */
+    this.broken = null;     // why config.json can't be written over
+    this.saves = 0;
+    this.savedShown = false;
+    this.confirming = false; // "Reset all" asked
+    /** Opened agent texts. @type {Set<string>} */
+    this.open = new Set();
+    this.code = new CodeBlocks(cx, { refocus: () => this.h.focus() }); // the Code tab's preview
+    /** Whose font list is open. @type {string | null} */
+    this.fontOpen = null;
     /** @type {string[]} */
     this.allFonts = [];
-    this.filling = false;   // set while fields are filled from the draft (their change events aren't edits)
+    this.filling = false;   // set while fields are filled (their change events aren't edits)
     // Field states can't be made while rendering: make them all now, fill them once the settings are read.
-    for (const path of NUMBER_FIELDS) this.inputs[path] = this.numberState(path);
-    for (const [, fields] of PROMPTS) for (const [path] of fields) this.inputs[path] = this.textState(path);
+    for (const f of FIELDS) {
+      if (f.control === "number" || f.control === "line") this.inputs[f.path] = this.fieldState(f, InputState.new({ placeholder: f.range ? f.range.join("–") : "" }));
+      if (f.control === "text") this.inputs[f.path] = this.fieldState(f, this.textarea());
+      if (f.control === "line") this.long[f.path] = this.fieldState(f, this.textarea());
+    }
     this.fontQuery = InputState.new({ placeholder: "Search fonts" });
     this.fontQuery.on("change", (_e, cx) => cx.notify());
     cx.spawn(async (cx) => {
+      this.acx = cx;
       this.defaults = await configDefaults();
+      // An earlier visit's saves.
+      if (await soon(cx, this.writer.idle().then(() => false), () => true) && !this.released)
+        notify({ title: "Review settings", body: `An earlier change isn't saved yet: ${LATE}. It may not show here.`, level: "warning" });
       this.saved = await readConfig();
+      try { await readConfigForWrite(); } catch (e) { this.broken = e?.message ?? String(e); }
       try { this.allFonts = [...new Set(fonts())].sort((a, b) => a.localeCompare(b)); } catch {}
-      this.reset(this.saved);
+      if (this.released) return;
+      this.draft = clone(this.saved);
+      for (const path of Object.keys(this.inputs)) {
+        if (this.long[path] && core.text(core.get(this.draft, path) ?? "").includes("\n")) { this.inputs[path].release(); this.inputs[path] = this.long[path]; }
+        this.fill(path);
+      }
       this.loaded = true;
       cx.notify();
       this.h.focus();
     });
   }
 
-  /** Puts `cfg` in the draft and fills the fields from it.
-   *  @param {ReviewConfig} cfg */
-  reset(cfg) {
-    this.errors = {};
-    this.draft = clone(cfg);
-    this.filling = true;
-    try {
-      for (const [path, s] of Object.entries(this.inputs)) {
-        const v = core.get(this.draft, path);
-        if (v !== undefined) s.set_value(typeof v === "number" ? String(v) : core.text(v));
-      }
-    } finally { this.filling = false; }
+  textarea() {
+    const s = TextareaState.new({ rows: 3 });
+    s.set_auto_grow(3, TEXT_ROWS);
+    return s;
   }
 
-  release() {
-    for (const s of Object.values(this.inputs)) s.release?.();
-    this.fontQuery?.release?.();
+  /** @template {InputState | TextareaState} S @param {Field} f @param {S} s @returns {S} */
+  fieldState(f, s) {
+    s.on("change", (_e, cx) => { if (this.input(f.path)) cx.notify(); });
+    s.on("blur", (_e, cx) => { this.commit(f.path); cx.notify(); });
+    if (f.control !== "text") s.on("submit", (_e, cx) => { this.commit(f.path); cx.notify(); });
+    return s;
   }
 
-  get dirty() { return this.loaded && JSON.stringify(this.draft) !== JSON.stringify(this.saved); }
-  get errorCount() { return Object.keys(this.errors).length; }
-  /** The draft value at dotted `path`.
+  /** Puts the draft's value in `path`'s field, if it shows something else.
    *  @param {string} path */
-  value(path) { return core.get(this.draft, path); }
+  fill(path) {
+    const v = core.get(this.draft, path), s = this.inputs[path];
+    if (v === undefined || !s) return;
+    const text = shownAs(v);
+    this.shown[path] = text;
+    if (s.value() === text) return;
+    this.filling = true;
+    try { s.set_value(text); } finally { this.filling = false; }
+  }
+
+  /** The person typed: note whether there is something to save, and whether it can be. False when it wasn't them.
+   *  @param {string} path */
+  input(path) {
+    if (this.filling || !this.loaded || this.released) return false;
+    delete this.errors[path];
+    if (this.failed[path]) { delete this.failed[path]; core.set(this.draft, path, clone(core.get(this.saved, path))); }
+    if (this.inputs[path].value() === this.shown[path]) { this.edited.delete(path); return true; }
+    this.edited.add(path);
+    const why = core.problem(this.defaults, path, this.parse(path));
+    if (why) this.errors[path] = why.replace(/^\S+ /, "");
+    return true;
+  }
+
+  /** The field's text as the setting's value (NaN for a number that isn't one, which core.problem refuses).
+   *  @param {string} path @returns {string | number} */
+  parse(path) {
+    const raw = this.inputs[path].value();
+    if (typeof core.get(this.defaults, path) !== "number") return raw;
+    return raw.trim() === "" ? NaN : Number(raw.trim());
+  }
+
+  /** Saves what was typed in `path`, if anything and if it can be.
+   *  @param {string} path */
+  commit(path) {
+    if (this.released || !this.edited.has(path) || this.errors[path]) return;
+    const value = this.parse(path);
+    this.edited.delete(path);
+    this.shown[path] = this.inputs[path].value();
+    this.change(path, value);
+  }
+
+  /** Every typed value, and every save that failed. Resolves when the writes are done. */
+  flush() {
+    if (this.loaded && !this.released) {
+      for (const path of [...this.edited]) this.commit(path);
+      for (const path of Object.keys(this.failed)) this.change(path, core.get(this.draft, path));
+    }
+    return this.writer.idle();
+  }
+
+  /** Sets one setting and writes it.
+   *  @param {string} path @param {unknown} value */
+  change(path, value) {
+    core.set(this.draft, path, value);
+    delete this.errors[path];
+    delete this.failed[path];
+    this.pending[path] = (this.pending[path] ?? 0) + 1;
+    const write = this.latest[path] = ++this.writes;
+    this.writer.save(path, value).then(
+      (cfg) => { this.pending[path]--; this.wrote(cfg); },
+      (e) => { this.pending[path]--; if (this.latest[path] === write) this.failedToWrite(path, e?.message ?? String(e)); },
+    );
+  }
+
+  /** A write landed: show what is in effect now, except where the person is ahead of it.
+   *  @param {ReviewConfig} cfg */
+  wrote(cfg) {
+    this.saved = cfg;
+    this.broken = null;
+    if (this.released) return;
+    for (const { path } of FIELDS) {
+      if (this.pending[path] || this.edited.has(path) || this.failed[path]) continue;
+      core.set(this.draft, path, clone(core.get(cfg, path)));
+      this.fill(path);
+    }
+    this.savedShown = true;
+    const save = ++this.saves;
+    this.acx?.notify();
+    this.acx?.timer.after(SAVED_FOR, (cx) => { if (save === this.saves) { this.savedShown = false; cx.notify(); } });
+  }
+
+  /** @param {string} path @param {string} why */
+  failedToWrite(path, why) {
+    this.savedShown = false;
+    // With the window gone there is nowhere left to show it.
+    if (this.released || this.closing) { notify({ title: "Review settings", body: `Not saved: ${why}`, level: "error" }); return; }
+    this.failed[path] = why;
+    // What was typed still needs saving, unless it is typed back to what the file has.
+    if (this.inputs[path]) {
+      this.shown[path] = shownAs(core.get(this.saved, path));
+      if (this.inputs[path].value() !== this.shown[path]) this.edited.add(path);
+    }
+    this.acx?.notify();
+  }
+
   /** @param {string} path */
   isDefault(path) {
-    const v = this.value(path), d = core.get(this.defaults, path);
-    return typeof d === "string" || Array.isArray(d) ? sameText(v, d) : v === d;
+    const v = core.get(this.draft, path), d = core.get(this.defaults, path);
+    return typeof d === "string" || Array.isArray(d) ? core.text(v) === core.text(d) : v === d;
   }
 
-  /** Sets a draft value, or records why it can't be. Text equal to the default's goes back to the default itself.
-   *  `v` is a raw config value until core.problem validates it (the person's typed text, parsed).
-   *  @param {string} path @param {any} v */
-  setValue(path, v) {
-    const def = core.get(this.defaults, path);
-    if ((typeof def === "string" || Array.isArray(def)) && sameText(v, def)) v = clone(def);
-    const why = core.problem(this.defaults, path, v);
-    if (why) { this.errors[path] = why.replace(/^\S+ /, ""); return; }
-    delete this.errors[path];
-    core.set(this.draft, path, v);
-  }
-
-  /** Back to the default, in the draft and in its field.
-   *  @param {string} path */
+  /** @param {string} path */
   resetField(path) {
     const def = clone(core.get(this.defaults, path));
-    this.setValue(path, def);
-    const s = this.inputs[path];
-    if (s) { this.filling = true; try { s.set_value(typeof def === "number" ? String(def) : core.text(def)); } finally { this.filling = false; } }
+    this.edited.delete(path);
+    this.change(path, def);
+    this.fill(path);
+  }
+
+  resetAll() {
+    this.confirming = false;
+    this.edited.clear();
+    this.errors = {};
+    this.failed = {};
+    this.latest = {};
+    this.writer.reset().then(
+      (cfg) => this.wrote(cfg),
+      (e) => {
+        this.broken = `Could not save: ${e?.message ?? e}`;
+        this.acx?.notify();
+      },
+    );
+  }
+
+  /** @param {string} id */
+  showTab(id) {
+    this.flush();
+    this.h.focus(); // the field or search that had the keyboard is no longer drawn
+    this.appear.forget(`tab-${id}`);
+    this.tab = id;
+    this.fontOpen = null;
+    this.confirming = false;
+    this.scroll.scroll_to_item(0);
+  }
+
+  /** Opens or closes an agent text. @param {string} path */
+  toggleText(path) {
+    if (!this.open.delete(path)) this.open.add(path);
+    else { this.commit(path); this.appear.forget(`text-${path}`); }
+  }
+
+  /** Saves what was typed, then frees the field states. Resolves when the writes are done. */
+  release() {
+    const done = this.flush();
+    if (this.released) return done;
+    this.released = true;
+    for (const s of new Set([...Object.values(this.inputs), ...Object.values(this.long)])) s.release?.();
+    this.fontQuery.release?.();
+    this.code.release();
+    this.scroll.release();
+    this.h.release();
+    return done;
   }
 
   close() {
-    if (this.onClose) { this.onClose(); return; }
-    if (this.closing || !this.overlay) return;
-    this.closing = true;
+    if (this.closing) return;
+    if (this.onClose) { this.flush(); this.onClose(); return; }
+    if (!this.overlay) return;
     const overlay = this.overlay;
+    const acx = this.appear.acx, flushed = this.flush().then(() => false);
+    this.closing = true;
     const go = () => { this.release(); closeOverlay(overlay); };
-    // Fade out first (the fields stay alive until the window is gone).
-    const acx = this.appear.acx;
-    try {
-      if (!acx) throw 0;
-      this.leaving = true;
-      acx.notify();
-      acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
-    } catch { go(); }
-  }
-
-  /** @param {Context} cx */
-  async save(cx) {
-    if (!this.dirty || this.errorCount) return;
-    try {
-      await writeConfig(this.draft);
-      this.saved = await readConfig();
-      this.draft = clone(this.saved);
-      notify({ title: "Review settings", body: "Saved.", level: "success", timeout: 2000 });
-    } catch (e) {
-      notify({ title: "Review settings", body: `Could not save: ${e?.message ?? e}`, level: "error" });
-    }
-    cx.notify();
+    (this.late ? Promise.resolve(false) : soon(acx, flushed, () => true)).then((late) => {
+      if (late) {
+        this.closing = false;
+        this.late = true;
+        flushed.then(() => { this.late = false; });
+        notify({ title: "Review settings", body: `Not saved: ${LATE}. Close the window again to leave without saving.`, level: "error" });
+        return;
+      }
+      // Fade out first (the fields stay alive until the window is gone).
+      try {
+        if (!acx) throw 0;
+        this.leaving = true;
+        acx.notify();
+        acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
+      } catch { go(); }
+    });
   }
 
   /** @param {KeyEvent} e @param {Context} cx */
   onKey(e, cx) {
     const k = e.keystroke.replace(/^ctrl-/, "cmd-");
-    if (k === "escape") { if (this.fontOpen) this.fontOpen = false; else this.close(); }
-    else if (k === "cmd-s") cx.spawn(async (cx) => this.save(cx));
+    if (k === "escape") {
+      if (this.fontOpen) { this.fontOpen = null; this.h.focus(); }
+      else if (this.confirming) this.confirming = false;
+      else this.close();
+    } else if (k === "cmd-s") this.flush();
     else return;
     cx.stop_propagation();
     cx.notify();
   }
 
-  // ---- fields ----------------------------------------------------------------
-
-  /** @param {string} path @returns {InputState} */
-  numberState(path) {
-    const s = InputState.new({});
-    s.on("change", (_e, cx) => {
-      if (this.filling || !this.loaded) return;
-      const raw = s.value().trim();
-      if (raw === "" || !Number.isFinite(Number(raw))) this.errors[path] = "must be a number";
-      else this.setValue(path, Number(raw));
-      cx.notify();
-    });
-    return s;
-  }
-
-  /** @param {string} path @returns {TextareaState} */
-  textState(path) {
-    const multi = path === "prompts.pi.planMode" || path === "prompts.deny" || path === "prompts.approvedWithNotes" || path === "prompts.clarify";
-    const s = TextareaState.new({ rows: multi ? 3 : 1 });
-    s.set_auto_grow(multi ? 3 : 1, 12);
-    s.on("change", (_e, cx) => { if (this.filling || !this.loaded) return; this.setValue(path, s.value()); cx.notify(); });
-    return s;
-  }
-
   // ---- view ------------------------------------------------------------------
+
+  get narrow() { return this.width > 0 && this.width < NARROW; }
+  /** The page's side padding. */
+  get pad() { return this.narrow ? 12 : 20; }
+  /** The width inside a card: the page, less its padding and the card's. */
+  get room() { return Math.min(720, this.width || 720) - 2 * this.pad - 26; }
 
   /** @param {Theme} [t] @returns {Element} */
   render(t = theme()) {
     const root = v_flex().id("settings").relative().track_focus(this.h).size_full().bg(t.canvas).text_color(t.foreground)
+      .on_size_change((size, cx) => {
+        const width = size.width / (Number(settings().zoom) || 1); // window px, and ours are zoomed
+        if (Math.abs(width - this.width) > 1) { this.width = width; cx.notify(); }
+      })
       .on_key_down((e, cx) => this.onKey(e, cx))
-      .on_mouse_down("left", () => this.h.focus())
+      // Inside a review, the review would take the keyboard back from here.
+      .on_mouse_down("left", (_e, cx) => { this.h.focus(); if (this.onClose) cx.stop_propagation(); })
       // As its own floating window.
-      .when(!!this.overlay, (el) => {
-        const shown = !this.leaving && this.appear.is("root");
-        return floatIn(el, shown, this.leaving);
-      });
-    if (!this.loaded) return root.items_center().justify_center().child(div().text_size(13).text_color(t.dim).child("Loading…"));
-    const body = this.tab === "window" ? this.renderWindow(t) : this.tab === "ui" ? this.renderUi(t) : this.renderPrompts(t);
+      .when(!!this.overlay, (el) => floatIn(el, !this.leaving && this.appear.is("root"), this.leaving));
+    if (!this.loaded) return root.items_center().justify_center().child(div().text_size(TYPE.md).text_color(t.dim).child("Loading…"));
+    const tab = /** @type {Tab} */ (TABS.find((x) => x.id === this.tab));
+    const shown = this.appear.is(`tab-${tab.id}`);
+    /** Each block of the page is a child of the scroll area, so it can be scrolled to. @param {Element} el @param {number} i */
+    const block = (el, i) => fadeIn(v_flex().id(`settings-${tab.id}-${i}`), shown, 6, SOFT, { spring: SPRING_SNAPPY })
+      .w_full().max_w(720).mx_auto().px(this.pad).gap(4).child(el);
     return root
       .child(this.renderHeader(t))
       .child(div().id("settings-body").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
         .on_mouse_down("left", (_e, cx) => { this.h.focus(); cx.stop_propagation(); })
-        .child(fadeIn(v_flex().id(`settings-tab-${this.tab}`), this.appear.is(`tab-${this.tab}`), 6, SOFT, { spring: SPRING_SNAPPY }).w_full().max_w(720).mx_auto().px(20).py(16).gap(4).child(body)))
+        .children(this.blocks(t, tab).map(block))
+        .child(div().h(24)))
       .child(this.renderFooter(t));
   }
 
   /** @param {Theme} t @returns {Element} */
   renderHeader(t) {
     const r = roles(t);
-    const tabs = TABS.map(([id, l]) => ({ key: id, label: l }));
-    return v_flex().relative().flex_none().bg(r.chrome).border_b_1().border_color(r.line)
-      .child(h_flex().relative().h(52).pl(20).pr(10).gap(10).items_center()
+    const tabs = TABS.filter((x) => x.sections.length).map((x) => ({ key: x.id, label: x.label }));
+    const head = v_flex().id("settings-header").relative().flex_none().bg(r.chrome).border_b_1().border_color(r.line);
+    // Inside a review its own header is above: no second title or ✕.
+    if (!this.onClose) {
+      head.child(h_flex().h(52).pl(this.pad).pr(10).gap(10).items_center()
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().text_size(TYPE.title).font_semibold().child("Review settings"))
-          .child(div().text_size(TYPE.xs).text_color(r.ink3).truncate().child(configPath())))
-        .child(h_flex().flex_none().gap(4).items_center().on_mouse_down("left", stopPress)
-          .child(btn("st-close", t, { ic: "x", tooltip: this.onClose ? "Back to the review (esc)" : "Close (esc)", onClick: () => this.close() }))))
-      .child(h_flex().relative().px(16).pb(10).items_center().on_mouse_down("left", stopPress)
-        .child(segmented("st-tabs", t, tabs, this.tab, (/** @type {string} */ id, cx) => {
-          this.appear.forget(`tab-${id}`); this.tab = id; this.fontOpen = false; cx.notify();
-        }, { width: 110 * tabs.length })));
+          .child(div().id("st-path").text_size(TYPE.xs).text_color(r.ink3).truncate().tooltip(configPath())
+            .child(configPath().replace(home(), "~"))))
+        .child(h_flex().flex_none().on_mouse_down("left", stopPress)
+          .child(btn("st-close", t, { ic: "x", tooltip: "Close (esc)", onClick: () => this.close() }))));
+    }
+    return head.child(h_flex().flex_wrap().px(this.pad).py(8).gap(8).items_center().on_mouse_down("left", stopPress)
+      .when(!!this.onClose, (el) => el.child(btn("st-back", t, { label: "‹ Back to review", tooltip: "Back to the review (esc)", onClick: () => this.close() })))
+      .child(segmented("st-tabs", t, tabs, this.tab, (id, cx) => { this.showTab(id); cx.notify(); }, { width: Math.min(110 * tabs.length, this.room) })));
   }
 
   /** @param {Theme} t @returns {Element} */
   renderFooter(t) {
-    const n = this.errorCount;
-    const status = n ? `${n} field${n === 1 ? "" : "s"} to fix` : this.dirty ? "Unsaved changes" : "Saved";
-    return h_flex().flex_none().h(52).px(16).gap(8).items_center().bg(t.chrome).border_t_1().border_color(t.border)
-      .on_mouse_down("left", stopPress)
-      .child(div().flex_1().text_size(TYPE.sm).text_color(n ? t.blocked : this.dirty ? t.foreground : t.dim).child(status))
-      .child(btn("st-defaults", t, { label: "Reset all", tooltip: "Put every setting back to its default (then Save)",
-        onClick: (cx) => { this.reset(/** @type {ReviewConfig} */ (core.merge(this.defaults, {}))); cx.notify(); } }))
-      .child(btn("st-revert", t, { label: "Revert", disabled: !this.dirty && !n, tooltip: "Undo the changes since the last save",
-        onClick: (cx) => { this.reset(this.saved); cx.notify(); } }))
-      .child(btn("st-save", t, { ic: "check", label: "Save", variant: "solid", kbd: "⌘S", disabled: !this.dirty || n > 0,
-        onClick: (cx) => { cx.spawn(async (cx) => this.save(cx)); } }));
+    const r = roles(t);
+    const invalid = Object.keys(this.errors).length;
+    const failed = Object.values(this.failed)[0];
+    const [status, color] = this.broken ? [this.broken, r.remove]
+      : failed ? [`Could not save: ${failed}`, r.remove]
+      : invalid ? [`${invalid} field${invalid === 1 ? "" : "s"} to fix`, r.remove]
+      : this.savedShown ? ["Saved", r.ok]
+      : ["Changes save as you go", r.ink3];
+    const bar = h_flex().id("st-footer").flex_none().flex_wrap().min_h(48).px(this.pad).py(8).gap(8).items_center()
+      .bg(r.chrome).border_t_1().border_color(r.line).on_mouse_down("left", stopPress);
+    if (this.confirming) {
+      return bar.child(div().flex_1().min_w(180).whitespace_normal().text_size(TYPE.sm).child("Put every setting back to its default?"))
+        .child(btn("st-reset-no", t, { label: "Cancel", onClick: (cx) => { this.confirming = false; cx.notify(); } }))
+        .child(btn("st-reset-yes", t, { label: "Reset all", variant: "tinted", color: r.remove, onClick: (cx) => { this.resetAll(); cx.notify(); } }));
+    }
+    return bar.child(div().id("st-status").flex_1().min_w(180).whitespace_normal().text_size(TYPE.sm).text_color(color).child(status))
+      .child(btn("st-defaults", t, { label: "Reset all", tooltip: "Put every setting back to its default", onClick: (cx) => { this.confirming = true; cx.notify(); } }));
   }
 
-  /** @param {Theme} t @param {string} title @param {string} [note] @returns {Element} */
-  section(t, title, note) {
-    return v_flex().pt(14).pb(4).gap(2)
-      .child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(title))
-      .when(!!note, (el) => el.child(div().text_size(TYPE.xs).text_color(t.dim).whitespace_normal().child(note)));
+  /** The tab's page: its note, then each section's heading, card and preview.
+   *  @param {Theme} t @param {Tab} tab @returns {Element[]} */
+  blocks(t, tab) {
+    const r = roles(t);
+    /** @param {string} s @returns {Element} */
+    const note = (s) => div().pt(12).text_size(TYPE.sm).text_color(r.ink3).whitespace_normal().child(s);
+    if (tab.id === "prompts" && !this.defaults?.prompts) {
+      return [note("config.defaults.json is missing from the review mod; reinstall it (node install.mjs sync herdr).")];
+    }
+    if (tab.id === "code") this.code.frame();
+    return [
+      ...(tab.note ? [note(tab.note)] : []),
+      ...tab.sections.map((s) => v_flex().w_full()
+        .child(section(`st-section-${s.id}`, t, { title: s.title, note: s.note }))
+        .child(card(`st-card-${s.id}`, t, { rows: s.fields.map((f) => (tab.collapsed && typed(f) ? this.textRow(t, f) : this.row(t, f))) }))
+        .when(!!s.preview, (el) => el.child(s.preview === "code" ? this.codePreview(t) : this.preview(t)))),
+    ];
   }
 
-  /** A setting: its label and hint on the left, `control` on the right (or below, `stacked`).
-   *  @param {Theme} t @param {string} path @param {string} label @param {string} hint @param {Element} control
-   *  @param {{ stacked?: boolean }} [opts] @returns {Element} */
-  row(t, path, label, hint, control, { stacked = false } = {}) {
-    const err = this.errors[path];
-    const changed = !this.isDefault(path);
-    const head = h_flex().gap(6).items_center().min_w(0)
-      .child(div().text_size(13).font_medium().child(label))
-      .when(changed, (el) => el.child(div().w(6).h(6).rounded_full().bg(t.accent).flex_none())
-        .child(div().id(`st-reset-${path}`).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
-          .tooltip("Back to the default").on_click((_e, cx) => { this.resetField(path); cx.notify(); }).child("reset")));
-    const text = v_flex().flex_1().min_w(0).gap(2).child(head)
-      .when(!!hint, (el) => el.child(div().text_size(11.5).text_color(t.dim).whitespace_normal().child(hint)))
-      .when(!!err, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`Must be ${err.replace(/^must be /, "")}`)));
-    const wrap = (stacked ? v_flex().gap(8) : h_flex().gap(16).items_center())
-      .py(10).border_b_1().border_color(tint(t.border, "88"));
-    return wrap.child(text).child(stacked ? control : div().flex_none().child(control));
+  /** Why the row's value isn't saved, if it isn't. @param {string} path @returns {string | undefined} */
+  problemAt(path) {
+    const invalid = this.errors[path];
+    if (invalid) return `Must be ${invalid.replace(/^must be /, "")}`;
+    return this.failed[path] && `Could not save: ${this.failed[path]}`;
   }
 
-  /** @param {Theme} t @param {string} path @param {Record<string, string>} labels @returns {Element} */
-  segmented(t, path, labels) {
-    const cur = this.value(path);
-    return h_flex().p(3).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
-      .children(Object.entries(labels).map(([v, l]) => {
-        const on = cur === v;
-        return pressable(h_flex().id(`st-${path}-${v}`).h(24).px(9).items_center().rounded(RADIUS.control).text_size(TYPE.sm).font_medium().cursor_pointer()
-          .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.background).shadow_sm())
-          .hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { this.setValue(path, v); cx.notify(); }))
-          .child(l);
-      }));
+  /** @param {Theme} t @param {Field} f @returns {Element} */
+  row(t, f) {
+    const picked = f.control === "segmented" ? f.options?.find((o) => o.value === core.get(this.draft, f.path)) : undefined;
+    const control = this.control(t, f);
+    // What takes the row's width, or would squeeze the words beside it, goes under them.
+    const stacked = f.control === "options" || (f.control === "segmented" && (this.narrow || Math.max(this.natural(f), this.described(f)) > 260))
+      || (f.control === "font" && (this.fontOpen === f.path || this.narrow)) || ((f.control === "number" || f.control === "stepper") && this.narrow);
+    return settingRow(`st-row-${f.path}`, t, {
+      label: f.label, hint: f.hint, stacked,
+      control: picked ? v_flex().gap(6).min_w(0).when(stacked, (el) => el.w_full()).child(control)
+        .child(div().text_size(TYPE.xs).text_color(roles(t).ink2).whitespace_normal().child(picked.description)) : control,
+      changed: !this.isDefault(f.path) || !!this.errors[f.path],
+      onReset: (cx) => { this.resetField(f.path); cx.notify(); },
+      error: this.problemAt(f.path),
+    });
+  }
+
+  /** The width a segmented control wants for its labels on one line. @param {Field} f */
+  natural(f) {
+    const options = f.options ?? [];
+    return options.length * Math.ceil(Math.max(...options.map((o) => o.label.length)) * TYPE.sm * 0.62 + 16) + 6;
+  }
+
+  /** The width of the longest description under a segmented control: the row is laid out for that one, so picking
+   *  another doesn't move the control. @param {Field} f */
+  described(f) {
+    return Math.max(0, ...(f.options ?? []).map((o) => o.description.length)) * TYPE.xs * 0.62;
+  }
+
+  /** @param {Theme} t @param {Field} f @returns {Element} */
+  control(t, f) {
+    const { path } = f, id = `st-${path}`, value = core.get(this.draft, path);
+    /** @param {unknown} v @param {Context} cx */
+    const pick = (v, cx) => { this.change(path, v); cx.notify(); };
+    const items = () => (f.options ?? []).map((o) => ({ key: o.value, label: o.label, description: o.description }));
+    if (f.control === "toggle") return toggle(id, t, { on: !!value, onToggle: pick });
+    if (f.control === "segmented") return segmented(id, t, items(), value, pick, { width: Math.min(this.natural(f), this.room), wrap: true });
+    if (f.control === "options") return optionList(id, t, { items: items(), value, onPick: pick });
+    if (f.control === "stepper") {
+      const [min, max] = /** @type {[number, number]} */ (f.range);
+      // "+" from the default starts at the size in effect, which for code follows the text's.
+      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : TYPE.read });
+    }
+    if (f.control === "font") return this.fontPicker(t, path);
+    return field(id, t, { state: this.inputs[path], width: 120, unit: f.unit, invalid: !!this.errors[path] });
   }
 
   /** @param {Theme} t @param {string} path @returns {Element} */
-  toggle(t, path) {
-    const on = !!this.value(path);
-    return div().id(`st-${path}`).relative().w(34).h(20).rounded_full().cursor_pointer().active((s) => s.opacity(0.85))
-      .bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
-      .on_click((_e, cx) => { this.setValue(path, !on); cx.notify(); })
-      .child(motionNow().to(div().id(`st-${path}-knob`).absolute().top(2).left(on ? 16 : 2), "left", SPRING_SNAPPY).w(14).h(14).rounded_full().bg(on ? t.background : t.muted));
-  }
-
-  /** @param {Theme} t @param {string} path @param {string} unit @returns {Element} */
-  number(t, path, unit) {
-    const err = !!this.errors[path];
-    return h_flex().gap(6).items_center()
-      .child(Input.new(/** @type {InputState} */ (this.inputs[path])).w(96).h(28).px(8).items_center().rounded(7).border_1()
-        .border_color(err ? t.blocked : t.input ?? t.border).bg(t.background).text_size(13))
-      .when(!!unit, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(unit)));
-  }
-
-  /** A size stepper; 0 means the theme's size, and stepping from it starts at `from`.
-   *  @param {Theme} t @param {string} path @param {number} lo @param {number} hi @param {number} [from] @returns {Element} */
-  stepper(t, path, lo, hi, from = 13) {
-    const v = this.value(path);
-    /** @param {number} d @returns {(cx: Context) => void} */
-    const step = (d) => (cx) => { this.setValue(path, Math.min(hi, Math.max(lo, (v || from) + d))); cx.notify(); };
-    return h_flex().gap(4).items_center()
-      .child(btn(`st-${path}-dn`, t, { label: "−", variant: "ghost", disabled: v > 0 && v <= lo, onClick: step(-1) }))
-      .child(div().w(56).text_center().text_size(13).font_medium().child(v ? `${v}px` : "Default"))
-      .child(btn(`st-${path}-up`, t, { label: "+", variant: "ghost", disabled: v >= hi, onClick: step(1) }));
-  }
-
-  /** @param {Theme} t @returns {Element} */
-  renderWindow(t) {
-    return v_flex()
-      .child(this.section(t, "Where reviews open", "Agents can still ask for a place per review, and $HERDR_PERUSE_PLACE overrides this for a session."))
-      .child(this.row(t, "window.place", "Open reviews as", "A split or tab opens beside the agent that asked. If a floating window can't open, it falls back to a split, then a tab.",
-        this.segmented(t, "window.place", PLACE_LABELS), { stacked: true }))
-      .child(this.row(t, "window.arrive", "When a review arrives", "“Open here, pill elsewhere”: on the review's workspace it opens quietly, without taking the keyboard (a split or tab opens beside the agent and gives focus back); on another workspace only a pill appears, and switching to that workspace later opens nothing. “Show a pill”: always wait on the pill; click it or press ctrl-shift-r. “Open at once”: opens immediately in the review's workspace and takes the keyboard per window.focus. “Wait in the inbox”: a toast instead (ctrl-shift-i opens the inbox).",
-        this.segmented(t, "window.arrive", ARRIVE_LABELS)))
-      .child(this.row(t, "window.focus", "Take the keyboard", "Reviews you open yourself (the pill, the inbox, ctrl-shift-r) get keyboard focus. Ones that arrive on their own never take it, except with “Open at once” (arrive open).", this.toggle(t, "window.focus")))
-      .child(this.section(t, "Floating window size", "Pixels (200 or more), or a share of the Herdr window (0 to 1, e.g. 0.6). Applies to the next window that opens."))
-      .child(this.row(t, "window.width", "Width", "", this.number(t, "window.width", "px or 0–1")))
-      .child(this.row(t, "window.height", "Height", "", this.number(t, "window.height", "px or 0–1")));
-  }
-
-  /** @param {Theme} t @returns {Element} */
-  renderUi(t) {
-    return v_flex()
-      .child(this.section(t, "Text"))
-      .child(this.row(t, "ui.font", "Font", "For the document, notes and controls. Code blocks keep the theme's code font.", this.fontPicker(t), { stacked: this.fontOpen }))
-      .child(this.row(t, "ui.textSize", "Text size", "The document text. Notes and the sidebar scale with it; “reset” goes back to the default (15px).", this.stepper(t, "ui.textSize", 9, 24)))
-      .child(this.preview(t))
-      .child(this.section(t, "Layout"))
-      .child(this.row(t, "ui.contentWidth", "Document width", "The widest the document column gets.", this.number(t, "ui.contentWidth", "px")))
-      .child(this.row(t, "ui.sidebarWidth", "Sidebar width", "The annotations sidebar.", this.number(t, "ui.sidebarWidth", "px")))
-      .child(this.row(t, "ui.sidebar", "Show the sidebar", "Until you toggle it with the sidebar button, which is remembered.",
-        this.segmented(t, "ui.sidebar", SIDEBAR_LABELS)))
-      .child(this.row(t, "ui.readingTime", "Reading time", "The “N min read” above the document.", this.toggle(t, "ui.readingTime")));
-  }
-
-  /** @param {Theme} t @returns {Element} */
-  fontPicker(t) {
-    const cur = this.value("ui.font");
-    const button = h_flex().id("st-font").h(28).px(10).gap(8).items_center().rounded(7).border_1().border_color(this.fontOpen ? t.accent : t.border)
-      .bg(t.background).cursor_pointer().text_size(13).min_w(180)
-      .on_click((_e, cx) => {
-        this.fontOpen = !this.fontOpen;
-        this.appear.forget("font-list");
-        if (this.fontOpen) cx.spawn(async () => this.fontQuery.focus());
+  fontPicker(t, path) {
+    const forCode = path === "ui.codeFont";
+    // Herdr can't say which fonts are monospace, so their names have to.
+    const names = forCode ? [...this.allFonts].sort((a, b) => Number(MONO.test(b)) - Number(MONO.test(a))) : this.allFonts;
+    return select(`st-${path}`, t, {
+      items: [{ key: "", label: forCode ? "Herdr's code font" : "Theme default" }, ...names.map((name) => ({ key: name, label: name, font: name }))],
+      value: core.get(this.draft, path) || "", open: this.fontOpen === path, search: this.fontQuery, appear: this.appear,
+      onToggle: (open, cx) => {
+        // One search field serves both lists.
+        if (open && this.fontOpen !== path) this.fontQuery.set_value("");
+        this.fontOpen = open ? path : null;
+        // A field can take the keyboard only once it has been drawn.
+        if (open) cx.timer.after(30, () => { if (this.fontOpen === path && !this.released) this.fontQuery.focus(); });
         cx.notify();
-      })
-      .child(div().flex_1().truncate().when(!!cur, (el) => el.font_family(cur)).child(cur || "Theme default"))
-      .child(div().text_size(9).text_color(t.muted).child(this.fontOpen ? "▴" : "▾"));
-    if (!this.fontOpen) return button;
-    const q = (this.fontQuery?.value() ?? "").trim().toLowerCase();
-    const matches = this.allFonts.filter((f) => !q || f.toLowerCase().includes(q));
-    const shown = matches.slice(0, FONT_CAP);
-    /** @param {string} name @param {string} [label] @returns {Element} */
-    const item = (name, label) => {
-      const on = (cur || "") === name;
-      return h_flex().id(`st-font-${name || "default"}`).h(28).px(10).items_center().rounded(6).cursor_pointer().text_size(13)
-        .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.setValue("ui.font", name); this.fontOpen = false; cx.notify(); })
-        .child(div().flex_1().truncate().when(!!name, (el) => el.font_family(name)).child(label ?? name))
-        .when(on, (el) => el.child(div().text_color(t.accent).child(icon("check", 12))));
-    };
-    const rows = [
-      ...(!q ? [item("", "Theme default")] : []),
-      ...shown.map((f) => item(f)),
-      ...(matches.length > shown.length ? [div().px(10).py(6).text_size(11.5).text_color(t.dim)
-        .child(`${matches.length - shown.length} more: keep typing to narrow it down`)] : []),
-      ...(!matches.length ? [div().px(10).py(6).text_size(12).text_color(t.dim).child("No font matches")] : []),
-    ];
-    // A definite height with the scroll area pinned inside it (absolute, inset 0) and its own bar: a max-height
-    // scroll area nested in the settings' scroll area never got a viewport of its own, so it didn't scroll.
-    // Grows open from 0 the first frame.
-    const grown = this.appear.is("font-list"), m = motionNow();
-    const height = grown ? Math.min(FONT_LIST_H, rows.length * FONT_ROW + 4) : 0;
-    return v_flex().gap(6).w_full()
-      .child(button)
-      .child(v_flex().p(6).gap(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
-        .child(h_flex().h(28).px(8).items_center().rounded(6).border_1().border_color(t.border).bg(t.background)
-          .child(Input.new(this.fontQuery).flex_1().h_full().text_size(12.5)))
-        .child(m.to(m.to(div().id("st-font-frame").relative().w_full().overflow_hidden().h(height).opacity(grown ? 1 : 0),
-          "height", SOFT), "opacity", QUICK)
-          // The list takes the wheel: the settings page doesn't scroll along with it.
-          .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-          .child(v_flex().id("st-font-list").absolute().inset_0().overflow_y_scroll().gap(1).pr(8).children(rows))
-          .child(Scrollbar.vertical("st-font-list").absolute().inset_0())));
+      },
+      onPick: (name, cx) => { this.fontOpen = null; this.change(path, name); cx.notify(); },
+    });
+  }
+
+  /** An agent text: its label and first line, and once opened what it is for and the whole text.
+   *  @param {Theme} t @param {Field} f @returns {Element} */
+  textRow(t, f) {
+    const r = roles(t), { path } = f, open = this.open.has(path), error = this.problemAt(path);
+    const state = this.inputs[path];
+    const first = (this.edited.has(path) ? state.value() : core.text(core.get(this.draft, path) ?? "")).split("\n").find((l) => l.trim());
+    const changed = !this.isDefault(path) || this.edited.has(path);
+    const head = pressable(v_flex().id(`st-text-${path}`).w_full().min_w(0).px(4).py(2).gap(2).rounded(RADIUS.control).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.toggleText(path); cx.notify(); }))
+      .child(h_flex().w_full().gap(8).items_center()
+        .child(div().flex_none().w(10).text_size(9).text_color(r.ink2).child(open ? "▾" : "▸"))
+        .child(div().min_w(0).truncate().text_size(TYPE.md).font_medium().text_color(r.ink).child(f.label))
+        .when(changed, (el) => el.child(div().flex_none().w(6).h(6).rounded_full().bg(t.accent))
+          .child(div().id(`st-row-${path}-reset`).flex_none().px(4).rounded(RADIUS.control).text_size(TYPE.xs).text_color(r.ink3)
+            .tooltip("Back to the default").hover((s) => s.bg(r.sunken).text_color(r.ink))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.resetField(path); cx.notify(); }).child("reset"))))
+      .when(!open, (el) => el.child(div().w_full().min_w(0).pl(18).truncate().text_size(TYPE.xs).text_color(r.ink3).child(first ?? "(empty)")))
+      .when(!!error, (el) => el.child(div().pl(18).text_size(TYPE.xs).text_color(r.remove).whitespace_normal().child(error)));
+    const row = v_flex().id(`st-row-${path}`).w_full().min_w(0).py(6).gap(6).child(head);
+    if (!open) return row;
+    return row.child(fadeIn(v_flex().id(`st-body-${path}`).w_full().min_w(0).gap(6).pb(4), this.appear.is(`text-${path}`), -4)
+      .when(!!f.hint, (el) => el.child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(f.hint)))
+      .child(field(`st-${path}`, t, { state, multiline: f.control === "text" || state === this.long[path], invalid: !!error })));
+  }
+
+  /** Code in two languages, drawn as a review draws it. @param {Theme} t @returns {Element} */
+  codePreview(t) {
+    const r = roles(t);
+    return v_flex().id("st-code-preview").mt(8).p(14).gap(8).rounded(RADIUS.card).bg(r.surface).border_1().border_color(r.line)
+      .child(div().text_size(TYPE.xs).font_medium().text_color(r.ink3).child("Preview"))
+      .children(SAMPLES.map((src, i) => this.code.draw(`st-code-${i}`, src, t, this.draft)));
   }
 
   /** @param {Theme} t @returns {Element} */
   preview(t) {
-    const sz = scaler(this.draft);
-    return withFont(v_flex().my(8).p(14).gap(6).rounded(10).bg(t.background).border_1().border_color(t.border), this.draft)
-      .child(div().text_size(TYPE.xs).font_medium().text_color(t.dim).child("Preview"))
+    const r = roles(t), sz = scaler(this.draft);
+    return withFont(v_flex().id("st-preview").mt(8).p(14).gap(6).rounded(RADIUS.card).bg(r.surface).border_1().border_color(r.line), this.draft)
+      .child(div().text_size(TYPE.xs).font_medium().text_color(r.ink3).child("Preview"))
       .child(div().text_size(sz(17)).font_semibold().child("Implementation plan"))
-      .child(div().text_size(sz(13)).whitespace_normal().text_color(t.foreground)
+      .child(div().text_size(sz(13)).whitespace_normal().text_color(r.ink)
         .child("Each block can be commented on, deleted or replaced. Your notes go back to the agent as markdown."))
-      .child(div().text_size(sz(12)).italic().text_color(t.muted).child("“…the quoted text of an annotation”"));
-  }
-
-  /** @param {Theme} t @returns {Element} */
-  renderPrompts(t) {
-    if (!this.defaults?.prompts) {
-      return div().py(30).text_center().text_size(13).text_color(t.dim).whitespace_normal()
-        .child("config.defaults.json is missing from the review mod; reinstall it (node install.mjs sync herdr).");
-    }
-    return v_flex()
-      .child(div().pt(10).text_size(12).text_color(t.dim).whitespace_normal()
-        .child("What the agent receives. Words in {braces} are filled in. Changes apply to the next review or decision; pi picks them up on its next turn."))
-      .children(PROMPTS.map(([title, fields]) => v_flex()
-        .child(this.section(t, title))
-        // pi's plan mode chooses between the light prompt and the full workflow.
-        .when(title === "pi plan mode", (el) => el.child(this.row(t, "plan.prompting", "Plan prompting",
-          "Minimal: the read-only gate, write the plan file and call submit_plan. Full: adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",
-          this.segmented(t, "plan.prompting", PLAN_PROMPTING_LABELS))))
-        // Claude's plan mode also picks the mode it switches to once you approve.
-        .when(title === "Claude plan mode", (el) => el.child(this.row(t, "plan.claudeMode", "Mode after approval",
-          "The permission mode Claude switches to when you approve its plan here. “Ask” is Claude's default mode (it asks before edits).",
-          this.segmented(t, "plan.claudeMode", CLAUDE_MODE_LABELS))))
-        .children(fields.map(([path, label, hint]) => this.row(t, path, label, hint,
-          Textarea.new(/** @type {TextareaState} */ (this.inputs[path])).w_full().p(8).rounded(7).border_1()
-            .border_color(this.errors[path] ? t.blocked : t.input ?? t.border).bg(t.background).text_size(12.5),
-          { stacked: true })))));
+      .child(div().text_size(sz(12)).italic().text_color(r.ink2).child("“…the quoted text of an annotation”"));
   }
 }
 

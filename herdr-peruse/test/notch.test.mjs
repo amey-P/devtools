@@ -128,7 +128,7 @@ test("the launcher doesn't leave an arrival to a notch that is closing", async (
   arrive(n.host, "rv-new", 9);
   n.host.write("data/peruse/.float/rv-new", "");
   const before = n.host.did.opened.length;
-  await n.host.open({}); // ctrl-shift-r, or the bridge: main.js runLauncher
+  await n.host.open({}); // ctrl-shift-r, or the bridge: launcher.js
   await n.host.advance(400);
   assert.deepEqual(n.host.did.opened.slice(before).map((o) => o.key), [NOTCH]);
   await n.host.advance(1500);
