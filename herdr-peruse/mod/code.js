@@ -1,10 +1,12 @@
 // Code blocks: their look, and the owner of their editors. An EditorState can't be made while rendering and has to be
 // released, so a view keeps one CodeBlocks: it calls frame() as it starts drawing a page, draw() for each block, and
 // release() when it closes. Just after the frame the editors that are new get made (a few at a time) and those no longer
-// drawn released. A block whose text or style changed shows its old editor until the new one is made; a new block shows
-// its plain text at the same height. The editor doesn't size itself or say how tall its wrapped text is, so with
-// ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height. The editor would scroll
-// past its last line, so it is made taller than its text, which leaves it nothing to scroll, and the block cuts it off.
+// drawn released, except long code's: made anew it stalls Herdr for about a second at each return, kept for a quarter of
+// that, so it stays while its page is shown. A block whose text or style changed shows its old editor until the new one
+// is made; a new block shows its plain text at the same height. The editor doesn't size itself or say how tall its
+// wrapped text is, so with ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height. The
+// editor would scroll past its last line, so it is made taller than its text, which leaves it nothing to scroll, and the
+// block cuts it off.
 // That copy costs each draw a few elements a line, so a block of more than WRAP_LINES lines scrolls sideways instead.
 /** @import { Block, ReviewConfig, Theme } from "./types"
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
@@ -29,9 +31,9 @@ export const codeSize = (cfg) => cfg?.ui?.codeSize || Math.round((cfg?.ui?.textS
 export const WRAP_LINES = 500;
 /** A diff of more lines than this is drawn by an editor as well: TextView takes 150 ms a frame for one of 3,400. */
 export const DIFF_LINES = 1000;
-
 /** A diff of more runs of lines than this isn't tinted: each is an element in every draw, and Herdr stops one with too many. */
 export const MAX_RUNS = 3000;
+
 /** Room the editor keeps beside its text without line numbers, inside its own box (gpui-base's input/base/element.rs). */
 const EDITOR_LEFT = 6, EDITOR_RIGHT = 10;
 /** The editor indents a wrapped line's next rows by its leading spaces, up to this many. */
@@ -69,6 +71,13 @@ export class CodeBlocks {
     /** How many blocks with the same text come before each, by its place in the page and not among those drawn: two equal
      *  blocks need an editor each, and what is selected in one stays there. @type {Map<Block, number> | null} */
     this.nth = null;
+    /** How many of the page's code blocks have each text. @type {Map<string, number>} */
+    this.equal = new Map();
+    /** The editors of code of more than WRAP_LINES lines, by key: the block's text, how many equal ones come before it, and
+     *  its style. @type {Map<string, { src: string, n: number, style: string }>} */
+    this.long = new Map();
+    /** The style long code was drawn in last. */
+    this.longStyle = "";
     this.due = false;
     this.released = false;
     /** @type {string | null} */
@@ -94,9 +103,12 @@ export class CodeBlocks {
     for (const [key, state] of this.held) {
       if (this.wanted.has(key)) continue;
       const had = !!state && state === this.focused;
-      state?.release();
-      this.held.delete(key);
-      // Releasing doesn't blur: without this the keys would go nowhere.
+      if (!this.stays(key)) {
+        state?.release();
+        this.held.delete(key);
+        this.long.delete(key);
+      }
+      // Neither releasing nor leaving it undrawn blurs: without this the keys would go nowhere.
       if (had) { this.focused = null; this.refocus?.(); }
     }
     for (const [id, { key }] of this.last) if (!this.wanted.has(key)) this.last.delete(id);
@@ -108,6 +120,14 @@ export class CodeBlocks {
       this.due = true;
       this.acx.timer.after(FRAME_MS, (cx) => this.sync(cx));
     }
+  }
+
+  /** Whether an editor that isn't drawn is kept: its long block is still on the page, in the style of now. @param {string} key */
+  stays(key) {
+    const l = this.long.get(key);
+    if (!l || l.style !== this.longStyle) return false;
+    this.count();
+    return l.n < (this.equal.get(l.src) ?? 0);
   }
 
   /** @param {Record<string, any>} opts @returns {EditorState | null} */
@@ -129,18 +149,19 @@ export class CodeBlocks {
   }
 
   /** How many equal code blocks come before this one. @param {Block | undefined} block @returns {number} */
-  before(block) {
-    if (!this.nth) {
-      /** @type {Map<string, number>} */
-      const seen = new Map();
-      this.nth = new Map();
-      for (const b of this.blocks) if (b.kind === "code") {
-        const src = b.markdown ?? b.src, n = seen.get(src) ?? 0;
-        this.nth.set(b, n);
-        seen.set(src, n + 1);
-      }
+  before(block) { return (block && this.count().get(block)) ?? 0; }
+
+  /** Counts the page's equal code blocks, once a page. */
+  count() {
+    if (this.nth) return this.nth;
+    this.nth = new Map();
+    this.equal.clear();
+    for (const b of this.blocks) if (b.kind === "code") {
+      const src = b.markdown ?? b.src, n = this.equal.get(src) ?? 0;
+      this.nth.set(b, n);
+      this.equal.set(src, n + 1);
     }
-    return (block && this.nth.get(block)) ?? 0;
+    return this.nth;
   }
 
   /** One code block. `src`: the fence, as written. `block`: which of the page's it is. `onPress`: text keeps its own presses, so this must stop them.
@@ -159,7 +180,7 @@ export class CodeBlocks {
     let body;
     if (diff) body = diffText(id, src, t, ranges);
     else {
-      state = this.editor(id, `${this.before(block)} ${src}`, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
+      state = this.editor(id, src, this.before(block), lines.length > WRAP_LINES, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
       body = div().id(`${id}-text`).relative().w_full().px(3).overflow_hidden();
       if (wrap) body.child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()));
       else body.h(lines.length * pitch).when(!state, (el) => el.child(plain(lines, size, pitch, font).px(7).text_color(r.ink)));
@@ -192,12 +213,13 @@ export class CodeBlocks {
     return box;
   }
 
-  /** The editor to show for block `id`, which is `which` of the page's, asking for one if this text and style have none yet: meanwhile the block keeps
+  /** The editor to show for block `id`, which comes after `n` equal to it, asking for one if this text and style have none yet: meanwhile the block keeps
    *  the one it had. Null: draw it plain.
-   *  @param {string} id @param {string} which @param {string} language @param {string} value @param {number} size @param {string} font
+   *  @param {string} id @param {string} src @param {number} n @param {boolean} long @param {string} language @param {string} value @param {number} size @param {string} font
    *  @param {Record<string, string>} syntax @param {boolean} wrap @returns {EditorState | null} */
-  editor(id, which, language, value, size, font, syntax, wrap) {
-    const style = JSON.stringify([size, font, syntax, wrap]), key = `${style} ${which}`;
+  editor(id, src, n, long, language, value, size, font, syntax, wrap) {
+    const style = JSON.stringify([size, font, syntax, wrap]), key = `${style} ${n} ${src}`;
+    if (long) { this.long.set(key, { src, n, style }); this.longStyle = style; }
     this.wanted.set(key, { language, value, readonly: true, line_numbers: false, folding: false, soft_wrap: wrap,
       font_size: size, syntax, ...(font ? { font_family: font } : {}) });
     const made = this.held.get(key);

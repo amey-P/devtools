@@ -259,3 +259,75 @@ long("at the end of a file that becomes shorter, its new end is on screen", null
   assert.ok(!copy.get("pr-hold"));
 }, { req: null, props: (h) => ({ kind: "file", file: h.at("docs/x.md") }), before: (h) => h.write("docs/x.md", ENDING(200)),
   tall: (v) => (id) => (/^row-\d/.test(id) ? (v.blocks[Number(id.slice(4))].src.startsWith("Low") ? 30 : 300) : TALL(id)) });
+
+// Making the editor of long code again stalls the page, so it is kept, though not drawn, while the page is shown.
+const LONG = "```js\n" + "long();\n".repeat(600) + "```", SHORT = "```js\nshort();\n```";
+const AMONG = [...paras(80).trim().split("\n\n"), LONG, SHORT, ...paras(80).trim().split("\n\n")].join("\n\n");
+const recorded = (/** @type {any[]} */ made) => (/** @type {any} */ h) => {
+  h.write("docs/x.md", AMONG);
+  const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()].at(-1), make = values["gpui-base/EditorState"].new;
+  values["gpui-base/EditorState"].new = (/** @type {any} */ o) => {
+    const s = make(o), e = { code: o.value.slice(0, 5), size: o.font_size, released: 0, on: /** @type {Record<string, any>} */ ({}) };
+    made.push(e);
+    return new Proxy(s, { get: (t, k) => (k === "release" ? () => { e.released++; } : k === "on" ? (/** @type {string} */ ev, /** @type {any} */ fn) => { e.on[ev] = fn; } : t[k]) });
+  };
+};
+/** On that page, with every editor made. @param {string} name @param {(r: any, made: any[]) => Promise<void>} body */
+const longCode = (name, body) => {
+  const made = /** @type {any[]} */ ([]);
+  long(name, null, (r) => {
+    const live = () => made.filter((e) => !e.released).map((e) => e.code);
+    const go = async (/** @type {number} */ i) => { await r.show(i); await r.host.advance(100); r.frame(); };
+    return body({ ...r, live, go }, made);
+  }, { req: null, props: (h) => ({ kind: "file", file: h.at("docs/x.md") }), before: recorded(made), tall: () => (id) => (id === "row-80" ? 600 * 21 : TALL(id)) });
+};
+
+longCode("the editor of long code stays while its page is shown, and is drawn at once on the way back", async ({ s, copy, go, live }, made) => {
+  await go(80);
+  for (const away of [150, 10]) {
+    await go(away);
+    assert.ok(!s.drawn().includes("row-80"));
+    assert.deepEqual(live(), ["long("], "the short one's is released");
+    copy.within(() => { copy.view.reader.reveal(80); });
+    copy.draw();
+    assert.ok("row-80" in s.seen() && walk(copy.get("row-80")).some((n) => n.node.tag === "Editor.new"), "in the first frame");
+    await go(80);
+  }
+  assert.equal(made.filter((e) => e.code === "long(").length, 1);
+});
+
+longCode("it goes when the page no longer has that code, and when the view closes", async ({ host, copy, go, live }) => {
+  await go(80);
+  await go(150);
+  host.write("docs/x.md", `${AMONG}\n\nMore.\n`);
+  await host.advance(200);
+  assert.deepEqual(live(), ["long("], "still there: kept");
+  host.write("docs/x.md", AMONG.replace("long();", "other();"));
+  await host.advance(200);
+  assert.deepEqual(live(), []);
+  await go(80);
+  await go(150);
+  assert.equal(live().length, 1);
+  copy.close();
+  assert.deepEqual(live(), []);
+});
+
+longCode("one in an old style goes once the code is drawn in the new one", async ({ host, go, live }, made) => {
+  await go(80);
+  await go(150);
+  host.write("data/peruse/config.json", { ui: { codeSize: 18 } });
+  await host.advance(200);
+  await go(80);
+  await go(150);
+  assert.deepEqual([live(), made.filter((e) => !e.released).map((e) => e.size)], [["long("], [18]]);
+});
+
+longCode("kept away from the view, it gives the keyboard back", async ({ v, go, live }, made) => {
+  await go(80);
+  let back = 0;
+  v.code.refocus = () => { back++; };
+  made.find((e) => e.code === "long(").on.focus();
+  await go(150);
+  await go(10);
+  assert.deepEqual([back, live()], [1, ["long("]]);
+});

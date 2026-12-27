@@ -6,7 +6,7 @@
 // #cost times 60 blocks of 30 lines; each still shows its numbers as the review's title.
 // #big (170 code blocks of 20 lines) and #bigText (2,000 paragraphs) go through a long document, timed the same way; the
 // block asked for is in view in each still. #bigBlock, #bigBlock1000, #bigDiff and #bigDiff1000 do so with one block of
-// 3,400 or 1,000 lines. Herdr stops a draw whose JavaScript takes about 50 ms.
+// 3,400 or 1,000 lines. #blockBack goes to one of 3,400 with 80 paragraphs on each side, away and back, twice. Herdr stops a draw whose JavaScript takes about 50 ms.
 // #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
 // same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
 // No imports: the lab copies this file alone into its dev mod.
@@ -295,3 +295,15 @@ export const bigBlock = single("js", 3400, jsLine);
 export const bigBlock1000 = single("js", 1000, jsLine);
 export const bigDiff = single("diff", 3400, diffLine);
 export const bigDiff1000 = single("diff", 1000, diffLine);
+const AROUND = Array.from({ length: 80 }, (_, i) => `Paragraph ${i}: ${WORDS}`.trimEnd());
+const BACK = [...AROUND, block("js", Array.from({ length: 3400 }, (_, i) => jsLine(i)).join("\n")), ...AROUND];
+const go = (/** @type {string} */ name, /** @type {number} */ i) => time(name, [(v, cx) => { v.reveal(i); cx.notify(); }]);
+export const blockBack = { ...through(BACK), steps: /** @type {Steps} */ ([
+  [0, "open", (view, cx, files) => { view.reader.floating = false; view.reader.side = "0"; time("open", [], 1400)(view, cx, files); }],
+  [2000, "block", go("to the block", 80)],
+  [3700, "away-down", go("away, down", 150)],
+  [5400, "back-up", go("back, from below", 80)],
+  [7100, "away-up", go("away, up", 10)],
+  [8800, "back-down", go("back, from above", 80)],
+  [10500, "done", () => {}],
+]) };
