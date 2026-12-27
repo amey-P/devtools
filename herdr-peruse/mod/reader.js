@@ -40,6 +40,7 @@ import { EXIT } from "./motion.js";
 import { addNote, editNote, holds, idIn, isRepeat, lastId, mergeNotes, pickOption, reanchor, removeNote, saysSomething } from "./notes.js";
 import { approve, clarify, deny, done, send, submitChoice } from "./finish.js";
 import { mergeDraft } from "./quick.js";
+import { LOOK_MS, Near } from "./near.js";
 import { Settings } from "./settings.js";
 import { openInboxAction, recordOwnPane, spool, writeMeta } from "./spool.js";
 import { LATE, agentNameOf, base, readJson, soon, store } from "./util.js";
@@ -85,10 +86,10 @@ export class Reader {
     this.easing = null;
     /** What stays at the top of the view while the text reflows, until `quiet`. @type {(Spot & { quiet: number }) | null} */
     this.held = null;
-    /** The document's rows from the top, and their last known heights. @type {("head" | "editor" | number)[]} */
-    this.rowKeys = [];
-    /** @type {Record<string, number>} */
-    this.heights = {};
+    /** The document's rows, their last known heights, and which of them are drawn. */
+    this.near = new Near();
+    /** The block pressed last stays drawn, so that text selected in it stays selected. */
+    this.pressed = -1;
     this.viewHeight = 0;               // of the document area, while something is held
     if (!this.gentle) this.h.focus();  // now, so Esc closes the window even while it loads
     // A person-launched review (no spool request): what to show, and where its draft lives.
@@ -110,6 +111,8 @@ export class Reader {
     this.error = null;
     /** @type {Block[]} */
     this.blocks = [];
+    /** The blocks last drawn. @type {Block[]} */
+    this.laid = [];
     /** Back stack of followed links: an entry is a page left behind, with its blocks. The first
      *  entry is the main review's page; while hopped, this.blocks is the shown page.
      *  @type {ReturnType<typeof hopStack<{ file: string | null, savedBlocks: Block[] }>>} */
@@ -146,6 +149,7 @@ export class Reader {
 
     if (!this.dir) { this.error = "Nothing to review: give props {id}, {kind: \"file\", file} or {kind: \"reply\"}."; this.status = "cancelled"; return; }
 
+    cx.timer.every(LOOK_MS, (cx) => this.scrolled(cx));
     cx.spawn(async (cx) => {
       // A failed load says so instead of showing "Loading…" for good.
       try { await this.load(); }
@@ -454,6 +458,15 @@ export class Reader {
     this.hovered = -1;
     this.toTop();
     cx.notify();
+  }
+
+  /** The document's rows from the top. */
+  get rowKeys() { return /** @type {("head" | "editor" | number)[]} */ (this.near.keys); }
+
+  /** The page may have been scrolled: redraws when rows are needed that aren't drawn. @param {Context | AsyncContext} cx */
+  scrolled(cx) {
+    if (this.near.whole || this.settings) return;
+    if (this.near.moved(this.docScroll.offset().y, this.docScroll.viewport_size().height)) cx.notify();
   }
 
   toTop() { this.docTarget = { top: true }; }

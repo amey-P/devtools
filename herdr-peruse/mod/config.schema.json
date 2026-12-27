@@ -155,6 +155,11 @@
           "description": "Code colours: herdr (from Herdr's theme), github, one, catppuccin or grey. Each follows light and dark.",
           "default": "herdr"
         },
+        "codeWrap": {
+          "type": "boolean",
+          "description": "Wrap long lines in code blocks. false: they scroll sideways.",
+          "default": true
+        },
         "motion": {
           "type": "string",
           "deprecated": true,

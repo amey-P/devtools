@@ -20,6 +20,7 @@ import { requestText, toBlocks } from "./content.js";
 import { ordered } from "./feedback.js";
 import { isOpen, renderDetail, twins, whoOf } from "./inbox-detail-view.js";
 import { GUARD_MS } from "./motion.js";
+import { LOOK_MS, Near } from "./near.js";
 import { answerDraft, mergeDraft, sameAnswer, saveChoice, writeDecision } from "./quick.js";
 import { STATE_OF, isReviewId, openElsewhere, readDraft, readReview, removeReview, reviewIds, running, spool } from "./spool.js";
 import { dirOf, readJson } from "./util.js";
@@ -44,21 +45,17 @@ import { dirOf, readJson } from "./util.js";
 /** A review's draft, as JSON of a ChoiceDraft. `base`: the form as it was when it last met draft.json; `want`: the form
  *  now, while that isn't on disk; `failed`: it couldn't be written; `stamp` changes with each.
  *  @typedef {{ item: QueueItem | null, base: string | null, want: string | null, failed: boolean, stamp: number }} Draft */
-/** What is drawn. `serial`: unique, for TextView ids. `loading`: "quiet" draws no text yet, "slow" says so. `limit`: how
- *  many blocks are drawn (see REST_MS). `kept`: the form holds picks that were never sent, though the item is over. `why`: what kept the
+/** What is drawn. `serial`: unique, for TextView ids. `loading`: "quiet" draws no text yet, "slow" says so. `near`: which
+ *  rows are drawn, of the blocks `laid`; `short`: all of them; `pressed`: the block pressed last, which stays drawn; `goal`: the child to scroll to. `kept`: the form holds picks that were never sent, though the item is over. `why`: what kept the
  *  last press from doing anything.
  *  @typedef {{ serial: number, item: QueueItem, loading: "quiet" | "slow" | null, form: ChoiceForm | null, kept: boolean,
- *    text: string | null, error: string | null, blocks: Block[], notes: Annotation[], limit: number, why: string,
- *    act: Act | null, ask: Ask | null, heights: number[], stepped: { to: number, from: number } | null }} Page */
+ *    text: string | null, error: string | null, blocks: Block[], notes: Annotation[], near: Near, laid: Block[], short: boolean, pressed: number, goal: number | null, why: string,
+ *    act: Act | null, ask: Ask | null, stepped: { to: number, from: number } | null }} Page */
 
 /** Holding ↑↓ passes over items faster than this; their text is never read. */
 const LOAD_MS = 80;
 /** After this long the panel stops showing the last item and says it is loading. */
 const SLOW_MS = 400;
-/** A page comes in with its first BLOCKS blocks and gets the others once it has been up this long: every redraw builds
- *  every block again, and a long document would make each ↑↓ pay for that. */
-const REST_MS = 200;
-const BLOCKS = 60;
 
 /** How long an outcome stays up before the inbox moves on. */
 export const OUTCOME_MS = 1500;
@@ -123,6 +120,7 @@ export class Detail {
     /** @type {AsyncContext | null} */
     this.acx = null;
     cx.spawn(async (acx) => { this.acx = acx; });
+    cx.timer.every(LOOK_MS, (cx) => this.scrolled(cx));
     const back = () => { if (!this.typing) this.opts.refocusList(); };
     // An editor keeps the arrows and Enter, which step through the inbox: a plain click gives them back.
     this.code = new CodeBlocks(cx, { refocus: back, clicked: back });
@@ -183,8 +181,6 @@ export class Detail {
     // Nothing may be drawn in its place, which would have released its editors.
     if (!item) { this.swap(null); this.code.frame(); cx.notify(); return; }
     if (!this.page) this.swap(this.blank(item, "quiet"));
-    // A redraw now is one more item gone past: don't build the last one's long tail for it (unless they are down there).
-    else if (!(this.scroll.offset().y > 0)) this.page.limit = Math.min(this.page.limit, BLOCKS);
     cx.notify();
     cx.spawn(async (cx) => {
       cx.timer.after(SLOW_MS, (cx) => { if (run === this.run && !this.settled) { this.swap(this.blank(this.item, "slow")); cx.notify(); } });
@@ -197,12 +193,6 @@ export class Detail {
       if (run !== this.run) return;
       this.swap(this.build(this.item, read, stamp)); // this.item: it may have been updated meanwhile
       cx.notify();
-      const page = this.page;
-      cx.timer.after(REST_MS, (cx) => {
-        if (run !== this.run || page !== this.page) return;
-        page.limit = Infinity; // for good: it may still grow
-        if (page.blocks.length > BLOCKS) cx.notify();
-      });
       await this.follow(run, cx);
     });
   }
@@ -287,8 +277,8 @@ export class Detail {
 
   /** @param {QueueItem} item @param {Page["loading"]} loading @returns {Page} */
   blank(item, loading) {
-    return { serial: ++this.serial, item, loading, form: null, kept: false, text: null, error: null, blocks: [], notes: [], limit: BLOCKS, why: "",
-      act: this.acts.get(item.id) ?? null, ask: null, heights: [], stepped: null };
+    return { serial: ++this.serial, item, loading, form: null, kept: false, text: null, error: null, blocks: [], notes: [], why: "",
+      act: this.acts.get(item.id) ?? null, ask: null, near: new Near(), laid: [], short: true, pressed: -1, goal: null, stepped: null };
   }
 
   /** `stamp`: the draft's, from before it was read.
@@ -340,7 +330,7 @@ export class Detail {
     if (form?.typing) this.opts.refocusList();
     form?.release();
     this.page = page;
-    if (page) this.scroll.scroll_to_item(0);
+    if (page) page.goal = 0;
     if (page && this.auto === this.run) this.until = Date.now() + GUARD_MS;
   }
 
@@ -659,7 +649,7 @@ export class Detail {
     this.endAsk(page);
     if (k === "enter" && this.justAsked) return true;
     if (!f || !isOpen(page.item)) {
-      if (k !== "enter" || !this.entersFull(page)) return this.step(page, k);
+      if (k !== "enter" || !this.entersFull(page)) return this.step(page, k, cx);
       this.openFull(page);
       return true;
     }
@@ -685,15 +675,15 @@ export class Detail {
 
   /** ↑↓ through a text, a block at a time: down reveals the first one that isn't wholly above the panel's end, up the
    *  last one that starts above its top. A block taller than the panel goes from one of its ends to the other: Herdr
-   *  can only be asked to reveal a whole child. @param {Page} page @param {string} k @returns {boolean} */
-  step(page, k) {
+   *  can only be asked to reveal a whole child. @param {Page} page @param {string} k @param {Context} cx @returns {boolean} */
+  step(page, k, cx) {
     const down = k === "down" || k === "j";
     if (!down && k !== "up" && k !== "k") return false;
-    const from = this.scroll.offset().y, end = from + this.scroll.viewport_size().height, n = page.heights.length;
+    const from = this.scroll.offset().y, end = from + this.scroll.viewport_size().height, { near } = page, n = near.keys.length;
     // The scroll area's children: a 1px line, the rows, and the space at the end.
     let to = down ? n + 1 : 0, top = 1;
     for (let i = 0; i < n; i++) {
-      const bottom = top + (page.heights[i] ?? 0);
+      const bottom = top + near.tall(near.keys[i]);
       if (down && bottom > end + 1) { to = i + 1; break; }
       if (!down && top < from - 1) to = i + 1;
       top = bottom;
@@ -701,8 +691,15 @@ export class Detail {
     // Nothing moved last time (it was in view after all): one further.
     if (page.stepped?.to === to && page.stepped.from === from) to = down ? Math.min(n + 1, to + 1) : Math.max(0, to - 1);
     page.stepped = { to, from };
-    this.scroll.scroll_to_item(to);
+    if (near.whole) this.scroll.scroll_to_item(to);
+    else { page.goal = to; cx.notify(); }
     return true;
+  }
+
+  /** The text may have been scrolled: redraws when rows are needed that aren't drawn. @param {Context | AsyncContext} cx */
+  scrolled(cx) {
+    const near = this.page?.near;
+    if (near && !near.whole && near.moved(this.scroll.offset().y - 1, this.scroll.viewport_size().height)) cx.notify();
   }
 
   /** Whether the footer's button to the full review wears the ↵. @param {Page} page @returns {boolean} */

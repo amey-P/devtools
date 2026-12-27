@@ -48,6 +48,7 @@ const DESC = {
   "ui.codeFont": "Font family for code blocks (\"\" = Herdr's code font).",
   "ui.codeSize": "Code block text size in px (0 = follows ui.textSize).",
   "ui.codeTheme": "Code colours: herdr (from Herdr's theme), github, one, catppuccin or grey. Each follows light and dark.",
+  "ui.codeWrap": "Wrap long lines in code blocks. false: they scroll sideways.",
   plan: "Plan mode.",
   "plan.claudeMode": "The mode Claude Code switches to when you approve its plan in Herdr: auto · acceptEdits · default (asks before edits) · bypassPermissions.",
   "plan.prompting": "How much guidance pi gets in plan mode: minimal (default) = the read-only gate plus write the plan file and call submit_plan · full = adds sizing, scouts/reviewers, the template, .plans/ layout and workflow guidance (beads, branch, handoff, demo).",

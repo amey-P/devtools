@@ -29,7 +29,7 @@ const TEXT_ROWS = 1000;
 const SAVED_FOR = 2000;
 const MONO = /mono|code|consol|courier|menlo|monaco|hack|iosevka|inconsolata|terminal|pragmata/i;
 const SAMPLES = [
-  '```js\n// Each word has a kind of its own\nexport function total(items) {\n  return items.reduce((n, x) => n + x.price, 0);\n}\n```',
+  '```js\n// Each word has a kind of its own\nexport function total(items) {\n  return items.filter((x) => !x.returned).reduce((n, x) => n + x.price * (x.count ?? 1), 0);\n}\n```',
   '```python\nclass Basket:\n    def add(self, name: str, price: float = 0.5) -> None:\n        self.items[name] = price  # one of each\n```',
 ];
 

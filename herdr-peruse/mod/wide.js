@@ -100,7 +100,7 @@ export function spot(v) {
   if (!(y > 0)) return null;
   let top = 0;
   for (const row of v.rowKeys) {
-    const height = v.heights[row] ?? 0;
+    const height = v.near.tall(row);
     if (top + height > y && row !== "editor") return { row, part: (y - top) / height, src: row === "head" ? undefined : v.blocks[row]?.src };
     top += height;
   }
@@ -118,7 +118,7 @@ export function settle(v, cx, ms) {
     const now = Date.now(), height = v.docScroll.viewport_size().height;
     if (height !== v.viewHeight) { v.viewHeight = height; held.quiet = Math.max(held.quiet, now + QUIET_MS); }
     // Not before it has been laid out once.
-    const laid = height > 0 && v.heights[held.row] !== undefined;
+    const laid = height > 0 && v.near.heights[held.row] !== undefined;
     if (now < end && (now < held.quiet || !laid)) cx.timer.after(Math.max(16, Math.min(held.quiet, end) - now), look);
     else v.held = null;
     cx.notify();
@@ -128,7 +128,7 @@ export function settle(v, cx, ms) {
 
 /** A row of the document was laid out at a new height. @param {Reader} v @param {"head" | "editor" | number} row @param {number} height @param {Context} cx */
 export function rowSized(v, row, height, cx) {
-  v.heights[row] = height;
+  v.near.sized(row, height);
   if (!v.held) return;
   v.held.quiet = Math.max(v.held.quiet, Date.now() + QUIET_MS);
   v.viewHeight = v.docScroll.viewport_size().height;

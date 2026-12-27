@@ -49,19 +49,148 @@ const reviewOf = async (text, body, o) => { const r = await review(text, o); try
 
 test("each code block gets one read-only editor, in the language its name stands for", () => reviewOf(DOC, async (r) => {
   assert.deepEqual(r.log.made.map((e) => [e.o.language, e.o.value, e.o.readonly, e.o.soft_wrap]),
-    [["javascript", "const a = 1;", true, false], ["python", "b = 2", true, false]]);
+    [["javascript", "const a = 1;", true, true], ["python", "b = 2", true, true]]);
   assert.equal(r.nodes().filter((n) => n.tag === "Editor.new").length, 2);
   for (let i = 0; i < 3; i++) await r.copy.send("blk-1", "on_hover", i % 2 === 0);
   assert.equal(r.log.made.length, 2, "redraws reuse them");
 }));
 
-test("the height follows the lines, before and after the editor is there", async () => {
+for (const codeWrap of [true, false]) test(`code can't scroll up or down in its block: the editor is cut off, and holds its text and the room it adds (wrap ${codeWrap})`, () =>
+  reviewOf("```js\na\n```\n\n```js\na\nb\n```\n", async (r) => {
+    for (const id of ["b-0-0", "b-0-1"]) {
+      const box = r.copy.get(`${id}-text`), over = box.kids.at(-1), s = over.styles;
+      assert.equal(over.kids[0].tag, "Editor.new");
+      assert.deepEqual([!!box.styles.relative, !!box.styles.overflow_hidden, !!s.absolute, s.top, s.bottom], [true, true, true, [0], undefined]);
+      // gpui-base adds half the editor's height below the text, and at least 3 rows.
+      for (const rows of [1, 2, 3, 4, 10, 1000]) {
+        const tall = Math.max(parseFloat(s.h[0]) / 100 * rows, s.min_h[0] / 21);
+        assert.ok(rows + Math.max(tall / 2, 3) < tall, `${rows} rows in ${tall}`);
+      }
+    }
+  }, { config: { ui: { codeWrap } } }));
+
+test("the copy keeps a quote and an opening bracket together, as the editor does", () => reviewOf('```sh\n  -e "a" (b) "c"  [d] "e" f\n```\n', async (r) => {
+  assert.deepEqual(rowsOf(wrapOf(r.copy).text), [["  ", '-e "a"\u00a0(b) "c"\u00a0\u00a0[d] "e" f']]);
+  assert.equal(r.log.made[0].o.value, '  -e "a" (b) "c"  [d] "e" f');
+}));
+
+test("unwrapped, the height follows the lines, before and after the editor is there", async () => {
   const before = [];
   await reviewOf("```js\na\nb\nc\n```\n", async (r) => {
     assert.deepEqual(before, [[63]]);
     assert.deepEqual(r.copy.get("b-0-0-text").styles.h, [63]);
-  }, { refuse: (_o, host) => before.push(host.copy.get("b-0-0-text").styles.h) });
+    assert.equal(r.log.made[0].o.soft_wrap, false);
+  }, { config: { ui: { codeWrap: false } }, refuse: (_o, host) => before.push(host.copy.get("b-0-0-text").styles.h) });
 });
+
+/** A wrapped block: its box, the copy that gives it its height and what is laid over that. */
+const wrapOf = (copy, id = "b-0-0") => { const box = copy.get(`${id}-text`); return { box, text: box.kids[0], over: box.kids[1] }; };
+/** Each line of the copy, as [the indent kept beside its rows, the rest]. */
+const rowsOf = (text) => text.kids.map((l) => [l.kids.length > 1 ? l.kids[0].kids[0] : "", l.kids.at(-1).kids[0]]);
+
+test("wrapped, a plain copy that wraps gives the block its height, seen only until the editor is over it", async () => {
+  const before = [];
+  await reviewOf("```js\nif (a) {\n\n    b\n\tc  d\n}\n```\n", async (r) => {
+    assert.deepEqual(before, [[false, undefined]]);
+    const { box, text, over } = wrapOf(r.copy);
+    assert.deepEqual([box.styles.h, text.styles.h], [undefined, undefined], "no height is worked out");
+    assert.deepEqual([!!text.styles.invisible, !!over.styles.absolute, over.styles.top], [true, true, [0]]);
+    assert.equal(over.kids[0].tag, "Editor.new");
+    assert.deepEqual(rowsOf(text), [["", "if (a) {"], ["", ""], ["    ", "b"], ["", "\tc  d"], ["", "}"]]);
+    for (const line of text.kids) {
+      assert.deepEqual([line.styles.min_h, line.styles.h], [[21], undefined], "an empty line is a line tall, a long one can grow");
+      assert.ok(line.kids.at(-1).styles.whitespace_normal);
+    }
+    assert.ok(Math.abs(text.styles.line_height[0] * text.styles.text_size[0] - 21) < 1e-9);
+    const { o } = r.log.made[0];
+    assert.deepEqual([[o.font_family], [o.font_size]], [text.styles.font_family, text.styles.text_size]);
+    assert.equal(walk(text).flatMap((n) => n.node.handlers).length, 0, "nothing in it takes the mouse");
+  }, { refuse: (_o, host) => { const { text, over } = wrapOf(host.copy); before.push([!!text.styles.invisible, over]); } });
+});
+
+test("turning wrapping off, or on, draws the code the other way", () => reviewOf(DOC, async (r) => {
+  await r.write(CONFIG, { ui: { codeFont: "Menlo", codeWrap: false } });
+  assert.deepEqual(r.log.live().map((e) => e.o.soft_wrap), [false, false]);
+  assert.deepEqual(r.copy.get("b-0-1-text").styles.h, [21]);
+  await r.write(CONFIG, { ui: { codeFont: "Menlo" } });
+  assert.deepEqual(r.log.live().map((e) => e.o.soft_wrap), [true, true]);
+  assert.equal(r.copy.get("b-0-1-text").styles.h, undefined);
+}));
+
+const codeOf = (n, line = (i) => `line ${i}`) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+test("code of more than 500 lines isn't wrapped: a draw costs no more for its length, and all of it can be read and copied", async () => {
+  const plain = [], text = codeOf(3400);
+  await reviewOf(`\`\`\`js\n${text}\n\`\`\`\n`, async (r) => {
+    const { o } = r.log.made[0];
+    assert.deepEqual([o.soft_wrap, o.value === text, r.copy.get("b-0-0-text").styles.h], [false, true, [3400 * 21]]);
+    assert.ok(walk(r.copy.get("b-0-0-code")).length < 30);
+    assert.ok(plain[0].size < 30 && plain[0].text.includes("line 3399"), "nor before its editor is there");
+    let clip = "";
+    r.copy.cx.write_to_clipboard = (s) => { clip = s; };
+    await r.copy.click("b-0-0-copy");
+    assert.equal(clip, text);
+  }, { refuse: (_o, host) => { const box = host.copy.get("b-0-0-text"); plain.push({ size: walk(box).length, text: host.copy.text(box) }); } });
+  await reviewOf(`\`\`\`js\n${codeOf(500)}\n\`\`\`\n`, async (r) => { assert.equal(r.log.made[0].o.soft_wrap, true); });
+});
+
+test("a diff of more than 1,000 lines is an editor over its tints, a strip for each run of lines", () => {
+  const line = (i) => `${" -+"[Math.floor(i / 10) % 3]}line ${i}`, at = 12;
+  return reviewOf(`\`\`\`diff\n${codeOf(1001, line)}\n\`\`\`\n\n\`\`\`diff\n${codeOf(1000, line)}\n\`\`\`\n`, async (r) => {
+    assert.deepEqual(r.log.made.map((e) => [e.o.value, e.o.soft_wrap]), [[codeOf(1001, line), false]], "the shorter one is TextView's");
+    const box = r.copy.get("b-0-0-text"), strips = box.kids[0].kids;
+    assert.equal(strips.reduce((n, k) => n + k.styles.h[0], 0), 1001 * 21);
+    assert.deepEqual(box.styles.h, [1001 * 21]);
+    assert.deepEqual(strips.slice(0, 4).map((k) => [k.styles.h[0] / 21, !!k.styles.bg]), [[10, false], [10, true], [10, true], [10, false]]);
+    assert.notDeepEqual(strips[1].styles.bg, strips[2].styles.bg);
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: `line ${at}\n`, text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const quote = r.copy.get("b-0-0-text").kids[1];
+    assert.deepEqual([quote.styles.top, !!quote.styles.bg], [[at * 21], true]);
+  });
+});
+
+test("a note on part of long code keeps its editor and its height, and tints the quote's lines", () => {
+  const code = codeOf(501, (i) => `line ${i} ${"word ".repeat(i % 7 ? 0 : 60)}`);
+  return reviewOf(`\`\`\`js\n${code}\n\`\`\`\n`, async (r) => {
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: "line 12 \nline 13", text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const box = r.copy.get("b-0-0-text"), tints = walk(box).map((n) => n.node).filter((n) => n.styles.bg);
+    assert.deepEqual(box.styles.h, [501 * 21]);
+    assert.deepEqual(tints.map((n) => [n.styles.top, n.styles.h]), [[[12 * 21], [2 * 21]]]);
+    assert.deepEqual(r.log.made.map((e) => e.released), [0], "the same editor");
+    assert.equal(walk(box).filter((n) => n.node.tag === "Editor.new").length, 1);
+  });
+});
+
+for (const [runs, tinted] of [[3000, true], [3001, false]]) test(`a diff of ${runs} runs of lines is ${tinted ? "" : "not "}tinted, and a quote in it is`, () =>
+  reviewOf(`\`\`\`diff\n${codeOf(runs, (i) => `${"-+"[i % 2]}line ${i}`)}\n\`\`\`\n`, async (r) => {
+    assert.equal(r.copy.get("b-0-0-text").kids[0].kids.length, tinted ? runs : 0);
+    assert.ok(tinted || walk(r.copy.get("b-0-0-code")).length < 30);
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: "line 12\n", text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const quote = r.copy.get("b-0-0-text").kids[1];
+    assert.deepEqual([quote.styles.top, !!quote.styles.bg], [[12 * 21], true]);
+  }));
+
+test("copying wrapped code gives the text as written", () => {
+  const long = `const s = "${"word ".repeat(80)}";\n\tnext`;
+  return reviewOf("```js\n" + long + "\n```\n", async (r) => {
+    let clip = "";
+    r.copy.cx.write_to_clipboard = (s) => { clip = s; };
+    await r.copy.click("b-0-0-copy");
+    assert.deepEqual([clip, r.log.made[0].o.value], [long, long]);
+  });
+});
+
+test("the Code tab's switch turns wrapping off in its preview, and saves it", () => settingsOf({}, async ({ copy, host, log }) => {
+  assert.ok(log.live().every((e) => e.o.soft_wrap));
+  // At the default sizes about 75 columns fit.
+  assert.ok(log.live().some((e) => e.o.value.split("\n").some((l) => l.length > 85)), "a line long enough to wrap");
+  await copy.click("st-ui.codeWrap");
+  await host.advance(500);
+  assert.ok(log.live().length === 2 && log.live().every((e) => !e.o.soft_wrap));
+  assert.equal(JSON.parse(host.read(CONFIG)).ui.codeWrap, false);
+}));
 
 test("equal blocks get an editor each", () => reviewOf("```js\na\n```\n\n```js\na\n```\n", async (r) => {
   assert.equal(r.log.live().length, 2);
@@ -85,7 +214,7 @@ for (const [name, ui, check] of [
   ["font", { codeFont: "Menlo" }, (o) => assert.equal(o.font_family, "Menlo")],
   ["size", { codeSize: 18 }, (o) => assert.equal(o.font_size, 18)],
 ]) test(`a change of code ${name} replaces the editors`, () => reviewOf(DOC, async (r) => {
-  assert.equal(r.log.made[0].o.font_family, undefined, "Herdr's code font until one is picked");
+  assert.equal(r.log.made[0].o.font_family, "Mono", "Herdr's code font until one is picked");
   await r.write(CONFIG, { ui });
   assert.deepEqual(r.log.made.map((e) => e.released), [1, 1, 0, 0]);
   check(r.log.made[2].o);
@@ -186,12 +315,12 @@ test("but not from a note being written", () => reviewOf(DOC, async (r) => {
   assert.equal(r.host.state.keyboard, "note");
 }));
 
-test("a long code file gets its editors a few at a time", () => reviewOf("", async (r) => {
+test("a file with much code gets its editors a few at a time", () => reviewOf("", async (r) => {
   const sizes = [];
   r.host.refuse = () => sizes.push(r.host.state.now);
-  await r.write("docs/x.md", Array.from({ length: 70 }, (_, i) => "```js\n" + i + "\n```").join("\n\n") + "\n");
+  await r.write("docs/x.md", Array.from({ length: 55 }, (_, i) => "```js\n" + i + "\n```").join("\n\n") + "\n");
   const per = Object.values(sizes.reduce((o, t) => ({ ...o, [t]: (o[t] ?? 0) + 1 }), {}));
-  assert.deepEqual(per, [30, 30, 10]);
+  assert.deepEqual(per, [30, 25]);
 }));
 
 test("+ on the code size starts from the size in effect", () => settingsOf({ ui: { textSize: 18 } }, async ({ copy, host }) => {

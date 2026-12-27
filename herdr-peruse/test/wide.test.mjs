@@ -49,7 +49,7 @@ async function layout(copy, /** @type {(id: string) => number} */ tall) {
     tops = Object.fromEntries(boxes.map((b) => [b.id, b.top - h.y]));
   };
   place();
-  for (const { node } of walk(copy.tree)) if (node.id?.startsWith("row-") && copy.view.reader.heights[node.id.slice(4)] !== tall(node.id)) await copy.send(node.id, "on_size_change", { width: 700, height: tall(node.id) });
+  for (const { node } of walk(copy.tree)) if (node.id?.startsWith("row-") && copy.view.reader.near.heights[node.id.slice(4)] !== tall(node.id)) await copy.send(node.id, "on_size_change", { width: 700, height: tall(node.id) });
   place();
   return tops;
 }
@@ -91,13 +91,14 @@ review("in a pane the width eases, and the block at the top stays there", {}, as
 });
 
 const CODED = `# Code\n\n${["one", "two", "three"].map((n) => `Text ${n}.\n\n\`\`\`js\n${Array.from({ length: 40 }, (_, i) => `const ${n}${i} = ${i};`).join("\n")}\n\`\`\``).join("\n\n")}\n\nEnd.\n`;
-/** Row heights where text reflows (`text` px a row) and a code block is as tall as the mod draws it. */
+/** Row heights where text reflows (`text` px a row) and so does wrapped code; unwrapped, a block is as tall as the mod draws it. */
 const codeRows = (/** @type {any} */ copy, /** @type {number} */ text) => (/** @type {string} */ id) => {
   const box = copy.get(`b-0-${id.slice(4)}-text`);
-  return box ? 24 + box.styles.h[0] + 8 : text;
+  return box ? 24 + (box.styles.h?.[0] ?? 8 * text) + 8 : text;
 };
-for (const [row, name] of /** @type {[number, string][]} */ ([[4, "in the middle of a code block"], [5, "on the text after one"]]))
-  review(`code blocks keep their height as the text reflows: the place holds ${name}`, { req: { content: CODED } }, async (r, copy, host) => {
+for (const codeWrap of [true, false]) for (const [row, name] of /** @type {[number, string][]} */ ([[4, "in the middle of a code block"], [5, "on the text after one"]]))
+  review(`code blocks ${codeWrap ? "reflow with" : "keep their height as"} the text${codeWrap ? "" : " reflows"}: the place holds ${name}`,
+    { req: { content: CODED }, before: (h) => h.write("data/peruse/config.json", { ui: { codeWrap } }) }, async (r, copy, host) => {
     const v = copy.view.reader, editors = () => walk(copy.tree).filter((n) => n.node.tag === "Editor.new").map((n) => n.node.styles.new[0]);
     assert.deepEqual(v.blocks.map((b) => b.kind), ["heading", "para", "code", "para", "code", "para", "code", "para"]);
     await layout(copy, codeRows(copy, 200));
@@ -114,7 +115,7 @@ for (const [row, name] of /** @type {[number, string][]} */ ([[4, "in the middle
       assert.ok(Math.abs(tops[`row-${row}`] + codeRows(copy, text)(`row-${row}`) / 4) <= 1, `${tops[`row-${row}`]} at ${text}px a text row`);
       await host.advance(50);
     }
-    assert.equal(codeRows(copy, 120)("row-4"), code);
+    assert.equal(codeRows(copy, 120)("row-4") === code, !codeWrap);
     const held = v.docScroll.y;
     await host.advance(500);
     await layout(copy, codeRows(copy, 120));

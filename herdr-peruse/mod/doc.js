@@ -5,6 +5,7 @@
  *  @import { Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
+import { WRAP_LINES } from "./code.js";
 import { HTML } from "./content.js";
 import { card, choiceChip, icon, rail, tint } from "./kit.js";
 import { markdownShape } from "./shape.js";
@@ -46,12 +47,13 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
     return tv;
   };
   const shape = choice || html ? null : markdownShape(b);
-  // Only TextView can tint part of a text, so partly quoted code gives up its colours. A diff is TextView's anyway.
-  const editor = !choice && b.kind === "code" && (!ranges.length || isDiff(b.markdown ?? b.src)) ? code : undefined;
+  // Only TextView can tint part of a text, so partly quoted code gives up its colours. A diff is TextView's anyway,
+  // and long code stays the editor's: TextView would wrap it, which moves everything below.
+  const editor = !choice && b.kind === "code" && (!ranges.length || isDiff(b.markdown ?? b.src) || isLong(b.markdown ?? b.src)) ? code : undefined;
   const size = cfg?.ui?.textSize || TYPE.read;
   const body = () => {
     if (choice) return choice;
-    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg, { ranges });
+    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg, { ranges, block: b });
     if (!shape) return text();
     const shown = text(shape.text, ranges.map((x) => ({ ...x, start: shape.map(x.start), end: shape.map(x.end) })).filter((x) => x.end > x.start));
     if ("callout" in shape) return callout(shape.callout, shown, t, size);
@@ -67,6 +69,8 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
     .child(body());
 }
 
+/** @param {string} src a fence */
+const isLong = (src) => fence(src).code.split("\n").length > WRAP_LINES;
 /** @param {string} src a fence */
 const isDiff = (src) => { const { lang } = fence(src); return (ALIASES[lang] ?? lang) === "diff"; };
 

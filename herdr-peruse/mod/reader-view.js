@@ -21,6 +21,7 @@ import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, 
 import { SOFT, QUICK, SPRING_SNAPPY, INSTANT } from "./motion.js";
 import { isPartial } from "./notes.js";
 import { iconOf } from "./inbox-core.js";
+import { guess, holdRow, isShort, reveal } from "./near.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
 import { DOC_END, WIDE } from "./reader.js";
 import { docRows } from "./rows.js";
@@ -268,33 +269,38 @@ function column(v, key, el) {
   return v.wide ? el.w_full() : el.w_full().max_w(v.cfg?.ui?.contentWidth ?? 720);
 }
 
-/** Keeps the held place (v.held) at the top of the view, whatever height the rows above it take. A mod can only ask
- *  Herdr to reveal a child, so this puts in one exactly as tall as the view, which takes up no room, and reveals it: that
- *  is right in the same layout, with no frame in the old place. @param {Reader} v @param {Element[]} rowList */
-function holdPlace(v, rowList) {
-  const { row, part } = v.held, at = v.rowKeys.indexOf(row);
-  if (at < 0) return;
-  const into = Math.round(part * (v.heights[row] ?? 0));
-  // Not past the end of the document, or it could be scrolled too far and jump back afterwards.
-  let below = DOC_END - into;
-  for (const k of v.rowKeys.slice(at)) below += v.heights[k] ?? Infinity;
-  const tall = Math.max(0, Math.min(v.viewHeight, below));
-  rowList.splice(at, 0, div().id("pr-hold").flex_none().w_full().h(tall).mt(into).mb(-(tall + into)));
-  try { v.docScroll.scroll_to_item(at); } catch {}
+/** Runs the pending scroll request once, if it still names something on the page: the row to reveal. It wins over a held
+ *  place. @param {Reader} v @returns {"head" | "editor" | number | null} */
+function takeTarget(v) {
+  const t = v.docTarget;
+  v.docTarget = null;
+  if (!t) return null;
+  const row = "top" in t ? "head" : "block" in t ? (t.block < v.blocks.length && !v.choice ? t.block : null)
+    : v.editing?.seq === t.editor ? "editor" : null;
+  if (row !== null) v.held = null;
+  return row;
 }
 
-/** Runs the pending scroll request once, against this render's rows, if it still names something on the page. It wins over
- *  a held place. @param {Reader} v @param {{ editor: number | null, block: (i: number) => number }} rows */
-function scrollTo(v, rows) {
-  const t = v.docTarget;
-  if (!t) return;
-  v.docTarget = null;
-  const index = "top" in t ? 0
-    : "block" in t ? (t.block < v.blocks.length && !v.choice ? rows.block(t.block) : null)
-    : v.editing?.seq === t.editor ? rows.editor : null;
-  if (index === null) return;
-  v.held = null;
-  try { v.docScroll.scroll_to_item(index); } catch {}
+/** What only changes with the document. @type {WeakMap<Block[], { words: number, steps: number, sections: number, short: boolean }>} */
+const FACTS = new WeakMap();
+/** Counting every word of a long document would take longer than a draw may: SAMPLE of its blocks stand for the rest. */
+const SAMPLE = 60;
+/** @param {Block[]} blocks */
+function factsOf(blocks) {
+  let f = FACTS.get(blocks);
+  if (f) return f;
+  const short = isShort(blocks), every = short ? 1 : Math.ceil(blocks.length / SAMPLE);
+  let words = 0, counted = 0, all = 0;
+  blocks.forEach((b, i) => {
+    all += b.src.length;
+    if (i % every) return;
+    const src = short ? b.src : b.src.slice(0, 1000);
+    counted += src.length;
+    words += plain(src).split(/\s+/).filter(Boolean).length;
+  });
+  f = { words: counted ? words * all / counted : 0, steps: blocks.filter((b) => b.kind === "item").length, sections: blocks.filter((b) => b.kind === "heading").length, short };
+  FACTS.set(blocks, f);
+  return f;
 }
 
 /** @param {Reader} v @param {Theme} t @returns {Element} */
@@ -305,9 +311,7 @@ function renderDoc(v, t) {
   const general = notesForPage(v.anns, v.hopFile).filter((a) => a.type === "general");
   const editingGeneral = v.editing?.type === "general";
   const narrow = v.width > 0 && v.width < 640;
-  const words = v.blocks.reduce((n, b) => n + plain(b.src).split(/\s+/).filter(Boolean).length, 0);
-  const steps = v.blocks.filter((b) => b.kind === "item").length;
-  const sections = v.blocks.filter((b) => b.kind === "heading").length;
+  const { words, steps, sections, short } = factsOf(v.blocks);
   const readSize = v.cfg?.ui?.textSize > 0 ? v.cfg.ui.textSize : TYPE.read;
   const facts = [
     v.kind === "doc" ? "For you to read" : KIND_LABEL[v.kind] ?? "Document",
@@ -339,19 +343,37 @@ function renderDoc(v, t) {
     .when(!v.choice && !v.blocks.length, (el) => el.child(div().py(30).text_center().text_size(v.sz(TYPE.md)).text_color(r.ink3).whitespace_normal()
       .child(v.error ?? (v.kind === "reply" ? `No reply from ${v.agentName} yet. It appears here after its next turn.` : "Nothing to review."))));
   // The page is the canvas itself: no card, no ribbon. Dims (gently) once the review is decided.
-  const rowList = [head, ...(v.choice ? [] : v.blocks.map((b, i) => motionNow().to(column(v, i, div()).text_size(readSize)
-    .opacity(open ? 1 : 0.6), "opacity", SOFT).child(renderBlock(v, b, i, t))))];
-  const rows = docRows(v.editing, v.choice ? 0 : v.blocks.length);
-  v.rowKeys = ["head", ...(v.choice ? [] : v.blocks.keys())];
-  if (rows.editor !== null) { rowList.splice(rows.editor, 0, renderEditorRow(v, t, readSize)); v.rowKeys.splice(rows.editor, 0, "editor"); }
-  scrollTo(v, rows);
-  if (v.held) holdPlace(v, rowList);
+  const rows = docRows(v.editing, v.choice ? 0 : v.blocks.length), near = v.near;
+  /** @type {("head" | "editor" | number)[]} */
+  const keys = ["head", ...(v.choice ? [] : v.blocks.keys())];
+  if (rows.editor !== null) keys.splice(rows.editor, 0, "editor");
+  const target = takeTarget(v), y = v.docScroll.offset().y, view = v.docScroll.viewport_size().height;
+  const width = v.wide ? v.docWidth || v.width : v.textWidth(v.docWidth || v.width || Infinity);
+  if (v.laid !== v.blocks) {
+    if (!short) near.replace(v.blocks.map((b) => b.src), v.laid.map((b) => b.src), v.blocks.map((b) => guess(b, width - 90 - b.level * 20, readSize)));
+    v.laid = v.blocks;
+    v.pressed = -1;
+  }
+  const { pieces, hold } = near.pick({ keys, y, view, at: target ?? v.held?.row ?? null, held: target === null, whole: short,
+    keep: ["head", "editor", v.editing?.block, v.pressed] });
+  const rowList = pieces.map((p) => {
+    if ("gap" in p) return div().flex_none().h(p.gap);
+    const k = keys[p.row];
+    return k === "head" ? head : k === "editor" ? renderEditorRow(v, t, readSize)
+      : motionNow().to(column(v, k, div()).text_size(readSize).opacity(open ? 1 : 0.6), "opacity", SOFT).child(renderBlock(v, v.blocks[k], k, t));
+  });
+  /** Where a row is among what is drawn. @param {"head" | "editor" | number} key */
+  const drawnAt = (key) => pieces.findIndex((p) => "row" in p && keys[p.row] === key);
+  if (target !== null) reveal(v.docScroll, drawnAt(target));
+  // Whatever height the rows above it take.
+  else if (v.held) holdRow(v.docScroll, near, rowList, drawnAt(v.held.row), { row: v.held.row, into: Math.round(v.held.part * (near.heights[v.held.row] ?? 0)) }, v.viewHeight, DOC_END);
+  else if (hold) holdRow(v.docScroll, near, rowList, drawnAt(/** @type {number} */ (hold.row)), hold, view, DOC_END);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
-    .on_size_change((s, cx) => docSized(v, s.width / (Number(settings().zoom) || 1), cx))
+    .on_size_change((s, cx) => { docSized(v, s.width / (Number(settings().zoom) || 1), cx); v.scrolled(cx); })
     // While the width eases, the rows have it in px and leave this space themselves.
     .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
     // The person's own scrolling wins.
-    .when(!!v.held, (el) => el.on_scroll_wheel(() => { v.held = null; }))
+    .when(!!v.held || !near.whole, (el) => el.on_scroll_wheel((_e, cx) => { v.held = null; v.scrolled(cx); }))
     .children(rowList)
     .child(div().flex_none().h(DOC_END));
 }
@@ -409,14 +431,14 @@ function renderBlock(v, b, i, t) {
       .on_click((_e, cx) => v.startEdit(i, k, cx)))
       .child(icon(NOTE_KINDS[k].icon, 13));
   };
-  const toolbar = motionNow().to(h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
+  const toolbar = () => motionNow().to(h_flex().id(`tb-${i}`).absolute().top(2).right(2).h(30).px(2).gap(1).items_center().rounded(RADIUS.control + 2)
     .opacity(tbShown ? 1 : 0), "opacity", INSTANT)
     .bg(r.popover).border_1().border_color(r.line).shadow_sm()
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .child(tool("comment")).child(tool("delete")).child(tool("replace"));
 
   const answer = b.kind === "choice" && !v.hopped;
-  const text = blockText(`b-${page}-${i}`, b, t, { file: v.hopFile ?? v.file, struck, code: v.code, cfg: v.cfg, onPress: (cx) => cx.stop_propagation(),
+  const text = blockText(`b-${page}-${i}`, b, t, { file: v.hopFile ?? v.file, struck, code: v.code, cfg: v.cfg, onPress: (cx) => { v.pressed = i; cx.stop_propagation(); },
     onLink: (url, cx) => v.followLink(url, cx), ranges: answer ? [] : quoteTints(v, b, i, notes, t),
     choice: answer ? choiceBlock(`cb-${i}`, b, t, { sz: v.sz, open, picked: v.anns.find((a) => a.type === "choice" && a.block === i)?.picked ?? [],
       onPick: (label, cx) => v.pickOption(i, label, cx) }) : null });
@@ -424,7 +446,7 @@ function renderBlock(v, b, i, t) {
     .when(!!accent, (el) => el.bg(tint(accent, FILL)))
     .when(!!ring, (el) => el.border_1().border_color(r.primary))
     .child(text)
-    .when(open && !editingHere && hover, (el) => el.child(toolbar));
+    .when(open && !editingHere && hover, (el) => el.child(toolbar()));
 
   // Left gutter: the annotation's rail and count, or a quiet rail while you point at the block.
   const railColor = accent ?? (notes.length ? kindColor(notes[0].type, t) : hover ? r.lineStrong : null);
@@ -435,6 +457,7 @@ function renderBlock(v, b, i, t) {
 
   const replacement = rep && rep.text.trim() && div().ml(10).mt(4).px(10).py(4).rounded(RADIUS.control)
     .bg(tint(r.replace, FILL)).border_l_2().border_color(r.replace)
+    .on_mouse_down("left", () => { v.pressed = i; })
     .child((!v.hopped && HTML.test(v.file ?? "") ? TextView.html(`r-${page}-${i}`, rep.text) : TextView.markdown(`r-${page}-${i}`, rep.text)).selectable(true));
 
   return v_flex().id(`blk-${i}`).w_full()

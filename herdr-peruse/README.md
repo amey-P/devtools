@@ -133,7 +133,11 @@ block stays at the top while the text reflows.
 - **Code** is highlighted, with its language and, on hover, a copy button. TypeScript takes JavaScript's colours; a
   language Herdr can't colour is plain text. Diffs tint added and removed lines. Font, size and colours are on the
   settings window's **Code** tab.
-- A code block with a note on only part of it shows the tint without colours. Code nested in a list item isn't
+- A block of more than 500 lines doesn't wrap: its long lines scroll sideways, whatever the setting, as wrapping them
+  would take longer than Herdr gives a view to draw. The same goes for a diff of more than 1,000 lines. In both, a
+  note on part of the block tints the whole lines. A diff whose lines change between added, removed and kept more than
+  3,000 times isn't tinted. The copy button takes all of the text.
+- A shorter code block with a note on only part of it shows the tint without colours. Code nested in a list item isn't
   highlighted.
 - **Callouts** (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) draw as a titled, tinted card, and **task
   list** items (`- [ ]`, `- [x]`) with a read-only checkbox. Notes still quote the markdown as written.
@@ -382,7 +386,7 @@ a review.
 |---|---|
 | **Window** | where reviews open (`window.place`), how one arrives (`window.arrive`), keyboard focus, floating size |
 | **Reading** | font, text size, document and sidebar width, sidebar default, reading time, wide by default |
-| **Code** | code font (`ui.codeFont`; empty is Herdr's), code text size (`ui.codeSize`; 0 follows the text size) and colours (`ui.codeTheme`: `herdr`, `github`, `one`, `catppuccin`, `grey`), with a preview |
+| **Code** | code font (`ui.codeFont`; empty is Herdr's), code text size (`ui.codeSize`; 0 follows the text size), colours (`ui.codeTheme`: `herdr`, `github`, `one`, `catppuccin`, `grey`) and whether long lines wrap (`ui.codeWrap`; on by default, off they scroll sideways), with a preview |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from

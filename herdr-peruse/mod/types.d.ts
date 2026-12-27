@@ -97,8 +97,8 @@ export interface ReviewConfig {
     font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean;
     /** Reviews open with the text filling the window, past contentWidth. */
     wide?: boolean;
-    /** Code blocks. "": Herdr's code font; size 0: follows textSize, a little smaller. */
-    codeFont: string; codeSize: number; codeTheme: CodeTheme;
+    /** Code blocks. "": Herdr's code font; size 0: follows textSize, a little smaller. Wrap: long lines wrap, else scroll. */
+    codeFont: string; codeSize: number; codeTheme: CodeTheme; codeWrap: boolean;
   };
   plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
