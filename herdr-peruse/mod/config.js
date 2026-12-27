@@ -12,7 +12,7 @@ import { readJson } from "./util.js";
 /** @type {ReviewConfig} */
 const FALLBACK = { window: { place: "float", width: 0.6, height: 0.8, focus: true, arrive: "auto" },
   ui: { font: "", textSize: 0, contentWidth: 720, sidebarWidth: 320, sidebar: "auto", readingTime: true,
-    codeFont: "", codeSize: 0, codeTheme: "herdr" }, prompts: null };
+    codeFont: "", codeSize: 0, codeTheme: "herdr", codeWrap: true }, prompts: null };
 // Read on every call, never cached: in the Herdr runtime a task spawned in a new window's init stalls forever if its
 // first await settles without a host call while another window closes in the same turn. A cached value made
 // `await readConfig()` exactly that.

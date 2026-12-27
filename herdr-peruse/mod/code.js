@@ -2,7 +2,8 @@
 // released, so a view keeps one CodeBlocks: it calls frame() as it starts drawing a page, draw() for each block, and
 // release() when it closes. Just after the frame the editors that are new get made (a few at a time) and those no longer
 // drawn released. A block whose text or style changed shows its old editor until the new one is made; a new block shows
-// its plain text at the same height.
+// its plain text at the same height. The editor doesn't size itself or say how tall its wrapped text is, so with
+// ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height, and the editor fills it.
 /** @import { Block, ReviewConfig, Theme } from "./types"
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
@@ -20,6 +21,11 @@ const FRAME_MS = 16;
 
 /** @param {ReviewConfig | null} cfg 0 (the default) follows the text size, a little smaller as monospace looks large. */
 export const codeSize = (cfg) => cfg?.ui?.codeSize || Math.round((cfg?.ui?.textSize || TYPE.read) * 0.87);
+
+/** Room the editor keeps beside its text without line numbers, inside its own box (gpui-base's input/base/element.rs). */
+const EDITOR_LEFT = 6, EDITOR_RIGHT = 10;
+/** The editor indents a wrapped line's next rows by its leading spaces, up to this many. */
+const MAX_INDENT = 256;
 
 /** The editor's name for a fence's language. @param {string} lang */
 const languageOf = (lang) => ALIASES[lang] ?? (lang || "text");
@@ -117,7 +123,9 @@ export class CodeBlocks {
   draw(id, src, t, cfg, { onPress, ranges = [] } = {}) {
     const r = roles(t), { lang, code } = fence(src);
     const language = languageOf(lang);
-    const size = codeSize(cfg), pitch = linePitch(size), font = cfg?.ui?.codeFont || "";
+    const size = codeSize(cfg), pitch = linePitch(size), wrap = cfg?.ui?.codeWrap !== false;
+    // Wrapping, the editor is told its font, so that the copy is sure to have the same one.
+    const font = cfg?.ui?.codeFont || (wrap ? String(settings().font_family) : "");
     const lines = code.split("\n");
     const diff = language === "diff";
     /** @type {EditorState | null} */
@@ -125,10 +133,11 @@ export class CodeBlocks {
     let body;
     if (diff) body = diffText(id, src, t, ranges);
     else {
-      state = this.editor(id, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark));
-      // The editor doesn't size itself to its text.
-      body = div().id(`${id}-text`).w_full().px(3).h(lines.length * pitch)
-        .child(state ? Editor.new(state).size_full() : plain(lines, size, pitch, font).px(7).text_color(r.ink));
+      state = this.editor(id, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
+      body = div().id(`${id}-text`).w_full().px(3);
+      if (wrap) body.relative().child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()))
+        .when(!!state, (el) => el.child(div().absolute().top(0).bottom(0).left(3).right(3).child(Editor.new(/** @type {EditorState} */ (state)).size_full())));
+      else body.h(lines.length * pitch).child(state ? Editor.new(state).size_full() : plain(lines, size, pitch, font).px(7).text_color(r.ink));
     }
     const hover = this.hovered === id, done = this.copied === id;
     const copy = pressable(h_flex().id(`${id}-copy`).w(22).h(20).justify_center().items_center().rounded(RADIUS.control - 2)
@@ -159,13 +168,13 @@ export class CodeBlocks {
   /** The editor to show for block `id`, asking for one if this text and style have none yet: meanwhile the block keeps
    *  the one it had. Null: draw it plain.
    *  @param {string} id @param {string} language @param {string} value @param {number} size @param {string} font
-   *  @param {Record<string, string>} syntax @returns {EditorState | null} */
-  editor(id, language, value, size, font, syntax) {
-    const style = JSON.stringify([size, font, syntax]), what = JSON.stringify([language, style, value]);
+   *  @param {Record<string, string>} syntax @param {boolean} wrap @returns {EditorState | null} */
+  editor(id, language, value, size, font, syntax, wrap) {
+    const style = JSON.stringify([size, font, syntax, wrap]), what = JSON.stringify([language, style, value]);
     const nth = this.seen.get(what) ?? 0;
     this.seen.set(what, nth + 1);
     const key = `${nth} ${what}`;
-    this.wanted.set(key, { language, value, readonly: true, line_numbers: false, folding: false, soft_wrap: false,
+    this.wanted.set(key, { language, value, readonly: true, line_numbers: false, folding: false, soft_wrap: wrap,
       font_size: size, syntax, ...(font ? { font_family: font } : {}) });
     const made = this.held.get(key);
     if (made !== undefined) { this.last.set(id, { key, value, language, style }); return made; }
@@ -199,7 +208,18 @@ function diffText(id, src, t, ranges) {
   return tv;
 }
 
-/** The text before its editor is there. @param {string[]} lines @param {number} size @param {number} pitch
+/** Unwrapped text before its editor is there. @param {string[]} lines @param {number} size @param {number} pitch
  *  @param {string} font */
 const plain = (lines, size, pitch, font) => v_flex().size_full().overflow_hidden().text_size(size).font_family(font || String(settings().font_family))
   .children(lines.map((line) => div().flex_none().h(pitch).whitespace_nowrap().child(line.replaceAll("\t", "    "))));
+
+/** The text as the editor wraps it, as tall as that takes: a line's leading spaces stay beside all its rows. Tabs go in as
+ *  they are, for the text renderer to size as it does in the editor.
+ *  @param {string[]} lines @param {number} size @param {number} pitch @param {string} font */
+const wrapped = (lines, size, pitch, font) => v_flex().w_full().pl(EDITOR_LEFT).pr(EDITOR_RIGHT).text_size(size).line_height(pitch / size).font_family(font)
+  .children(lines.map((line) => {
+    const indent = (/^ */.exec(line)?.[0] ?? "").slice(0, MAX_INDENT);
+    return h_flex().flex_none().w_full().min_h(pitch).items_start()
+      .when(!!indent, (el) => el.child(div().flex_none().whitespace_nowrap().child(indent)))
+      .child(div().flex_1().min_w(0).whitespace_normal().child(line.slice(indent.length)));
+  }));

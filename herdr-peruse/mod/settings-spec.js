@@ -75,6 +75,7 @@ export const TABS = [
         option("catppuccin", "Catppuccin", "Latte when Herdr is light, Mocha when it is dark."),
         option("grey", "Grey", "Shades of the text colour only."),
       ] },
+      { path: "ui.codeWrap", label: "Wrap long lines", control: "toggle", hint: "Off: long lines scroll sideways." },
     ] },
   ] },
   { id: "prompts", label: "Agent text", collapsed: true,

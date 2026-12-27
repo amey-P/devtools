@@ -382,7 +382,7 @@ a review.
 |---|---|
 | **Window** | where reviews open (`window.place`), how one arrives (`window.arrive`), keyboard focus, floating size |
 | **Reading** | font, text size, document and sidebar width, sidebar default, reading time, wide by default |
-| **Code** | code font (`ui.codeFont`; empty is Herdr's), code text size (`ui.codeSize`; 0 follows the text size) and colours (`ui.codeTheme`: `herdr`, `github`, `one`, `catppuccin`, `grey`), with a preview |
+| **Code** | code font (`ui.codeFont`; empty is Herdr's), code text size (`ui.codeSize`; 0 follows the text size), colours (`ui.codeTheme`: `herdr`, `github`, `one`, `catppuccin`, `grey`) and whether long lines wrap (`ui.codeWrap`; on by default, off they scroll sideways), with a preview |
 | **Agent text** | everything the agent is told: the "plan not approved" message, approved-with-notes, feedback headings and intro, section titles, pi's plan-mode framing and prompting level (Minimal / Full), and the mode Claude switches to after approval |
 
 Everything is saved as JSON in `$HERDR_APP_HOME/data/peruse/config.json`. The file holds only what differs from

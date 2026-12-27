@@ -17,7 +17,8 @@
     "wide": false,
     "codeFont": "",
     "codeSize": 0,
-    "codeTheme": "herdr"
+    "codeTheme": "herdr",
+    "codeWrap": true
   },
   "plan": {
     "claudeMode": "auto",

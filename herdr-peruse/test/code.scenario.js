@@ -1,6 +1,7 @@
 // A document with every kind of code, table, callout and task list, some of it annotated, played by
 // scripts/harness/lab.mjs (--still) in real frames, at three widths:
 //   node scripts/harness/lab.mjs herdr-peruse/mod --name peruse --still --scenario herdr-peruse/test/code.scenario.js#narrow
+// #narrowWrap and #wideWrap (440, 1000) go through long code: every block's last line ends in END, just above the words "After …".
 // #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
 // same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
 // No imports: the lab copies this file alone into its dev mod.
@@ -75,6 +76,10 @@ ${block("python", "def commented():\n    return 1")}
 
 const SPOOL = "data/peruse";
 
+/** The document's request. @param {{ write: (path: string, value: unknown) => unknown }} files @param {string} content */
+const request = (files, content) => files.write(`${SPOOL}/rv-code/request.json`, { id: "rv-code", kind: "doc", mode: "send", agent: "pi", terminal: "term1", target: "term1",
+  title: "Code and notes", content, file: null, cwd: "/demo", session: "rv-code", version: 1, created: Date.now(), space: "s", tab: "t", place: "float" });
+
 /** @param {{ write: (path: string, value: unknown) => unknown }} files */
 export function seed(files) {
   const src = (/** @type {string} */ name) => block("python", `def ${name}():\n    return ${name === "deleted" ? "None" : name === "commented" ? "1" : "'this word'"}`);
@@ -84,8 +89,33 @@ export function seed(files) {
     ({ id, block: last - back, type, quote, text: type === "delete" ? "" : "Why?", created: Date.now() });
   files.write(`${SPOOL}/config.json`, {});
   files.write(`${SPOOL}/rv-code/draft.json`, [note("n1", 3, "delete", src("deleted")), note("n2", 2, "comment", "this word"), note("n3", 1, "comment", src("commented"))]);
-  return files.write(`${SPOOL}/rv-code/request.json`, { id: "rv-code", kind: "doc", mode: "send", agent: "pi", terminal: "term1", target: "term1",
-    title: "Code and notes", content: DOC, file: null, cwd: "/demo", session: "rv-code", version: 1, created: Date.now(), space: "s", tab: "t", place: "float" });
+  return request(files, DOC);
+}
+
+const WORDS = "the quick brown fox jumps over the lazy dog, then (having rested) goes back/again to do-it-all a second time; ";
+/** Long code, by name: [language, text]. @type {Record<string, [string, string]>} */
+const LONG = {
+  spaces: ["js", `// ${WORDS.repeat(3)}\nconst short = 1;\n\nconst text = "${WORDS.repeat(2)}"; // END`],
+  unbroken: ["js", `const id = "${"abcdefghij".repeat(30)}";\n${"0123456789".repeat(30)}\nconst after = "END";`],
+  indented: ["python", `def deep():\n${[4, 12, 24].map((n) => " ".repeat(n) + `call(${WORDS.repeat(2)})`).join("\n")}\n    return "END"`],
+  tabs: ["go", `func main() {\n\tfmt.Println("${WORDS.repeat(2)}")\n\t\t\tif deep {\t// ${WORDS}\n\ta\tb\tc\t${WORDS}\n} // END`],
+  emoji: ["js", `const zh = "${"中文字符很宽，需要正确换行。".repeat(8)}";\nconst faces = "${"👩‍💻🎉 ok ".repeat(24)}"; // END`],
+  tall: ["js", `${Array.from({ length: 45 }, (_, i) => `const line${i} = "${WORDS.repeat(i % 3)}";`).join("\n")}\nconst last = "END";`],
+  diff: ["diff", `--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old ${WORDS.repeat(2)}\n+new ${WORDS.repeat(2)}END`],
+  struck: ["js", `const struck = "${WORDS.repeat(2)}"; // END`],
+  quoted: ["js", `const quoted = "${WORDS.repeat(2)}"; // END`],
+};
+const LONG_DOC = `# Long code\n\n${Object.entries(LONG).map(([name, [lang, code]]) => `${block(lang, code)}\n\nAfter ${name}.`).join("\n\n")}\n`;
+
+/** @param {{ write: (path: string, value: unknown) => unknown }} files */
+function seedLong(files) {
+  // The blocks' numbers: the title, then each block of code and the words after it.
+  const at = (/** @type {string} */ name) => 1 + 2 * Object.keys(LONG).indexOf(name);
+  files.write(`${SPOOL}/config.json`, {});
+  files.write(`${SPOOL}/rv-code/draft.json`, [
+    { id: "n1", block: at("struck"), type: "delete", quote: block(...LONG.struck), text: "", created: Date.now() },
+    { id: "n2", block: at("quoted"), type: "comment", quote: "quick brown fox", text: "Why?", created: Date.now() }]);
+  return request(files, LONG_DOC);
 }
 
 const props = { id: "rv-code", float: true, overlay: "o" };
@@ -135,3 +165,23 @@ export const wide = at(1200, down);
 export const narrowThemes = at(440, themes);
 export const midThemes = at(680, themes);
 export const wideThemes = at(1200, themes);
+
+/** Scrolls so that the end of block `name` shows. @param {string} name */
+const end = (name) => (/** @type {any} */ view, /** @type {any} */ cx) => {
+  const v = view.reader;
+  v.side = "0";
+  v.reveal(v.blocks.findIndex((/** @type {any} */ b) => b.src === `After ${name}.`));
+  cx.notify();
+};
+/** @param {Record<string, unknown>} ui */
+const set = (ui) => (/** @type {any} */ _view, /** @type {any} */ _cx, /** @type {any} */ files) => files.write(`${SPOOL}/config.json`, { ui });
+const long = /** @type {Steps} */ ([
+  ...Object.keys(LONG).map((name, i) => /** @type {Steps[number]} */ ([i * 1100, name, end(name)])),
+  [9900, "font-tall", (view, cx, files) => { set({ codeFont: "Courier New", codeSize: 18 })(view, cx, files); }],
+  [11000, "font-tall-end", end("tall")],
+  [12100, "font-tabs-end", end("tabs")],
+  [13200, "off", set({ codeWrap: false })],
+  [14300, "off-spaces-end", end("spaces")],
+]);
+export const narrowWrap = { ...at(440, long), seed: seedLong };
+export const wideWrap = { ...at(1000, long), seed: seedLong };
