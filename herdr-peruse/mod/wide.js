@@ -46,7 +46,8 @@ export function docSized(v, width, cx) {
 /** Whether a pane's text is as wide as it gets, wide or not. @param {Reader} v */
 export function fills(v) { return !v.floating && !v.wide && v.docWidth > 0 && v.textWidth(v.docWidth, true) <= v.textWidth(v.docWidth, false); }
 
-/** Opens the window that replaces this one. False when the review moved on while its notes were being saved.
+/** Opens the window that replaces this one. False when the review moved on while its notes were being saved, or when this
+ *  window went and no other came (openWindow has said so).
  *  @param {Reader} v @returns {Promise<boolean>} */
 export async function reopen(v) {
   // The next window reads the notes and the settings from disk, so they must be there first.
@@ -56,6 +57,7 @@ export async function reopen(v) {
   const from = carried(v), at = { pane: v.pane, tab: v.tab };
   v.replaced = true; // Herdr may close this one before the call returns
   const opened = v.launch ? openWindow(v.launch.kind === "file" ? fileKey(v.launch.file) : replyKey(v.tab), { ...v.launch, ...at }, v.cfg, { from }) : await openReviewWindow(v.id, v.req, v.cfg, { ...at, from });
+  if (opened === null) return false;
   if (!opened) throw new Error("Herdr opened no window");
   return true;
 }

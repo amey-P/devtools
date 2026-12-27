@@ -703,6 +703,7 @@ export class Reader {
       let why = null;
       try { if (await reopen(this)) { cx.timer.after(100, () => closeOverlay(this.overlay)); return; } } // still here: it had another key
       catch (e) { why = e?.message ?? String(e); }
+      if (this.closing) return;
       this.moving = this.replaced = false;
       if (why) notify({ title: "Peruse", body: `Couldn't change the window's size: ${why}`, level: "error" });
       cx.notify();

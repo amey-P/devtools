@@ -250,3 +250,19 @@ for (const [name, ask] of /** @type {[string, (r: any) => Promise<any>][]} */ ([
     const v = copy.view.reader;
     assert.deepEqual([v.editing?.state.value(), v.editing?.type, v.hopFile], ["Being written", "general", null]);
   });
+
+/** Goes wide where these calls to open a window fail. The first opens it, the second puts it in the middle. */
+async function reopened(fails, body) {
+  let n = 0;
+  const r = await openReader({ props: FLOAT, name: KEY, files: (h) => ({ ...draft(h), "meta.json": { overlay: "o", pane: null } }),
+    mounts: () => { if (fails.includes(++n)) throw new Error("no room"); return true; } });
+  try { await r.copy.click("pr-wide"); await r.host.advance(100); await body(r, r.host, r.host.copies.filter((c) => !c.gone)); } finally { r.host.close(); }
+}
+test("A9: when the window can't be put in the middle, it opens where it was", () => reopened([2], async (r, host, up) => {
+  assert.deepEqual([up.length, up[0]?.view.reader.wide, up[0]?.view.reader.anns.length, host.did.opened.length, host.did.notes], [1, true, 9, 3, []]);
+  assert.equal(r.read("meta.json").overlay, up[0].props.overlay);
+}));
+test("A9: when it can't open at all, the person is told, and the review waits in the inbox with its notes", () => reopened([2, 3], async (r, host, up) => {
+  assert.deepEqual([up.length, host.did.notes.length, texts(r).length, r.read("meta.json")], [0, 1, 9, { inbox: true, pane: null }]);
+  assert.match(host.did.notes[0].body, /in the review inbox/);
+}));

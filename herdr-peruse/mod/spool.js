@@ -2,7 +2,7 @@
 /** @import { Decision, ReviewConfig, ReviewRequest, ReviewRecord, ReviewState } from "./types"
  *  @import { Carried } from "./wide.js" */
 import * as fs from "fs/promises";
-import { appHome, openOverlay, closeOverlay, agents, panes, spaces, focused, run, settings, terminals } from "herdr";
+import { appHome, openOverlay, closeOverlay, agents, notify, panes, spaces, focused, run, settings, terminals } from "herdr";
 import { fnv1a32, safe } from "./links.js";
 import { readJson } from "./util.js";
 
@@ -47,18 +47,22 @@ const wasWide = new Set();
 /** Opens a review's floating window at its size; every review window opens here. Normally it goes where its key's last
  *  window was. A wide one is centred, and so is one that replaces another (`from`) or follows a wide one: the
  *  old place is wrong for its size. @param {string} key @param {Record<string, unknown>} props @param {Sizes} cfg
- *  @param {{ wide?: boolean, from?: Carried }} [o] @returns {string} the overlay id, empty when nothing opened */
+ *  @param {{ wide?: boolean, from?: Carried }} [o] @returns {string | null} the overlay id; empty when nothing opened; null
+ *  when the window that was there went and no other came, which the person has been told */
 export function openWindow(key, props, cfg, { from, wide = from ? from.wide : !!cfg.ui?.wide } = {}) {
   const { width, height } = wide ? WIDE_WINDOW : cfg.window;
   const at = wide || from || wasWide.has(key) ? centred(width, height) : undefined;
-  const open = () => openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true, ...(from ? { from } : {}) }, key, width, height, ...(at ? { at } : {}) });
-  const id = open();
+  const open = (/** @type {{ x: number, y: number } | undefined} */ at) => openOverlay({ kind: "window", mod: "peruse", props: { ...props, float: true, ...(from ? { from } : {}) }, key, width, height, ...(at ? { at } : {}) });
+  const id = open(at);
   if (!id) return id;
   if (wide) wasWide.add(key); else wasWide.delete(key);
   if (!at) return id;
   // Seen in Herdr: a window that replaces one under its key keeps the old place, but closed and opened again in one turn it lands at `at`.
   closeOverlay(id);
-  return open();
+  for (const where of [at, undefined]) try { const again = open(where); if (again) return again; } catch {}
+  notify({ title: "Peruse", body: props.id ? "Herdr didn't open the window again. The review and your notes are in the review inbox (ctrl-shift-i)."
+    : "Herdr didn't open the window again. Your notes are kept: open the file or reply again to go on.", level: "error", ...(props.id ? { action: openInboxAction } : {}) });
+  return null;
 }
 
 /** The key of a file's window, and of the window with the last reply in a tab. @param {string} file */
@@ -70,14 +74,14 @@ export const replyKey = (tab) => `peruse-reply-${safe(tab ?? "")}`;
  *  so the bridge can close it after a decision. `extra`: more props ({gentle: true}: fade in, leave the keyboard;
  *  `from`: what the window it replaces was showing, reader.js).
  *  Reopening with the same key replaces the window in place (no duplicate).
- *  Returns the overlay id (empty when nothing opened: meta.json is then left alone).
+ *  Returns what openWindow() does (empty when nothing opened: meta.json is then left alone).
  *  @param {string} id @param {ReviewRequest | null} req @param {ReviewConfig} cfg
  *  @param {{ gentle?: boolean, from?: Carried, pane?: string | null, tab?: string | null }} extra @returns {Promise<string>} */
 export async function openReviewWindow(id, req, cfg, extra = {}) {
   const { from, ...props } = extra;
   // A decision form has no text to widen.
   const overlay = openWindow(`peruse-${safe(req?.terminal ?? id)}`, { id, ...props }, cfg, req?.kind === "choice" ? { wide: false } : { from });
-  if (overlay) await writeMeta(id, { overlay, pane: null });
+  if (overlay !== "") await writeMeta(id, overlay ? { overlay, pane: null } : { inbox: true, pane: null });
   return overlay;
 }
 
