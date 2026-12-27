@@ -226,7 +226,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div line_through opacity(0.5) on_mouse_down:left
         TextView.markdown new("b-0-5","2. Switch the readers") selectable(true) on_link_click:
      v_flex pl(32) w_full
-      div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6)
+      div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6) on_mouse_down:left
        TextView.markdown new("r-0-5","2. Switch *half* the readers") selectable(true)
       v_flex gap(6) pl(10) py(6)
        v_flex#note-n4 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]
@@ -265,7 +265,7 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
        div line_through opacity(0.5) text_color("#28ddc4") on_mouse_down:left
         TextView.markdown highlight_range(10,16,"#7c91a930") new("b-0-7","> It must not go down.") selectable(true) on_link_click:
      v_flex pl(32) w_full
-      div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6)
+      div bg("#7c91a81a") border_l_2 border_color("#7c91a8") ml(10) mt(4) px(10) py(4) rounded(6) on_mouse_down:left
        TextView.markdown new("r-0-7","never go") selectable(true)
       v_flex gap(6) pl(10) py(6)
        v_flex#note-n5 active({"top":[1],"opacity":[0.82]}) bg("#d93875") border_1 border_color("#d812f3") cursor_pointer gap(5) hover({"border_color":["#894c8a38"]}) min_w(0) opacity(1) overflow_hidden px(12) pl(14) py(8) pr(8) relative rounded(10) w_full top(0) on_click: [{"kind":"transition","prop":"opacity","policy":{"duration":90,"easing":"ease-out"}},{"kind":"transition","prop":"top","policy":{"duration":90,"easing":"ease-out"}}]

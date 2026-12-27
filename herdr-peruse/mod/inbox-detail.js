@@ -330,7 +330,7 @@ export class Detail {
     if (form?.typing) this.opts.refocusList();
     form?.release();
     this.page = page;
-    if (page) this.scroll.scroll_to_item(0);
+    if (page) page.goal = 0;
     if (page && this.auto === this.run) this.until = Date.now() + GUARD_MS;
   }
 

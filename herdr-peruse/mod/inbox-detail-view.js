@@ -57,7 +57,7 @@ export function renderDetail(d, t, { narrow = false, focused = false } = {}) {
     .children(banners)
     .child(div().id("dt-body").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(d.scroll)
       // scroll_to_item(0) goes here: revealing a taller first child could stop at its end.
-      .when(!near.whole, (el) => el.on_scroll_wheel((_e, cx) => d.scrolled(cx)))
+      .when(!near.whole, (el) => el.on_size_change((_s, cx) => d.scrolled(cx)).on_scroll_wheel((_e, cx) => d.scrolled(cx)))
       .children(list((row, i) => div().id(`dt-row-${page.serial}-${i}`).w_full().min_w(0).px(px)
         .on_size_change((s) => { near.sized(near.keys[i], s.height / (Number(settings().zoom) || 1)); }).child(typeof row === "function" ? row() : row)))
       .child(div().h(24)))
@@ -131,7 +131,7 @@ function pickRows(d, page, rows) {
   // As step() asks: child 0 is a 1px line, and row i is child i + 1 of a text that is drawn whole.
   const goal = page.goal;
   page.goal = null;
-  const { pieces, hold } = near.pick({ keys, y: y - 1, view, whole: page.short, stamp: `${d.width} ${JSON.stringify(d.cfg?.ui)}`,
+  const { pieces, hold } = near.pick({ keys, y: y - 1, view, whole: page.short,
     at: goal === null ? null : keys[Math.min(rows.length - 1, Math.max(0, goal - 1))], keep: [...keys.slice(0, heads), page.pressed] });
   const drawnAt = (/** @type {number} */ row) => 1 + pieces.findIndex((p) => "row" in p && p.row === row);
   return (draw) => {

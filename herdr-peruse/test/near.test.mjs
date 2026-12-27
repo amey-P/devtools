@@ -15,7 +15,7 @@ const TALL = (/** @type {string} */ id) => (id === "row-head" ? 90 : id === "row
 const scrolls = () => {
   const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()].at(-1);
   values["gpui-base/ScrollHandle"].new = () => {
-    const h = { y: 0, ask: null, offset: () => ({ x: 0, y: h.y }), viewport_size: () => ({ width: 880, height: VIEW }), scroll_to_item: (i) => { h.ask = i; }, release: () => true };
+    const h = { y: 0, view: VIEW, ask: null, offset: () => ({ x: 0, y: h.y }), viewport_size: () => ({ width: 880, height: h.view }), scroll_to_item: (i) => { h.ask = i; }, release: () => true };
     return h;
   };
 };
@@ -32,9 +32,9 @@ function screen(copy, h, area, tall = TALL) {
       return { id: k.id ?? (i === all.length - 1 ? "end" : "gap"), node: k, top, bottom: top + height };
     });
     const b = boxes[h.ask];
-    if (b) { if (b.top < h.y) h.y = b.top; else if (b.bottom > h.y + VIEW) h.y = b.bottom - VIEW; }
+    if (b) { if (b.top < h.y) h.y = b.top; else if (b.bottom > h.y + h.view) h.y = b.bottom - h.view; }
     h.ask = null;
-    h.y = Math.max(0, Math.min(h.y, Math.max(...boxes.map((b) => b.bottom)) - VIEW));
+    h.y = Math.max(0, Math.min(h.y, Math.max(...boxes.map((b) => b.bottom)) - h.view));
   };
   /** One frame: a draw, its layout, and the sizes that are new to Herdr. */
   copy.draw = () => { h.ask = null; const tree = draw(); place(); sizes(); return tree; };
@@ -45,7 +45,7 @@ function screen(copy, h, area, tall = TALL) {
     }
     for (const id of told.keys()) if (!boxes.some((b) => b.id === id)) told.delete(id); // drawn again, it is told again
   };
-  const seen = () => Object.fromEntries(boxes.filter((b) => b.bottom > h.y && b.top < h.y + VIEW && b.id !== "pr-hold").map((b) => [b.id, b.top - h.y]));
+  const seen = () => Object.fromEntries(boxes.filter((b) => b.bottom > h.y && b.top < h.y + h.view && b.id !== "pr-hold").map((b) => [b.id, b.top - h.y]));
   const drawn = () => boxes.filter((b) => /row-/.test(b.id)).map((b) => b.id);
   return { seen, drawn, frame: () => copy.draw() };
 }
@@ -53,7 +53,7 @@ function screen(copy, h, area, tall = TALL) {
 const long = (name, content, body, o = {}) => test(name, async () => {
   const r = await openReader({ req: { content }, ...o, before: (h) => { scrolls(); o.before?.(h); } });
   try {
-    const v = r.copy.view.reader, s = screen(r.copy, v.docScroll, "pr-doc");
+    const v = r.copy.view.reader, s = screen(r.copy, v.docScroll, "pr-doc", o.tall?.(v));
     s.frame();
     /** Scrolls by `d`, as the wheel does: no draw comes of that alone. */
     const wheel = async (d) => { v.docScroll.y += d; await r.host.advance(60); };
@@ -160,3 +160,102 @@ for (const reduce_motion of [true, false]) long(`a jump draws the place it goes 
   copy.draw();
   assert.ok("row-1700" in s.seen() && s.seen().gap === undefined);
 }, { options: { reduce_motion } });
+
+/** Steps up from here to the top: every one moves the rows by just that much. */
+const upSteady = async ({ s, v, wheel }, by = -300) => {
+  let steps = 0;
+  while (v.docScroll.y > -by) {
+    const was = s.seen();
+    await wheel(by);
+    const now = s.seen(), both = rowsOf(now).filter((k) => k in was);
+    assert.ok(both.length);
+    for (const k of both) assert.ok(Math.abs(now[k] - was[k] + by) <= 1, `${k} went from ${was[k]} to ${now[k]}`);
+    steps++;
+  }
+  assert.ok(steps > 3);
+};
+
+// Guessed much taller than they are, so that a jump draws few rows above.
+long("a comment on a block in full view, after a jump, doesn't move the page", paras(N, " word".repeat(150)), async ({ s, v, copy, host, show, wheel }) => {
+  let tried = 0;
+  for (const i of [200, 700, 1200, 1700]) {
+    await show(i);
+    await wheel(-60);
+    const was = s.seen(), row = rowsOf(was).find((k) => was[k] >= 0 && was[k] + TALL(k) + 210 <= VIEW);
+    copy.within(() => v.startEdit(Number(row.slice(4)), "comment", copy.cx));
+    await host.advance(100);
+    assert.ok("row-editor" in s.seen());
+    assert.equal(s.seen()[row], was[row], row);
+    copy.within(() => v.cancelEdit(copy.cx));
+    await host.advance(100);
+    assert.equal(s.seen()[row], was[row], `${row}, cancelled`);
+    tried++;
+  }
+  assert.equal(tried, 4);
+});
+
+long("scrolling up past blocks whose notes went while they were far away", paras(300), async (r) => {
+  await r.show(20);
+  await r.show(80);
+  assert.ok(!r.s.drawn().includes("row-20"));
+  for (const id of ["n1", "n2"]) r.copy.within(() => r.v.remove(id, r.copy.cx));
+  await r.host.advance(100);
+  await upSteady(r);
+}, { tall: (v) => (id) => TALL(id) + 60 * v.anns.filter((a) => id === `row-${a.block}`).length,
+  files: { "draft.json": [20, 22].map((block, i) => ({ id: `n${i + 1}`, block, type: "comment", quote: `Paragraph ${block}.`, text: "Why?", created: 1 })) } });
+
+long("scrolling up after blocks were added above", null, async (r) => {
+  await r.show(40); // draws many rows, of which the change leaves some out
+  const parts = paras(200).trim().split("\n\n");
+  parts.splice(5, 0, "New one.", "New two.", "New three.");
+  r.host.write("docs/x.md", parts.join("\n\n"));
+  await r.host.advance(200);
+  assert.equal(r.v.blocks.length, 203);
+  await upSteady(r);
+}, { req: null, props: (h) => ({ kind: "file", file: h.at("docs/x.md") }), before: (h) => h.write("docs/x.md", paras(200)),
+  // By its text: what was measured for a row is wrong once another one has its number.
+  tall: (v) => (id) => (/^row-\d/.test(id) ? 30 + ([...v.blocks[Number(id.slice(4))].src].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) % 97) : TALL(id)) });
+
+const SAME = paras(120).split("\n\n").map((p, i) => (i === 5 || i === 80 ? "```sh\nnpm test\n```" : p)).join("\n\n");
+long("text selected in a code block stays in it when an equal one comes into view", SAME, async ({ s, v, copy, host, show }) => {
+  const editorOf = (id) => walk(copy.get(id)).find((n) => n.node.tag === "Editor.new")?.node.styles.new[0];
+  await show(80);
+  await host.advance(100);
+  const mine = editorOf("row-80");
+  v.pressed = 80;
+  await show(5);
+  await host.advance(100);
+  assert.ok(mine && editorOf("row-5"));
+  assert.equal(editorOf("row-80"), mine);
+  assert.notEqual(editorOf("row-5"), mine);
+});
+
+long("a replacement's text pressed last stays, with what is selected in it", paras(N), async ({ s, copy, wheel }) => {
+  const text = walk(copy.get("row-3")).map((n) => n.node).find((n) => n.kids?.some((k) => k.styles?.new?.[1] === "Rather this."));
+  for (const h of text.handlers) if (h.event === "on_mouse_down") copy.within(h.fn, {}, copy.cx);
+  for (let i = 0; i < 8; i++) await wheel(700);
+  assert.ok(s.drawn().includes("row-3") && !s.drawn().includes("row-4"));
+}, { files: { "draft.json": [{ id: "n1", block: 3, type: "replace", quote: "Paragraph 3.", text: "Rather this.", created: 1 }] } });
+
+long("a short window that grows tall has its rows in the next frame", paras(N), async ({ s, v, copy, host, show }) => {
+  v.docScroll.view = 60;
+  await show(1000);
+  await host.advance(100);
+  v.docScroll.view = 1300;
+  await copy.send("pr-doc", "on_size_change", { width: 880, height: 1300 });
+  assert.ok(rowsOf(s.seen()).length > 8);
+  assert.equal(s.seen().gap, undefined);
+});
+
+// The last rows are low, and take the numbers of high ones.
+const ENDING = (n) => [...Array.from({ length: n }, (_, i) => `High ${i}.`), ...Array.from({ length: 9 }, (_, i) => `Low ${i}.`)].join("\n\n");
+long("at the end of a file that becomes shorter, its new end is on screen", null, async ({ s, v, copy, host, show, wheel }) => {
+  await show(208);
+  for (let i = 0; i < 3; i++) await wheel(400);
+  host.write("docs/x.md", ENDING(195));
+  await host.advance(200);
+  assert.equal(v.blocks.length, 204);
+  assert.ok("row-203" in s.seen(), JSON.stringify(s.seen()));
+  assert.ok(!copy.get("pr-hold"));
+}, { req: null, props: (h) => ({ kind: "file", file: h.at("docs/x.md") }), before: (h) => h.write("docs/x.md", ENDING(200)),
+  tall: (v) => (id) => (/^row-\d/.test(id) ? (v.blocks[Number(id.slice(4))].src.startsWith("Low") ? 30 : 300) : TALL(id)) });

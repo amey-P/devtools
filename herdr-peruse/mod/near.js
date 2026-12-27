@@ -41,8 +41,6 @@ export class Near {
   constructor() {
     /** Each row's height, as last laid out. @type {Record<Key, number>} */
     this.heights = {};
-    /** What each of these was measured under (`stamp`): with another width or text size it may have changed since. @type {Record<Key, string>} */
-    this.under = {};
     /** The rows, from the top. @type {Key[]} */
     this.keys = [];
     /** The guesses, for rows never drawn. @type {Record<Key, number>} */
@@ -51,15 +49,16 @@ export class Near {
     this.range = null;
     /** @type {Set<Key>} */
     this.drawn = new Set();
-    this.stamp = "";
     this.whole = true;
+    /** The last draw held a place. What holds it may reach past the end of a document that became shorter, so it goes with the next look. */
+    this.holding = false;
   }
 
   /** A row's height as it is laid out now, whether drawn or left as space. @param {Key} key */
   tall(key) { return this.heights[key] ?? this.guesses[key] ?? 0; }
 
   /** Row `key` was laid out. @param {Key} key @param {number} height */
-  sized(key, height) { this.heights[key] = height; this.under[key] = this.stamp; }
+  sized(key, height) { this.heights[key] = height; }
 
   /** Another document, or a changed one: `now` and `was` are its blocks' texts, `guesses` their heights; a block's key is its number. Rows that aren't on screen take the
    *  height of the one that had their text; those that are keep theirs, as Herdr only tells of a change.
@@ -68,13 +67,12 @@ export class Near {
     /** @type {Map<string, Key>} */
     const by = new Map();
     for (const k in was) if (k in this.heights) by.set(was[Number(k)], k);
-    const { heights, under } = this;
+    const { heights } = this;
     this.heights = {};
-    this.under = {};
-    for (const k in heights) if (this.has(k) || !(k in was)) { this.heights[k] = heights[k]; this.under[k] = under[k]; }
+    for (const k in heights) if (this.has(k) || !(k in was)) this.heights[k] = heights[k];
     for (const k in now) {
       const from = by.get(now[Number(k)]);
-      if (from !== undefined && !this.has(k)) { this.heights[k] = heights[from]; this.under[k] = under[from]; }
+      if (from !== undefined && !this.has(k)) this.heights[k] = heights[from];
     }
     this.guesses = Object.fromEntries(guesses.entries());
     this.range = null;
@@ -101,22 +99,23 @@ export class Near {
     return [from < 0 ? Math.max(0, this.keys.length - 1) : from, Math.max(to, from + 1)];
   }
 
-  /** Whether the rows drawn no longer reach far enough around the view. @param {number} y @param {number} view */
+  /** Whether to draw again: the rows drawn no longer reach far enough around the view, or a place was held. @param {number} y @param {number} view */
   moved(y, view) {
     if (this.whole || !this.range || !(view > 0)) return false;
+    if (this.holding) return true;
     const [a, b] = this.between(y - LEFT * view, y + (1 + LEFT) * view);
     return a < this.range[0] || b > this.range[1];
   }
 
   /** What to draw. `keys`: the rows. `y`, `view`: where the page is scrolled to, and the height of the view (0: not laid out
-   *  yet). `at`: the row that this draw scrolls to, or holds at the top. `keep`: rows that stay drawn wherever they are.
-   *  `stamp`: what heights depend on besides the text. `hold`: the row to hold, and how far into it the top of the view is (less than 0: it starts below that).
-   *  @param {{ keys: Key[], y: number, view: number, at?: Key | null, keep?: (Key | null | undefined)[], stamp: string, whole: boolean }} o
+   *  yet). `at`: the row that this draw scrolls to, or (`held`) holds at the top. `keep`: rows that stay drawn wherever they are.
+   *  `hold`: the row to hold, and how far into it the top of the view is (less than 0: it starts below that).
+   *  @param {{ keys: Key[], y: number, view: number, at?: Key | null, held?: boolean, keep?: (Key | null | undefined)[], whole: boolean }} o
    *  @returns {{ pieces: Piece[], hold: { row: Key, into: number } | null }} */
-  pick({ keys, y, view, at = null, keep = [], stamp, whole }) {
+  pick({ keys, y, view, at = null, held = false, keep = [], whole }) {
     const was = this.drawn, before = this.keys;
+    this.holding = false;
     this.keys = keys;
-    this.stamp = stamp;
     this.whole = whole;
     if (whole) {
       this.range = null;
@@ -126,14 +125,19 @@ export class Near {
     view = view > 0 ? view : VIEW;
     y = y > 0 ? y : 0;
     const to = at === null ? -1 : keys.indexOf(at);
-    // A row put in or taken out above (the note editor) moves the others along.
-    if (this.range && before.length !== keys.length) this.range = null;
+    // A row put in or taken out (the note editor) moves the others along: the same ones stay drawn, as others that came in
+    // above could move the page.
+    if (this.range && before.length !== keys.length) {
+      const a = keys.indexOf(before[this.range[0]]), b = keys.indexOf(before[this.range[1] - 1]);
+      this.range = a >= 0 && b >= a ? [a, b + 1] : null;
+    }
     if (to >= 0 && !(this.range && was.has(keys[to]) && to >= this.range[0] && to < this.range[1])) {
       // It may end up at the top of the view, or at its bottom.
       let top = 0;
       for (let i = 0; i < to; i++) top += this.tall(keys[i]);
       this.range = this.between(top - (1 + AHEAD) * view, top + this.tall(keys[to]) + (1 + AHEAD) * view);
-    } else if (!this.range || this.moved(y, view)) {
+    // Scrolling to a row that is there, others that came in above could move it: they come with the next look.
+    } else if (!this.range || ((to < 0 || held) && this.moved(y, view))) {
       this.range = this.between(y - AHEAD * view, y + (1 + AHEAD) * view);
     }
     const [from, end] = this.range;
@@ -147,6 +151,7 @@ export class Near {
       else pieces.push({ gap: this.tall(k) });
     });
     if (at !== null || !(y > 0)) return { pieces, hold: null };
+    // A height remembered from before may be wrong by now (a note went, the text changed), so any row that comes in counts.
     // What stays put is the first row in view that was drawn already: after a leap those above it are new too.
     let { i: still, top } = this.topAt(y);
     const first = { i: still, top };
@@ -154,7 +159,7 @@ export class Near {
     const place = still < keys.length && top < y + view ? { i: still, top } : first;
     for (let i = 0; i < place.i; i++) {
       const k = keys[i];
-      if (this.drawn.has(k) && !was.has(k) && this.under[k] !== stamp) return { pieces, hold: { row: keys[place.i], into: y - place.top } };
+      if (this.drawn.has(k) && !was.has(k)) { this.holding = true; return { pieces, hold: { row: keys[place.i], into: y - place.top } }; }
     }
     return { pieces, hold: null };
   }

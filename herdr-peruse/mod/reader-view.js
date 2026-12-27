@@ -354,7 +354,7 @@ function renderDoc(v, t) {
     v.laid = v.blocks;
     v.pressed = -1;
   }
-  const { pieces, hold } = near.pick({ keys, y, view, at: target ?? v.held?.row ?? null, whole: short, stamp: `${width} ${JSON.stringify(v.cfg?.ui)}`,
+  const { pieces, hold } = near.pick({ keys, y, view, at: target ?? v.held?.row ?? null, held: target === null, whole: short,
     keep: ["head", "editor", v.editing?.block, v.pressed] });
   const rowList = pieces.map((p) => {
     if ("gap" in p) return div().flex_none().h(p.gap);
@@ -369,7 +369,7 @@ function renderDoc(v, t) {
   else if (v.held) holdRow(v.docScroll, near, rowList, drawnAt(v.held.row), { row: v.held.row, into: Math.round(v.held.part * (near.heights[v.held.row] ?? 0)) }, v.viewHeight, DOC_END);
   else if (hold) holdRow(v.docScroll, near, rowList, drawnAt(/** @type {number} */ (hold.row)), hold, view, DOC_END);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
-    .on_size_change((s, cx) => docSized(v, s.width / (Number(settings().zoom) || 1), cx))
+    .on_size_change((s, cx) => { docSized(v, s.width / (Number(settings().zoom) || 1), cx); v.scrolled(cx); })
     // While the width eases, the rows have it in px and leave this space themselves.
     .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
     // The person's own scrolling wins.
@@ -457,6 +457,7 @@ function renderBlock(v, b, i, t) {
 
   const replacement = rep && rep.text.trim() && div().ml(10).mt(4).px(10).py(4).rounded(RADIUS.control)
     .bg(tint(r.replace, FILL)).border_l_2().border_color(r.replace)
+    .on_mouse_down("left", () => { v.pressed = i; })
     .child((!v.hopped && HTML.test(v.file ?? "") ? TextView.html(`r-${page}-${i}`, rep.text) : TextView.markdown(`r-${page}-${i}`, rep.text)).selectable(true));
 
   return v_flex().id(`blk-${i}`).w_full()

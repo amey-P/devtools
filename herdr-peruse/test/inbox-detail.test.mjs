@@ -329,6 +329,34 @@ test("a long document draws what is near the view: all of it can be reached with
   for (let i = 0; i < 20; i++) { y += 500; await d.host.advance(60); assert.ok(!layout().includes("gap"), `at ${y}`); }
 });
 
+test("a long document opens at its top, however far the one before it was scrolled", async (t) => {
+  const d = await open(t);
+  for (const [id, n] of [["rv-a", 500], ["rv-b", 500], ["rv-c", 70], ["rv-d", 5]]) d.put(id, { content: Array.from({ length: n }, (_, i) => `${id} ${i}`).join("\n\n") });
+  let y = 0, ask = null;
+  for (const [k, v] of Object.entries({ offset: () => ({ x: 0, y }), viewport_size: () => ({ width: 400, height: 600 }), scroll_to_item: (i) => { ask = i; } })) Object.defineProperty(d.detail.scroll, k, { value: v });
+  const draw = d.copy.draw;
+  d.copy.draw = () => {
+    const tree = draw();
+    let top = 0;
+    const boxes = (d.copy.get("dt-body")?.kids ?? []).map((k) => {
+      const at = top + (k.styles.mt?.[0] ?? 0), h = /^dt-row/.test(k.id) ? 60 : k.styles.h[0];
+      top = at + h + (k.styles.mb?.[0] ?? 0);
+      return { top: at, bottom: at + h };
+    }), b = boxes[ask];
+    if (b) y = b.top < y ? b.top : b.bottom > y + 600 ? b.bottom - 600 : y;
+    ask = null;
+    y = Math.max(0, Math.min(y, top - 600));
+    return tree;
+  };
+  await d.see(await d.item("rv-a"));
+  for (const id of ["rv-b", "rv-c", "rv-d", "rv-a"]) {
+    for (let i = 0; i < 5; i++) { y += 400; await d.host.advance(60); }
+    await d.see(await d.item(id));
+    assert.equal(y, 0, id);
+    assert.ok(d.textViews().some((n) => srcOf(n) === `${id} 0`), id);
+  }
+});
+
 test("the same item again, or updated, keeps the form and what was picked", async (t) => {
   const d = await open(t);
   d.put("rv-q", { kind: "choice", questions: QS });
