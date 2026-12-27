@@ -3,7 +3,8 @@
 // release() when it closes. Just after the frame the editors that are new get made (a few at a time) and those no longer
 // drawn released. A block whose text or style changed shows its old editor until the new one is made; a new block shows
 // its plain text at the same height. The editor doesn't size itself or say how tall its wrapped text is, so with
-// ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height, and the editor fills it.
+// ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height. The editor would scroll
+// past its last line, so it is made taller than its text, which leaves it nothing to scroll, and the block cuts it off.
 /** @import { Block, ReviewConfig, Theme } from "./types"
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
@@ -26,6 +27,9 @@ export const codeSize = (cfg) => cfg?.ui?.codeSize || Math.round((cfg?.ui?.textS
 const EDITOR_LEFT = 6, EDITOR_RIGHT = 10;
 /** The editor indents a wrapped line's next rows by its leading spaces, up to this many. */
 const MAX_INDENT = 256;
+/** A code editor adds half its own height below its text, and at least 3 rows. This tall (a share of its text's height,
+ *  and in rows) it holds both, with some to spare for rounding, so code never moves up or down in its block. */
+const EDITOR_HEIGHT = "220%", EDITOR_ROWS = 7;
 
 /** The editor's name for a fence's language. @param {string} lang */
 const languageOf = (lang) => ALIASES[lang] ?? (lang || "text");
@@ -134,10 +138,10 @@ export class CodeBlocks {
     if (diff) body = diffText(id, src, t, ranges);
     else {
       state = this.editor(id, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
-      body = div().id(`${id}-text`).w_full().px(3);
-      if (wrap) body.relative().child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()))
-        .when(!!state, (el) => el.child(div().absolute().top(0).bottom(0).left(3).right(3).child(Editor.new(/** @type {EditorState} */ (state)).size_full())));
-      else body.h(lines.length * pitch).child(state ? Editor.new(state).size_full() : plain(lines, size, pitch, font).px(7).text_color(r.ink));
+      body = div().id(`${id}-text`).relative().w_full().px(3).overflow_hidden();
+      if (wrap) body.child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()));
+      else body.h(lines.length * pitch).when(!state, (el) => el.child(plain(lines, size, pitch, font).px(7).text_color(r.ink)));
+      if (state) body.child(div().absolute().top(0).left(3).right(3).h(EDITOR_HEIGHT).min_h(EDITOR_ROWS * pitch).child(Editor.new(state).size_full()));
     }
     const hover = this.hovered === id, done = this.copied === id;
     const copy = pressable(h_flex().id(`${id}-copy`).w(22).h(20).justify_center().items_center().rounded(RADIUS.control - 2)
@@ -214,12 +218,13 @@ const plain = (lines, size, pitch, font) => v_flex().size_full().overflow_hidden
   .children(lines.map((line) => div().flex_none().h(pitch).whitespace_nowrap().child(line.replaceAll("\t", "    "))));
 
 /** The text as the editor wraps it, as tall as that takes: a line's leading spaces stay beside all its rows. Tabs go in as
- *  they are, for the text renderer to size as it does in the editor.
+ *  they are, for the text renderer to size as it does in the editor. The editor never breaks between a quote and an opening
+ *  bracket, but the text renderer may: no-break spaces there stop it.
  *  @param {string[]} lines @param {number} size @param {number} pitch @param {string} font */
 const wrapped = (lines, size, pitch, font) => v_flex().w_full().pl(EDITOR_LEFT).pr(EDITOR_RIGHT).text_size(size).line_height(pitch / size).font_family(font)
   .children(lines.map((line) => {
     const indent = (/^ */.exec(line)?.[0] ?? "").slice(0, MAX_INDENT);
     return h_flex().flex_none().w_full().min_h(pitch).items_start()
       .when(!!indent, (el) => el.child(div().flex_none().whitespace_nowrap().child(indent)))
-      .child(div().flex_1().min_w(0).whitespace_normal().child(line.slice(indent.length)));
+      .child(div().flex_1().min_w(0).whitespace_normal().child(line.slice(indent.length).replace(/(?<=["'“”‘’«»]) +(?=[([{])/g, (s) => "\u00a0".repeat(s.length))));
   }));

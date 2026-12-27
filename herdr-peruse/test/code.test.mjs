@@ -55,6 +55,25 @@ test("each code block gets one read-only editor, in the language its name stands
   assert.equal(r.log.made.length, 2, "redraws reuse them");
 }));
 
+for (const codeWrap of [true, false]) test(`code can't scroll up or down in its block: the editor is cut off, and holds its text and the room it adds (wrap ${codeWrap})`, () =>
+  reviewOf("```js\na\n```\n\n```js\na\nb\n```\n", async (r) => {
+    for (const id of ["b-0-0", "b-0-1"]) {
+      const box = r.copy.get(`${id}-text`), over = box.kids.at(-1), s = over.styles;
+      assert.equal(over.kids[0].tag, "Editor.new");
+      assert.deepEqual([!!box.styles.relative, !!box.styles.overflow_hidden, !!s.absolute, s.top, s.bottom], [true, true, true, [0], undefined]);
+      // gpui-base adds half the editor's height below the text, and at least 3 rows.
+      for (const rows of [1, 2, 3, 4, 10, 1000]) {
+        const tall = Math.max(parseFloat(s.h[0]) / 100 * rows, s.min_h[0] / 21);
+        assert.ok(rows + Math.max(tall / 2, 3) < tall, `${rows} rows in ${tall}`);
+      }
+    }
+  }, { config: { ui: { codeWrap } } }));
+
+test("the copy keeps a quote and an opening bracket together, as the editor does", () => reviewOf('```sh\n  -e "a" (b) "c"  [d] "e" f\n```\n', async (r) => {
+  assert.deepEqual(rowsOf(wrapOf(r.copy).text), [["  ", '-e "a"\u00a0(b) "c"\u00a0\u00a0[d] "e" f']]);
+  assert.equal(r.log.made[0].o.value, '  -e "a" (b) "c"  [d] "e" f');
+}));
+
 test("unwrapped, the height follows the lines, before and after the editor is there", async () => {
   const before = [];
   await reviewOf("```js\na\nb\nc\n```\n", async (r) => {
@@ -75,7 +94,7 @@ test("wrapped, a plain copy that wraps gives the block its height, seen only unt
     assert.deepEqual(before, [[false, undefined]]);
     const { box, text, over } = wrapOf(r.copy);
     assert.deepEqual([box.styles.h, text.styles.h], [undefined, undefined], "no height is worked out");
-    assert.deepEqual([!!text.styles.invisible, !!over.styles.absolute, over.styles.top, over.styles.bottom], [true, true, [0], [0]]);
+    assert.deepEqual([!!text.styles.invisible, !!over.styles.absolute, over.styles.top], [true, true, [0]]);
     assert.equal(over.kids[0].tag, "Editor.new");
     assert.deepEqual(rowsOf(text), [["", "if (a) {"], ["", ""], ["    ", "b"], ["", "\tc  d"], ["", "}"]]);
     for (const line of text.kids) {
@@ -110,6 +129,8 @@ test("copying wrapped code gives the text as written", () => {
 
 test("the Code tab's switch turns wrapping off in its preview, and saves it", () => settingsOf({}, async ({ copy, host, log }) => {
   assert.ok(log.live().every((e) => e.o.soft_wrap));
+  // At the default sizes about 75 columns fit.
+  assert.ok(log.live().some((e) => e.o.value.split("\n").some((l) => l.length > 85)), "a line long enough to wrap");
   await copy.click("st-ui.codeWrap");
   await host.advance(500);
   assert.ok(log.live().length === 2 && log.live().every((e) => !e.o.soft_wrap));

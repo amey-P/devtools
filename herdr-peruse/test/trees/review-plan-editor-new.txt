@@ -293,12 +293,12 @@ v_flex#review bg("#c6141f") relative size_full text_color("#894c8a") track_focus
            "js"
           h_flex#b-0-8-copy active({"top":[1],"opacity":[0.82]}) cursor_pointer hover({"bg":["#dfb595"],"text_color":["#894c8a"]}) items_center justify_center opacity(0) relative rounded(4) w(22) h(20) text_color("#04b321") tooltip("Copy the code") on_click:
            svg flex_none new("mods/peruse/icons/copy.svg") size(12)
-         div#b-0-8-text px(3) relative w_full
+         div#b-0-8-text overflow_hidden px(3) relative w_full
           v_flex font_family("Mono") invisible line_height(1.6153846153846154) pl(6) pr(10) w_full text_color("#894c8a") text_size(13)
            h_flex flex_none items_start min_h(21) w_full
             div flex_1 min_w(0) whitespace_normal
              "const a = 1;"
-          div absolute bottom(0) left(3) right(3) top(0)
+          div absolute left(3) min_h(147) right(3) h("220%") top(0)
            Editor.new new({"value":"fn","set_value":"fn","on":"fn","focus":"fn","blur":"fn","release":"fn"}) size_full
      v_flex pl(32) w_full
    div#row-9 max_w(720) mx_auto opacity(1) pl(12) pr(36) w_full text_size(15) on_size_change: [{"kind":"transition","prop":"opacity","policy":{"duration":220,"easing":"ease-out"}}]
