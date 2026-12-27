@@ -1165,3 +1165,17 @@ test("the acts scenario plays through", async (t) => {
   assert.match(seen["asked, settled"], /Dismiss this plan/);
   assert.match(seen.dismissed, /Dismissed/);
 });
+
+test("A13: a filter that leaves nothing releases the editors of the document that was on show", async (t) => {
+  const made = [];
+  const n = await acting(t, { fill: (host) => review(host, "rv-code", { content: "```js\n1\n```" }), before: () => {
+    const { values } = [.../** @type {any} */ (globalThis).__herdrHosts.values()].at(-1), make = values["gpui-base/EditorState"].new;
+    values["gpui-base/EditorState"].new = (o) => { const e = { released: false }, s = make(o); made.push(e); return new Proxy(s, { get: (x, k) => (k === "release" ? () => { e.released = true; } : x[k]) }); };
+  } });
+  await n.host.advance(600);
+  assert.deepEqual(made.map((e) => e.released), [false]);
+  n.copy.within(() => n.view.setQuery("nothing like it", n.copy.cx));
+  await n.host.advance(600);
+  assert.ok(n.copy.text().includes("No matches"));
+  assert.deepEqual(made.map((e) => e.released), [true]);
+});

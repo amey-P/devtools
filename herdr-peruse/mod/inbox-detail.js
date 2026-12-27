@@ -180,7 +180,8 @@ export class Detail {
     this.away();
     this.watch?.cancel();
     this.watch = null;
-    if (!item) { this.swap(null); cx.notify(); return; }
+    // Nothing may be drawn in its place, which would have released its editors.
+    if (!item) { this.swap(null); this.code.frame(); cx.notify(); return; }
     if (!this.page) this.swap(this.blank(item, "quiet"));
     // A redraw now is one more item gone past: don't build the last one's long tail for it (unless they are down there).
     else if (!(this.scroll.offset().y > 0)) this.page.limit = Math.min(this.page.limit, BLOCKS);
