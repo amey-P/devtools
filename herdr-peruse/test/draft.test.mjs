@@ -10,7 +10,8 @@ import { AGENT, QS, notes, openReader } from "./reader.scenario.js";
 
 const DIR = "data/peruse/rv-a", DRAFT = `${DIR}/draft.json`, KEY = "peruse-term1", FLOAT = { float: true, overlay: "o" };
 const review = (name, o, body) => test(name, async () => {
-  const r = await openReader(o);
+  const r = await openReader(o), v = r.copy.view.reader;
+  if (o.herdr?.readTextFile) { await until(r.host, () => v.status !== "loading"); r.copy.draw(); }
   try { await body(r, r.copy, r.host); } finally { r.host.close(); }
 });
 const draft = (host) => ({ "draft.json": notes(host) });
@@ -85,11 +86,13 @@ for (const [name, bad] of [["isn't JSON", "{ half"], ["isn't a list of notes", '
 
 let refuse = false;
 const reading = { readTextFile: async (path) => { if (refuse && /draft\.json$|notes\.md$/.test(path)) throw new Error("EIO"); return readFile(path, "utf8").catch(() => null); } };
+/** The host doesn't know of the reads these tests stand in for, so its clock can get ahead of them: waits for the outcome. */
+async function until(host, done) { for (const end = performance.now() + 5000; !done() && performance.now() < end;) await host.settle(); }
 const copies = (host) => readdirSync(host.at(DIR)).filter((f) => /^draft-\d+\.json$/.test(f)).map((f) => host.read(`${DIR}/${f}`));
 review("R2-4: a draft that can't be read is copied before anything takes its place", { files: draft, herdr: reading }, async (r, copy, host) => {
   refuse = true;
   const was = host.read(DRAFT);
-  try { await write(copy, "Mine"); await host.advance(20); } finally { refuse = false; }
+  try { await write(copy, "Mine"); await until(host, () => texts(r)?.length === 10); } finally { refuse = false; }
   assert.deepEqual([copies(host), texts(r).length, texts(r).at(-1)], [[was], 10, "Mine"]);
   assert.match(host.did.notes.at(-1).body, /keeps a copy/);
 });
@@ -106,13 +109,13 @@ for (const [name, call, what] of /** @type {[string, string, () => any][]} */ ([
     if (k === "readFile" && !what) { short = true; writeFileSync(path, "x"); }
   };
   refuse = true;
-  try { await write(copy, "Mine"); await host.advance(20); } finally { refuse = false; }
+  try { await write(copy, "Mine"); await until(host, () => host.did.notes.length); } finally { refuse = false; }
   assert.deepEqual([host.read(DRAFT), short], [was, !what]);
   assert.match(host.did.notes.at(-1).body, /Couldn't save your notes: what was saved before can't be read or copied \(EIO\)/);
   assert.ok(!host.did.notes.some((n) => /keeps a copy/.test(n.body)));
   host.state.onFile = null;
   await write(copy, "More");
-  await host.advance(20);
+  await until(host, () => texts(r).at(-1) === "More");
   assert.deepEqual(texts(r).slice(-2), ["Mine", "More"], "the next change brings it along");
 });
 test("R2-4: a draft that can't be read from the start says so without a promise, and new notes are saved", async () => {
@@ -120,9 +123,11 @@ test("R2-4: a draft that can't be read from the start says so without a promise,
   const r = await openReader({ props: FLOAT, files: draft, herdr: reading }), { copy, host } = r;
   try {
     const was = host.read(DRAFT);
+    await until(host, () => copy.view.reader.status === "open");
+    copy.draw();
     assert.deepEqual(host.did.notes.map((n) => n.body), ["What was saved for this review can't be read."]);
     await write(copy, "Mine");
-    await host.advance(20);
+    await until(host, () => host.read(DRAFT) !== was && texts(r));
     assert.deepEqual([texts(r), copies(host)], [["Mine"], [was]]);
   } finally { refuse = false; host.close(); }
 });
@@ -322,6 +327,179 @@ review("A11: nor does Done reading", { req: doc(), props: FLOAT, herdr: commands
   assert.equal(r.read("decision.json"), null);
 });
 
+// ---- round 2: the limits, and what the first round left -----------------------------------------------------------
+
+/** Every write to a path that ends so stays under way until let go. */
+function stuck(host, end) {
+  const go = [];
+  host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith(end) ? new Promise((r) => { go.push(() => r(undefined)); }) : undefined);
+  return () => { host.state.onFile = null; for (const g of go) g(); };
+}
+const body = (host) => host.did.notes.at(-1)?.body ?? "";
+
+review("R2-1: ✕ gives up on a save that never ends, says why and stays; ✕ again closes at once", { props: FLOAT }, async (_r, copy, host) => {
+  stuck(host, "draft.json");
+  await write(copy, "A");
+  await copy.click("pr-close");
+  await host.advance(4900);
+  assert.deepEqual([host.did.closed, host.did.notes], [[], []]);
+  await host.advance(200);
+  assert.deepEqual([host.did.closed, host.did.notes.length], [[], 1]);
+  assert.match(body(host), /Your notes couldn't be saved: it is taking too long\. Close the window again/);
+  await copy.click("pr-close");
+  await host.advance(500);
+  assert.deepEqual(host.did.closed, ["o"]);
+});
+review("R2-1: once the slow save has ended after all, ✕ waits and says it is saved", { props: FLOAT }, async (r, copy, host) => {
+  const go = stuck(host, "draft.json");
+  await write(copy, "A");
+  await copy.click("pr-close");
+  await host.advance(5100);
+  go();
+  await host.advance(50);
+  const again = stuck(host, "draft.json");
+  await write(copy, "B");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual(host.did.closed, []);
+  again();
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, texts(r), host.did.notes.at(-1).title], [["o"], ["A", "B"], "Saved for later"]);
+});
+review("R2-1: a send goes ahead when the save before it never ends", { req: doc(), props: FLOAT }, async (_r, copy, host) => {
+  stuck(host, "draft.json");
+  await write(copy, "A");
+  await copy.click("pr-send");
+  await host.advance(4900);
+  assert.equal(host.did.exec.length, 0);
+  await host.advance(200);
+  assert.deepEqual([host.did.exec.length, copy.view.reader.sending], [1, false]);
+});
+review("R2-1: going wide gives up too, and says why", { props: FLOAT, name: KEY, mounts: () => true }, async (_r, copy, host) => {
+  stuck(host, "draft.json");
+  await write(copy, "A");
+  await copy.click("pr-wide");
+  await host.advance(5100);
+  assert.match(body(host), /your notes couldn't be saved first \(it is taking too long\)/);
+  assert.deepEqual([host.did.opened, copy.view.reader.moving], [[], false]);
+});
+
+/** A setting whose write never ends, and back at the document. */
+async function stuckSetting(copy, host) {
+  await copy.click("pr-settings");
+  await host.advance(500);
+  const go = stuck(host, "config.json");
+  copy.within(() => copy.view.reader.settings.change("window.focus", false));
+  await host.advance(20);
+  await copy.click("pr-settings");
+  await host.advance(20);
+  return go;
+}
+review("R2-1: a setting that never gets saved: ✕ says it is that, and closes when told again", { props: FLOAT }, async (_r, copy, host) => {
+  await stuckSetting(copy, host);
+  await copy.click("pr-close");
+  await host.advance(5100);
+  assert.match(body(host), /^Your settings couldn't be saved: it is taking too long/);
+  assert.deepEqual(host.did.closed, []);
+  await copy.click("pr-close");
+  await host.advance(500);
+  assert.deepEqual(host.did.closed, ["o"]);
+});
+review("R2-1: the same: a decided review still closes, and says so", { props: FLOAT }, async (r, copy, host) => {
+  await stuckSetting(copy, host);
+  await copy.click("pr-approve");
+  await host.advance(7000);
+  assert.deepEqual([r.read("decision.json").decision, host.did.closed], ["approve", ["o"]]);
+  assert.match(body(host), /^Your settings couldn't be saved/);
+});
+review("R2-1: the same: the settings open again, and say what is missing", { props: FLOAT }, async (_r, copy, host) => {
+  await stuckSetting(copy, host);
+  await copy.click("pr-settings");
+  await host.advance(4900);
+  assert.equal(copy.view.reader.settings.loaded, false);
+  await host.advance(200);
+  assert.equal(copy.view.reader.settings.loaded, true);
+  assert.match(body(host), /An earlier change isn't saved yet/);
+});
+test("R2-1: the settings' own window says why and stays; closing again goes", async () => {
+  const { host, copy } = await openReader({ req: null, props: { settings: true, ...FLOAT } });
+  try {
+    stuck(host, "config.json");
+    const win = copy.view.settingsWindow;
+    copy.within(() => { win.change("window.focus", false); win.close(); });
+    await host.advance(5100);
+    assert.deepEqual([host.did.closed, win.leaving], [[], false]);
+    assert.match(body(host), /Not saved: it is taking too long/);
+    copy.within(() => win.close());
+    await host.advance(500);
+    assert.deepEqual(host.did.closed, ["o"]);
+  } finally { host.close(); }
+});
+
+const SENDING = { req: doc(), props: FLOAT, files: draft, herdr: { exec: () => new Promise((r) => { sent = () => r({ code: 0, stdout: "", stderr: "" }); }) } };
+review("R2-2: an unchanged note that was sent while its editor was open doesn't come back", SENDING, async (r, copy, host) => {
+  await copy.click("pr-send");
+  await copy.click("note-n6");
+  sent();
+  await host.advance(50);
+  await copy.click("pr-e-save");
+  await host.advance(20);
+  assert.deepEqual(texts(r), []);
+});
+for (const [text, left] of /** @type {[string | null, string[]][]} */ ([[null, []], ["Slower", ["Slower"]]]))
+  review(`R2-2: a note deleted in another window, ${text ? "changed" : "only opened"} here, ${text ? "is kept" : "stays deleted"}`, { props: FLOAT, files: draft }, async (r, copy, host) => {
+    await copy.click("note-n6");
+    host.write(DRAFT, []);
+    await host.advance(50);
+    if (text) copy.view.reader.editing.state.set_value(text);
+    await copy.click("pr-close");
+    await host.advance(1000);
+    assert.deepEqual([texts(r), host.did.closed], [left, ["o"]]);
+  });
+
+review("R2-3: ✕ wins over a wide window that still waits for a save", { props: FLOAT, name: KEY, mounts: () => true }, async (_r, copy, host) => {
+  const go = stuck(host, "draft.json");
+  await write(copy, "A");
+  await copy.click("pr-wide");
+  await copy.click("pr-close");
+  go();
+  await host.advance(1000);
+  assert.deepEqual([host.did.opened, host.did.closed], [[], ["o"]]);
+});
+
+review("R2-5: ✕ during a send waits for it, and for its record", SENDING, async (r, copy, host) => {
+  await copy.click("pr-send");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual(host.did.closed, []);
+  const go = stuck(host, "sent.json");
+  sent();
+  await host.advance(1000);
+  assert.deepEqual(host.did.closed, []);
+  go();
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, texts(r), r.read("sent.json").count], [["o"], [], 9]);
+});
+review("R2-5: ✕ gives up on a send that takes too long, and closes when told again", SENDING, async (_r, copy, host) => {
+  await copy.click("pr-send");
+  await copy.click("pr-close");
+  await host.advance(5100);
+  assert.deepEqual([host.did.closed, host.did.notes.at(-1).title], [[], "Still sending"]);
+  await copy.click("pr-close");
+  await host.advance(500);
+  assert.deepEqual(host.did.closed, ["o"]);
+});
+review("R2-5: ✕ waits for notes saved beside the file too", { req: doc({ target: null }), agents: [], files: draft, props: FLOAT }, async (r, copy, host) => {
+  const go = stuck(host, ".notes.md");
+  await copy.click("pr-send");
+  await copy.click("pr-close");
+  await host.advance(1000);
+  assert.deepEqual(host.did.closed, []);
+  go();
+  await host.advance(1000);
+  assert.deepEqual([host.did.closed, texts(r), r.read("sent.json").count], [["o"], [], 9]);
+});
+
 review("R2-6: after a save that failed, a split that Herdr closes still saves the notes", {}, async (r, copy, host) => {
   failing(host, "draft.json");
   await write(copy, "A");
@@ -334,4 +512,19 @@ review("R2-7: over a draft that isn't one, a split that Herdr closes keeps the n
   await begin(copy, "Half a no");
   await copy.within(() => copy.view.close()); // Herdr waits a moment for what close() awaits
   assert.deepEqual([texts(r), copies(host)], [["Half a no"], ["{ half"]]);
+});
+
+let looks = 0;
+const counting = { readTextFile: (path) => { if (path.endsWith("draft.json")) looks++; return readFile(path, "utf8").catch(() => null); } };
+review("R2-8: typing in a form that another window changed doesn't pile up looks at the draft", { ...CHOICE, herdr: counting }, async (r, copy, host) => {
+  const f = copy.view.reader.choice;
+  f.typing = true;
+  host.write(DRAFT, { choice: { picks: [[1], []], other: ["", ""], otherOn: [false, false], notes: ["", ""], unclear: ["", ""] } });
+  for (let i = 1; i <= 20; i++) { copy.within(() => { f.notes[1] = "x".repeat(i); f.onChange(); }); await host.advance(20); }
+  looks = 0;
+  await host.advance(2000);
+  assert.ok(looks <= 5, `${looks} looks in 2 s`);
+  f.typing = false;
+  for (let i = 0; i < 10 && copy.view.reader.choice === f; i++) { await host.advance(500); await until(host, () => copy.view.reader.choice !== f); }
+  assert.deepEqual([copy.view.reader.choice.picks.map((p) => [...p]), picks(r)], [[[1], []], [[1], []]]);
 });

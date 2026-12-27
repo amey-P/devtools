@@ -42,7 +42,7 @@ import { approve, clarify, deny, done, send, submitChoice } from "./finish.js";
 import { mergeDraft } from "./quick.js";
 import { Settings } from "./settings.js";
 import { openInboxAction, recordOwnPane, spool, writeMeta } from "./spool.js";
-import { agentNameOf, base, readJson, store } from "./util.js";
+import { LATE, agentNameOf, base, readJson, soon, store } from "./util.js";
 import { refreshStatus, watch } from "./watch.js";
 import { QUIET_MS, fills, reopen, settle, takeUp, widen } from "./wide.js";
 
@@ -104,6 +104,8 @@ export class Reader {
     this.lastSent = null;      // {at, md, to} after a send-mode send
     this.newer = false;        // reply: a newer reply arrived while annotating
     this.sending = false;
+    /** The last round of notes going out: settles once it is over and recorded. @type {Promise<unknown> | null} */
+    this.round = null;
     this.req = null;
     this.error = null;
     /** @type {Block[]} */
@@ -122,7 +124,7 @@ export class Reader {
     this.anns = [];
     this.status = "loading";   // loading | open | sent | cancelled
     this.sent = null;          // the decision this pane wrote or found
-    this.editing = null;       // {ann: id | null, block, type, quote, state}
+    this.editing = null;       // {ann: id | null, block, type, quote, state, from: the text it opened with}
     /** @type {number} */
     this.hovered = -1;         // the block under the pointer (reader-view.js); its toolbar sits inside it
     this.selected = null;      // annotation id picked in the sidebar
@@ -137,7 +139,7 @@ export class Reader {
     /** Writes the notes, or the form (load() makes it). @type {ReturnType<typeof draftWriter<any>> | null} */
     this.draft = null;
     this.config = configWriter(); // the settings' writes, which may outlast a visit to them
-    this.leaves = null;        // ✕ was pressed: "saving", then "unsaved" if that failed
+    this.leaves = null;        // ✕ was pressed: "saving", then "unsaved" if that failed or "late" while it still goes on
     this.pageAsk = 0;          // the last navigation, or edit: a page that was still being read then isn't shown
     this.sz = scaler(null);    // text size, scaled by the ui.textSize setting
     this.settings = null;      // the settings screen, while it's shown in place of the document
@@ -190,11 +192,14 @@ export class Reader {
    *  for when it goes is cancelled. */
   closeWindow() {
     if (!this.floating || this.closing) return;
-    const done = this.settings ? this.settings.flush() : this.config.idle();
+    const acx = this.appear?.acx, flushed = (this.settings ? this.settings.flush() : this.config.idle()).then(() => false);
+    const done = this.leaves === "late" ? Promise.resolve(false) : soon(acx, flushed, () => true);
     if (this.settings) this.settings.closing = true; // it can't show a failure any more
     this.closing = true;
-    const go = () => { done.then(() => closeOverlay(this.overlay)); };
-    const acx = this.appear?.acx;
+    const go = () => { done.then((late) => {
+      if (late) notify({ title: "Not saved", body: `Your settings couldn't be saved: ${LATE}.`, level: "error" });
+      closeOverlay(this.overlay);
+    }); };
     try {
       if (!acx) throw 0;
       this.leaving = true;
@@ -203,10 +208,22 @@ export class Reader {
     } catch { go(); }
   }
 
-  /** Once the notes and the settings are on disk: null, or why the notes aren't. @returns {Promise<string | null>} */
-  async saved() {
-    const [why] = await Promise.all([this.status === "open" ? this.draft.saved() : null, this.config.idle()]);
-    return why;
+  /** Once a send is over and the notes and the settings are on disk: null, or what isn't and why. `late`: it still goes
+   *  on, until this settles. @returns {Promise<{ what: "send" | "notes" | "settings", why: string, late?: Promise<unknown> } | null>} */
+  saved() {
+    /** @type {"send" | "notes" | "settings"} */
+    let what = this.sending ? "send" : "notes";
+    const settings = this.settings ? this.settings.flush() : this.config.idle();
+    const all = (async () => {
+      if (this.round) await this.round; // it takes what it sent off the notes
+      what = "notes";
+      const why = this.status === "open" ? await this.draft.saved() : null;
+      if (why) return { what, why };
+      what = "settings";
+      await settings;
+      return null;
+    })();
+    return soon(this.appear.acx, all, () => ({ what, why: LATE, late: all }));
   }
 
   /** After a decision, a floating window shows the result for a moment, then goes.
@@ -244,16 +261,20 @@ export class Reader {
   later(cx) {
     if (this.leaves === "saving" || this.closing) return;
     if (this.editing) this.saveEdit(cx);
+    if (this.leaves === "late") { this.closeWindow(); return; }
     const again = this.leaves === "unsaved";
     this.leaves = "saving";
     cx.spawn(async () => {
-      const why = await this.saved();
-      this.leaves = why ? "unsaved" : null;
-      if (why && !again) {
-        notify({ title: "Not saved", body: `Your notes couldn't be saved: ${why}. Close the window again to leave without them.`, level: "error" });
+      const left = await this.saved();
+      this.leaves = left?.late ? "late" : left ? "unsaved" : null;
+      left?.late?.then(() => { if (this.leaves === "late") this.leaves = null; });
+      if (left && !again) {
+        if (left.what === "send") notify({ title: "Still sending", body: "Your notes are still being sent. Close the window again to leave without waiting.", level: "warning" });
+        else notify({ title: "Not saved", body: `Your ${left.what} couldn't be saved: ${left.why}. Close the window again to leave without them.`, level: "error" });
+        this.appear.acx?.notify();
         return;
       }
-      if (!why && this.status === "open" && this.id && !store.get("later-told")) {
+      if (!left && this.status === "open" && this.id && !store.get("later-told")) {
         store.set("later-told", "1");
         const waits = this.mode === "decision" ? `${this.agentName} keeps waiting. ` : "";
         notify({ title: "Saved for later", body: `${waits}Find it in the review inbox (ctrl-shift-i).`,
@@ -504,6 +525,7 @@ export class Reader {
   /** The form is saved over what the inbox or the notch saved meanwhile, and shows it. */
   formWriter() {
     const qs = this.req.questions ?? [];
+    let waits = false; // to look again
     return draftWriter(this.dir, {
       value: () => this.choice.toDraftCopy(), format: (choice) => JSON.stringify({ choice }),
       merge: (base, mine, theirs) => mergeDraft(qs, base, mine, theirs),
@@ -512,7 +534,10 @@ export class Reader {
         const was = this.choice, { acx } = this.appear;
         if (this.status !== "open") return false;
         // Not under a field that has the keyboard.
-        if (was.typing) { acx?.timer.after(500, () => { this.draft.look(); }); return false; }
+        if (was.typing) {
+          if (acx && !waits) { waits = true; acx.timer.after(500, () => { waits = false; this.draft.look(); }); }
+          return false;
+        }
         this.choice = this.newChoice(next);
         Object.assign(this.choice, { fq: was.fq, fo: was.fo, compare: was.compare });
         was.release();
@@ -568,7 +593,7 @@ export class Reader {
     // The textarea's own bindings take ⌘Enter before our key handler sees it: it arrives as a submit.
     state.on("submit", (e, cx) => { if (e?.secondary) { this.lastKey = Date.now(); this.saveEdit(cx); } });
     // A note keeps the page it was made on; a new one belongs to the shown page (no file on the main page).
-    this.editing = { ann: ann?.id ?? null, block, type, quote: ann?.quote ?? b?.src ?? null, state, seq: ++this.editSeq, file: ann ? ann.file : (this.hopFile ?? undefined) };
+    this.editing = { ann: ann?.id ?? null, block, type, quote: ann?.quote ?? b?.src ?? null, state, from: value, seq: ++this.editSeq, file: ann ? ann.file : (this.hopFile ?? undefined) };
     this.selected = ann?.id ?? null;
     this.approveMenu = false;
     // Scroll in two steps (requests after this event's page changes, so they win): first the block, so you see what you
@@ -598,7 +623,7 @@ export class Reader {
     if (!saysSomething(e, text)) return;
     const was = this.anns.find((a) => a.id === e.ann);
     if (was) { if (text !== was.text || e.quote !== (was.quote ?? null)) this.anns = editNote(this.anns, e.ann, { text, quote: e.quote, edited: Date.now() }); }
-    else { // a new one, or one that was sent or deleted elsewhere while it was being changed
+    else if (e.ann === null || text !== e.from) { // a new one, or one that was changed here and sent or deleted elsewhere meanwhile
       const id = this.selected = `n${++this.seq}`;
       this.anns = addNote(this.anns, { id, block: e.block, type: e.type, quote: e.quote, text, created: Date.now(), file: e.file });
     }
@@ -686,7 +711,7 @@ export class Reader {
   // ---- wide ----------------------------------------------------------------------
 
   /** Whether it can be switched at all: not a decision form, and not a floating window about to go. */
-  get canWiden() { return this.status !== "loading" && !this.choice && !this.settings && !this.closing && (this.status === "open" || !this.floating); }
+  get canWiden() { return this.status !== "loading" && !this.choice && !this.settings && !this.closing && this.leaves !== "saving" && (this.status === "open" || !this.floating); }
   /** Why it can't be switched just now; null when it can. @returns {string | null} */
   get wideWaits() { return this.editing ? "Save or cancel the note first" : this.sending ? "Wait until your notes are sent"
     : fills(this) ? "The text already fills this pane" : null; }

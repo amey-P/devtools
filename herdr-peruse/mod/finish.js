@@ -8,7 +8,7 @@ import { agents, exec, home, notify, readTextFile, writeTextFile } from "herdr";
 import { toMarkdown } from "./feedback.js";
 import { notesFraming } from "./framing.js";
 import { unsent } from "./notes.js";
-import { base } from "./util.js";
+import { base, soon } from "./util.js";
 import { refreshStatus } from "./watch.js";
 
 /** Writes decision.json and starts the floating window's goodbye. Callers: the decision buttons,
@@ -65,21 +65,23 @@ export function send(v, cx) {
 function round(v, cx, what, deliver) {
   v.sending = true;
   cx.notify();
-  cx.spawn(async (cx) => {
-    // First, with what another window wrote. Should it fail, sending is still the best that can happen to the notes.
-    await v.draft.save();
+  v.round = new Promise((over) => cx.spawn(async (cx) => {
+    // First, with what another window wrote. Should it fail, or take too long, sending is still the best that can happen to the notes.
+    await soon(v.appear.acx, v.draft.save(), () => {});
     const notes = v.anns, md = v.feedback;
+    /** @type {Promise<void> | undefined} */
+    let record;
     try {
       if (!notes.length) return;
       const where = await deliver(md);
       v.lastSent = /** @type {SentRecord} */ ({ at: Date.now(), md, count: notes.length, ...where });
-      fs.writeFile(`${v.dir}/sent.json`, JSON.stringify(v.lastSent)).catch(() => {});
+      record = fs.writeFile(`${v.dir}/sent.json`, JSON.stringify(v.lastSent)).catch(() => {});
       v.anns = unsent(v.anns, notes);
       if (!v.anns.some((a) => a.id === v.selected)) v.selected = null;
       v.draft.save();
     } catch (e) { notify({ title: "Peruse", body: `Could not ${what}: ${e?.message ?? e}`, level: "error" }); }
-    finally { v.sending = false; cx.notify(); }
-  });
+    finally { v.sending = false; cx.notify(); Promise.resolve(record).then(over); }
+  }));
 }
 
 /** How often adding to the notes file starts over because the file changed under it. */

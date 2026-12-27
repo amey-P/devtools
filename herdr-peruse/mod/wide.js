@@ -51,8 +51,8 @@ export function fills(v) { return !v.floating && !v.wide && v.docWidth > 0 && v.
  *  @param {Reader} v @returns {Promise<boolean>} */
 export async function reopen(v) {
   // The next window reads the notes and the settings from disk, so they must be there first.
-  const why = await v.saved();
-  if (why) throw new Error(`your notes couldn't be saved first (${why})`);
+  const left = await v.saved();
+  if (left) throw new Error(`your ${left.what} couldn't be saved first (${left.why})`);
   if (!v.canWiden || v.wideWaits) return false;
   const from = carried(v), at = { pane: v.pane, tab: v.tab };
   v.replaced = true; // Herdr may close this one before the call returns

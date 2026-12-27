@@ -1,5 +1,6 @@
 // Small helpers every Peruse window uses: names, short texts, JSON files, remembered choices.
-/** @import { ReviewRequest } from "./types" */
+/** @import { ReviewRequest } from "./types"
+ *  @import { AsyncContext } from "gpui-kit" */
 import * as fs from "fs/promises";
 
 /** Display names by agent app. Looked up with any app name, so a miss is undefined. @type {Record<string, string | undefined>} */
@@ -19,6 +20,14 @@ export const clip = (s, n) => { const o = s.replace(/\s+/g, " ").trim(); return 
 /** Parses the JSON file at `p` (any JSON value); null when it can't be read or parsed.
  *  @param {string} p @returns {Promise<any | null>} */
 export const readJson = async (p) => { try { return JSON.parse(await fs.readFile(p, "utf8")); } catch { return null; } };
+/** How long a window waits for a save or a send before it goes on without. */
+const PATIENCE = 5000;
+/** What `p` gives, or `late()` when that takes too long: a call that never settles must not hold a window for good.
+ *  @template T, L @param {AsyncContext | null} acx its window's (null: no clock yet, so no limit) @param {Promise<T>} p @param {() => L} late
+ *  @returns {Promise<T | L>} */
+export const soon = (acx, p, late) => (acx ? Promise.race([p, new Promise((r) => { acx.timer.after(PATIENCE, () => r(late())); })]) : p);
+/** Why, then. */
+export const LATE = "it is taking too long";
 /** @param {number} n @param {string} w @returns {string} */
 export const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 /** Rough age of a timestamp, for labels ("3h").

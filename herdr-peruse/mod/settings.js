@@ -14,6 +14,7 @@ import { configDefaults, configPath, configWriter, readConfig, readConfigForWrit
 import { btn, stopPress, pressable, Appear, fadeIn, floatIn, motionNow, field, segmented, optionList, toggle, stepper, select, settingRow, card, section } from "./kit.js";
 import { SOFT, EXIT, SPRING_SNAPPY } from "./motion.js";
 import { roles, TYPE, RADIUS } from "./tokens.js";
+import { LATE, soon } from "./util.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
  *  @import { Field, Tab } from "./settings-spec.js"
@@ -54,6 +55,7 @@ export class Settings {
     this.loaded = false;
     this.released = false;
     this.closing = false;
+    this.late = false;    // closing gave up on a save that still goes on: closing again doesn't wait
     this.leaving = false; // a floating settings window fading out before it closes
     /** @type {AsyncContext | null} */
     this.acx = null;
@@ -98,7 +100,9 @@ export class Settings {
     cx.spawn(async (cx) => {
       this.acx = cx;
       this.defaults = await configDefaults();
-      await this.writer.idle(); // an earlier visit's saves
+      // An earlier visit's saves.
+      if (await soon(cx, this.writer.idle().then(() => false), () => true) && !this.released)
+        notify({ title: "Review settings", body: `An earlier change isn't saved yet: ${LATE}. It may not show here.`, level: "warning" });
       this.saved = await readConfig();
       try { await readConfigForWrite(); } catch (e) { this.broken = e?.message ?? String(e); }
       try { this.allFonts = [...new Set(fonts())].sort((a, b) => a.localeCompare(b)); } catch {}
@@ -289,17 +293,25 @@ export class Settings {
     if (this.onClose) { this.flush(); this.onClose(); return; }
     if (!this.overlay) return;
     const overlay = this.overlay;
-    const done = this.flush();
+    const acx = this.appear.acx, flushed = this.flush().then(() => false);
     this.closing = true;
-    const go = () => { done.then(() => { this.release(); closeOverlay(overlay); }); };
-    // Fade out first (the fields stay alive until the window is gone).
-    const acx = this.appear.acx;
-    try {
-      if (!acx) throw 0;
-      this.leaving = true;
-      acx.notify();
-      acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
-    } catch { go(); }
+    const go = () => { this.release(); closeOverlay(overlay); };
+    (this.late ? Promise.resolve(false) : soon(acx, flushed, () => true)).then((late) => {
+      if (late) {
+        this.closing = false;
+        this.late = true;
+        flushed.then(() => { this.late = false; });
+        notify({ title: "Review settings", body: `Not saved: ${LATE}. Close the window again to leave without saving.`, level: "error" });
+        return;
+      }
+      // Fade out first (the fields stay alive until the window is gone).
+      try {
+        if (!acx) throw 0;
+        this.leaving = true;
+        acx.notify();
+        acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
+      } catch { go(); }
+    });
   }
 
   /** @param {KeyEvent} e @param {Context} cx */

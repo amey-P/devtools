@@ -22,7 +22,7 @@ export default [
   ["no window is ever put off", "closed any other way", ["reader.js", "if (!this.replaced && this.status", "if (false && this.status"]],
   ["a failed reopen sticks", "goes on", ["reader.js", "      this.moving = this.replaced = false;\n", ""]],
   ["a failed reopen loses where it is", "opens nothing", ["spool.js", 'if (overlay !== "") await', "await"]],
-  ["the notes may be late", "on disk before", ["wide.js", "const why = await v.saved();", "const why = null;"]],
+  ["the notes may be late", "on disk before", ["wide.js", "const left = await v.saved();", "const left = null;"]],
   ["a changed file moves the place", "a file: same window", ["wide.js", "v.blocks.findIndex((b) => b.src === spot.src)", "spot.row"]],
   ["the screen is read again", "from the screen", ["reader.js", "if (asShown) this.error = null;\n    else if", "if"]],
   ["only the old window records the new one", "records itself", ["reader.js", "if (this.from && this.id) await writeMeta(this.id, { overlay: this.overlay, pane: null });", ""]],
