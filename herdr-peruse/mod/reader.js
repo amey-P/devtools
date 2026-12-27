@@ -653,15 +653,11 @@ export class Reader {
   useCopied(cx) {
     const e = this.editing;
     if (!e || e.block === null) return;
-    cx.spawn(async (cx) => {
-      let text = "";
-      try { text = (await exec("pbpaste", [])).stdout.trim(); } catch {}
-      const b = this.blocks[e.block];
-      if (!text) notify({ title: "Peruse", body: "The clipboard is empty: select part of the block, ⌘C, then try again.", level: "info" });
-      else if (!holds(b, text)) notify({ title: "Peruse", body: "The copied text isn't in this block.", level: "warning" });
-      else { e.quote = text; if (e.type === "replace" && e.state.value() === (b?.src ?? "")) e.state.set_value(text); }
-      cx.notify();
-    });
+    const text = (cx.read_from_clipboard() ?? "").trim(), b = this.blocks[e.block];
+    if (!text) notify({ title: "Peruse", body: "The clipboard is empty: select part of the block, ⌘C, then try again.", level: "info" });
+    else if (!holds(b, text)) notify({ title: "Peruse", body: "The copied text isn't in this block.", level: "warning" });
+    else { e.quote = text; if (e.type === "replace" && e.state.value() === (b?.src ?? "")) e.state.set_value(text); }
+    cx.notify();
   }
 
   /** A click on option `label` of the ```choice block `i`.

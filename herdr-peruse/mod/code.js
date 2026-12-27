@@ -7,7 +7,7 @@
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { exec, settings } from "herdr";
+import { settings } from "herdr";
 import { icon, pressable, tint } from "./kit.js";
 import { ALIASES, diffSource, fence, linePitch, syntaxFor } from "./syntax.js";
 import { FILL_HOVER, RADIUS, TYPE, roles } from "./tokens.js";
@@ -176,12 +176,10 @@ export class CodeBlocks {
 
   /** @param {string} id @param {string} text @param {Context} cx */
   copy(id, text, cx) {
-    cx.spawn(async (cx) => {
-      try { await exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text]); } catch { return; }
-      this.copied = id;
-      cx.notify();
-      cx.timer.after(TICK_MS, (cx) => { if (this.copied === id) { this.copied = null; cx.notify(); } });
-    });
+    cx.write_to_clipboard(text);
+    this.copied = id;
+    cx.notify();
+    cx.timer.after(TICK_MS, (cx) => { if (this.copied === id) { this.copied = null; cx.notify(); } });
   }
 }
 

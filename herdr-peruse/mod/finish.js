@@ -173,14 +173,10 @@ export function dismiss(v, cx) {
 }
 
 /** @param {Reader} v @param {Context} cx */
-export function copyFeedback(v, cx) { const md = v.feedback; if (md) copy(v, md, "Feedback copied.", cx); }
+export function copyFeedback(v, cx) { const md = v.feedback; if (md) copy(md, "Feedback copied.", cx); }
 
-/** Puts `text` on the clipboard and says so. @param {Reader} v @param {string} text @param {string} says @param {Context} cx */
-export function copy(v, text, says, cx) {
-  cx.spawn(async () => {
-    const tmp = `${v.dir}/.clip.md`;
-    await fs.writeFile(tmp, text);
-    await exec("sh", ["-c", 'pbcopy < "$1"', "sh", tmp]);
-    notify({ title: "Peruse", body: says, level: "success", timeout: 2000 });
-  });
+/** Puts `text` on the clipboard and says so. @param {string} text @param {string} says @param {Context} cx */
+export function copy(text, says, cx) {
+  cx.write_to_clipboard(text);
+  notify({ title: "Peruse", body: says, level: "success", timeout: 2000 });
 }

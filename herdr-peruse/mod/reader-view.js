@@ -366,7 +366,7 @@ function renderSent(v, t) {
     : v.liveFile ? "This file reloads when it changes: annotate it again for another round." : "Add more notes for another round.";
   return fadeIn(outcomeCard(o, t, { sz: v.sz }), v.appear.is(`sent-${s.at}`), 6, SOFT)
     .child(btn("pr-sent-copy", t, { ic: "copy", tooltip: s.savedTo ? "Copy what was saved" : "Copy what was sent",
-      onClick: (cx) => copy(v, s.md ?? "", "Copied what was sent.", cx) }));
+      onClick: (cx) => copy(s.md ?? "", "Copied what was sent.", cx) }));
 }
 
 /** @param {Reader} v @param {Theme} t @returns {Element} */
