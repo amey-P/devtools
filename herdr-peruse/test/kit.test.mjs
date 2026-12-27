@@ -60,7 +60,7 @@ const controls = (got) => (kit, t, view) => {
     .child(kit.optionList("list", t, { value: "a", onPick: say("list"),
       items: [{ key: "a", label: "First" }, { key: "b", label: "Second", description: "The other one" }] }))
     .child(kit.toggle("tog", t, { on: false, onToggle: say("toggle") }))
-    .child(kit.stepper("step", t, { value: 0, min: 9, max: 24, unit: "px", onChange: say("step") }))
+    .child(kit.stepper("step", t, { value: 0, min: 9, max: 24, unit: "px", from: 13, onChange: say("step") }))
     .child(kit.select("sel", t, { value: "", open: true, appear: view.appear, search: view.query,
       onToggle: say("open"), onPick: say("select"), items: [{ key: "", label: "Theme default" }, { key: "mono", label: "Mono", font: "Mono" }] }))
     .child(kit.menuRow("menu", t, { ic: "check", label: "Approve", description: "With notes", kbd: "⌘↵", onClick: () => got.push(["menu"]) }));
@@ -87,8 +87,8 @@ test("picking calls back once", async () => {
 test("stepper: the button that would leave the range does nothing", async () => {
   const got = [];
   const draw = (kit, t) => kit.card("all", t)
-    .child(kit.stepper("low", t, { value: 9, min: 9, max: 24, onChange: (n) => got.push(n) }))
-    .child(kit.stepper("high", t, { value: 24, min: 9, max: 24, onChange: (n) => got.push(n) }));
+    .child(kit.stepper("low", t, { value: 9, min: 9, max: 24, from: 13, onChange: (n) => got.push(n) }))
+    .child(kit.stepper("high", t, { value: 24, min: 9, max: 24, from: 13, onChange: (n) => got.push(n) }));
   await board(draw, async (copy) => {
     await copy.click("low-dn", { inert: true });
     await copy.click("high-up", { inert: true });

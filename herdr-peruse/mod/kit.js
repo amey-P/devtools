@@ -290,15 +290,12 @@ export function toggle(id, t, { on, onToggle }) {
   return h_flex().flex_none().h(30).items_center().child(track);
 }
 
-/** Where stepping from "Default" starts unless told (`from`): the text size in effect then. */
-const STEP_FROM = 13;
-
-/** Minus, the value, plus. A value of 0 means "Default".
+/** Minus, the value, plus. A value of 0 means "Default", and stepping from it starts at `from`, the value in effect then.
  *  @param {string} id @param {Theme} t
  *  @param {{ value: number, min: number, max: number, onChange: (value: number, cx: Context) => void,
- *    unit?: string, from?: number }} o
+ *    unit?: string, from: number }} o
  *  @returns {Element} */
-export function stepper(id, t, { value, min, max, onChange, unit = "", from = STEP_FROM }) {
+export function stepper(id, t, { value, min, max, onChange, unit = "", from }) {
   /** @param {number} d @returns {(cx: Context) => void} */
   const step = (d) => (cx) => onChange(Math.min(max, Math.max(min, (value || from) + d)), cx);
   return h_flex().id(id).flex_none().h(30).gap(4).items_center()

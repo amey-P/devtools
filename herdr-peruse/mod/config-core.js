@@ -32,6 +32,8 @@ const RULES = {
   "window.arrive": [oneOf(ARRIVALS), `one of ${ARRIVALS.join(", ")}`],
   "window.width": [size, "px (200 or more) or a share of the window (0 to 1)"],
   "window.height": [size, "px (200 or more) or a share of the window (0 to 1)"],
+  "ui.font": [(v) => typeof v === "string", "the name of one font"],
+  "ui.codeFont": [(v) => typeof v === "string", "the name of one font"],
   "ui.textSize": [(n) => n === 0 || (n >= 9 && n <= 24), "0 (the theme's size) or between 9 and 24"],
   "ui.contentWidth": [between(400, 4000), "between 400 and 4000"],
   "ui.sidebarWidth": [between(200, 800), "between 200 and 800"],

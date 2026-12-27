@@ -41,7 +41,8 @@ Documents, plans and decisions open as a **floating window** by default. Drag it
 - **When a review arrives → Open here, pill elsewhere** (`window.arrive auto`, the default): on the workspace you're
   on, the review opens quietly where `window.place` says, without taking the keyboard; a split or tab opens beside
   the agent and gives focus back to you. On another workspace only a small **notch** drops from the top edge of the
-  window; no space switch happens, and switching to that workspace later opens nothing.
+  window; no space switch happens. Once you switch to that workspace yourself, the review opens there just as quietly
+  (unless you are answering it in the notch).
 - **Show a pill** (`pill`): always wait on the notch. It is a near-black tab flush with the top edge, whatever your
   theme; only its status dot takes the theme's accent, and it pulses three times, then holds still. With one review
   waiting, **click** it (or press **ctrl-shift-r**) to go to the review: its space, tab and terminal pane, and the

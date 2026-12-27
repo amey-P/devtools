@@ -411,3 +411,32 @@ test("A12: leaving the settings releases every field, also one that a longer tex
     assert.deepEqual([[...left.values()], freed], [[], 1]);
   } finally { host.close(); }
 });
+
+test("A16: the first + on the text size makes it larger than it reads now", () =>
+  open({}, async ({ host, copy, file }) => {
+    await copy.click("st-tabs-ui");
+    await copy.click("st-ui.textSize-up");
+    await settle(host);
+    assert.equal(file().ui.textSize, 16);
+  }));
+
+test("A17: what is said about auto is what happens: switching to a review's workspace opens it", () => {
+  const schema = readFileSync(`${MOD}/config.schema.json`, "utf8"), readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
+  const auto = FIELDS.find((f) => f.path === "window.arrive").options.find((o) => o.value === "auto").description;
+  for (const text of [schema, readme, auto]) {
+    assert.doesNotMatch(text, /later opens nothing|later never opens/);
+    assert.match(text, /once you switch to/i);
+  }
+});
+
+test("A18: a font is one name, for the schema and when it is read; a port is a whole number for both", () => {
+  const { ui, web } = JSON.parse(readFileSync(`${MOD}/config.schema.json`, "utf8")).properties;
+  for (const key of ["font", "codeFont"]) {
+    assert.equal(ui.properties[key].type, "string");
+    assert.ok(core.problem(DEFAULTS, `ui.${key}`, ["AA", "BB"]));
+    assert.equal(core.problem(DEFAULTS, `ui.${key}`, "AA"), null);
+    assert.equal(core.merge(DEFAULTS, { ui: { [key]: ["AA", "BB"] } }).ui[key], "");
+  }
+  assert.equal(web.properties.port.type, "integer");
+  assert.ok(core.problem(DEFAULTS, "web.port", 1234.5));
+});

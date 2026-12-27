@@ -457,8 +457,8 @@ export class Settings {
     if (f.control === "options") return optionList(id, t, { items: items(), value, onPick: pick });
     if (f.control === "stepper") {
       const [min, max] = /** @type {[number, number]} */ (f.range);
-      // "+" from the default starts at the size in effect, which for code follows the text.
-      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : undefined });
+      // "+" from the default starts at the size in effect, which for code follows the text's.
+      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : TYPE.read });
     }
     if (f.control === "font") return this.fontPicker(t, path);
     return field(id, t, { state: this.inputs[path], width: 120, unit: f.unit, invalid: !!this.errors[path] });

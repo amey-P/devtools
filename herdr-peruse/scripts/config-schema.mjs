@@ -36,7 +36,7 @@ const DESC = {
   "window.width": "Floating window width: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.height": "Floating window height: px (200 or more), or a share of the Herdr window (0 to 1).",
   "window.focus": "The review takes the keyboard when it opens.",
-  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
+  "window.arrive": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window, and opens the same quiet way once you switch to that workspace (unless you are answering it in the pill) · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. With pill, open and inbox, switching workspaces never opens a waiting review.",
   ui: "How the review and the inbox look.",
   "ui.font": "Font family for the review and inbox (\"\" = the theme's). Code blocks have their own, ui.codeFont.",
   "ui.textSize": "Document text size in px (0 = the theme's). Notes and the sidebar scale with it.",
@@ -89,7 +89,7 @@ function node(v, path) {
   } else if (typeof v === "string" && (ENUMS[path] || path.startsWith("ui."))) s = { type: "string" };
   else if (typeof v === "string" || Array.isArray(v)) s = { ...text };
   else if (path === "window.width" || path === "window.height") s = { ...size };
-  else s = { type: typeof v, ...(RANGES[path] ?? {}) };
+  else s = { type: path === "web.port" ? "integer" : typeof v, ...(RANGES[path] ?? {}) };
   if (ENUMS[path]) s.enum = ENUMS[path];
   if (DESC[path]) s.description = DESC[path];
   if (!(v && typeof v === "object" && !Array.isArray(v))) s.default = /** @type {Text | number | boolean} */ (v);
