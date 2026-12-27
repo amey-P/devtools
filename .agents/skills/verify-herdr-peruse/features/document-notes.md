@@ -16,7 +16,7 @@ Send-mode reviews let the person read a markdown document, an HTML document, or 
 - An agent publishes a document with `peruse.mjs <file>` (without `--wait`) or pi's `peruse` tool; drive with `publish doc <file>`.
 - The person opens any markdown/text/HTML file with `peruse.mjs open <file>` or Herdr's markdown viewer Review button; drive with `publish open <file>`.
 - Open the review from the browser inbox row (`To read` / `Unsent notes`) or at `/r/<review-id>`.
-- Native Herdr pane, drag/drop, link hopping and live reload are surface features of the native pane, not driven here.
+- Native Herdr pane, drag/drop, link hopping and live reload are surface features of the native pane, not driven here. So are wide mode (header button, `peruse.wide`), highlighted code with its copy button, callouts and task-list checkboxes: `node --test herdr-peruse/test` covers them.
 
 ## Driving it with peruse-verify
 

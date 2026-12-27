@@ -344,3 +344,19 @@ test("a heading that would read as a list, quote or heading is escaped, and quot
     assert.equal(text.slice(s.map(md.indexOf(word)), s.map(md.length)), word, md);
   }
 });
+
+test("A14: a block whose language changed doesn't borrow the editor that another block now draws", () => reviewOf("```js\na\n```\n", async (r) => {
+  const shown = [], draw = r.copy.draw;
+  r.copy.draw = () => { const tree = draw(); shown.push(r.nodes().filter((n) => n.tag === "Editor.new").map((n) => n.styles.new[0].made)); return tree; };
+  await r.write("docs/x.md", "```python\na\n```\n\n```js\na\n```\n");
+  for (const editors of shown) assert.equal(new Set(editors).size, editors.length, "each editor is drawn once");
+  assert.equal(shown.at(-1).length, 2);
+}));
+
+test("A15: copying a code block needs no program", () => reviewOf(DOC, async (r) => {
+  let clip = "";
+  r.copy.cx.write_to_clipboard = (s) => { clip = s; };
+  await r.copy.click("b-0-1-copy");
+  assert.equal(clip, "const a = 1;");
+  assert.equal(r.host.did.exec.length, 0);
+}));

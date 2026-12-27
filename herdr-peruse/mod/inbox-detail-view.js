@@ -10,7 +10,7 @@ import { settings } from "herdr";
 import { plain } from "./blocks.js";
 import { KIND_LABEL, NOTE_KINDS, blockText, choiceBlock, noteCard, outcomeCard, outcomeOf, quoteLine } from "./doc.js";
 import { fileLabel } from "./feedback.js";
-import { isDoc } from "./inbox-core.js";
+import { iconOf, isDoc } from "./inbox-core.js";
 import { btn, icon, rail, stopPress, tint } from "./kit.js";
 import { FILL, RADIUS, TYPE, kindColor, roles } from "./tokens.js";
 import { ago, agentNameOf, clip, plural } from "./util.js";
@@ -68,10 +68,9 @@ function renderHeader(d, page, t, px, narrow, focused) {
   const { item } = page, r = roles(t), req = item.req, who = whoOf(item);
   const version = item.versions > 1 || (req.version ?? 1) > 1 ? `v${req.version ?? item.versions}` : null;
   const age = isOpen(item) && item.state === "pending" ? `waiting ${ago(req.created)}` : since(isOpen(item) ? req.created : item.at);
-  const ic = isDoc(req) ? "doc" : req.kind === "choice" ? "decision" : req.kind === "ask" ? "ask" : "plan";
   return h_flex().id("dt-header").flex_none().w_full().h(narrow ? 40 : 56).pl(px).pr(px - 10).gap(10).items_center()
     .border_b_1().border_color(focused ? r.lineStrong : r.line)
-    .child(div().flex_none().text_color(r.ink2).child(icon(ic, 16)))
+    .child(div().flex_none().text_color(r.ink2).child(icon(iconOf(req), 16)))
     .child(v_flex().flex_1().min_w(0).gap(1)
       .child(h_flex().w_full().min_w(0).gap(6).items_baseline()
         .child(div().min_w(0).truncate().text_size(d.sz(TYPE.md)).font_semibold().child(KIND_LABEL[req.kind ?? "plan"] ?? "Review"))

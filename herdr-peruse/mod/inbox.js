@@ -23,7 +23,7 @@ import { openReviewPlaced, readReview, reviewIds, running, spool } from "./spool
 import { FILL, RADIUS, TYPE, roles } from "./tokens.js";
 import { ago, agentNameOf, plural } from "./util.js";
 import { SETTINGS_WINDOW } from "./settings.js";
-import { FILTERS, buildQueue, counts, isDoc, matches, mergeArrivals, nextWaiting, resolveSelection } from "./inbox-core.js";
+import { FILTERS, buildQueue, counts, matches, mergeArrivals, nextWaiting, resolveSelection, iconOf } from "./inbox-core.js";
 import { Detail, OUTCOME_MS } from "./inbox-detail.js";
 
 /** @import { ReviewConfig, ReviewState, Theme } from "./types"
@@ -71,11 +71,6 @@ const DISCARDED = { label: "Discarded", color: (r) => r.ink3, ink: (r) => r.ink2
 /** @type {typeof STATE.open} */
 const REMOVED = { label: "No longer available", color: (r) => r.ink3, ink: (r) => r.ink2 };
 
-/** @param {QueueItem} item @returns {string} */
-const kindOf = (item) => {
-  const kind = item.req.kind ?? "plan";
-  return isDoc(item.req) ? "doc" : kind === "choice" ? "decision" : kind === "plan" ? "plan" : "ask";
-};
 /** @param {QueueItem} x @returns {boolean} */
 const isDecision = (x) => x.req.kind === "choice" && x.state === "pending" && x.needsYou;
 
@@ -655,7 +650,7 @@ export class Inbox {
       })
       // Which row the right side belongs to, in the accent while the list has the keys.
       .when(sel, (el) => el.child(rail(this.side === "list" ? r.primary : r.lineStrong)))
-      .child(div().flex_none().text_color(item.needsYou || sel ? r.ink : r.ink2).child(icon(kindOf(item), 16)))
+      .child(div().flex_none().text_color(item.needsYou || sel ? r.ink : r.ink2).child(icon(iconOf(item.req), 16)))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().w_full().gap(12).items_center()
           .child(h_flex().flex_1().min_w(0).gap(6).items_center()

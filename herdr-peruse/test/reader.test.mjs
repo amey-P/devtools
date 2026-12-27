@@ -44,7 +44,8 @@ review("notes: written, edited, left empty, and removed; each lands in the draft
 });
 
 let out = "";
-review("Use copied text narrows the quote, and only to text in the block", { herdr: { exec: async () => ({ code: 0, stdout: out, stderr: "" }) } }, async (r, copy, host) => {
+review("Use copied text narrows the quote, and only to text in the block", { herdr: { exec: async () => { throw new Error("no such program"); } } }, async (r, copy, host) => {
+  copy.cx.read_from_clipboard = () => out || undefined;
   await copy.send("blk-1", "on_hover", true);
   await copy.click("tb-comment-1");
   for (const [text, says] of [["", /clipboard is empty/], ["elsewhere", /isn't in this block/]]) {
@@ -162,11 +163,12 @@ review("Send types the notes into the agent, then starts again", { req: doc(), f
   assert.match(md, /^# Notes on plan\.md/);
   assert.deepEqual([r.read("draft.json"), r.read("sent.json").count, r.read("sent.json").md], [[], 9, md]);
   await host.settle();
+  let clip = "";
+  copy.cx.write_to_clipboard = (/** @type {string} */ s) => { clip = s; };
   await copy.click("pr-sent-copy");
-  await host.advance(20);
-  assert.equal(host.read("data/peruse/rv-a/.clip.md"), md);
+  assert.equal(clip, md);
   assert.equal(host.did.notes.at(-1).body, "Copied what was sent.");
-  assert.equal(host.did.exec.at(-1)[0], "sh");
+  assert.equal(host.did.exec.length, 1, "no program does it");
 });
 
 const LIVE = [{ ...AGENT }];
@@ -193,9 +195,10 @@ review("no agent: the notes go beside the file, one entry after another", { req:
 });
 
 review("Copy puts the feedback on the clipboard", { files: draft }, async (_r, copy, host) => {
+  let clip = "";
+  copy.cx.write_to_clipboard = (/** @type {string} */ s) => { clip = s; };
   await copy.click("pr-copy");
-  await host.advance(20);
-  assert.match(host.read("data/peruse/rv-a/.clip.md"), /^# Plan Feedback/);
+  assert.match(clip, /^# Plan Feedback/);
   assert.equal(host.did.notes.at(-1).body, "Feedback copied.");
 });
 

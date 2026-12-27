@@ -31,7 +31,7 @@ export const TABS = [
           option("tab", "Tab", "A tab beside the agent that asked."),
         ] },
         { path: "window.arrive", label: "When a review arrives", control: "options", options: [
-          option("auto", "Open here, pill elsewhere", "On the review's workspace it opens quietly, without taking the keyboard (a split or tab opens beside the agent and gives focus back). On another workspace only a pill appears, and switching to that workspace later opens nothing."),
+          option("auto", "Open here, pill elsewhere", "On the review's workspace it opens quietly, without taking the keyboard (a split or tab opens beside the agent and gives focus back). On another workspace only a pill appears; the review opens, just as quietly, once you switch to its workspace."),
           option("pill", "Show a pill", "Always wait on the pill; click it or press ctrl-shift-r."),
           option("open", "Open at once", "Opens immediately in the review's workspace and takes the keyboard, as “Take the keyboard” says."),
           option("inbox", "Wait in the inbox", "A toast instead (ctrl-shift-i opens the inbox)."),

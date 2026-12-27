@@ -61,7 +61,7 @@
             "open",
             "inbox"
           ],
-          "description": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. Switching workspaces later never opens a waiting review by itself.",
+          "description": "auto: a review sent to the workspace you're on opens quietly there (a floating window fades in; a split or tab opens beside the agent and focus stays with you), while one from another workspace waits as a pill at the top of the window, and opens the same quiet way once you switch to that workspace (unless you are answering it in the pill) · pill: always the pill (click it, or ctrl-shift-r, to open) · open: opens at once in the review's workspace and takes the keyboard per window.focus (a floating window over the current one; a split or tab beside the agent) · inbox: a toast, and it waits in the review inbox. With pill, open and inbox, switching workspaces never opens a waiting review.",
           "default": "auto"
         }
       },
@@ -200,7 +200,7 @@
           "default": true
         },
         "port": {
-          "type": "number",
+          "type": "integer",
           "minimum": 1024,
           "maximum": 65535,
           "description": "Its port on 127.0.0.1 (and on the tailnet, through tailscale serve).",

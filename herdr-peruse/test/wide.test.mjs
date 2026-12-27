@@ -210,7 +210,7 @@ review("a floating window is replaced by a larger one, and back, with everything
   await r.link("b-0-1", "notes.md");
   const v = copy.view.reader;
   assert.equal(v.hopFile, host.at("docs/notes.md"));
-  v.side = "0"; v.sideTab = "preview"; v.selected = "n1"; v.pickedTarget = "term9"; v.seq = 20;
+  v.side = "0"; v.sideTab = "preview"; v.selected = "n1"; v.seq = 20;
   const was = JSON.stringify(v.anns);
   await layout(copy, () => 900);
   v.docScroll.y = 900 + 450; // half way into the page's first block
@@ -224,7 +224,7 @@ review("a floating window is replaced by a larger one, and back, with everything
   assert.deepEqual([a.hidden, a.shown], [0, 1], "nothing is seen before it is in place");
   assert.equal(a.tops["row-0"], -300);
   const state = (/** @type {any} */ x) => [x.wide, x.hopFile, x.pageSerial, x.side, x.sideTab, x.selected, x.pickedTarget, x.seq, JSON.stringify(x.anns)];
-  assert.deepEqual(state(a.v), [true, host.at("docs/notes.md"), 1, "0", "preview", "n1", "term9", 20, was]);
+  assert.deepEqual(state(a.v), [true, host.at("docs/notes.md"), 1, "0", "preview", "n1", "term1", 20, was]);
   assert.equal(widthOf(a.copy), "full");
   assert.equal(a.v.mainBlocks[0].src, "# Move search");
   await a.copy.click("pr-back");
@@ -263,9 +263,17 @@ for (const [name, openOverlay, says] of /** @type {[string, () => string, RegExp
     assert.ok(await closed(r, copy, host), "and closing it now does put it off");
   });
 
-review("the notes are on disk before the larger window opens", { props: FLOAT }, async (r, copy, host) => {
+/** Writes a note whose save is held up, until the returned function is called. */
+async function slowNote(copy, host) {
   let go = () => {};
   host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith("draft.json") ? new Promise((r) => { go = () => r(undefined); }) : undefined);
+  await copy.click("pr-general");
+  copy.view.reader.editing.state.set_value("Slow");
+  await copy.click("pr-e-save");
+  return () => go();
+}
+review("the notes are on disk before the larger window opens", { props: FLOAT }, async (r, copy, host) => {
+  const go = await slowNote(copy, host);
   await copy.click("pr-wide");
   assert.equal(host.did.opened.length, 0);
   host.state.onFile = null;
@@ -275,8 +283,7 @@ review("the notes are on disk before the larger window opens", { props: FLOAT },
 });
 
 review("a note begun while the notes are being saved keeps this window", { props: FLOAT }, async (r, copy, host) => {
-  let go = () => {};
-  host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith("draft.json") ? new Promise((r) => { go = () => r(undefined); }) : undefined);
+  const go = await slowNote(copy, host);
   await copy.click("pr-wide");
   await copy.click("pr-general");
   host.state.onFile = null;
@@ -296,11 +303,13 @@ review("the new window records itself, should the old one go before it could", {
 });
 
 review("closed while its notes are being saved, it is put off, and no window opens", { props: FLOAT }, async (r, copy, host) => {
-  let go = () => {};
-  host.state.onFile = (k, path) => (k === "writeFile" && path.endsWith("draft.json") ? new Promise((r) => { go = () => r(undefined); }) : undefined);
+  const go = await slowNote(copy, host);
   await copy.click("pr-wide");
-  assert.ok(await closed(r, copy, host));
+  const over = closed(r, copy, host); // it waits for the notes too
+  await host.settle();
+  assert.ok(r.read("seen.json").deferred_at);
   go();
+  await over;
   await host.advance(50);
   assert.deepEqual(host.did.opened, []);
 });

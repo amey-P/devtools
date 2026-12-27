@@ -14,6 +14,7 @@ import { configDefaults, configPath, configWriter, readConfig, readConfigForWrit
 import { btn, stopPress, pressable, Appear, fadeIn, floatIn, motionNow, field, segmented, optionList, toggle, stepper, select, settingRow, card, section } from "./kit.js";
 import { SOFT, EXIT, SPRING_SNAPPY } from "./motion.js";
 import { roles, TYPE, RADIUS } from "./tokens.js";
+import { LATE, soon } from "./util.js";
 
 /** @import { ReviewConfig, Theme } from "./types"
  *  @import { Field, Tab } from "./settings-spec.js"
@@ -39,20 +40,22 @@ const shownAs = (v) => (typeof v === "number" ? String(v) : core.text(v));
 
 export class Settings {
   /** `overlay`: this floating window's id (closes it), or null when shown inside a review (`onClose` goes back).
-   *  `cx`: the settings view's init context.
-   *  @param {string | null} overlay @param {AsyncContext} cx @param {{ onClose?: (() => void) | null }} [opts] */
-  constructor(overlay, cx, { onClose = null } = {}) {
+   *  `cx`: the settings view's init context. `writer`: the review's, as its writes may outlast this screen.
+   *  @param {string | null} overlay @param {AsyncContext} cx
+   *  @param {{ onClose?: (() => void) | null, writer?: ReturnType<typeof configWriter> }} [opts] */
+  constructor(overlay, cx, { onClose = null, writer = configWriter() } = {}) {
     this.overlay = overlay;
     this.onClose = onClose;
     this.h = cx.focus_handle();
     this.scroll = ScrollHandle.new(); // the page's position: re-renders keep it
     this.appear = new Appear(cx); // the window, the tab, the font list and opened texts fade / grow in
-    this.writer = configWriter();
+    this.writer = writer;
     this.tab = "window";
     this.width = 0;
     this.loaded = false;
     this.released = false;
     this.closing = false;
+    this.late = false;    // closing gave up on a save that still goes on: closing again doesn't wait
     this.leaving = false; // a floating settings window fading out before it closes
     /** @type {AsyncContext | null} */
     this.acx = null;
@@ -61,7 +64,7 @@ export class Settings {
     /** @type {Record<string, TextareaState>} */
     this.long = {};         // one-line settings that hold several lines need a text area instead
     /** @type {Record<string, string>} */
-    this.shown = {};        // path → the text last put in the field, or saved from it
+    this.shown = {};        // path → the text last put in the field, or saved from it (not when that failed)
     /** @type {Set<string>} */
     this.edited = new Set();  // typed in, not saved
     /** @type {Record<string, string>} */
@@ -70,6 +73,9 @@ export class Settings {
     this.failed = {};       // path → why writing it failed
     /** @type {Record<string, number>} */
     this.pending = {};      // path → writes under way
+    /** @type {Record<string, number>} */
+    this.latest = {};       // path → its last write, the only one whose failure counts
+    this.writes = 0;
     /** @type {string | null} */
     this.broken = null;     // why config.json can't be written over
     this.saves = 0;
@@ -94,13 +100,16 @@ export class Settings {
     cx.spawn(async (cx) => {
       this.acx = cx;
       this.defaults = await configDefaults();
+      // An earlier visit's saves.
+      if (await soon(cx, this.writer.idle().then(() => false), () => true) && !this.released)
+        notify({ title: "Review settings", body: `An earlier change isn't saved yet: ${LATE}. It may not show here.`, level: "warning" });
       this.saved = await readConfig();
       try { await readConfigForWrite(); } catch (e) { this.broken = e?.message ?? String(e); }
       try { this.allFonts = [...new Set(fonts())].sort((a, b) => a.localeCompare(b)); } catch {}
       if (this.released) return;
       this.draft = clone(this.saved);
       for (const path of Object.keys(this.inputs)) {
-        if (this.long[path] && core.text(core.get(this.draft, path) ?? "").includes("\n")) this.inputs[path] = this.long[path];
+        if (this.long[path] && core.text(core.get(this.draft, path) ?? "").includes("\n")) { this.inputs[path].release(); this.inputs[path] = this.long[path]; }
         this.fill(path);
       }
       this.loaded = true;
@@ -140,9 +149,8 @@ export class Settings {
   input(path) {
     if (this.filling || !this.loaded || this.released) return false;
     delete this.errors[path];
-    // Typed back to what a failed save tried to write: it still needs writing.
+    if (this.failed[path]) { delete this.failed[path]; core.set(this.draft, path, clone(core.get(this.saved, path))); }
     if (this.inputs[path].value() === this.shown[path]) { this.edited.delete(path); return true; }
-    delete this.failed[path];
     this.edited.add(path);
     const why = core.problem(this.defaults, path, this.parse(path));
     if (why) this.errors[path] = why.replace(/^\S+ /, "");
@@ -183,9 +191,10 @@ export class Settings {
     delete this.errors[path];
     delete this.failed[path];
     this.pending[path] = (this.pending[path] ?? 0) + 1;
+    const write = this.latest[path] = ++this.writes;
     this.writer.save(path, value).then(
       (cfg) => { this.pending[path]--; this.wrote(cfg); },
-      (e) => { this.pending[path]--; this.failedToWrite(path, e?.message ?? String(e)); },
+      (e) => { this.pending[path]--; if (this.latest[path] === write) this.failedToWrite(path, e?.message ?? String(e)); },
     );
   }
 
@@ -212,6 +221,11 @@ export class Settings {
     // With the window gone there is nowhere left to show it.
     if (this.released || this.closing) { notify({ title: "Review settings", body: `Not saved: ${why}`, level: "error" }); return; }
     this.failed[path] = why;
+    // What was typed still needs saving, unless it is typed back to what the file has.
+    if (this.inputs[path]) {
+      this.shown[path] = shownAs(core.get(this.saved, path));
+      if (this.inputs[path].value() !== this.shown[path]) this.edited.add(path);
+    }
     this.acx?.notify();
   }
 
@@ -234,6 +248,7 @@ export class Settings {
     this.edited.clear();
     this.errors = {};
     this.failed = {};
+    this.latest = {};
     this.writer.reset().then(
       (cfg) => this.wrote(cfg),
       (e) => {
@@ -268,6 +283,8 @@ export class Settings {
     for (const s of new Set([...Object.values(this.inputs), ...Object.values(this.long)])) s.release?.();
     this.fontQuery.release?.();
     this.code.release();
+    this.scroll.release();
+    this.h.release();
     return done;
   }
 
@@ -276,17 +293,25 @@ export class Settings {
     if (this.onClose) { this.flush(); this.onClose(); return; }
     if (!this.overlay) return;
     const overlay = this.overlay;
-    const done = this.flush();
+    const acx = this.appear.acx, flushed = this.flush().then(() => false);
     this.closing = true;
-    const go = () => { done.then(() => { this.release(); closeOverlay(overlay); }); };
-    // Fade out first (the fields stay alive until the window is gone).
-    const acx = this.appear.acx;
-    try {
-      if (!acx) throw 0;
-      this.leaving = true;
-      acx.notify();
-      acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
-    } catch { go(); }
+    const go = () => { this.release(); closeOverlay(overlay); };
+    (this.late ? Promise.resolve(false) : soon(acx, flushed, () => true)).then((late) => {
+      if (late) {
+        this.closing = false;
+        this.late = true;
+        flushed.then(() => { this.late = false; });
+        notify({ title: "Review settings", body: `Not saved: ${LATE}. Close the window again to leave without saving.`, level: "error" });
+        return;
+      }
+      // Fade out first (the fields stay alive until the window is gone).
+      try {
+        if (!acx) throw 0;
+        this.leaving = true;
+        acx.notify();
+        acx.timer.after(motionNow().wait(EXIT.duration + 20), go);
+      } catch { go(); }
+    });
   }
 
   /** @param {KeyEvent} e @param {Context} cx */
@@ -444,8 +469,8 @@ export class Settings {
     if (f.control === "options") return optionList(id, t, { items: items(), value, onPick: pick });
     if (f.control === "stepper") {
       const [min, max] = /** @type {[number, number]} */ (f.range);
-      // "+" from the default starts at the size in effect, which for code follows the text.
-      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : undefined });
+      // "+" from the default starts at the size in effect, which for code follows the text's.
+      return stepper(id, t, { value, min, max, unit: f.unit, onChange: pick, from: path === "ui.codeSize" ? codeSize(this.draft) : TYPE.read });
     }
     if (f.control === "font") return this.fontPicker(t, path);
     return field(id, t, { state: this.inputs[path], width: 120, unit: f.unit, invalid: !!this.errors[path] });

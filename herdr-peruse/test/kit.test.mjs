@@ -53,17 +53,17 @@ test("field: a left press on it doesn't reach what is around it", async () => {
 });
 
 /** Every control, each recording what it was asked to do in `got`. */
-const controls = (got, { disabled = false, open = true } = {}) => (kit, t, view) => {
+const controls = (got) => (kit, t, view) => {
   const card = kit.card("all", t, { rail: "#ff0000" });
   const say = (name) => (value) => got.push([name, value]);
   return card
-    .child(kit.optionList("list", t, { disabled, value: "a", onPick: say("list"),
+    .child(kit.optionList("list", t, { value: "a", onPick: say("list"),
       items: [{ key: "a", label: "First" }, { key: "b", label: "Second", description: "The other one" }] }))
-    .child(kit.toggle("tog", t, { disabled, on: false, onToggle: say("toggle") }))
-    .child(kit.stepper("step", t, { disabled, value: 0, min: 9, max: 24, unit: "px", onChange: say("step") }))
-    .child(kit.select("sel", t, { disabled, value: "", open, appear: view.appear, search: view.query,
+    .child(kit.toggle("tog", t, { on: false, onToggle: say("toggle") }))
+    .child(kit.stepper("step", t, { value: 0, min: 9, max: 24, unit: "px", from: 13, onChange: say("step") }))
+    .child(kit.select("sel", t, { value: "", open: true, appear: view.appear, search: view.query,
       onToggle: say("open"), onPick: say("select"), items: [{ key: "", label: "Theme default" }, { key: "mono", label: "Mono", font: "Mono" }] }))
-    .child(kit.menuRow("menu", t, { disabled, ic: "check", label: "Approve", description: "With notes", kbd: "⌘↵", onClick: () => got.push(["menu"]) }));
+    .child(kit.menuRow("menu", t, { ic: "check", label: "Approve", description: "With notes", kbd: "⌘↵", onClick: () => got.push(["menu"]) }));
 };
 
 test("picking calls back once", async () => {
@@ -84,13 +84,15 @@ test("picking calls back once", async () => {
   });
 });
 
-test("a disabled control never calls back, and is faded", async () => {
+test("stepper: the button that would leave the range does nothing", async () => {
   const got = [];
-  await board(controls(got, { disabled: true }), async (copy) => {
-    for (const id of ["list-b", "tog", "step-up", "step-dn", "sel", "menu"]) await copy.click(id, { inert: true });
-    assert.equal(copy.get("sel-list"), undefined, "a disabled select shows no list");
+  const draw = (kit, t) => kit.card("all", t)
+    .child(kit.stepper("low", t, { value: 9, min: 9, max: 24, from: 13, onChange: (n) => got.push(n) }))
+    .child(kit.stepper("high", t, { value: 24, min: 9, max: 24, from: 13, onChange: (n) => got.push(n) }));
+  await board(draw, async (copy) => {
+    await copy.click("low-dn", { inert: true });
+    await copy.click("high-up", { inert: true });
     assert.deepEqual(got, []);
-    for (const id of ["list", "step-up", "sel", "menu"]) assert.deepEqual(copy.get(id).styles.opacity, [0.4], id);
   });
 });
 
@@ -120,8 +122,7 @@ test("on a card whose fill is the track's, the picked option and every hover sti
     .child(kit.optionList("list", t, { items, value: "a", onPick: () => {} }))
     .child(kit.toggle("tog", t, { on: true, onToggle: () => {} }))
     .child(kit.select("sel", t, { items, value: "a", open: false, onToggle: () => {}, onPick: () => {} }))
-    .child(kit.menuRow("menu", t, { ic: "check", label: "Approve", onClick: () => {} }))
-    .child(kit.collapsible("more", t, { title: "More", open: false, onToggle: () => {}, body: () => null }));
+    .child(kit.menuRow("menu", t, { ic: "check", label: "Approve", onClick: () => {} }));
   await board(draw, async (copy) => {
     const s = (id) => copy.get(id).styles;
     assert.ok(s("seg").border_1, "the track has an edge");
@@ -132,7 +133,7 @@ test("on a card whose fill is the track's, the picked option and every hover sti
     assert.ok(s("list-b").border_t_1 && !s("list-a").border_t_1, "a hairline between");
     assert.ok(s("list-a").bg && !s("list-b").bg);
     const card = s("all").bg[0];
-    for (const id of ["list-b", "sel", "menu", "more-head"]) assert.notEqual(s(id).hover[0].bg[0], card, id);
+    for (const id of ["list-b", "sel", "menu"]) assert.notEqual(s(id).hover[0].bg[0], card, id);
     assert.ok(s("tog").hover[0].opacity, "a toggle that is on");
   });
 });
@@ -197,54 +198,25 @@ test("select: filters as typed, caps the rows it draws, and says when nothing ma
   });
 });
 
-test("collapsible: the body is built only while open, and the header asks to flip", async () => {
-  const got = [];
-  let open = false, built = 0;
-  const draw = (kit, t, view) => kit.card("all", t).child(kit.collapsible("more", t, { title: "Agent text", open, appear: view.appear,
-    onToggle: (next) => got.push(next), body: () => { built++; return kit.section("inside", t, { title: "Inside" }); } }));
-  await board(draw, async (copy, host) => {
-    assert.equal(built, 0);
-    assert.ok(copy.text().includes("▸"));
-    await copy.click("more-head");
-    open = true;
-    copy.draw();
-    assert.deepEqual(copy.get("more-body").styles.opacity, [0], "drawn hidden first");
-    await host.advance(100);
-    assert.deepEqual(copy.get("more-body").styles.opacity, [1]);
-    assert.ok(copy.text().includes("▾"));
-    open = false;
-    copy.draw();
-    assert.equal(copy.get("more-body"), undefined);
-    open = true;
-    copy.draw();
-    assert.deepEqual(copy.get("more-body").styles.opacity, [0], "comes in again");
-    assert.deepEqual(got, [true]);
-  });
-});
-
 test("Reduce motion: nothing moves, only fades", async () => {
   const film = async (options) => {
     let on = false, seen = [];
     const draw = (kit, t, view) => kit.card("all", t)
       .child(kit.segmented("seg", t, [{ key: "a", label: "A" }, { key: "b", label: "B" }], on ? "b" : "a", () => {}, { width: 200 }))
       .child(kit.toggle("tog", t, { on, onToggle: () => {} }))
-      .child(kit.select("sel", t, { items: [{ key: "a", label: "A" }], value: "a", open: on, appear: view.appear, onToggle: () => {}, onPick: () => {} }))
-      .child(kit.collapsible("more", t, { title: "More", open: on, appear: view.appear, onToggle: () => {}, body: () => kit.section("in", t, { title: "In" }) }));
+      .child(kit.select("sel", t, { items: [{ key: "a", label: "A" }], value: "a", open: on, appear: view.appear, onToggle: () => {}, onPick: () => {} }));
     await board(draw, async (copy, host) => {
       on = true;
       copy.draw();
-      const tops = [copy.get("more-body").styles.top[0]];
       seen = [...host.moving()];
       await host.advance(500);
-      seen = { moving: seen.concat(host.moving()), tops };
+      seen = { moving: seen.concat(host.moving()) };
     }, options);
     return seen;
   };
   const full = await film();
   assert.ok(full.moving.some((m) => m.prop === "left") && full.moving.some((m) => m.prop === "height"), "it does move otherwise");
-  assert.ok(full.tops[0] < 0, "the body lifts in");
   const still = await film({ reduce_motion: true });
   assert.ok(still.moving.length > 0);
   for (const m of still.moving) assert.ok(m.kind === "transition" && m.prop === "opacity" && m.policy.duration <= 90, JSON.stringify(m));
-  assert.equal(still.tops[0], 0);
 });

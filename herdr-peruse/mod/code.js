@@ -7,7 +7,7 @@
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { exec, settings } from "herdr";
+import { settings } from "herdr";
 import { icon, pressable, tint } from "./kit.js";
 import { ALIASES, diffSource, fence, linePitch, syntaxFor } from "./syntax.js";
 import { FILL_HOVER, RADIUS, TYPE, roles } from "./tokens.js";
@@ -20,6 +20,9 @@ const FRAME_MS = 16;
 
 /** @param {ReviewConfig | null} cfg 0 (the default) follows the text size, a little smaller as monospace looks large. */
 export const codeSize = (cfg) => cfg?.ui?.codeSize || Math.round((cfg?.ui?.textSize || TYPE.read) * 0.87);
+
+/** The editor's name for a fence's language. @param {string} lang */
+const languageOf = (lang) => ALIASES[lang] ?? (lang || "text");
 
 export class CodeBlocks {
   /** `cx`: the view's own context (init's or longer lived): its tasks redraw that view. `submit`: ⌘Enter (`shift`: with
@@ -34,7 +37,7 @@ export class CodeBlocks {
     this.clicked = clicked;
     /** @type {EditorState | null} the one with the keyboard */
     this.focused = null;
-    /** What each block's id showed last. @type {Map<string, { key: string, value: string }>} */
+    /** What each block's id showed last. @type {Map<string, { key: string, value: string, language: string, style: string }>} */
     this.last = new Map();
     /** The page being drawn. @type {Block[]} */
     this.blocks = [];
@@ -113,7 +116,7 @@ export class CodeBlocks {
    *  @returns {Element} */
   draw(id, src, t, cfg, { onPress, ranges = [] } = {}) {
     const r = roles(t), { lang, code } = fence(src);
-    const language = ALIASES[lang] ?? (lang || "text");
+    const language = languageOf(lang);
     const size = codeSize(cfg), pitch = linePitch(size), font = cfg?.ui?.codeFont || "";
     const lines = code.split("\n");
     const diff = language === "diff";
@@ -158,17 +161,19 @@ export class CodeBlocks {
    *  @param {string} id @param {string} language @param {string} value @param {number} size @param {string} font
    *  @param {Record<string, string>} syntax @returns {EditorState | null} */
   editor(id, language, value, size, font, syntax) {
-    const what = JSON.stringify([language, size, font, syntax, value]);
+    const style = JSON.stringify([size, font, syntax]), what = JSON.stringify([language, style, value]);
     const nth = this.seen.get(what) ?? 0;
     this.seen.set(what, nth + 1);
     const key = `${nth} ${what}`;
     this.wanted.set(key, { language, value, readonly: true, line_numbers: false, folding: false, soft_wrap: false,
       font_size: size, syntax, ...(font ? { font_family: font } : {}) });
     const made = this.held.get(key);
-    if (made !== undefined) { this.last.set(id, { key, value }); return made; }
+    if (made !== undefined) { this.last.set(id, { key, value, language, style }); return made; }
     const old = this.last.get(id);
-    // Not one that another block draws, now or further down: its text has only moved.
-    if (!old || this.wanted.has(old.key) || (old.value !== value && this.blocks.some((b) => b.kind === "code" && fence(b.markdown ?? b.src).code === old.value))) return null;
+    if (!old || this.wanted.has(old.key)) return null;
+    // Not one that another block draws further down: its text has only moved, or this block's language changed over it.
+    const has = this.blocks.filter((b) => b.kind === "code").map((b) => fence(b.markdown ?? b.src)).filter((b) => b.code === old.value);
+    if (old.value !== value ? has.length : old.style === style && has.some((b) => languageOf(b.lang) === old.language)) return null;
     const state = this.held.get(old.key);
     if (state) this.wanted.set(old.key, {});
     return state ?? null;
@@ -176,12 +181,10 @@ export class CodeBlocks {
 
   /** @param {string} id @param {string} text @param {Context} cx */
   copy(id, text, cx) {
-    cx.spawn(async (cx) => {
-      try { await exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text]); } catch { return; }
-      this.copied = id;
-      cx.notify();
-      cx.timer.after(TICK_MS, (cx) => { if (this.copied === id) { this.copied = null; cx.notify(); } });
-    });
+    cx.write_to_clipboard(text);
+    this.copied = id;
+    cx.notify();
+    cx.timer.after(TICK_MS, (cx) => { if (this.copied === id) { this.copied = null; cx.notify(); } });
   }
 }
 

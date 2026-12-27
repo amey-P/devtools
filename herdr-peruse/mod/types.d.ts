@@ -1,4 +1,4 @@
-// Hand-written types for the review mod (dev-only: tsc reads it, install.mjs doesn't copy it).
+// Hand-written types for the peruse mod (dev-only: tsc reads it, install.mjs doesn't copy it).
 // The shared fixes to Herdr's own types are in /types/herdr.d.ts.
 
 /** Options for kit.js btn(). */
@@ -38,6 +38,8 @@ export interface Annotation {
   text: string;
   stale?: boolean;
   created?: number;
+  /** When it was last changed, if it was. */
+  edited?: number;
   /** Absolute path of the linked page this note was made on (a hop); absent on the main page. Its block index is into that page. */
   file?: string;
   /** choice only */
@@ -91,7 +93,13 @@ export interface Prompts {
 /** The settings in effect (config.js readConfig(): config-core merge() of the defaults and config.json). */
 export interface ReviewConfig {
   window: { place: Place; width: number; height: number; focus: boolean; arrive: Arrival };
-  ui: { font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean; wide?: boolean; codeFont: string; codeSize: number; codeTheme: CodeTheme };
+  ui: {
+    font: string; textSize: number; contentWidth: number; sidebarWidth: number; sidebar: SidebarMode; readingTime: boolean;
+    /** Reviews open with the text filling the window, past contentWidth. */
+    wide?: boolean;
+    /** Code blocks. "": Herdr's code font; size 0: follows textSize, a little smaller. */
+    codeFont: string; codeSize: number; codeTheme: CodeTheme;
+  };
   plan?: { claudeMode: string; prompting: Prompting };
   /** Peruse in the browser (bin/serve.mjs). */
   web?: { enabled: boolean; port: number };
@@ -112,7 +120,7 @@ export interface Question {
   multiSelect?: boolean;
   /** What the decision is about, in a sentence or two (pi's ask_user; shown under the question). */
   context?: string;
-  /** `recommended`: the asking agent's pick (pi's ask_user; Claude's "(Recommended)" label suffix is read in choice.js). */
+  /** `recommended`: the asking agent's pick (pi's ask_user; Claude's "(Recommended)" label suffix is read by review-key.js). */
   options: { label: string; description?: string; preview?: string; recommended?: boolean }[];
 }
 

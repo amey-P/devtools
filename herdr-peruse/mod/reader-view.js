@@ -17,14 +17,16 @@ import { HTML } from "./content.js";
 import { KIND_LABEL, NOTE_KINDS, blockText, choiceBlock, noteCard, noteLabel, outcomeCard, outcomeOf, quoteLine } from "./doc.js";
 import { ordered, fileGroups, fileLabel } from "./feedback.js";
 import { approve, clarify, copy, copyFeedback, deny, dismiss, done, send, submitChoice } from "./finish.js";
-import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, chevron, pressable, segmented } from "./kit.js";
+import { tint, stopPress, icon, dot, kindIcon, btn, fadeIn, floatIn, motionNow, chevron, pressable, segmented, menuRow, trashBtn } from "./kit.js";
 import { SOFT, QUICK, SPRING_SNAPPY, INSTANT } from "./motion.js";
 import { isPartial } from "./notes.js";
+import { iconOf } from "./inbox-core.js";
 import { quoteRanges, notesForPage } from "./quotes.js";
-import { DOC_END, WIDE, WIDEN } from "./reader.js";
+import { DOC_END, WIDE } from "./reader.js";
 import { docRows } from "./rows.js";
 import { STATE_OF } from "./spool.js";
 import { roles, kindColor, TYPE, RADIUS, FILL, FILL_HOVER } from "./tokens.js";
+import { WIDEN, arriving, docSized, rowSized } from "./wide.js";
 import { ago, base, clip, plural } from "./util.js";
 
 /** The header's word for an ending, where it isn't the result card's title. @type {Partial<Record<ReviewState, string>>} */
@@ -67,7 +69,7 @@ export function renderReader(v) {
     .child(renderSide(v, t));
   return root
     .child(renderHeader(v, t))
-    .child(fadeIn(h_flex().flex_1().min_h(0), !v.arriving && v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
+    .child(fadeIn(h_flex().flex_1().min_h(0), !arriving(v) && v.appear.is("body"), 8, SOFT, { spring: SPRING_SNAPPY, delay: 40 })
       // A floating window drags by its header only: presses in the body stay here.
       .when(v.floating, (el) => el.on_mouse_down("left", (_e, cx) => { v.h.focus(); cx.stop_propagation(); }))
       .child(renderDoc(v, t))
@@ -79,9 +81,10 @@ export function renderReader(v) {
 function renderHeader(v, t) {
   const r = roles(t);
   const p = v.agent?.program;
+  // With no agent to show, what kind of review it is; that isn't known while it loads.
   const ic = p?.icon
     ? (p.tint ? svg(p.icon).size(18).flex_none().text_color(/** @type {Color} */ (p.color ?? r.ink)) : image(p.icon).w(18).h(18).flex_none())
-    : div().w(16).h(16).rounded(4).bg(r.line).flex_none();
+    : v.status === "loading" ? div().size(18).flex_none() : kindIcon(iconOf({ kind: v.kind, mode: v.mode }), r.ink2, 18);
   const open = v.status === "open";
   const loading = v.status === "loading";
   const n = v.anns.length;
@@ -152,7 +155,7 @@ function renderHeader(v, t) {
     .child(h_flex().relative().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
       // Quiet tools: icon only, named by their tooltips.
       .when(open && !v.choice, (el) => el
-        .child(btn("pr-general", t, { ic: "globe", tooltip: "Global comment", onClick: (cx) => v.startEdit(null, "general", cx) }))
+        .when(!v.settings, (el) => el.child(btn("pr-general", t, { ic: "globe", tooltip: "Global comment", onClick: (cx) => v.startEdit(null, "general", cx) })))
         .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => copyFeedback(v, cx) }))
         .when(sendMode && (v.kind === "reply" || !!v.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
           tooltip: v.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => v.reloadContent(cx, true)); } })))
@@ -163,10 +166,11 @@ function renderHeader(v, t) {
         tooltip: v.wideWaits ?? (v.wide ? "Normal width" : "Wide: the text fills the window"), onClick: (cx) => v.toggleWide(cx) })))
       .when(!loading && !v.settings && !v.choice, (el) => el.child(btn("pr-side-toggle", t, { ic: "sidebar", active: v.showSide, tooltip: "Annotations", onClick: (cx) => v.toggleSide(cx) })))
       .when(!loading, (el) => el.child(btn("pr-settings", t, { ic: "settings", active: !!v.settings, tooltip: v.settings ? "Back to the review" : "Settings", onClick: (cx) => v.toggleSettings(cx) })))
-      .when(primary.length > 0, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
+      // Over the settings, a Save or Send button would read as theirs.
+      .when(primary.length > 0 && !v.settings, (el) => el.child(div().w(1).h(18).mx(8).bg(r.line).flex_none())
         .child(h_flex().flex_none().gap(8).items_center().children(primary)))
       .when(v.floating, (el) => el.child(div().w(4)).child(btn("pr-close", t, { ic: "x",
-        tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: () => v.later() }))));
+        tooltip: open && v.id ? "Later: keep it in the review inbox (esc)" : "Close (esc)", onClick: (cx) => v.later(cx) }))));
 }
 
 /** Request changes · Approve, by state:
@@ -206,17 +210,10 @@ function renderApproveMenu(v, t, okLabel) {
   const r = roles(t);
   const n = v.anns.length;
   const shown = v.approveMenu && v.appear.is("approve-menu");
-  /** One menu row. `k`: its keystroke, when it has one.
- *  @param {string} id @param {string} ic @param {Color} color @param {string} title
- *  @param {string} sub @param {string | null} k @param {(cx: Context) => void} act */
-  const item = (id, ic, color, title, sub, k, act) => pressable(h_flex().id(id).gap(10).px(10).py(8).items_start().rounded(RADIUS.control).cursor_pointer()
-    .hover((s) => s.bg(r.sunken))
-    .on_click((_e, cx) => { v.approveMenu = false; act(cx); }))
-    .child(div().pt(1).text_color(color).child(icon(ic, 14)))
-    .child(v_flex().flex_1().min_w(0).gap(2)
-      .child(div().text_size(TYPE.sm).font_medium().text_color(r.ink).child(title))
-      .child(div().text_size(TYPE.xs).text_color(r.ink3).whitespace_normal().child(sub)))
-    .when(!!k, (el) => el.child(div().pt(1).text_size(TYPE.xs).text_color(r.ink3).child(k)));
+  /** `k`: its keystroke, when it has one. @param {string} id @param {string} ic @param {Color} color @param {string} label
+   *  @param {string} description @param {string | null} k @param {(cx: Context) => void} act */
+  const item = (id, ic, color, label, description, k, act) => menuRow(id, t, { ic, color, label, description, kbd: k,
+    onClick: (cx) => { v.approveMenu = false; act(cx); } }).py(8);
   const rule = () => div().mx(8).my(2).h(1).bg(r.line);
   const list = v_flex().id("pr-approve-list").w_full().p(4).gap(1).rounded(RADIUS.card).bg(r.popover).border_1().border_color(r.line).shadow_sm()
     // The menu has the keyboard while it's open: ⌘⇧↵ again approves with the notes.
@@ -241,10 +238,11 @@ function renderApproveMenu(v, t, okLabel) {
 function renderParent(v, t, sendMode, tabAgents, compact) {
   const r = roles(t);
   const par = v.parent;
-  if (sendMode && !par.terminal) return div().flex_none().child("No agent in this tab");
+  const others = tabAgents.some((a) => a.address !== par.terminal);
+  if (sendMode && !par.terminal && !others) return div().flex_none().child("No agent in this tab");
   const where = [par.space, par.tab].filter(Boolean).join(" › ");
   const tip = [par.title, par.ended ? "This agent is no longer running." : "Go to this agent"].filter(Boolean).join("\n");
-  const label = h_flex().gap(5).items_center().min_w(0)
+  const label = sendMode && !par.terminal ? div().child("Its agent has gone: pick another") : h_flex().gap(5).items_center().min_w(0)
     .child(div().flex_none().text_color(par.ended ? r.ink3 : r.ink2).child(`${(v.id && !v.openToTab) || !sendMode ? "from" : "to"} ${v.agentName}`))
     .when(!!where && !compact, (el) => el.child(div().flex_none().child("·"))
       .child(div().min_w(0).truncate().child(where)))
@@ -254,7 +252,7 @@ function renderParent(v, t, sendMode, tabAgents, compact) {
       .on_click(() => run("agent.focus", { terminal: par.terminal }))));
   return h_flex().min_w(0).gap(2).items_center().on_mouse_down("left", stopPress)
     .child(go)
-    .when(tabAgents.length > 1, (el) => el.child(pressable(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
+    .when(others, (el) => el.child(pressable(div().id("pr-target").flex_none().h(18).px(4).rounded(4).flex().items_center()
       .cursor_pointer().text_size(9).text_color(r.ink2).hover((s) => s.bg(r.sunken).text_color(r.ink))
       .tooltip("Send to another agent in this tab").on_click((_e, cx) => v.cycleTarget(cx))).child("▾")));
 }
@@ -264,7 +262,7 @@ function renderParent(v, t, sendMode, tabAgents, compact) {
  *  @param {Reader} v @param {"head" | "editor" | number} key @param {Element} el @returns {Element} */
 function column(v, key, el) {
   const narrow = v.width > 0 && v.width < 640, e = v.easing;
-  el = el.id(`row-${key}`).on_size_change((s, cx) => v.rowSized(key, s.height / (Number(settings().zoom) || 1), cx))
+  el = el.id(`row-${key}`).on_size_change((s, cx) => rowSized(v, key, s.height / (Number(settings().zoom) || 1), cx))
     .mx_auto().pl(narrow ? 4 : 12).pr(narrow ? 12 : 36);
   if (e) return motionNow().to(el.w(e.on ? e.to : e.from), "width", WIDEN);
   return v.wide ? el.w_full() : el.w_full().max_w(v.cfg?.ui?.contentWidth ?? 720);
@@ -349,7 +347,7 @@ function renderDoc(v, t) {
   scrollTo(v, rows);
   if (v.held) holdPlace(v, rowList);
   return v_flex().id("pr-doc").relative().flex_1().min_w(0).h_full().overflow_y_scrollbar().track_scroll(v.docScroll).bg(r.paper)
-    .on_size_change((s, cx) => v.docSized(s.width / (Number(settings().zoom) || 1), cx))
+    .on_size_change((s, cx) => docSized(v, s.width / (Number(settings().zoom) || 1), cx))
     // While the width eases, the rows have it in px and leave this space themselves.
     .when(v.wide && !v.easing && v.edge > 0, (el) => el.px(v.edge))
     // The person's own scrolling wins.
@@ -368,7 +366,7 @@ function renderSent(v, t) {
     : v.liveFile ? "This file reloads when it changes: annotate it again for another round." : "Add more notes for another round.";
   return fadeIn(outcomeCard(o, t, { sz: v.sz }), v.appear.is(`sent-${s.at}`), 6, SOFT)
     .child(btn("pr-sent-copy", t, { ic: "copy", tooltip: s.savedTo ? "Copy what was saved" : "Copy what was sent",
-      onClick: (cx) => copy(v, s.md ?? "", "Copied what was sent.", cx) }));
+      onClick: (cx) => copy(s.md ?? "", "Copied what was sent.", cx) }));
 }
 
 /** @param {Reader} v @param {Theme} t @returns {Element} */
@@ -455,17 +453,6 @@ function hoverBlock(v, i, h, cx) {
   if (now !== v.hovered) { v.hovered = now; cx.notify(); }
 }
 
-/** A remove (trash) control for a note card. @param {Reader} v @param {string} id @param {Annotation} a
- *  @param {Theme} t @returns {Element} */
-function removeBtn(v, id, a, t) {
-  const r = roles(t);
-  return pressable(div().id(id).w(22).h(22).rounded(RADIUS.control - 1).flex().items_center().justify_center()
-    .text_color(r.ink3).cursor_pointer().tooltip("Remove annotation")
-    .hover((s) => s.bg(tint(r.remove, FILL)).text_color(r.remove))
-    .on_click((_e, cx) => { cx.stop_propagation(); v.remove(a.id, cx); }))
-    .child(icon("trash", 13));
-}
-
 /** One annotation, under its block or among the global ones. @param {Reader} v @param {Annotation} a @param {Theme} t @returns {Element} */
 function renderNote(v, a, t) {
   if (v.editing?.ann === a.id) return div();
@@ -473,7 +460,7 @@ function renderNote(v, a, t) {
   const text = replace ? (partial ? "" : "Replacement shown above.") : a.text.trim();
   const words = (/** @type {string} */ s) => div().text_size(v.sz(TYPE.md)).whitespace_normal().text_color(r.ink).child(s);
   const card = noteCard(`note-${a.id}`, a.type, t, { sz: v.sz, meta: ago(a.created ?? Date.now()), selected: v.selected === a.id,
-    tools: open ? [removeBtn(v, `rm-${a.id}`, a, t)] : [],
+    tools: open ? [trashBtn(`rm-${a.id}`, t, "Remove annotation", (cx) => v.remove(a.id, cx))] : [],
     quote: partial ? quoteLine(clip(a.quote, 200), t, v.sz(TYPE.sm)) : null,
     body: [...(replace && partial ? [words(a.text).px(8).py(4).rounded(RADIUS.control - 1).bg(tint(r.replace, FILL))] : []),
       ...(text ? [words(text).text_color(replace ? r.ink3 : r.ink)] : [])] });
@@ -573,7 +560,7 @@ function renderList(v, list, t) {
     const card = noteCard(`side-${a.id}`, a.type, t, { sz: v.sz, meta: ago(a.created ?? Date.now()), selected: v.selected === a.id,
       tags: a.stale ? [div().flex_none().text_size(v.sz(TYPE.xs)).italic().text_color(r.ink3)
         .tooltip("Its text is no longer in the document. It is still sent, with the quote.").child("stale")] : [],
-      tools: open ? [removeBtn(v, `srm-${a.id}`, a, t)] : [],
+      tools: open ? [trashBtn(`srm-${a.id}`, t, "Remove annotation", (cx) => v.remove(a.id, cx))] : [],
       quote: quoteLine(where, t, v.sz(TYPE.xs)),
       body: a.text.trim() ? [div().text_size(v.sz(TYPE.sm)).text_color(r.ink).whitespace_normal()
         .when(a.type === "replace", (e) => e.font_family(settings().font_family).text_color(r.replace)).child(clip(a.text, 260))] : [] });

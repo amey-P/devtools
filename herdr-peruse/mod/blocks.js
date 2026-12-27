@@ -198,7 +198,7 @@ function parseHtml(s) {
 }
 
 /** Text of HTML: tags dropped, entities decoded, whitespace collapsed. @param {string} s @returns {string} */
-export function htmlText(s) {
+function htmlText(s) {
   return decode(s.replace(/<br\s*\/?>|<\/(p|li|tr|h[1-6]|div|pre|blockquote|dt|dd)\s*>/gi, "\n").replace(/<\/t[dh]\s*>/gi, " ").replace(/<[^>]*>/g, "")).replace(/[ \t\r\f\v]+/g, " ").replace(/ *\n */g, "\n").trim();
 }
 /** @param {string} s @returns {string} */
