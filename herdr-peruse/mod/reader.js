@@ -379,9 +379,10 @@ export class Reader {
     const r = resolveDocLink(url, this.hopFile ?? this.file, this.req?.cwd ?? null);
     if (!r || r.kind === "anchor") return;
     if (r.kind === "open") { this.openOutside(r.target, cx); return; }
+    const ask = ++this.pageAsk;
     cx.spawn(async (cx) => {
       const text = await this.readPage(r.path);
-      if (text === null) return;
+      if (text === null || ask !== this.pageAsk) return;
       this.hopTo(r.path, text);
       cx.notify();
     });
@@ -402,6 +403,7 @@ export class Reader {
 
   /** Shows `path` (markdown) in place of the current page. @param {string} path @param {string} text */
   hopTo(path, text) {
+    this.pageAsk++;
     this.endEdit();
     const entry = { file: this.hopFile ?? this.file, savedBlocks: this.blocks };
     if (!this.hopped) this.mainEntry = entry;
@@ -420,6 +422,7 @@ export class Reader {
   hopBack(cx) {
     const e = this.hops.pop();
     if (!e) return;
+    this.pageAsk++;
     this.endEdit();
     this.blocks = e.savedBlocks;
     this.hopFile = this.hops.depth ? e.file : null;
@@ -550,7 +553,8 @@ export class Reader {
    *  @param {Context} cx @param {Annotation | null} [ann] */
   startEdit(block, type, cx, ann = null) {
     // A quick-decision form has no document to note on (the header hides Global there too).
-    if (this.status !== "open" || type === "choice" || this.choice) return;
+    if (this.status !== "open" || type === "choice" || this.choice || this.settings) return;
+    this.pageAsk++;
     this.editing?.state.release();
     const b = block === null ? null : this.blocks[block];
     const value = ann?.text ?? (type === "replace" && b ? b.src : "");
@@ -617,9 +621,10 @@ export class Reader {
     const file = a.file ?? null;
     if (file === this.hopFile) { openOn(a, cx); return; }
     if (file === null) { this.hopHome(cx); openOn(this.anns.find((x) => x.id === a.id) ?? a, cx); return; }
+    const ask = ++this.pageAsk;
     cx.spawn(async (cx) => {
       const text = await this.readPage(file);
-      if (text === null) return;
+      if (text === null || ask !== this.pageAsk) return;
       this.hopHome(cx);
       this.hopTo(file, text);
       openOn(this.anns.find((x) => x.id === a.id) ?? a, cx);

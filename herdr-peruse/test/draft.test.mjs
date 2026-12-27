@@ -238,3 +238,15 @@ review("A1: when that agent has gone the notes go to nobody until another is pic
   assert.equal(wide.view.reader.target, "term2");
   assert.match(wide.view.reader.text, /screen of term2/);
 });
+
+let page = () => {};
+const slowPage = { herdr: { readTextFile: (path) => (path.endsWith("notes.md") ? new Promise((r) => { page = () => r("# Notes\n"); }) : readFile(path, "utf8").catch(() => null)) } };
+for (const [name, ask] of /** @type {[string, (r: any) => Promise<any>][]} */ ([["a link", (r) => r.link("b-0-1", "notes.md")], ["a note of another page", (r) => r.copy.click("side-n9")]]))
+  review(`A8: ${name} that is slow to load doesn't take away a note begun meanwhile`, { ...slowPage, files: draft }, async (r, copy, host) => {
+    await ask(r);
+    await begin(copy, "Being written");
+    page();
+    await host.advance(50);
+    const v = copy.view.reader;
+    assert.deepEqual([v.editing?.state.value(), v.editing?.type, v.hopFile], ["Being written", "general", null]);
+  });
