@@ -5,7 +5,8 @@
 // #narrowStill and #wideStill put the caret at the end of blocks, wrapped and not: only the caret may move, never the code.
 // #cost times 60 blocks of 30 lines; each still shows its numbers as the review's title.
 // #big (170 code blocks of 20 lines) and #bigText (2,000 paragraphs) go through a long document, timed the same way; the
-// block asked for is in view in each still. Herdr stops a draw whose JavaScript takes about 50 ms.
+// block asked for is in view in each still. #bigBlock, #bigBlock1000, #bigDiff and #bigDiff1000 do so with one block of
+// 3,400 or 1,000 lines. Herdr stops a draw whose JavaScript takes about 50 ms.
 // #narrow, #mid and #wide (440, 680, 1200) go down the document; #narrowThemes, #midThemes and #wideThemes show the
 // same code in each code theme, then the Code tab. Light or dark is Herdr's own. Nothing is copied or sent.
 // No imports: the lab copies this file alone into its dev mod.
@@ -264,7 +265,7 @@ export const cost = {
 /** A long document gone through. A note is on the block three quarters down. @param {string[]} blocks */
 const through = (blocks) => {
   const noted = Math.floor(blocks.length * 0.75);
-  const show = (/** @type {number} */ i) => (/** @type {any} */ v, /** @type {any} */ cx) => { v.reveal(i); cx.notify(); };
+  const show = (/** @type {number} */ i) => (/** @type {any} */ v, /** @type {any} */ cx) => { v.reveal(Math.min(i, blocks.length - 1)); cx.notify(); };
   return {
     size: { width: 1200, height: 800 }, props: { id: "rv-code", gentle: true },
     seed: (/** @type {{ write: (path: string, value: unknown) => unknown }} */ files) => {
@@ -286,3 +287,11 @@ const through = (blocks) => {
 export const big = through(Array.from({ length: 170 }, (_, b) => block("js", Array.from({ length: 20 }, (_, i) =>
   `${"  ".repeat(i % 4)}const value${b}_${i} = compute(${i}, "some words", ${i % 7 ? "other" : `"${WORDS}"`});`).join("\n"))));
 export const bigText = through(Array.from({ length: 2000 }, (_, i) => `Paragraph ${i}: ${WORDS.repeat(1 + (i * 7) % 4)}`.trimEnd()));
+/** One block of `lines` lines, between two paragraphs. @param {string} lang @param {number} lines @param {(i: number) => string} line */
+const single = (lang, lines, line) => through(["Before.", block(lang, Array.from({ length: lines }, (_, i) => line(i)).join("\n")), "After."]);
+const jsLine = (/** @type {number} */ i) => `${"  ".repeat(i % 4)}const value${i} = compute(${i}, "some words", ${i % 7 ? "other" : `"${WORDS}"`});`;
+const diffLine = (/** @type {number} */ i) => `${[" ", "-", "+"][i % 3]}const value${i} = compute(${i}, "some words");`;
+export const bigBlock = single("js", 3400, jsLine);
+export const bigBlock1000 = single("js", 1000, jsLine);
+export const bigDiff = single("diff", 3400, diffLine);
+export const bigDiff1000 = single("diff", 1000, diffLine);

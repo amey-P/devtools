@@ -117,6 +117,38 @@ test("turning wrapping off, or on, draws the code the other way", () => reviewOf
   assert.equal(r.copy.get("b-0-1-text").styles.h, undefined);
 }));
 
+const codeOf = (n, line = (i) => `line ${i}`) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+test("code of more than 500 lines isn't wrapped: a draw costs no more for its length, and all of it can be read and copied", async () => {
+  const plain = [], text = codeOf(3400);
+  await reviewOf(`\`\`\`js\n${text}\n\`\`\`\n`, async (r) => {
+    const { o } = r.log.made[0];
+    assert.deepEqual([o.soft_wrap, o.value === text, r.copy.get("b-0-0-text").styles.h], [false, true, [3400 * 21]]);
+    assert.ok(walk(r.copy.get("b-0-0-code")).length < 30);
+    assert.ok(plain[0].size < 30 && plain[0].text.includes("line 3399"), "nor before its editor is there");
+    let clip = "";
+    r.copy.cx.write_to_clipboard = (s) => { clip = s; };
+    await r.copy.click("b-0-0-copy");
+    assert.equal(clip, text);
+  }, { refuse: (_o, host) => { const box = host.copy.get("b-0-0-text"); plain.push({ size: walk(box).length, text: host.copy.text(box) }); } });
+  await reviewOf(`\`\`\`js\n${codeOf(500)}\n\`\`\`\n`, async (r) => { assert.equal(r.log.made[0].o.soft_wrap, true); });
+});
+
+test("a diff of more than 1,000 lines is an editor over its tints, a strip for each run of lines", () => {
+  const line = (i) => `${" -+"[Math.floor(i / 10) % 3]}line ${i}`, at = 12;
+  return reviewOf(`\`\`\`diff\n${codeOf(1001, line)}\n\`\`\`\n\n\`\`\`diff\n${codeOf(1000, line)}\n\`\`\`\n`, async (r) => {
+    assert.deepEqual(r.log.made.map((e) => [e.o.value, e.o.soft_wrap]), [[codeOf(1001, line), false]], "the shorter one is TextView's");
+    const box = r.copy.get("b-0-0-text"), strips = box.kids[0].kids;
+    assert.equal(strips.reduce((n, k) => n + k.styles.h[0], 0), 1001 * 21);
+    assert.deepEqual(box.styles.h, [1001 * 21]);
+    assert.deepEqual(strips.slice(0, 4).map((k) => [k.styles.h[0] / 21, !!k.styles.bg]), [[10, false], [10, true], [10, true], [10, false]]);
+    assert.notDeepEqual(strips[1].styles.bg, strips[2].styles.bg);
+    r.copy.within(() => { r.copy.view.reader.anns = [{ id: "n1", block: 0, type: "comment", quote: `line ${at}\n`, text: "x", created: 1 }]; r.copy.cx.notify(); });
+    await r.host.settle();
+    const quote = r.copy.get("b-0-0-text").kids[1];
+    assert.deepEqual([quote.styles.top, !!quote.styles.bg], [[at * 21], true]);
+  });
+});
+
 test("copying wrapped code gives the text as written", () => {
   const long = `const s = "${"word ".repeat(80)}";\n\tnext`;
   return reviewOf("```js\n" + long + "\n```\n", async (r) => {

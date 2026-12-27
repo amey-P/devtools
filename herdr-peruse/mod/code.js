@@ -5,13 +5,14 @@
 // its plain text at the same height. The editor doesn't size itself or say how tall its wrapped text is, so with
 // ui.codeWrap an unseen plain copy that wraps at the same places gives the block its height. The editor would scroll
 // past its last line, so it is made taller than its text, which leaves it nothing to scroll, and the block cuts it off.
+// That copy costs each draw a few elements a line, so a block of more than WRAP_LINES lines scrolls sideways instead.
 /** @import { Block, ReviewConfig, Theme } from "./types"
  *  @import { AsyncContext, Color, Context, Element } from "gpui-kit" */
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
 import { settings } from "herdr";
 import { icon, pressable, tint } from "./kit.js";
-import { ALIASES, diffSource, fence, linePitch, syntaxFor } from "./syntax.js";
+import { ALIASES, diffKinds, diffSource, fence, linePitch, syntaxFor } from "./syntax.js";
 import { FILL_HOVER, RADIUS, TYPE, roles } from "./tokens.js";
 
 /** How long the copy button stays a tick. */
@@ -22,6 +23,12 @@ const FRAME_MS = 16;
 
 /** @param {ReviewConfig | null} cfg 0 (the default) follows the text size, a little smaller as monospace looks large. */
 export const codeSize = (cfg) => cfg?.ui?.codeSize || Math.round((cfg?.ui?.textSize || TYPE.read) * 0.87);
+
+/** Code of more lines than this isn't wrapped, whatever ui.codeWrap says: a wrapped line costs each draw about two
+ *  elements, and Herdr stops a draw with one block of 3,400. A few such blocks next to each other still fit. */
+export const WRAP_LINES = 500;
+/** A diff of more lines than this is drawn by an editor as well: TextView takes 150 ms a frame for one of 3,400. */
+export const DIFF_LINES = 1000;
 
 /** Room the editor keeps beside its text without line numbers, inside its own box (gpui-base's input/base/element.rs). */
 const EDITOR_LEFT = 6, EDITOR_RIGHT = 10;
@@ -57,8 +64,9 @@ export class CodeBlocks {
     this.held = new Map();
     /** What this frame draws. @type {Map<string, Record<string, any>>} */
     this.wanted = new Map();
-    /** @type {Map<string, number>} */
-    this.seen = new Map(); // two equal blocks need an editor each
+    /** How many blocks with the same text come before each, by its place in the page and not among those drawn: two equal
+     *  blocks need an editor each, and what is selected in one stays there. @type {Map<Block, number> | null} */
+    this.nth = null;
     this.due = false;
     this.released = false;
     /** @type {string | null} */
@@ -70,9 +78,8 @@ export class CodeBlocks {
 
   /** A page is about to be drawn. @param {Block[]} [blocks] its blocks */
   frame(blocks = []) {
-    this.blocks = blocks;
+    if (blocks !== this.blocks) { this.blocks = blocks; this.nth = null; }
     this.wanted.clear();
-    this.seen.clear();
     if (this.due || !this.acx || this.released) return;
     this.due = true;
     this.acx.timer.after(0, (cx) => this.sync(cx));
@@ -119,28 +126,42 @@ export class CodeBlocks {
     this.held.clear();
   }
 
-  /** One code block. `src`: the fence, as written. `onPress`: text keeps its own presses, so this must stop them.
+  /** How many equal code blocks come before this one. @param {Block | undefined} block @returns {number} */
+  before(block) {
+    if (!this.nth) {
+      /** @type {Map<string, number>} */
+      const seen = new Map();
+      this.nth = new Map();
+      for (const b of this.blocks) if (b.kind === "code") {
+        const src = b.markdown ?? b.src, n = seen.get(src) ?? 0;
+        this.nth.set(b, n);
+        seen.set(src, n + 1);
+      }
+    }
+    return (block && this.nth.get(block)) ?? 0;
+  }
+
+  /** One code block. `src`: the fence, as written. `block`: which of the page's it is. `onPress`: text keeps its own presses, so this must stop them.
    *  `ranges`: a diff's note quotes, to tint (other code with one is drawn by doc.js).
    *  @param {string} id @param {string} src @param {Theme} t @param {ReviewConfig | null} cfg
-   *  @param {{ onPress?: (cx: Context) => void, ranges?: { start: number, end: number, color: Color }[] }} [o]
+   *  @param {{ onPress?: (cx: Context) => void, ranges?: { start: number, end: number, color: Color }[], block?: Block }} [o]
    *  @returns {Element} */
-  draw(id, src, t, cfg, { onPress, ranges = [] } = {}) {
-    const r = roles(t), { lang, code } = fence(src);
-    const language = languageOf(lang);
-    const size = codeSize(cfg), pitch = linePitch(size), wrap = cfg?.ui?.codeWrap !== false;
+  draw(id, src, t, cfg, { onPress, ranges = [], block } = {}) {
+    const r = roles(t), parsed = parse(src, block), { lang, code, lines } = parsed;
+    const language = languageOf(lang), diff = language === "diff" && lines.length <= DIFF_LINES;
+    const size = codeSize(cfg), pitch = linePitch(size), wrap = cfg?.ui?.codeWrap !== false && lines.length <= WRAP_LINES;
     // Wrapping, the editor is told its font, so that the copy is sure to have the same one.
     const font = cfg?.ui?.codeFont || (wrap ? String(settings().font_family) : "");
-    const lines = code.split("\n");
-    const diff = language === "diff";
     /** @type {EditorState | null} */
     let state = null;
     let body;
     if (diff) body = diffText(id, src, t, ranges);
     else {
-      state = this.editor(id, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
+      state = this.editor(id, `${this.before(block)} ${src}`, language, code, size, font, syntaxFor(cfg?.ui?.codeTheme ?? "herdr", t, !!settings().dark), wrap);
       body = div().id(`${id}-text`).relative().w_full().px(3).overflow_hidden();
       if (wrap) body.child(wrapped(lines, size, pitch, font).text_color(r.ink).when(!!state, (el) => el.invisible()));
       else body.h(lines.length * pitch).when(!state, (el) => el.child(plain(lines, size, pitch, font).px(7).text_color(r.ink)));
+      if (language === "diff") body.children(strips(parsed, pitch, t, ranges));
       if (state) body.child(div().absolute().top(0).left(3).right(3).h(EDITOR_HEIGHT).min_h(EDITOR_ROWS * pitch).child(Editor.new(state).size_full()));
     }
     const hover = this.hovered === id, done = this.copied === id;
@@ -169,15 +190,12 @@ export class CodeBlocks {
     return box;
   }
 
-  /** The editor to show for block `id`, asking for one if this text and style have none yet: meanwhile the block keeps
+  /** The editor to show for block `id`, which is `which` of the page's, asking for one if this text and style have none yet: meanwhile the block keeps
    *  the one it had. Null: draw it plain.
-   *  @param {string} id @param {string} language @param {string} value @param {number} size @param {string} font
+   *  @param {string} id @param {string} which @param {string} language @param {string} value @param {number} size @param {string} font
    *  @param {Record<string, string>} syntax @param {boolean} wrap @returns {EditorState | null} */
-  editor(id, language, value, size, font, syntax, wrap) {
-    const style = JSON.stringify([size, font, syntax, wrap]), what = JSON.stringify([language, style, value]);
-    const nth = this.seen.get(what) ?? 0;
-    this.seen.set(what, nth + 1);
-    const key = `${nth} ${what}`;
+  editor(id, which, language, value, size, font, syntax, wrap) {
+    const style = JSON.stringify([size, font, syntax, wrap]), key = `${style} ${which}`;
     this.wanted.set(key, { language, value, readonly: true, line_numbers: false, folding: false, soft_wrap: wrap,
       font_size: size, syntax, ...(font ? { font_family: font } : {}) });
     const made = this.held.get(key);
@@ -212,10 +230,49 @@ function diffText(id, src, t, ranges) {
   return tv;
 }
 
-/** Unwrapped text before its editor is there. @param {string[]} lines @param {number} size @param {number} pitch
+/** @typedef {{ src: string, lang: string, code: string, lines: string[], runs: { kind: string, lines: number }[] | null }} Parsed */
+/** Reading a long block again for each draw would take most of its time. @type {WeakMap<Block, Parsed>} */
+const PARSED = new WeakMap();
+/** @param {string} src @param {Block | undefined} block @returns {Parsed} */
+function parse(src, block) {
+  const had = block && PARSED.get(block);
+  if (had?.src === src) return had;
+  const { lang, code } = fence(src), now = { src, lang, code, lines: code.split("\n"), runs: /** @type {Parsed["runs"]} */ (null) };
+  if (block) PARSED.set(block, now);
+  return now;
+}
+
+/** What diffText tints, behind the editor of a diff too long for it: every line is as tall as the next, so this is a strip
+ *  for each run of lines of one kind. A quote tints its lines whole.
+ *  @param {Parsed} parsed @param {number} pitch @param {Theme} t @param {{ start: number, end: number, color: Color }[]} ranges
+ *  @returns {Element[]} */
+function strips(parsed, pitch, t, ranges) {
+  const r = roles(t), { src, lines } = parsed;
+  if (!parsed.runs) {
+    parsed.runs = [];
+    for (const kind of diffKinds(lines)) {
+      const last = parsed.runs.at(-1);
+      if (last?.kind === kind) last.lines++;
+      else parsed.runs.push({ kind, lines: 1 });
+    }
+  }
+  /** @type {Record<string, Color>} */
+  const color = { add: tint(r.ok, FILL_HOVER), remove: tint(r.remove, FILL_HOVER) };
+  // Line 0 of the source is the fence.
+  const lineAt = (/** @type {number} */ x) => Math.min(lines.length, Math.max(1, src.slice(0, x).split("\n").length - 1));
+  return [v_flex().absolute().top(0).left(0).right(0).children(parsed.runs.map((run) => {
+    const strip = div().h(run.lines * pitch).flex_none();
+    return color[run.kind] ? strip.bg(color[run.kind]) : strip;
+  })), ...ranges.map((x) => {
+    const from = lineAt(x.start) - 1;
+    return div().absolute().left(0).right(0).top(from * pitch).h((lineAt(x.end) - from) * pitch).bg(x.color);
+  })];
+}
+
+/** Unwrapped text before its editor is there: one text, so that its length costs nothing. @param {string[]} lines @param {number} size @param {number} pitch
  *  @param {string} font */
-const plain = (lines, size, pitch, font) => v_flex().size_full().overflow_hidden().text_size(size).font_family(font || String(settings().font_family))
-  .children(lines.map((line) => div().flex_none().h(pitch).whitespace_nowrap().child(line.replaceAll("\t", "    "))));
+const plain = (lines, size, pitch, font) => div().size_full().overflow_hidden().text_size(size).line_height(pitch / size).font_family(font || String(settings().font_family))
+  .whitespace_nowrap().child(lines.join("\n").replaceAll("\t", "    "));
 
 /** The text as the editor wraps it, as tall as that takes: a line's leading spaces stay beside all its rows. Tabs go in as
  *  they are, for the text renderer to size as it does in the editor. The editor never breaks between a quote and an opening

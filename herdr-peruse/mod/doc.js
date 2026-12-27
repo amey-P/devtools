@@ -51,7 +51,7 @@ export function blockText(id, b, t, { file, onPress, onLink, struck = false, ran
   const size = cfg?.ui?.textSize || TYPE.read;
   const body = () => {
     if (choice) return choice;
-    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg, { ranges });
+    if (editor) return editor.draw(id, b.markdown ?? b.src, t, cfg, { ranges, block: b });
     if (!shape) return text();
     const shown = text(shape.text, ranges.map((x) => ({ ...x, start: shape.map(x.start), end: shape.map(x.end) })).filter((x) => x.end > x.start));
     if ("callout" in shape) return callout(shape.callout, shown, t, size);
