@@ -489,7 +489,7 @@ export class Reader {
   notesWriter() {
     return draftWriter(this.dir, {
       value: () => this.anns, format: (notes) => JSON.stringify(notes), merge: mergeNotes,
-      parse: (text) => { const notes = JSON.parse(text); if (!Array.isArray(notes)) throw new Error("not a list of notes"); return notes; },
+      parse: (text) => { const notes = JSON.parse(text); if (!Array.isArray(notes) || notes.some((a) => !a || typeof a !== "object")) throw new Error("not a list of notes"); return notes; },
       take: (next) => {
         if (this.editing) this.editing.ann = idIn(this.anns, this.editing.ann, next);
         this.selected = idIn(this.anns, this.selected, next);

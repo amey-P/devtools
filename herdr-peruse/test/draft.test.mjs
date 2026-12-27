@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { mergeNotes, unsent } from "../mod/notes.js";
 import { AGENT, QS, notes, openReader } from "./reader.scenario.js";
 
@@ -68,7 +68,7 @@ review("A2: a change goes over what another window saved, and shows it; one save
   assert.equal(copy.view.reader.anns.length, 3);
 });
 
-for (const [name, bad] of [["isn't JSON", "{ half"], ["isn't a list of notes", '{"choice":{}}']])
+for (const [name, bad] of [["isn't JSON", "{ half"], ["isn't a list of notes", '{"choice":{}}'], ["has an entry that isn't a note (R2-4)", "[null]"]])
   review(`A2: a draft that ${name} is left alone, and kept in a copy once there is something to save`, { props: FLOAT, files: { "draft.json": bad } }, async (r, copy, host) => {
     assert.match(host.did.notes[0].body, /can't be read/);
     await copy.click("pr-wide");
@@ -85,15 +85,46 @@ for (const [name, bad] of [["isn't JSON", "{ half"], ["isn't a list of notes", '
 
 let refuse = false;
 const reading = { readTextFile: async (path) => { if (refuse && /draft\.json$|notes\.md$/.test(path)) throw new Error("EIO"); return readFile(path, "utf8").catch(() => null); } };
-review("A2: a draft that can't be read is never written over", { files: draft, herdr: reading }, async (r, copy, host) => {
+const copies = (host) => readdirSync(host.at(DIR)).filter((f) => /^draft-\d+\.json$/.test(f)).map((f) => host.read(`${DIR}/${f}`));
+review("R2-4: a draft that can't be read is copied before anything takes its place", { files: draft, herdr: reading }, async (r, copy, host) => {
   refuse = true;
   const was = host.read(DRAFT);
   try { await write(copy, "Mine"); await host.advance(20); } finally { refuse = false; }
-  assert.equal(host.read(DRAFT), was);
-  assert.match(host.did.notes.at(-1).body, /Couldn't save your notes: EIO/);
+  assert.deepEqual([copies(host), texts(r).length, texts(r).at(-1)], [[was], 10, "Mine"]);
+  assert.match(host.did.notes.at(-1).body, /keeps a copy/);
+});
+for (const [name, call, what] of /** @type {[string, string, () => any][]} */ ([
+  ["can't be made", "writeFile", () => Promise.reject(new Error("disk full"))],
+  ["comes out short", "writeFile", null],
+])) review(`R2-4: when the copy ${name}, the draft stays as it is, and the message promises nothing`, { files: draft, herdr: reading }, async (r, copy, host) => {
+  const was = host.read(DRAFT);
+  let short = false;
+  host.state.onFile = (k, path) => {
+    if (!/draft-\d+\.json$/.test(path)) return;
+    if (k === call && what) return what();
+    // Cut the copy down just before its size is checked.
+    if (k === "readFile" && !what) { short = true; writeFileSync(path, "x"); }
+  };
+  refuse = true;
+  try { await write(copy, "Mine"); await host.advance(20); } finally { refuse = false; }
+  assert.deepEqual([host.read(DRAFT), short], [was, !what]);
+  assert.match(host.did.notes.at(-1).body, /Couldn't save your notes: what was saved before can't be read or copied \(EIO\)/);
+  assert.ok(!host.did.notes.some((n) => /keeps a copy/.test(n.body)));
+  host.state.onFile = null;
   await write(copy, "More");
   await host.advance(20);
   assert.deepEqual(texts(r).slice(-2), ["Mine", "More"], "the next change brings it along");
+});
+test("R2-4: a draft that can't be read from the start says so without a promise, and new notes are saved", async () => {
+  refuse = true;
+  const r = await openReader({ props: FLOAT, files: draft, herdr: reading }), { copy, host } = r;
+  try {
+    const was = host.read(DRAFT);
+    assert.deepEqual(host.did.notes.map((n) => n.body), ["What was saved for this review can't be read."]);
+    await write(copy, "Mine");
+    await host.advance(20);
+    assert.deepEqual([texts(r), copies(host)], [["Mine"], [was]]);
+  } finally { refuse = false; host.close(); }
 });
 
 review("A3: a slow save can't land after a newer one: going wide waits for both", { props: FLOAT, name: KEY, mounts: () => true }, async (r, copy, host) => {
@@ -289,4 +320,18 @@ review("A11: nor does Done reading", { req: doc(), props: FLOAT, herdr: commands
   told.pop()("done");
   await host.advance(300);
   assert.equal(r.read("decision.json"), null);
+});
+
+review("R2-6: after a save that failed, a split that Herdr closes still saves the notes", {}, async (r, copy, host) => {
+  failing(host, "draft.json");
+  await write(copy, "A");
+  host.state.onFile = null;
+  copy.close();
+  await host.settle();
+  assert.deepEqual(texts(r), ["A"]);
+});
+review("R2-7: over a draft that isn't one, a split that Herdr closes keeps the note being written, and the old draft", { files: { "draft.json": "{ half" } }, async (r, copy, host) => {
+  await begin(copy, "Half a no");
+  await copy.within(() => copy.view.close()); // Herdr waits a moment for what close() awaits
+  assert.deepEqual([texts(r), copies(host)], [["Half a no"], ["{ half"]]);
 });
