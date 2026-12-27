@@ -266,3 +266,27 @@ test("A9: when it can't open at all, the person is told, and the review waits in
   assert.deepEqual([up.length, host.did.notes.length, texts(r).length, r.read("meta.json")], [0, 1, 9, { inbox: true, pane: null }]);
   assert.match(host.did.notes[0].body, /in the review inbox/);
 }));
+
+const told = [];
+const commands = { nextCommand: () => new Promise((r) => told.push(r)) };
+review("A11, Opus 2: over the settings nothing finishes the review or starts a note; closing and the settings' own command work", { props: FLOAT, herdr: commands }, async (r, copy, host) => {
+  const say = async (/** @type {string} */ c) => { told.pop()(c); await host.advance(300); };
+  assert.ok(copy.get("pr-general"));
+  await copy.click("pr-settings");
+  assert.equal(copy.get("pr-general"), undefined);
+  for (const c of ["approve", "deny", "submit", "send", "done", "general"]) await say(c);
+  copy.within(() => copy.view.reader.startEdit(null, "general", copy.cx));
+  assert.deepEqual([r.read("decision.json"), copy.view.reader.editing], [null, null]);
+  await say("settings");
+  assert.equal(copy.view.reader.settings, null);
+  await copy.click("pr-settings");
+  await copy.click("pr-close");
+  await host.advance(500);
+  assert.deepEqual(host.did.closed, ["o"]);
+});
+review("A11: nor does Done reading", { req: doc(), props: FLOAT, herdr: commands }, async (r, copy, host) => {
+  await copy.click("pr-settings");
+  told.pop()("done");
+  await host.advance(300);
+  assert.equal(r.read("decision.json"), null);
+});

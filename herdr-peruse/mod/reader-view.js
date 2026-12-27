@@ -155,7 +155,7 @@ function renderHeader(v, t) {
     .child(h_flex().relative().flex_none().gap(2).items_center().on_mouse_down("left", stopPress)
       // Quiet tools: icon only, named by their tooltips.
       .when(open && !v.choice, (el) => el
-        .child(btn("pr-general", t, { ic: "globe", tooltip: "Global comment", onClick: (cx) => v.startEdit(null, "general", cx) }))
+        .when(!v.settings, (el) => el.child(btn("pr-general", t, { ic: "globe", tooltip: "Global comment", onClick: (cx) => v.startEdit(null, "general", cx) })))
         .child(btn("pr-copy", t, { ic: "copy", tooltip: "Copy feedback as markdown", disabled: !n, onClick: (cx) => copyFeedback(v, cx) }))
         .when(sendMode && (v.kind === "reply" || !!v.file), (el) => el.child(btn("pr-refresh", t, { ic: "refresh",
           tooltip: v.kind === "reply" ? "Load the latest reply" : "Reload the file", onClick: (cx) => { cx.spawn(async (cx) => v.reloadContent(cx, true)); } })))

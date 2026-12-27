@@ -160,6 +160,8 @@ export class Reader {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        // The document is hidden: nothing may be decided, sent or noted on it from there.
+        if (this.settings && ["submit", "send", "approve", "deny", "general", "done"].includes(c)) continue;
         if (c === "focus") { if (!this.editing) this.h.focus(); }
         else if (c === "submit") this.submitKey(cx);
         else if (c === "send") send(this, cx);
