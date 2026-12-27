@@ -1,0 +1,54 @@
+#!/usr/bin/env -S nvim -l
+-- nvim-review <state|list|add|rm|goto|open|wait> [JSON | -]
+-- Exit: 0 ok, 2 bad input, 3 Neovim is waiting for a key, 5 no diff open in this repo.
+local function die(code, msg)
+  io.stderr:write('nvim-review: ', msg, '\n')
+  os.exit(code)
+end
+
+local name = arg[1]
+local ok, args = pcall(vim.json.decode, arg[2] == '-' and io.read('a') or arg[2] or '{}')
+if not (name and ok and type(args) == 'table') then
+  die(2, "usage: nvim-review <state|list|add|rm|goto|open|wait> ['JSON' | -]")
+end
+
+local git = vim.system({ 'git', 'rev-parse', '--show-toplevel' }, { text = true }):wait()
+if git.code ~= 0 then die(5, 'not in a git repo') end
+local root = vim.trim(git.stdout)
+local skill = vim.fs.dirname(vim.fs.dirname(vim.uv.fs_realpath(arg[0])))
+local socket = dofile(skill .. '/lua/nvim_review.lua').socket(root)
+local up, channel = pcall(vim.fn.sockconnect, 'pipe', socket, { rpc = true })
+if not up then die(5, 'no diff is open in Neovim for ' .. root) end
+
+local function busy()
+  local alive, mode = pcall(vim.rpcrequest, channel, 'nvim_get_mode')
+  if not alive then die(5, 'Neovim closed') end
+  return mode.blocking
+end
+local function call()
+  return pcall(vim.rpcrequest, channel, 'nvim_exec_lua', "return require('nvim_review').rpc(...)",
+    { name, args, vim.env.HC_TERMINAL_ID })
+end
+
+if name == 'wait' then
+  args = { id = vim.uv.hrtime() .. '-' .. vim.uv.os_getpid(), first = true }
+  local answer
+  repeat
+    if not busy() then
+      local done, res = call()
+      if done then
+        answer, args.first = res.notes, nil
+      elseif not busy() then
+        die(2, res)
+      end
+    end
+    if not answer then vim.wait(500) end
+  until answer
+  io.write(vim.json.encode(answer), '\n')
+  os.exit(0)
+end
+
+if busy() then die(3, 'Neovim is waiting for a key') end
+local done, res = call()
+if not done then die(2, res) end
+io.write(vim.json.encode(res), '\n')

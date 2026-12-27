@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for herdr's hc: logs the call, exits with what the test asked for.
+echo "$*" >> "$DIR/hc.log"
+exit "$(cat "$DIR/hc.exit" 2>/dev/null || echo 0)"
