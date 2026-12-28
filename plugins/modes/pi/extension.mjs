@@ -37,6 +37,8 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
   let activeMode;
   /** @type {Set<string>} */
   let ownedMcpServers = new Set();
+  /** @type {string[]} Discovery tools Pi enabled when registering mode-owned servers. */
+  let ownedDiscoveryTools = [];
   /** @type {Set<string>} */
   let warned = new Set();
   /** @type {Set<string>} */
@@ -79,6 +81,14 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
       }
     }
     ownedMcpServers = new Set();
+    // Pi carries the active tool list across reloads even after removing the servers.
+    if (ownedDiscoveryTools.length) {
+      /** @type {string[]} */
+      const active = pi.getActiveTools();
+      const keep = active.filter((name) => !ownedDiscoveryTools.includes(name));
+      if (keep.length !== active.length) pi.setActiveTools(keep);
+      ownedDiscoveryTools = [];
+    }
   }
 
   /** @param {string} key @param {string} message @param {any} ctx */
@@ -127,7 +137,9 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
   /** @param {string} modeName @param {any} ctx */
   function registerModeMcp(modeName, ctx) {
     const mode = modes[modeName];
-    for (const [serverName, config] of Object.entries(mode.mcpServers ?? {})) {
+    if (!mode.mcpServers) return;
+    const before = pi.getActiveTools();
+    for (const [serverName, config] of Object.entries(mode.mcpServers)) {
       try {
         pi.registerMcpServer(serverName, config);
         ownedMcpServers.add(serverName);
@@ -135,6 +147,14 @@ export function createModesExtension(pi, { agentDir, configDirName = ".pi" }) {
         ctx.ui.notify(`Mode "${modeName}": MCP server "${serverName}" was not registered: ${messageOf(error)}`, "error");
       }
     }
+    // Registration is asynchronous: discovery can turn on after this handler returns.
+    const exposures = new Set([...ownedMcpServers].flatMap((name) => {
+      const config = mode.mcpServers[name];
+      if (config.enabled === false) return [];
+      return [config.exposure ?? "codemode", ...Object.values(config.toolExposure ?? {})];
+    }));
+    if (exposures.has("codemode") && !before.includes("codemode")) ownedDiscoveryTools.push("codemode");
+    if (exposures.has("deferred") && !before.includes("tool_search")) ownedDiscoveryTools.push("tool_search");
   }
 
   /**
