@@ -1,0 +1,25 @@
+{
+  "name": "agentctl-engineer",
+  "version": "1.0.0",
+  "description": "Opt-in Pi Engineer mode tools",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@ast-grep/cli": "^0.51.4",
+    "@colbymchenry/codegraph": "^1.6.7",
+    "@debugmcp/mcp-debugger": "^0.27.2",
+    "chrome-devtools-mcp": "^1.17.0",
+    "lsp-mcp-server": "^1.1.32",
+    "typescript": "^7.1.2",
+    "typescript-language-server": "^6.1.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3"
+  },
+  "allowScripts": {
+    "@ast-grep/cli@0.51.4": true
+  }
+}

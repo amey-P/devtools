@@ -18,6 +18,11 @@ loaded skills, and append a prompt section; switching back to `default` removes 
 
 Pi loads the plugin live from `plugins/modes`. Restart existing pi sessions after installing.
 
+## Engineer mode (optional)
+
+[Engineer](engineer/README.md) adds investigation, experiment and verification skills, language servers,
+interactive debugging and isolated Google Chrome. Its tools install separately, not with the base plugin.
+
 ## Define modes
 
 Modes are JSON, merged by mode name with the project file replacing a global mode of the same name:
