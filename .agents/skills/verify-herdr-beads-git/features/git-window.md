@@ -1,0 +1,50 @@
+# Git window
+
+The Git window is the commit graph and worktree view. With two or more checkouts it opens on the worktree overview: header facts (repo, worktrees, conflicts, blocked agents, stashes), a base picker, All/Needs attention filters, a density control, and one row per worktree with branch, agent state, attention/state, ahead count and latest commit; `Space` expands a row to show behind count, agents and up to three commits ahead of base. Clicking a readable row drills into that checkout's detail view: header with `‹ Worktrees`, branch and base comparison, a changes card with files and +/- counts, the history graph (All branches / Current / Ahead of base) with lanes and ref labels, and a commit detail panel when a commit is selected. In the preview the two scenes are `git-window` (overview) and `git-window-detail` (drilled into `search`).
+
+## Sub-features
+
+- `git-window-overview`: rows for `search`, `main` (`Here`) and `docs`; header shows `shop`, `3 worktrees · 0 conflicts · 1 blocked · 1 stash`, `Base main ▾`, `All 3`, `Needs attention 1`; `search` shows `Codex blocked`, `1 ahead`; `main` shows `Claude working`, `1 changed`; `docs` shows `—` and `Clean`; `Change row density` toggles between compact and relaxed rows.
+- `git-window-filter`: clicking `Needs attention 1` narrows the overview rows to the checkout needing attention (the `search` row) and clicking `All 3` restores all rows.
+- `git-window-expand`: activating the first `Expand` control expands the `search` row to show `1 behind main`, the agent line `Codex blocked on a question`, `1 ahead of main`, `All 1` and the commit subject `Index the shelves (shop-2)`, changing the control to `Collapse`.
+- `git-window-drill`: clicking the first worktree row drills into the checkout detail: `‹ Worktrees`, branch `search`, `shop · Base main · 1 ahead · 1 behind`, `Changes 1` with `search.txt +2 −1`, and `History` with mode segments `All branches`, `Current`, `Ahead of main`, the WIP row `Uncommitted changes` and `Index the shelves (shop-2)`.
+- `git-window-commit`: clicking a commit row selects it and opens the bottom commit detail panel (`[data-id="git-detail"]`) with the subject, ref, `1 file changed +1` and `search.txt +1`.
+- `git-window-keys`: after clicking a row/commit (which focuses the window), `j`/`k` move the commit selection, `Space` expands the selected overview row, `Enter` drills into the selected overview row, `Escape` clears the commit detail then returns to the overview, `a` toggles the history mode between All branches and Current, `r` refreshes.
+- `git-window-modes`: clicking `[data-id="seg-all"]` switches the history to all branches (the `seg-all` segment gets the raised background while `seg-current` becomes transparent); clicking `[data-id="seg-current"]` returns to Current; `Ahead of main` is present when the checkout has commits ahead of the base.
+- `git-window-base-picker`: clicking the base picker (`[data-id="base-picker"]`) shows `[data-id="base-options"]` with `Automatic` and the local branches; choosing `Automatic` restores the overview rows.
+- `git-window-back`: `[data-id="git-back"]` or `Escape` (with no commit detail open) returns to the worktree overview.
+- `git-window-refresh`: `r` or the `Refresh (r)` action rereads the repository and keeps the same page without a `Refresh failed` banner.
+
+## How to get to it (user POV)
+
+- Press `ctrl-shift-g`, choose "Git: commit graph" in the command palette, open it from the Beads board's git icon/worktree links, or click the Git sidebar's worktrees row.
+- In the overview, click a row to drill, use `Space` to expand, `j`/`k` to move, `Enter` to open, `o` to open the worktree in a space, `r` to reread, `Esc` to leave; click `Base main ▾` to pick a comparison base; click `Needs attention`/`All` to filter and `Change row density` to toggle compact/relaxed rows.
+- In the detail, click a commit row or use `j`/`k` to select commits, `a` or the mode segments to switch All branches/Current, click `‹ Worktrees` or press `Esc` to return.
+
+## Driving it with preview-verify
+
+Preconditions:
+
+- A fresh run launched on `--scene git-window` (or switch with `browser open git-window` / `browser open git-window-detail`), `doctor` passes. `browser open <scene>` always mounts that scene fresh.
+- The git window receives mod keys only when it has focus; in the preview click a row/commit first (the real mod calls `handle.focus()` in its drill/select paths), then send `browser key`.
+
+- **Overview.** `browser open git-window`; `browser wait --text "All 3"`. `browser text` shows `shop`, `3 worktrees · 0 conflicts · 1 blocked · 1 stash`, `Base main ▾`, `All 3`, `Needs attention 1`, `search`, `Codex blocked`, `1 ahead`, `main`, `Here`, `Claude working`, `1 changed`, `docs`, `Clean`, `Change row density`. Capture `browser snapshot --path "artifacts/verify-herdr-beads-git/evidence/$RUN_ID/git-window.aria.txt"` and `browser screenshot --path "artifacts/verify-herdr-beads-git/evidence/$RUN_ID/git-window.png"`.
+- **Needs-attention filter and density.** On `git-window`, `browser click --role button --name "Needs attention"`; `browser wait --text "Needs attention 1"` and a `browser text`/`eval` of the overview list shows only the `search` row (no `docs` or `main` row in the list). `browser click --role button --name "All 3"` restores all three rows. `browser click --selector '[data-id="density"]'` changes the button label from `Compact rows` to `Relax rows` (`browser wait --text "Relax rows"`). Capture the filtered and density screenshots/eval.
+- **Expand a row.** On `git-window`, `browser click --role button --name "Expand" --index 0`; `browser wait --text "ahead of main"` and `browser wait --text "All 1"`. `browser text` includes `1 behind main`, `Codex blocked on a question`, `1 ahead of main`, `Index the shelves (shop-2)`, and the first expand control's accessible name is now `Collapse` (visible `Collapse` button). Capture snapshot/screenshot.
+- **Drill into a checkout.** On `git-window`, `browser click --selector '[data-id^="row-"]' --index 0`; `browser wait --text "‹ Worktrees"` and `browser wait --text "1 ahead · 1 behind"`. `browser text` includes `Changes 1`, `search.txt`, `+2`, `−1`, `History`, `Uncommitted changes`, `Index the shelves (shop-2)`, `All branches`, `Current`, `Ahead of main`. Capture `browser snapshot`, `browser screenshot`, and `inspect --out` showing the detail state.
+- **Select a commit.** `browser open git-window-detail`; `browser click --selector '[data-id^="c-"]' --index 1`; `browser eval 'document.querySelector("[data-id=git-detail]").innerText.replace(/\\s+/g," ")'` includes `Index the shelves (shop-2)`, `search`, `1 file changed`, `+1`, `search.txt`. Capture snapshot/screenshot/eval.
+- **Escape clears detail then returns to overview.** With that commit selected, `browser key escape`; `browser eval '!!document.querySelector("[data-id=git-detail]")'` returns `false` while the page is still the `search` detail. `browser key escape` again; `browser wait --text "All 3"` and `browser text` shows the worktree overview rows again. Capture the before/after eval and screenshot.
+- **History modes.** On `git-window-detail`, click `[data-id^="c-"] --index 1` to focus the graph; `browser eval` the backgrounds of `[data-id=seg-all]` and `[data-id=seg-current]` (the selected segment is the raised colour, the other transparent). `browser key a` (or `browser click --selector '[data-id="seg-all"]'`) makes `seg-all` raised; `browser click --selector '[data-id="seg-current"]'` returns Current to raised. Capture the eval before/after and a screenshot.
+- **Base picker.** On `git-window`, `browser click --selector '[data-id="base-picker"]'`; `browser wait --text "Automatic"` and `browser eval '!!document.querySelector("[data-id=base-options]")'` is `true`. Run `browser click --role button --name "Automatic"`; `browser wait --text "All 3"` and the overview rows are back. Capture snapshot/screenshot.
+- **Back.** On `git-window-detail`, `browser click --selector '[data-id="git-back"]'`; `browser wait --text "All 3"`. Capture the URL/text after the click.
+- **Refresh.** On `git-window` (or detail after a click), `browser key r` after clicking a row/commit, or `browser click --role button --name "Refresh (r)"`; the same rows/commits remain and `browser wait --text "Refresh failed" --absent` passes. Capture `browser text` and screenshot.
+
+## Gotchas
+
+- The git window's mod key handler only acts after the window has focus; unlike the Beads board it does not call `handle.focus()` in `init`. In the preview, click a row or commit first; `browser key` without that goes nowhere. Re-opening a scene remounts it fresh and loses focus again, so re-click before keys.
+- The overview is used only when the repo has more than one non-bare checkout (`hasOverview()`); the fixture has three (`shop`, `search`, `docs`). `git-window-detail` opens on the `search` worktree directly via `folder` props and uses the detail view.
+- The fixture's `search` worktree is `1 ahead · 1 behind` `main` because its branch has an own commit and misses `main`'s local commit; `main` itself is `1 changed` and `docs` is clean. There is no conflict in this fixture.
+- The density action's accessible name is `Change row density` (its inner text toggles between `Compact rows` and `Relax rows`); use the selector `[data-id="density"]` or role name `Change row density`.
+- `Needs attention 1` filters the overview rows to rows with conflicts, operations or blocked agents; in the fixture only `search` (Codex blocked) qualifies. The filter state is local to the mounted scene.
+- The preview renders graph paths as an SVG approximation of the recorded `PathBuilder` ops; screenshot/lane geometry is approximate. It proves the graph data rows, refs, selection and handlers, not GPUI's exact curve painting.
+- There is no filter field, numbered panel key, or `[`/`]` tab key in this mod; those belong to the separate Work design. The git window keys are the handler's set: `j`/`k`, `space`, `enter`, `escape`, `o`, `r`, `a` (overview/commit selection), plus mouse back/forward (not drivable in this preview).

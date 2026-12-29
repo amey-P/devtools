@@ -6,8 +6,15 @@
 //   await host.advance(500);                              // timers fire in order, promises settle, it redraws
 //   await copy.click("pill-more");                        // press and click, bubbling to the elements around it
 //   await copy.send("root", "on_size_change", { width: 60, height: 900 });   // any other event
+//   await copy.key("k", { platform: true });              // a chord; also shift, control, alt, key_char, held
+//   host.shared                                           // what setShared() holds, for every copy
 //   host.moves                                            // what really animated: which value, from, to, when
 //   host.close();
+//
+// A v_virtual_list draws the rows that fit in host.state.viewport's height, from where scroll_to_item left it
+// (the list node's styles.range says which); copy.click() takes a row's key and reaches on_item_click, or
+// on_item_secondary_click with button "right"; `at` gives a press its local_position.
+// copy.type(id, text) types into the Input under that element, and copy.submit(id) presses Enter in it.
 //
 // It proves what a view draws and what input does. It can't prove layout, what lies on top of what, or that a
 // builder method exists: `npm run typecheck`, `herdr-app check` and scripts/harness/lab.mjs are for those.
@@ -21,13 +28,19 @@ import { pathToFileURL } from "node:url";
 
 /** @typedef {{ kind: "transition" | "spring" | "loop" | "spin" | "frames", prop?: string, policy?: any }} Moving */
 /** What one element was built with. `styles`: every plain builder call by name, with its arguments.
- *  @typedef {{ tag: string, id: string | null, styles: Record<string, any[]>, moving: Moving[], kids: (Node | string)[],
+ *  `item`: the key of a virtual list's row, on the row's element.
+ *  @typedef {{ tag: string, id: string | null, item?: string, styles: Record<string, any[]>, moving: Moving[], kids: (Node | string)[],
  *    handlers: { event: string, button: string | null, fn: Function }[] }} Node */
 /** @typedef {{ props: Record<string, any>, name: string | undefined, cx: any, view: any, tree: Node, dirty: boolean, gone: boolean,
  *    stopped: boolean, within: (fn: Function, ...a: any[]) => any, draw: () => Node, get: (id: string) => Node | undefined,
- *    text: (node?: Node) => string, click: (id: string, o?: { button?: string, count?: number, inert?: boolean }) => Promise<void>,
- *    send: (id: string, event: string, value?: any) => Promise<void>,
- *    key: (keystroke: string, o?: { held?: boolean }) => Promise<boolean>, close: () => void }} Copy */
+ *    text: (node?: Node) => string, click: (id: string, o?: { button?: string, count?: number, inert?: boolean, at?: { x: number, y: number } }) => Promise<void>,
+ *    clickPath: (inds: number[], o?: { button?: string, count?: number, inert?: boolean, quiet?: boolean, at?: { x: number, y: number } }) => Promise<void>,
+ *    type: (id: string, text: string) => Promise<void>, submit: (id: string) => Promise<void>,
+ *    typePath: (inds: number[], text: string) => Promise<void>, submitPath: (inds: number[]) => Promise<void>,
+ *    focusPath: (inds: number[]) => Promise<void>, blurPath: (inds: number[]) => Promise<void>,
+ *    send: (id: string, event: string, value?: any) => Promise<void>, sendRoot: (event: string, value?: any) => Promise<void>,
+ *    key: (keystroke: string, o?: KeyOptions) => Promise<boolean>, close: () => void }} Copy */
+/** @typedef {{ held?: boolean, key_char?: string, shift?: boolean, control?: boolean, alt?: boolean, platform?: boolean, function?: boolean }} KeyOptions */
 /** A value that has motion on it and changed from one draw to the next, which is all Herdr animates.
  *  @typedef {{ id: string | null, prop: string, from: any, to: any, at: number, kind: string, policy: any }} Move */
 /** A step of a scenario: when (ms from the start), its name, and what it does. The lab plays the same ones.
@@ -124,16 +137,113 @@ registerHooks({
   },
 });
 
+/** A mod's own .js files, subfolders included; not its tests, which aren't installed. @param {string} dir @returns {string[]} */
+const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? (e.name === "test" || e.name === "node_modules" ? [] : sources(join(dir, e.name)))
+    : e.name.endsWith(".js") ? [join(dir, e.name)] : []);
+
 /** The names a mod imports from each of Herdr's modules. @param {string} dir */
 function imported(dir) {
   /** @type {Record<string, Set<string>>} */
   const names = Object.fromEntries(MODULES.map((m) => [m, new Set()]));
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
-    for (const [, list, from] of readFileSync(join(dir, f), "utf8").matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
-      for (const n of list.split(",")) if (n.trim()) names[from]?.add(n.trim().split(/\s+as\s+/)[0]);
+  for (const f of sources(dir)) {
+    for (const [, list, from] of readFileSync(f, "utf8").matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
+      for (const n of list.split(",")) {
+        const name = n.trim().split(/\s+as\s+/)[0];
+        if (/^[A-Za-z_$][\w$]*$/.test(name)) names[from]?.add(name); // a JSDoc @import over several lines has stars in it
+      }
     }
   }
   return names;
+}
+
+/** A text field's state: its text, and the events a script listens for. focus() and blur() report themselves;
+ *  set_value() does not, unlike Herdr's. @param {string} value @param {() => any} cx */
+function textField(value, cx, placeholder = "") {
+  let text = value, focused = false;
+  /** @type {Record<string, Function>} */
+  const on = {};
+  const emit = (/** @type {string} */ event, /** @type {any} */ own) => on[event]?.({}, own);
+  return anything({
+    value: () => text, placeholder: () => placeholder, set_value: (/** @type {string} */ v) => { text = v; }, on: (/** @type {string} */ e, /** @type {Function} */ fn) => { on[e] = fn; return true; }, emit,
+    focus() { if (focused) return; focused = true; emit("focus", cx()); }, blur() { if (!focused) return; focused = false; emit("blur", cx()); }, release() {},
+    is_focused: () => focused,
+  });
+}
+
+/** The state of the Input under a node. @param {Node} node */
+function inputIn(node) {
+  const input = walk(node).find((n) => n.node.tag === "Input.new");
+  if (!input) throw new Error(`no Input under ${node.id ?? node.tag}`);
+  return input.node.styles.new[0];
+}
+
+/** What a virtual list's handle remembers between draws, by handle. @typedef {{ offset: number, asked: { index: number, strategy: string } | null,
+ *    viewport: { width: number, height: number }, content: { width: number, height: number } }} Scroll */
+/** @type {WeakMap<object, Scroll>} */
+const scrolls = new WeakMap();
+const unscrolled = () => /** @type {Scroll} */ ({ offset: 0, asked: null, viewport: { width: 0, height: 0 }, content: { width: 0, height: 0 } });
+
+/** `changed`: a scroll was asked for, so the list has to be drawn again. @param {() => void} changed */
+function listHandle(changed) {
+  const at = unscrolled();
+  const ask = (/** @type {number} */ index, strategy = "top") => { at.asked = { index, strategy }; changed(); };
+  const handle = {
+    scroll_to_item: ask, scroll_to_bottom: () => ask(Infinity), release: () => true,
+    offset: () => ({ x: 0, y: at.offset }), viewport_size: () => ({ ...at.viewport }), content_size: () => ({ ...at.content }),
+  };
+  scrolls.set(handle, at);
+  return handle;
+}
+
+/** A v_virtual_list: refused as Herdr would refuse it, its rows drawn later by rows().
+ *  @param {any[]} args id, count, sizes, get_key, render */
+function virtualList(args) {
+  const [id, count, sizes] = args;
+  if (!Number.isInteger(count) || count < 0) throw new TypeError(`${id}: item_count is ${count}`);
+  if (Array.isArray(sizes) && sizes.length !== count) throw new TypeError(`${id}: ${sizes.length} item_sizes for ${count} items`);
+  const bad = (Array.isArray(sizes) ? sizes : [sizes]).find((n) => !(Number.isFinite(n) && n >= 0));
+  if (bad !== undefined) throw new TypeError(`${id}: an item size is ${bad}`);
+  const el = element("v_virtual_list", args);
+  nodes.get(el).id = String(id);
+  return el;
+}
+
+/** Draws the rows on show, after render(): the list's handle and any scroll are only settled by then.
+ *  @param {Node} list @param {number} height of the list @param {(render: Function, range: { start: number, end: number }) => any[]} call */
+function rows(list, height, call) {
+  const [, count, sizes, key, render] = list.styles.new;
+  const tops = [0];
+  for (let i = 0; i < count; i++) tops.push(tops[i] + (Array.isArray(sizes) ? sizes[i] : sizes));
+  const total = tops[count], at = scrolls.get(list.styles.track_scroll?.[0]) ?? unscrolled();
+  if (at.asked && count) {
+    const i = Math.max(0, Math.min(count - 1, at.asked.index)), size = tops[i + 1] - tops[i];
+    at.offset = at.asked.index === Infinity ? total : at.asked.strategy === "center" ? tops[i] - (height - size) / 2 : tops[i];
+    at.asked = null;
+  }
+  at.offset = Math.max(0, Math.min(at.offset, total - height));
+  at.viewport = { width: 0, height };
+  at.content = { width: 0, height: Math.max(total, height) };
+  let start = 0;
+  while (start < count && tops[start + 1] <= at.offset) start++;
+  let end = start;
+  while (end < count && tops[end] < at.offset + height) end++;
+  list.styles.range = [{ start, end }];
+  // Herdr draws the first row once more, to measure it. A row that keeps an element between draws throws there.
+  if (count) call(render, { start: 0, end: 1 });
+  const drawn = call(render, { start, end });
+  if (drawn.length !== end - start) throw new Error(`${list.id}: render returned ${drawn.length} elements for ${end - start} items`);
+  const seen = new Set();
+  drawn.forEach((el, i) => {
+    const k = String(key(start + i));
+    if (seen.has(k)) throw new Error(`${list.id}: two items have the key ${k}`);
+    seen.add(k);
+    add(list, el);
+    const row = nodes.get(el);
+    if (!row) throw new TypeError(`${list.id}: item ${k} is not an element`);
+    if (walk(row).some(({ node }) => node.handlers.length)) throw new Error(`${list.id}: a handler inside a row (${k}); Herdr refuses it, use on_item_click`);
+    row.item = k;
+  });
 }
 
 let count = 0;
@@ -166,6 +276,8 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
   /** @param {string} id */
   const down = (id) => { for (const [k, w] of up) if (w.id === id) up.delete(k); };
   let busy = 0, seq = 0, overlays = 0;
+  /** Shared state, as the JSON Herdr keeps it in. @type {Map<string, string>} */
+  const shared = new Map();
   /** Where the person is. */
   const at = { space: "s1", tab: "t1", pane: "p1", terminal: "term1" };
   /** `keyboard`: the focus handle that has it (null: the person's pane). `deaf`: folder watchers haven't noticed yet.
@@ -201,7 +313,15 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
     run: (/** @type {any[]} */ ...a) => { did.run.push(a); if (a[0] === "pane.focus") state.keyboard = null; },
     notify: (/** @type {any} */ n) => { did.notes.push(n); return "n"; },
     exec: async (/** @type {any[]} */ ...a) => { did.exec.push(a); return { code: 0, stdout: "", stderr: "" }; },
-    nextCommand: () => /** @type {Promise<string>} */ (new Promise(() => {})), shared() {}, setShared() {}, setAgentOrder() {},
+    nextCommand: () => /** @type {Promise<string>} */ (new Promise(() => {})), setAgentOrder() {},
+    shared: (/** @type {string} */ k) => (shared.has(k) ? JSON.parse(shared.get(k)) : undefined),
+    /** @returns {null} */
+    setShared(/** @type {string} */ k, /** @type {unknown} */ v) {
+      const json = JSON.stringify(v);
+      if (json === undefined) shared.delete(k); else shared.set(k, json);
+      for (const c of copies) if (!c.gone) c.dirty = true;
+      return null;
+    },
     readTextFile: (/** @type {string} */ p) => kept(track(nodeFs.readFile(p, "utf8")).catch(() => /** @type {any} */ (null))),
     writeTextFile: (/** @type {string} */ p, /** @type {string} */ text, /** @type {string | null} */ expected) => kept((async () => {
       if ((await track(nodeFs.readFile(p, "utf8")).catch(() => /** @type {any} */ (null))) !== expected) throw new Error("stale snapshot");
@@ -223,7 +343,11 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
   const value = (module, n) => {
     if (module === "herdr") return api[n] ?? (() => { throw new Error(`the harness has no herdr.${n}: pass it in load(..., { herdr: { ${n} } })`); });
     if (n === "View") return class View {};
+    if (n === "v_virtual_list") return (/** @type {any[]} */ ...a) => virtualList(a);
+    if (n === "VirtualListScrollHandle") return { new: () => { const c = running.getStore(); return listHandle(() => { if (c) c.dirty = true; }); } };
     if (n === "PathBuilder") return { fill: () => path("fill"), stroke: (/** @type {number} */ w) => path("stroke", w) };
+    if (n === "InputState") return { new: (/** @type {any} */ o) => textField(o?.value ?? "", () => running.getStore()?.cx, o?.placeholder ?? "") };
+    if (n === "Popup") return { new: (/** @type {string} */ id, /** @type {any} */ trigger) => element("Popup.new", [id]).child(trigger) };
     if (/(Handle|State)$/.test(n)) return { new: (/** @type {any} */ o) => { let text = o?.value ?? ""; return anything({ value: () => text, set_value: (/** @type {string} */ v) => { text = v; }, on() {}, focus() {}, blur() {}, release() {} }); } };
     return new Proxy(function () {}, { apply: (_t, _s, a) => element(n, a), get: (_t, k) => (k === "then" ? undefined : (/** @type {any[]} */ ...a) => element(`${n}.${String(k)}`, a)) });
   };
@@ -276,6 +400,8 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
         return h;
       },
       spawn(/** @type {(cx: any) => any} */ fn) { if (!copy.gone) Promise.resolve(within(fn, cx)).catch((e) => errors.push(e)); },
+      /** 0 only gives the engine back: no time passes, so settle() waits for it. */
+      sleep: (/** @type {number} */ ms = 0) => kept(ms > 0 ? new Promise((r) => timer(ms, 0, r)) : track(new Promise((r) => setImmediate(r)))),
       timer: {
         after: (/** @type {number} */ ms, /** @type {Function} */ fn) => timer(ms, 0, fn),
         every: (/** @type {number} */ ms, /** @type {Function} */ fn) => timer(ms, ms, fn),
@@ -289,9 +415,18 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
     /** Sends an event to `path`, innermost first, until a handler stops it. @param {Node[]} path @param {string} event
      *  @param {any} e @param {string} [button] @returns {boolean} whether any did more than stop it */
     const fire = (path, event, e, button) => {
-      let heard = false;
+      let heard = false, item;
       copy.stopped = false;
       for (const node of path) {
+        item ??= node.item;
+        // A virtual list hears a right press on one of its rows too, with where in the row it was.
+        if (event === "on_mouse_down" && button === "right" && item !== undefined && node.tag === "v_virtual_list") {
+          for (const h of node.handlers) if (h.event === "on_item_secondary_click") { heard = true; brief(h.fn, item, e); }
+        }
+        // A virtual list hears a click on one of its rows, by the row's key.
+        if (event === "on_click" && item !== undefined && node.tag === "v_virtual_list") {
+          for (const h of node.handlers) if (h.event === "on_item_click") { heard = true; brief(h.fn, item); }
+        }
         for (const h of node.handlers) if (h.event === event && (!button || h.button === null || h.button === button)) { heard ||= !stops(h.fn); brief(h.fn, e); }
         if (copy.stopped) break;
       }
@@ -300,9 +435,31 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
     /** The element with this id and those around it, innermost first. @param {string} id */
     const at = (id) => {
       if (copy.gone) throw new Error(`${id}: its window has closed`);
-      const hit = walk(copy.tree).find((n) => n.node.id === id);
+      const all = walk(copy.tree), hit = all.find((n) => n.node.id === id) ?? all.find((n) => n.node.item === id);
       if (!hit) throw new Error(`nothing drawn with id ${id}`);
       return [hit.node, ...[...hit.around].reverse()];
+    };
+    /** A node by element-child path from the root. @param {number[]} inds @returns {Node} */
+    const pathNode = (inds) => {
+      let node = copy.tree;
+      for (const i of inds) {
+        const kids = node.kids.filter((k) => typeof k !== "string");
+        if (!Number.isInteger(i) || i < 0 || i >= kids.length) throw new Error(`no element at path ${inds.join(".")}`);
+        node = /** @type {Node} */ (kids[i]);
+      }
+      return node;
+    };
+    /** Its element ancestors and itself, innermost first. @param {number[]} inds @returns {Node[]} */
+    const atPath = (inds) => {
+      const out = [];
+      let node = copy.tree;
+      out.push(node);
+      for (const i of inds) {
+        const kids = node.kids.filter((k) => typeof k !== "string");
+        node = /** @type {Node} */ (kids[i]);
+        out.push(node);
+      }
+      return out.reverse();
     };
     /** @type {Copy} */
     const copy = {
@@ -312,6 +469,15 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
         drawing = true;
         try { copy.tree = nodes.get(brief((/** @type {any} */ own) => copy.view.render(own))); } finally { drawing = false; }
         if (!copy.tree) throw new TypeError("render() returned no element");
+        /** @param {Node} node */
+        const fill = (node) => {
+          if (node.tag === "v_virtual_list") {
+            drawing = true;
+            try { rows(node, state.viewport.height, (render, range) => brief(render, range)); } finally { drawing = false; }
+          }
+          for (const k of node.kids) if (typeof k !== "string") fill(k);
+        };
+        fill(copy.tree);
         const now = targets(copy.tree);
         for (const [place, move] of now) {
           const from = last.get(place)?.to;
@@ -324,11 +490,52 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
       text: (node = copy.tree) => walk(node).flatMap((n) => n.node.kids.filter((k) => typeof k === "string")).join(" "),
       /** Presses and clicks an element. Something must take it, or with `inert`, nothing may: a test that expects
        *  nothing to happen has to say why. */
-      async click(id, { button = "left", count: click_count = 1, inert = false } = {}) {
-        const path = at(id), e = { button, click_count };
+      async click(id, { button = "left", count = 1, inert = false, at: local_position } = {}) {
+        const path = at(id), e = { button, click_count: count, ...(local_position ? { local_position, position: local_position } : {}) };
         for (const { node } of walk(copy.tree)) if (!path.includes(node)) fire([node], "on_mouse_down_out", e);
         const down = fire(path, "on_mouse_down", e, button), up = button === "left" && fire(path, "on_click", e, button);
         if ((down || up) === inert) throw new Error(inert ? `${id} takes a ${button} click` : `nothing takes a ${button} click on ${id} (if that is the point: { inert: true })`);
+        await settle();
+      },
+      /** The same, by a path of element child indices from the root (for the browser preview). */
+      async clickPath(/** @type {number[]} */ inds, { button = "left", count = 1, inert = false, quiet = false, at: local_position } = {}) {
+        const node = pathNode(inds);
+        const path = atPath(inds), e = { button, click_count: count, ...(local_position ? { local_position, position: local_position } : {}) };
+        for (const { node: other } of walk(copy.tree)) if (!path.includes(other)) fire([other], "on_mouse_down_out", e);
+        const down = fire(path, "on_mouse_down", e, button), up = button === "left" && fire(path, "on_click", e, button);
+        if (!quiet && (down || up) === inert) throw new Error(inert ? `a ${button} click is taken` : `nothing takes a ${button} click on ${node.tag}${node.id ? " " + node.id : ""}`);
+        await settle();
+      },
+      async type(id, text) {
+        const field = inputIn(at(id)[0]);
+        field.set_value(text);
+        brief((/** @type {any} */ own) => field.emit("change", own));
+        await settle();
+      },
+      async typePath(/** @type {number[]} */ inds, /** @type {string} */ text) {
+        const field = inputIn(pathNode(inds));
+        field.set_value(text);
+        brief((/** @type {any} */ own) => field.emit("change", own));
+        await settle();
+      },
+      async submit(id) {
+        const field = inputIn(at(id)[0]);
+        brief((/** @type {any} */ own) => field.emit("submit", own));
+        await settle();
+      },
+      async submitPath(/** @type {number[]} */ inds) {
+        const field = inputIn(pathNode(inds));
+        brief((/** @type {any} */ own) => field.emit("submit", own));
+        await settle();
+      },
+      async focusPath(/** @type {number[]} */ inds) {
+        const field = inputIn(pathNode(inds));
+        if (typeof field.focus === "function") brief(() => field.focus());
+        await settle();
+      },
+      async blurPath(/** @type {number[]} */ inds) {
+        const field = inputIn(pathNode(inds));
+        if (typeof field.blur === "function") brief(() => field.blur());
         await settle();
       },
       /** Any other event: a size ({ width, height }), a hover (true or false), a wheel or a pointer event. The first
@@ -338,10 +545,24 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
         if (!fire(/size_change|hover/.test(event) ? path.slice(0, 1) : path, event, value, value?.button)) throw new Error(`nothing takes ${event} on ${id}`);
         await settle();
       },
+      /** An event to the root element, without needing its id. */
+      async sendRoot(/** @type {string} */ event, /** @type {any} */ value) {
+        if (!fire([copy.tree], event, value, value?.button)) throw new Error(`nothing takes ${event} on the root`);
+        await settle();
+      },
       /** A key, if the copy has the keyboard (false: it went to the person's pane). */
-      async key(keystroke, { held = false } = {}) {
+      async key(keystroke, { held = false, key_char, ...modifiers } = {}) {
+        /** @type {Record<string, unknown>} */
+        let e = { key: keystroke, keystroke, is_held: held };
+        if (key_char !== undefined || Object.keys(modifiers).length) {
+          const all = { function: false, control: false, alt: false, platform: false, shift: false, ...modifiers };
+          // GPUI's order and spelling.
+          const chord = [["fn", all.function], ["ctrl", all.control], ["alt", all.alt], ["cmd", all.platform], ["shift", all.shift]]
+            .filter(([, on]) => on).map(([name]) => `${name}-`).join("");
+          e = { ...e, keystroke: chord + keystroke, modifiers: all, ...(key_char === undefined ? {} : { key_char }) };
+        }
         const owner = !copy.gone && walk(copy.tree).find((n) => state.keyboard && n.node.styles.track_focus?.[0] === state.keyboard)?.node;
-        for (const h of owner ? owner.handlers : []) if (h.event === "on_key_down") brief(h.fn, { key: keystroke, keystroke, is_held: held });
+        for (const h of owner ? owner.handlers : []) if (h.event === "on_key_down") brief(h.fn, e);
         await settle();
         return !!owner;
       },
@@ -356,6 +577,8 @@ export async function load(mod, { name = basename(resolve(mod)), options = {}, h
 
   const self = {
     dir, home, did, state, copies, settle,
+    /** setShared()'s values, as JSON text. */
+    shared,
     /** All that has animated so far (loops are in moving()). */
     moves,
     /** The newest copy still open. */

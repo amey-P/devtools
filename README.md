@@ -220,6 +220,18 @@ node scripts/same-runtime.mjs main   # prove a change touched only comments (JSD
 
 - `install.mjs` does all installing (a mirror copy like `rsync --delete`, content-hash status, an mtime poll for `watch`); `scripts/keys.mjs` does the keys.json edits. Each project's `sync.sh` is a one-line wrapper around it.
 
+### Previewing a mod in a browser
+
+`scripts/harness/preview.mjs` mounts a real Herdr mod through `scripts/harness/host.mjs` and serves its recorded element tree as an interactive HTML/CSS page: clicks, typing, keys, hover cards, scene switches and light/dark themes exercise the mod's real handlers, with no Herdr window or live data. Point it at any fixture module that exports `scenes`:
+
+```sh
+node scripts/harness/preview.mjs --fixture .agents/skills/verify-herdr-beads-git/fixtures/beads-git.mjs
+```
+
+It prints a local URL; open it to preview the bead+git view (`herdr-beads` sidebar/board and `herdr-git` sidebar/window) for design input. For scripted visual+interactive verification, `.agents/skills/verify-herdr-beads-git/scripts/preview-verify.mjs` launches the same preview on an isolated port, drives it with headless Chrome (clicks, keys, fill, ARIA snapshots, PNG screenshots, read-only evals) and saves evidence under `artifacts/verify-herdr-beads-git/evidence/<run-id>/`; its `SKILL.md` and feature map document the recipes.
+
+The preview approximates GPUI layout/paint in CSS; it proves the mods' state, handlers and responses (and gives a quick design surface), not GPUI's exact renderer. Use `scripts/harness/lab.mjs` / `herdr-app check` on a disposable copy for real Herdr frames.
+
 ## Adding a project
 
 1. Create `herdr-<name>/` with its mod folder(s).
