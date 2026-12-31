@@ -1,0 +1,19 @@
+{
+  "name": "agentctl-zen",
+  "version": "0.1.0",
+  "description": "Fold intermediate Pi activity into one expandable line.",
+  "keywords": [
+    "pi-package"
+  ],
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.js"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "private": true
+}
