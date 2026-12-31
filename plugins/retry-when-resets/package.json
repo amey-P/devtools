@@ -1,0 +1,17 @@
+{
+  "name": "agentctl-retry-when-resets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Continue one interrupted pi task after a verified five-hour plan reset.",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./index.js"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.12.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
