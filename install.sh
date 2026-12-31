@@ -7,9 +7,10 @@
 #     status     what's installed, and whether it matches the repo
 #     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 #     uninstall  remove what this repo installed (layouts are left alone)
-#   targets: all (default) | git | beads | minimal | sidebar | usage | peruse | plugins | links
-#   plugins and links are opt-in and never part of `all`: `install plugins <name> [claude|pi]`
+#   targets: all (default) | git | beads | minimal | sidebar | usage | peruse | plugins | links | telemetry
+#   plugins, links and telemetry are opt-in and never part of `all`: `install plugins <name> [claude|pi]`
 #   opts a coding-agent plugin in, `uninstall plugins [name] [claude|pi]` opts out.
+#   telemetry sets up local mitmproxy agent telemetry: `install telemetry`, `telemetry doctor`.
 #
 # Without a clone, bootstrap with:
 #   curl -fsSL https://raw.githubusercontent.com/amey-P/devtools/main/install.sh | bash                    # clone + install all

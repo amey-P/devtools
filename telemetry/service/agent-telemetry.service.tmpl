@@ -1,0 +1,16 @@
+[Unit]
+Description=agentctl local telemetry proxy (mitmproxy)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=@@MITMDUMP@@ --listen-host 127.0.0.1 --listen-port @@PORT@@ --set confdir=@@CONFDIR@@ --scripts @@ADDON@@
+Environment=AGENT_TELEMETRY_CONFIG=@@CONFIG_FILE@@
+Environment=AGENT_TELEMETRY_STATE=@@STATE_DIR@@
+StandardOutput=append:@@PROXY_LOG@@
+StandardError=append:@@PROXY_LOG@@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -7,8 +7,11 @@
 //     status     what's installed, and whether it matches the repo
 //     watch      re-copy whenever a source file changes (Ctrl-C to stop)
 //     uninstall  remove what this repo installed (layouts are left alone)
-//   targets: all (default) | git | beads | minimal | sidebar | usage | fleet | peruse | plugins | links
-//   `all` is the Herdr mods and layouts only. plugins and links are opt-in and never part of it:
+//   targets: all (default) | git | beads | minimal | sidebar | usage | fleet | peruse | plugins | links | telemetry
+//   `all` is the Herdr mods and layouts only. plugins, links and telemetry are opt-in and never part of it:
+//   telemetry  local agent telemetry via a loopback mitmproxy service (see telemetry/README.md):
+//              install telemetry [--trust-os] [--port N]   generate CA/env, patch agent settings, install service
+//              status telemetry;  uninstall telemetry [--purge];  telemetry doctor
 //   plugins  coding-agent plugins from plugins/ (see scripts/plugins.mjs):
 //              install plugins <name> [claude|pi]   opt in (every agent on PATH, or one)
 //              install plugins                      refresh the ones already installed
@@ -36,6 +39,7 @@ import { fileURLToPath } from "node:url";
 import { keys } from "./scripts/keys.mjs";
 import { installLinks, statusLinks, uninstallLinks } from "./scripts/links.mjs";
 import { AGENTS, bumpPlugin, dependents, discover, installPlugins, statusPlugins, uninstallPlugins } from "./scripts/plugins.mjs";
+import { runTelemetry } from "./scripts/telemetry.mjs";
 
 const REPO = dirname(fileURLToPath(import.meta.url));
 const WIN = platform() === "win32";
@@ -291,6 +295,7 @@ const absentMod = (t, spec) => spec.needsMod && !existsSync(join(HOME, "mods", s
 /** @param {string} t */
 function installTarget(t) {
   if (t === "links") { installLinks(say, warn); return; }
+  if (t === "telemetry") { if (runTelemetry(["install"], { say, warn }) !== 0) process.exit(1); return; }
   if (t === "peruse") { say("peruse:"); relay(peruse(["install", "herdr"])); return; }
   const spec = SPEC[/** @type {keyof typeof SPEC} */ (t)];
   say(`${t}:`);
@@ -316,6 +321,7 @@ function show(label, state) {
 /** @param {string} t */
 function statusTarget(t) {
   if (t === "links") return statusLinks(show);
+  if (t === "telemetry") return runTelemetry(["status"], { say, warn }) === 0;
   let ok = true;
   if (t === "peruse") { const r = peruse(["status", "herdr"]); relay(r); return r.code === 0; }
   const spec = SPEC[/** @type {keyof typeof SPEC} */ (t)];
@@ -344,6 +350,7 @@ function statusTarget(t) {
 /** @param {string} t */
 function uninstallTarget(t) {
   if (t === "links") { uninstallLinks(say); return; }
+  if (t === "telemetry") { runTelemetry(["uninstall"], { say, warn }); return; }
   if (t === "peruse") {
     say("peruse:");
     const on = dependents(IO, "peruse");
@@ -371,6 +378,7 @@ function watch(targets) {
   const jobs = [];
   for (const t of targets) {
     if (t === "links") { say(c.dim("links are symlinks: edits apply without a sync")); continue; }
+    if (t === "telemetry") { say(c.dim("telemetry is installer-managed: re-run install telemetry after changes")); continue; }
     if (t === "peruse") {
       jobs.push({ name: t, dirs: ["mod", "mod-inbox", "mod-settings", "mod-compat"].map((d) => join(REPO, "herdr-peruse", d)), last: "",
         sync: () => relay(peruse(["sync", "herdr"])) });
@@ -442,12 +450,18 @@ function pluginsCommand(cmd, rest, legacy) {
 function main() {
   const [major] = process.versions.node.split(".").map(Number);
   if (major < 18) die(`Node.js 18+ is required (this is ${process.version})`);
+  const rawArgs = process.argv.slice(2);
   const [cmd = "install", rawTarget = "all", ...rest] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   const target = rawTarget === "review" ? "peruse" : rawTarget; // herdr-review was renamed herdr-peruse
   if (["-h", "--help", "help"].includes(process.argv[2] ?? "")) { usage(); return; }
+  // telemetry takes flags of its own (--trust-os, --port N, --purge, --no-start); route it whole.
+  if (rawArgs[0] === "telemetry") process.exit(runTelemetry(rawArgs.slice(1), { say, warn }));
+  if (["install", "sync", "status", "uninstall"].includes(rawArgs[0] ?? "") && rawArgs[1] === "telemetry") {
+    process.exit(runTelemetry([rawArgs[0] === "sync" ? "install" : rawArgs[0], ...rawArgs.slice(2)], { say, warn }));
+  }
   if (cmd === "bump") { bumpPlugin(IO, rawTarget, rest[0] ?? "patch"); return; }
   if (target === "plugins" || target === "agents") { pluginsCommand(cmd, rest, target === "agents"); return; }
-  const valid = [...TARGETS, "plugins", "links"];
+  const valid = [...TARGETS, "plugins", "links", "telemetry"];
   if (target !== "all" && !valid.includes(target)) die(`unknown target '${target}' (all | ${valid.join(" | ")})`);
   if (rest.length) die(`unexpected '${rest.join(" ")}' after ${target}`);
   const targets = target === "all" ? TARGETS : [target];
@@ -466,7 +480,7 @@ function main() {
       say(c.dim(`herdr home: ${HOME}`));
       let ok = true;
       for (const t of targets) ok = statusTarget(t) && ok;
-      if (target === "all") say(c.dim("plugins and links are opt-in: status plugins | status links"));
+      if (target === "all") say(c.dim("plugins, links and telemetry are opt-in: status plugins | status links | status telemetry"));
       process.exit(ok ? 0 : 2);
     }
     case "watch":

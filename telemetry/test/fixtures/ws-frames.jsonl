@@ -1,0 +1,2 @@
+{"type":"response.created","response":{"id":"resp_ws_1","model":"gpt-ws","status":"in_progress"}}
+{"type":"response.completed","response":{"id":"resp_ws_1","model":"gpt-ws","status":"completed","usage":{"input_tokens":33,"output_tokens":11,"input_tokens_details":{"cached_tokens":5}}}}

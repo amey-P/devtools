@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.agentctl.telemetry</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@@MITMDUMP@@</string>
+    <string>--listen-host</string>
+    <string>127.0.0.1</string>
+    <string>--listen-port</string>
+    <string>@@PORT@@</string>
+    <string>--set</string>
+    <string>confdir=@@CONFDIR@@</string>
+    <string>--scripts</string>
+    <string>@@ADDON@@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGENT_TELEMETRY_CONFIG</key>
+    <string>@@CONFIG_FILE@@</string>
+    <key>AGENT_TELEMETRY_STATE</key>
+    <string>@@STATE_DIR@@</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>@@PROXY_LOG@@</string>
+  <key>StandardErrorPath</key>
+  <string>@@PROXY_LOG@@</string>
+</dict>
+</plist>

@@ -1,0 +1,6 @@
+{
+  "currency": "USD",
+  "unit": "per_million_tokens",
+  "_help": "Add provider/model entries with input, output, cache_read and cache_write prices per million tokens. Unknown models report cost as ~0 and an unpriced call count. See telemetry/README.md.",
+  "models": {}
+}
