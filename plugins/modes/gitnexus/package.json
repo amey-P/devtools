@@ -1,0 +1,17 @@
+{
+  "name": "agentctl-gitnexus",
+  "version": "1.0.0",
+  "description": "Opt-in Pi GitNexus mode backed by pi-gitnexus",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "gitnexus": "^1.6.12",
+    "pi-gitnexus": "^0.6.4"
+  },
+  "private": true
+}

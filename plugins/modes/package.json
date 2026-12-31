@@ -9,7 +9,8 @@
   ],
   "pi": {
     "extensions": [
-      "./pi/index.ts"
+      "./pi/index.ts",
+      "./gitnexus/extension.js"
     ]
   }
 }
